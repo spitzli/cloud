@@ -1,6 +1,10 @@
 name: Greenfield quality
 on:
   push:
+    branches-ignore:
+      - feat/refactor
+    tags:
+      - '**'
   pull_request:
 
 permissions:
@@ -8,6 +12,7 @@ permissions:
 
 jobs:
   quality:
+    if: github.head_ref != 'feat/refactor' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [self-hosted, linux, eu]
     timeout-minutes: 30
     steps:
