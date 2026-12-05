@@ -1,3 +1,0 @@
-{"name":"@spitzli/instance-kit","version":"0.1.0","private":true,"type":"module","exports":"./src/index.ts","peerDependencies":{"payload":"4.0.0-canary.37"},
-  "license": "Apache-2.0"
-}
