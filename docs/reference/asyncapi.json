@@ -1,0 +1,1407 @@
+{
+  "asyncapi": "3.0.0",
+  "info": {
+    "title": "Spitzli Cloud",
+    "version": "0.1.0"
+  },
+  "channels": {
+    "socket": {
+      "address": "/v1/socket",
+      "messages": {
+        "CreateApp_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input",
+              "idempotencyKey"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "apps.v1.create"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                  },
+                  "image": {
+                    "type": "string",
+                    "maxLength": 327,
+                    "pattern": "^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$"
+                  },
+                  "replicas": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  }
+                },
+                "required": [
+                  "project",
+                  "name",
+                  "image"
+                ]
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$"
+              }
+            }
+          }
+        },
+        "CreateApp_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "app",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "GetApp_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "apps.v1.get"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "project",
+                  "app"
+                ]
+              }
+            }
+          }
+        },
+        "GetApp_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string"
+                  },
+                  "replicas": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "observedGeneration": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "RESOURCE_STATE_UNSPECIFIED",
+                      "RESOURCE_STATE_PENDING",
+                      "RESOURCE_STATE_READY",
+                      "RESOURCE_STATE_DELETED",
+                      "RESOURCE_STATE_FAILED",
+                      "RESOURCE_STATE_OUTCOME_UNKNOWN"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "project",
+                  "name",
+                  "image",
+                  "replicas",
+                  "generation",
+                  "state"
+                ]
+              }
+            }
+          }
+        },
+        "UpdateApp_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input",
+              "idempotencyKey"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "apps.v1.update"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "expectedGeneration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295
+                  },
+                  "image": {
+                    "type": "string",
+                    "maxLength": 327,
+                    "pattern": "^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$"
+                  },
+                  "replicas": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  }
+                },
+                "required": [
+                  "project",
+                  "app",
+                  "expectedGeneration",
+                  "image",
+                  "replicas"
+                ]
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$"
+              }
+            }
+          }
+        },
+        "UpdateApp_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "app",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "DeleteApp_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input",
+              "idempotencyKey"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "apps.v1.delete"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "expectedGeneration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "project",
+                  "app",
+                  "expectedGeneration"
+                ]
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[!-~]+$"
+              }
+            }
+          }
+        },
+        "DeleteApp_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "app": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "app",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "GetOperation_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "operations.v1.get"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "project",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "GetOperation_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "receipt": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "app": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "value": {
+                            "type": "string",
+                            "description": "Positive signed 64-bit decimal ID.",
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ]
+                      },
+                      "operation": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "value": {
+                            "type": "string",
+                            "description": "Positive signed 64-bit decimal ID.",
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "app",
+                      "operation"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "OPERATION_STATE_UNSPECIFIED",
+                      "OPERATION_STATE_PENDING",
+                      "OPERATION_STATE_RUNNING",
+                      "OPERATION_STATE_SUCCEEDED",
+                      "OPERATION_STATE_FAILED",
+                      "OPERATION_STATE_OUTCOME_UNKNOWN"
+                    ]
+                  },
+                  "attempts": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "failure": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "FAILURE_CODE_UNSPECIFIED",
+                          "FAILURE_CODE_UNAUTHENTICATED",
+                          "FAILURE_CODE_FORBIDDEN",
+                          "FAILURE_CODE_INVALID_INPUT",
+                          "FAILURE_CODE_NOT_FOUND",
+                          "FAILURE_CODE_QUOTA_EXHAUSTED",
+                          "FAILURE_CODE_IDEMPOTENCY_CONFLICT",
+                          "FAILURE_CODE_STALE_GENERATION",
+                          "FAILURE_CODE_BUSY",
+                          "FAILURE_CODE_UNAVAILABLE",
+                          "FAILURE_CODE_PROVIDER_FAILED",
+                          "FAILURE_CODE_OUTCOME_UNKNOWN",
+                          "FAILURE_CODE_CURSOR_INVALID",
+                          "FAILURE_CODE_OFFERING_UNAVAILABLE"
+                        ]
+                      },
+                      "field": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ]
+                  }
+                },
+                "required": [
+                  "receipt",
+                  "state"
+                ]
+              }
+            }
+          }
+        },
+        "ListEvents_command": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "operation": {
+                "const": "operations.v1.events"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "after": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "project",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "ListEvents_result": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "result"
+            ],
+            "properties": {
+              "type": {
+                "const": "result"
+              },
+              "id": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "eventId": {
+                          "type": "string"
+                        },
+                        "cursor": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "operation": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "receipt": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "app": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "value": {
+                                      "type": "string",
+                                      "description": "Positive signed 64-bit decimal ID.",
+                                      "pattern": "^[1-9][0-9]{0,18}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "value"
+                                  ]
+                                },
+                                "operation": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "value": {
+                                      "type": "string",
+                                      "description": "Positive signed 64-bit decimal ID.",
+                                      "pattern": "^[1-9][0-9]{0,18}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "value"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "app",
+                                "operation"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "OPERATION_STATE_UNSPECIFIED",
+                                "OPERATION_STATE_PENDING",
+                                "OPERATION_STATE_RUNNING",
+                                "OPERATION_STATE_SUCCEEDED",
+                                "OPERATION_STATE_FAILED",
+                                "OPERATION_STATE_OUTCOME_UNKNOWN"
+                              ]
+                            },
+                            "attempts": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 4294967295
+                            },
+                            "failure": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "enum": [
+                                    "FAILURE_CODE_UNSPECIFIED",
+                                    "FAILURE_CODE_UNAUTHENTICATED",
+                                    "FAILURE_CODE_FORBIDDEN",
+                                    "FAILURE_CODE_INVALID_INPUT",
+                                    "FAILURE_CODE_NOT_FOUND",
+                                    "FAILURE_CODE_QUOTA_EXHAUSTED",
+                                    "FAILURE_CODE_IDEMPOTENCY_CONFLICT",
+                                    "FAILURE_CODE_STALE_GENERATION",
+                                    "FAILURE_CODE_BUSY",
+                                    "FAILURE_CODE_UNAVAILABLE",
+                                    "FAILURE_CODE_PROVIDER_FAILED",
+                                    "FAILURE_CODE_OUTCOME_UNKNOWN",
+                                    "FAILURE_CODE_CURSOR_INVALID",
+                                    "FAILURE_CODE_OFFERING_UNAVAILABLE"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "receipt",
+                            "state"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "eventId",
+                        "cursor",
+                        "operation"
+                      ]
+                    }
+                  },
+                  "cursor": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "terminal": {
+                    "type": "boolean"
+                  }
+                },
+                "required": []
+              }
+            }
+          }
+        },
+        "WatchEvents_subscribe": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "operation": {
+                "const": "operations.v1.watch"
+              },
+              "input": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string",
+                        "description": "Positive signed 64-bit decimal ID.",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  },
+                  "after": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "project",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "WatchEvents_event": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id",
+              "event"
+            ],
+            "properties": {
+              "type": {
+                "const": "event"
+              },
+              "id": {
+                "type": "string"
+              },
+              "event": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "eventId": {
+                    "type": "string"
+                  },
+                  "cursor": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "receipt": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "app": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "value": {
+                                "type": "string",
+                                "description": "Positive signed 64-bit decimal ID.",
+                                "pattern": "^[1-9][0-9]{0,18}$"
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          "operation": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "value": {
+                                "type": "string",
+                                "description": "Positive signed 64-bit decimal ID.",
+                                "pattern": "^[1-9][0-9]{0,18}$"
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "app",
+                          "operation"
+                        ]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "OPERATION_STATE_UNSPECIFIED",
+                          "OPERATION_STATE_PENDING",
+                          "OPERATION_STATE_RUNNING",
+                          "OPERATION_STATE_SUCCEEDED",
+                          "OPERATION_STATE_FAILED",
+                          "OPERATION_STATE_OUTCOME_UNKNOWN"
+                        ]
+                      },
+                      "attempts": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "failure": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "FAILURE_CODE_UNSPECIFIED",
+                              "FAILURE_CODE_UNAUTHENTICATED",
+                              "FAILURE_CODE_FORBIDDEN",
+                              "FAILURE_CODE_INVALID_INPUT",
+                              "FAILURE_CODE_NOT_FOUND",
+                              "FAILURE_CODE_QUOTA_EXHAUSTED",
+                              "FAILURE_CODE_IDEMPOTENCY_CONFLICT",
+                              "FAILURE_CODE_STALE_GENERATION",
+                              "FAILURE_CODE_BUSY",
+                              "FAILURE_CODE_UNAVAILABLE",
+                              "FAILURE_CODE_PROVIDER_FAILED",
+                              "FAILURE_CODE_OUTCOME_UNKNOWN",
+                              "FAILURE_CODE_CURSOR_INVALID",
+                              "FAILURE_CODE_OFFERING_UNAVAILABLE"
+                            ]
+                          },
+                          "field": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "receipt",
+                      "state"
+                    ]
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "cursor",
+                  "operation"
+                ]
+              }
+            }
+          }
+        },
+        "WatchEvents_complete": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "id"
+            ],
+            "properties": {
+              "type": {
+                "const": "complete"
+              },
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "Common_error": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "type",
+              "error"
+            ],
+            "properties": {
+              "type": {
+                "const": "error"
+              },
+              "id": {
+                "type": "string"
+              },
+              "error": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "FAILURE_CODE_UNSPECIFIED",
+                      "FAILURE_CODE_UNAUTHENTICATED",
+                      "FAILURE_CODE_FORBIDDEN",
+                      "FAILURE_CODE_INVALID_INPUT",
+                      "FAILURE_CODE_NOT_FOUND",
+                      "FAILURE_CODE_QUOTA_EXHAUSTED",
+                      "FAILURE_CODE_IDEMPOTENCY_CONFLICT",
+                      "FAILURE_CODE_STALE_GENERATION",
+                      "FAILURE_CODE_BUSY",
+                      "FAILURE_CODE_UNAVAILABLE",
+                      "FAILURE_CODE_PROVIDER_FAILED",
+                      "FAILURE_CODE_OUTCOME_UNKNOWN",
+                      "FAILURE_CODE_CURSOR_INVALID",
+                      "FAILURE_CODE_OFFERING_UNAVAILABLE"
+                    ]
+                  },
+                  "field": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "Common_cancel": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "id",
+              "operation",
+              "input"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "operation": {
+                "const": "operations.v1.cancel"
+              },
+              "input": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "x-subprotocol": "spitzli.cloud.v1"
+    }
+  },
+  "operations": {
+    "CreateApp_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/CreateApp_command"
+        }
+      ]
+    },
+    "CreateApp_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/CreateApp_result"
+        }
+      ]
+    },
+    "GetApp_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/GetApp_command"
+        }
+      ]
+    },
+    "GetApp_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/GetApp_result"
+        }
+      ]
+    },
+    "UpdateApp_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/UpdateApp_command"
+        }
+      ]
+    },
+    "UpdateApp_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/UpdateApp_result"
+        }
+      ]
+    },
+    "DeleteApp_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/DeleteApp_command"
+        }
+      ]
+    },
+    "DeleteApp_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/DeleteApp_result"
+        }
+      ]
+    },
+    "GetOperation_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/GetOperation_command"
+        }
+      ]
+    },
+    "GetOperation_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/GetOperation_result"
+        }
+      ]
+    },
+    "ListEvents_command": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/ListEvents_command"
+        }
+      ]
+    },
+    "ListEvents_result": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/ListEvents_result"
+        }
+      ]
+    },
+    "WatchEvents_subscribe": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/WatchEvents_subscribe"
+        }
+      ]
+    },
+    "WatchEvents_event": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/WatchEvents_event"
+        }
+      ]
+    },
+    "WatchEvents_complete": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/WatchEvents_complete"
+        }
+      ]
+    },
+    "Common_error": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/Common_error"
+        }
+      ]
+    },
+    "Common_cancel": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/socket"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/socket/messages/Common_cancel"
+        }
+      ]
+    }
+  }
+}

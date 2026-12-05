@@ -1,0 +1,16 @@
+{
+  "name": "@spitzli/cloud-client",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts",
+    "./node": "./src/node.ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@grpc/grpc-js": "1.14.7",
+    "ajv": "8.20.0"
+  }
+}

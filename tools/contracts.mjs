@@ -1,0 +1,202 @@
+import { fromBinary } from '@bufbuild/protobuf';
+import { FileDescriptorSetSchema, FieldDescriptorProto_Type as FieldType } from '@bufbuild/protobuf/wkt';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+
+const check = process.argv.includes('--check');
+const work = mkdtempSync(join(tmpdir(), 'spitzli-contracts-'));
+const catalog = JSON.parse(readFileSync('contracts/bindings.json', 'utf8'));
+const buf = (args) => execFileSync('node_modules/.bin/buf', args, { stdio: 'inherit' });
+const outputs = new Map();
+const put = (path, data) => outputs.set(path, typeof data === 'string' ? data : JSON.stringify(data, null, 2) + '\n');
+
+try {
+  buf(['lint']);
+  buf(['build', '--as-file-descriptor-set', '-o', join(work, 'contracts.bin')]);
+  const descriptor = readFileSync(join(work, 'contracts.bin'));
+  const files = fromBinary(FileDescriptorSetSchema, descriptor).file;
+  const file = files.find(item => item.package === 'spitzli.cloud.v1');
+  if (!file) throw new Error('Public API descriptor missing');
+  const schemas = {};
+  const name = qualified => qualified.split('.').at(-1);
+  const message = qualified => file.messageType.find(item => item.name === name(qualified));
+
+  function fieldSchema(field) {
+    switch (field.type) {
+      case FieldType.MESSAGE: return schema(field.typeName);
+      case FieldType.ENUM: {
+        const type = file.enumType.find(item => item.name === name(field.typeName));
+        if (!type) throw new Error(`Unknown enum ${field.typeName}`);
+        return { type: 'string', enum: type.value.map(value => value.name) };
+      }
+      case FieldType.STRING: return { type: 'string' };
+      case FieldType.UINT32: return { type: 'integer', minimum: 0, maximum: 4294967295 };
+      case FieldType.BOOL: return { type: 'boolean' };
+      default: throw new Error(`Unsupported public field in ${field.name}`);
+    }
+  }
+
+  function schema(qualified) {
+    const type = message(qualified);
+    if (!type) throw new Error(`Unknown type ${qualified}`);
+    if (schemas[type.name]) return schemas[type.name];
+    const fields = Object.fromEntries(type.field.map(field => [
+      field.jsonName,
+      field.label === 3 ? { type: 'array', items: fieldSchema(field) } : fieldSchema(field),
+    ]));
+    const required = type.name.endsWith('Id') ? ['value']
+      : type.name.endsWith('Request') ? Object.keys(fields).filter(key => key !== 'after' && (key !== 'replicas' || type.name !== 'CreateAppRequest'))
+      : { OperationReceipt: ['app','operation'], App: ['id','project','name','image','replicas','generation','state'], Operation: ['receipt','state'], OperationEvent: ['eventId','cursor','operation'], Failure: ['code'] }[type.name] ?? [];
+    if (type.name.endsWith('Id')) fields.value = {
+      type: 'string',
+      description: 'Positive signed 64-bit decimal ID.',
+      pattern: '^[1-9][0-9]{0,18}$',
+    };
+    if (type.name.endsWith('Request')) {
+      if (fields.image) fields.image = { type: 'string', maxLength: 327, pattern: '^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$' };
+      if (fields.name) fields.name = { type: 'string', maxLength: 63, pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$' };
+      if (fields.replicas) fields.replicas = { type: 'integer', minimum: 1, maximum: 10 };
+      if (fields.expectedGeneration) fields.expectedGeneration.minimum = 1;
+    }
+    const result = { type: 'object', additionalProperties: false, properties: fields, required };
+    schemas[type.name] = result;
+    return result;
+  }
+
+  const methods = new Map(file.service.flatMap(service => service.method.map(method => [`${service.name}.${method.name}`, method])));
+  const tools = {};
+  const paths = {};
+  const channels = {};
+  const descriptors = new Map();
+  const examples = {};
+  const idempotency = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[!-~]+$' };
+  const problem = { type: 'object', required: ['type','title','status','failure'], properties: {
+    type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, failure: schema('Failure')
+  } };
+  for (const binding of catalog.methods) {
+    const method = methods.get(binding.method);
+    if (!method || method.serverStreaming || method.clientStreaming) throw new Error(`Invalid binding ${binding.method}`);
+    methods.delete(binding.method);
+    const input = schema(method.inputType);
+    const output = schema(method.outputType);
+    const mcpInput = binding.key
+      ? { ...input, properties: { ...input.properties, idempotencyKey: idempotency }, required: [...input.required, 'idempotencyKey'] }
+      : input;
+    const failure = { type: 'object', additionalProperties: false, required: ['error'], properties: { error: schema('Failure') } };
+    const tool = { name: binding.tool, description: binding.description, inputSchema: mcpInput,
+      outputSchema: { type: 'object', oneOf: [output, failure] } };
+    examples[binding.tool] = { ...binding.example, ...(binding.key ? { idempotencyKey: 'demo-job-001' } : {}) };
+    tools[binding.tool] = tool;
+    const { example: _example, ...registration } = binding;
+    descriptors.set(method.name, { ...registration, input: name(method.inputType), output: name(method.outputType) });
+    const pathFields = [...binding.path.matchAll(/\{(\w+)\}/g)].map(match => match[1]);
+    const parameters = pathFields.map(field => {
+      if (!input.properties[field]?.properties?.value) throw new Error(`Unknown ID mapping ${binding.method} ${field}`);
+      return { name: field, in: 'path', required: true, schema: input.properties[field].properties.value };
+    });
+    if (binding.key) parameters.push({ name: 'Idempotency-Key', in: 'header', required: true, schema: idempotency });
+    const conditional = 'expectedGeneration' in input.properties;
+    if (conditional) parameters.push({ name: 'If-Match', in: 'header', required: true, schema: { type: 'string', pattern: '^"[0-9]+"$' } });
+    if ('after' in input.properties) parameters.push({ name: 'after', in: 'query', schema: input.properties.after });
+    const success = binding.key ? '202' : '200';
+    const route = {
+      operationId: binding.method, summary: binding.description, 'x-permission': binding.action, parameters,
+      responses: {
+        [success]: { description: binding.key ? 'Accepted operation' : 'Current state', content: { 'application/json': { schema: output } } },
+        default: { description: 'Typed problem details', content: { 'application/problem+json': { schema: problem } } },
+      }
+    };
+    if (binding.key) route.responses[success].headers = { Location: { schema: { type: 'string' } } };
+    if (binding.http === 'PUT' || binding.http === 'POST') {
+      const body = Object.fromEntries(Object.entries(input.properties).filter(([field]) => !pathFields.includes(field) && field !== 'expectedGeneration'));
+      route.requestBody = { required: true, content: { 'application/json': { schema: {
+        ...input, properties: body, required: input.required.filter(key => key in body),
+      } } } };
+    }
+    (paths[binding.path] ??= {})[binding.http.toLowerCase()] = route;
+    channels[method.name] = {
+      command: { payload: { type: 'object', required: ['id','operation','input',...(binding.key ? ['idempotencyKey'] : [])], properties: {
+        id: { type: 'string', minLength: 1, maxLength: 64 }, operation: { const: binding.socket },
+        input, ...(binding.key ? { idempotencyKey: idempotency } : {})
+      }}},
+      result: { payload: { type: 'object', required: ['type','id','result'], properties: {
+        type: { const: 'result' }, id: { type: 'string' }, result: output
+      }}}
+    };
+  }
+  const watch = methods.get(catalog.watch.method);
+  if (methods.size !== 1 || !watch?.serverStreaming) throw new Error('Public RPC descriptor drift');
+  channels.WatchEvents = {
+    subscribe: { payload: { type: 'object', required: ['id','operation','input'], properties: {
+      id: { type: 'string' }, operation: { const: catalog.watch.socket }, input: schema(watch.inputType)
+    }}},
+    event: { payload: { type: 'object', required: ['type','id','event'], properties: {
+      type: { const: 'event' }, id: { type: 'string' }, event: schema(watch.outputType),
+    }}},
+    complete: { payload: { type: 'object', required: ['type','id'], properties: { type: { const: 'complete' }, id: { type: 'string' } } }},
+  };
+  channels.Common = {
+    error: { payload: { type: 'object', required: ['type','error'], properties: { type: { const: 'error' }, id: { type: 'string' }, error: schema('Failure') } }},
+    cancel: { payload: { type: 'object', required: ['id','operation','input'], properties: { id: { type: 'string' }, operation: { const: 'operations.v1.cancel' }, input: { type: 'object' } } }},
+  };
+
+  const info = { title: 'Spitzli Cloud', version: catalog.version };
+  put('docs/reference/openapi.json', { openapi: '3.1.1', info, paths, security: [{ bearer: [] }], components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } } });
+  const messages = Object.fromEntries(Object.entries(channels).flatMap(([method, group]) => Object.entries(group).map(([key,value]) => [`${method}_${key}`, value])));
+  put('docs/reference/asyncapi.json', { asyncapi: '3.0.0', info,
+    channels: { socket: { address: '/v1/socket', messages, 'x-subprotocol': catalog.websocketProtocol } },
+    operations: Object.fromEntries(Object.keys(messages).map(key => [key, {
+      action: /_(command|subscribe|cancel)$/.test(key) ? 'receive' : 'send',
+      channel: { $ref: '#/channels/socket' }, messages: [{ $ref: `#/channels/socket/messages/${key}` }]
+    }]))
+  });
+  put('docs/reference/examples.json', examples);
+  put('docs/reference/mcp.json', { protocolVersion: catalog.mcpVersion, tools: Object.values(tools) });
+  put('docs/reference/README.md', [
+    '# Spitzli Cloud API', '', `Version ${catalog.version}. MCP ${catalog.mcpVersion}. WebSocket subprotocol \`${catalog.websocketProtocol}\`.`, '',
+    '[OpenAPI](openapi.json) · [AsyncAPI](asyncapi.json) · [MCP tools](mcp.json) · [Synthetic requests](examples.json)', '',
+    '| Binary gRPC method | HTTP | WebSocket | MCP | Permission |', '|---|---|---|---|---|',
+    ...catalog.methods.map(binding => {
+      const [service, method] = binding.method.split('.');
+      return `| /spitzli.cloud.v1.${service}/${method} | ${binding.http} ${binding.path} | ${binding.socket} | ${binding.tool} | ${binding.action} |`;
+    }),
+    '', 'Use `Operations.WatchEvents` for gRPC streaming and `operations.v1.watch` for WebSocket streaming. Both use the same cursor as the replay endpoints.', '',
+    ...catalog.methods.flatMap(binding => [`### ${binding.method}`, '', binding.description, '']),
+  ].join('\n'));
+  put('packages/client/src/gen/catalog.ts',
+    '// Generated by tools/contracts.mjs.\n' +
+    `export const methods = ${JSON.stringify(Object.fromEntries(descriptors), null, 2)} as const;\n` +
+    `export const schemas = ${JSON.stringify(schemas, null, 2)} as const;\n` +
+    `export const websocketProtocol = ${JSON.stringify(catalog.websocketProtocol)};\n` +
+    `export const watchOperation = ${JSON.stringify(catalog.watch.socket)};\n`
+  );
+
+  const generated = join(work, 'typescript');
+  const opts = JSON.stringify({ version: 'v2', plugins: [{ local: 'node_modules/.bin/protoc-gen-es', out: generated, opt: ['target=ts'] }] });
+  // Only public types are shipped in the browser package.
+  buf(['generate', '--template', opts, '--path', 'contracts/spitzli/cloud/v1/cloud.proto']);
+  function collect(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) collect(path);
+      else put(join('packages/client/src/gen', relative(generated, path)), readFileSync(path, 'utf8').replace(/^\/\* eslint-disable \*\/\n/m, '').trimEnd() + '\n');
+    }
+  }
+  collect(generated);
+  const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
+  const sourceDigest = createHash('sha256').update(descriptor).update(readFileSync('contracts/bindings.json')).digest('hex');
+  put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
+  for (const [path,data] of outputs) {
+    if (check) {
+      if (readFileSync(path, 'utf8') !== data) throw new Error(`Stale output ${path}`);
+    } else {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, data);
+    }
+  }
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}

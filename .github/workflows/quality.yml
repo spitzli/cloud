@@ -1,0 +1,25 @@
+name: Greenfield quality
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: [self-hosted, linux, eu]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+      - run: bun install --frozen-lockfile
+      - run: bunx --no-install playwright install --only-shell chromium
+      - run: just check
+      - run: just test-api
+      - run: just test-zitadel
+      - run: just bundle
+      - uses: actions/upload-artifact@v6
+        with:
+          name: spitzli-cloud-contracts
+          path: target/spitzli-cloud-contracts.tar.gz

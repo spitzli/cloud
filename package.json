@@ -1,0 +1,31 @@
+{
+  "name": "spitzli-cloud",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.3",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "contracts:generate": "bun tools/contracts.mjs",
+    "contracts:check": "bun tools/contracts.mjs --check",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 packages/client tests tools/sandbox.ts",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
+    "@asyncapi/parser": "3.6.6",
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protobuf": "2.17.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@spitzli/cloud-client": "workspace:*",
+    "@types/bun": "1.3.8",
+    "@types/node": "24.10.13",
+    "ajv": "8.20.0",
+    "eslint": "9.39.4",
+    "playwright": "1.65.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.56.1"
+  }
+}

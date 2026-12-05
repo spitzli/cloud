@@ -1,0 +1,89 @@
+import { create, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
+import { methods } from './gen/catalog.js';
+import {
+  AppSchema, AppIdSchema, CreateAppRequestSchema, DeleteAppRequestSchema, EventPageSchema,
+  GetAppRequestSchema, GetOperationRequestSchema, ListEventsRequestSchema, OperationIdSchema,
+  OperationReceiptSchema, OperationSchema, OperationState, ProjectIdSchema, UpdateAppRequestSchema,
+} from './gen/spitzli/cloud/v1/cloud_pb.js';
+import type { AppId, Failure, OperationId, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
+
+export type { App, AppId, EventPage, Failure, Operation, OperationEvent, OperationId, OperationReceipt, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
+export { FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
+
+export class CloudError extends Error {
+  constructor(public readonly failure: Failure) {
+    super(`Cloud error ${failure.code}${failure.field ? ` (${failure.field})` : ''}`);
+  }
+}
+
+function checkedId(value: string): string {
+  if (/^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n) {
+    return value;
+  }
+  throw new TypeError('Expected a positive signed 64-bit decimal ID');
+}
+
+export const projectId = (value: string): ProjectId => create(ProjectIdSchema, { value: checkedId(value) });
+export const appId = (value: string): AppId => create(AppIdSchema, { value: checkedId(value) });
+export const operationId = (value: string): OperationId => create(OperationIdSchema, { value: checkedId(value) });
+
+export type CallOptions = { signal?: AbortSignal; };
+export type MutationOptions = CallOptions & { idempotencyKey: string; };
+export type WatchInput = { project: ProjectId; operation: OperationId; after?: number; };
+
+export interface Transport {
+  call<I extends DescMessage, O extends DescMessage>(
+    binding: typeof methods[keyof typeof methods],
+    inputType: I, outputType: O, input: MessageShape<I>,
+    options?: CallOptions & { idempotencyKey?: string },
+  ): Promise<MessageShape<O>>;
+}
+
+export function client(transport: Transport) {
+  const operation = (project: ProjectId, id: OperationId, options?: CallOptions) =>
+    transport.call(methods.GetOperation, GetOperationRequestSchema, OperationSchema,
+      create(GetOperationRequestSchema, { project, operation: id }), options);
+
+  return {
+    apps: {
+      create: (input: { project: ProjectId; name: string; image: string; replicas?: number }, options: MutationOptions) =>
+        transport.call(methods.CreateApp, CreateAppRequestSchema, OperationReceiptSchema, create(CreateAppRequestSchema, input), options),
+      get: (project: ProjectId, app: AppId, options?: CallOptions) =>
+        transport.call(methods.GetApp, GetAppRequestSchema, AppSchema, create(GetAppRequestSchema, { project, app }), options),
+      update: (input: { project: ProjectId; app: AppId; expectedGeneration: number; image: string; replicas: number }, options: MutationOptions) =>
+        transport.call(methods.UpdateApp, UpdateAppRequestSchema, OperationReceiptSchema, create(UpdateAppRequestSchema, input), options),
+      delete: (input: { project: ProjectId; app: AppId; expectedGeneration: number }, options: MutationOptions) =>
+        transport.call(methods.DeleteApp, DeleteAppRequestSchema, OperationReceiptSchema, create(DeleteAppRequestSchema, input), options),
+    },
+    operations: {
+      get: operation,
+      events: (input: WatchInput, options?: CallOptions) =>
+        transport.call(methods.ListEvents, ListEventsRequestSchema, EventPageSchema, create(ListEventsRequestSchema, input), options),
+      wait: async (project: ProjectId, id: OperationId, options?: CallOptions) => {
+        const deadline = AbortSignal.timeout(45_000);
+        const signal = options?.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+        while (true) {
+          signal.throwIfAborted();
+          const result = await operation(project, id, { signal });
+          if (result.state === OperationState.SUCCEEDED) return result;
+          if (result.state === OperationState.FAILED || result.state === OperationState.OUTCOME_UNKNOWN) {
+            if (result.failure) throw new CloudError(result.failure);
+            throw new Error('Missing terminal failure details');
+          }
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => {
+              clearTimeout(timer);
+              reject(signal.reason instanceof Error ? signal.reason : new Error('Wait aborted'));
+            };
+            const timer = setTimeout(() => {
+              signal.removeEventListener('abort', onAbort);
+              resolve();
+            }, 200);
+            signal.addEventListener('abort', onAbort, { once: true });
+            if (signal.aborted) onAbort();
+          });
+        }
+      },
+    },
+  };
+}

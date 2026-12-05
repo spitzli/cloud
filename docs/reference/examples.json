@@ -1,0 +1,57 @@
+{
+  "apps_v1_create": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "name": "hello-cloud",
+    "image": "registry.example/hello@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "idempotencyKey": "demo-job-001"
+  },
+  "apps_v1_get": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "app": {
+      "value": "123456789012345679"
+    }
+  },
+  "apps_v1_update": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "app": {
+      "value": "123456789012345679"
+    },
+    "image": "registry.example/hello@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "replicas": 2,
+    "expectedGeneration": 1,
+    "idempotencyKey": "demo-job-001"
+  },
+  "apps_v1_delete": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "app": {
+      "value": "123456789012345679"
+    },
+    "expectedGeneration": 2,
+    "idempotencyKey": "demo-job-001"
+  },
+  "operations_v1_get": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "operation": {
+      "value": "123456789012345680"
+    }
+  },
+  "operations_v1_events": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "operation": {
+      "value": "123456789012345680"
+    },
+    "after": 1
+  }
+}

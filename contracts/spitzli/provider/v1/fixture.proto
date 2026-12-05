@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package spitzli.provider.v1;
+
+message InspectRequest {}
+message Capabilities {
+  string contract = 1;
+  uint32 max_replicas = 2;
+}
+message FixtureConfig {
+  string instance = 1;
+  string database_secret_ref = 2;
+}
+message ConfigStatus { bool valid = 1; }
+message Allocation {
+  string resource = 1;
+  string operation = 2;
+  uint32 generation = 3;
+  string image = 4;
+  uint32 replicas = 5;
+}
+message ResourceRef { string resource = 1; }
+enum AllocationState {
+  ALLOCATION_STATE_UNSPECIFIED = 0;
+  ALLOCATION_STATE_READY = 1;
+  ALLOCATION_STATE_DELETED = 2;
+  ALLOCATION_STATE_ABSENT = 3;
+  ALLOCATION_STATE_REJECTED = 4;
+}
+message Observation {
+  AllocationState state = 1;
+  uint32 generation = 2;
+  optional string external_ref = 3;
+}
+service Container {
+  rpc InspectCapabilities(InspectRequest) returns (Capabilities);
+  rpc ValidateConfig(FixtureConfig) returns (ConfigStatus);
+  rpc Ensure(Allocation) returns (Observation);
+  rpc Observe(ResourceRef) returns (Observation);
+  rpc Delete(Allocation) returns (Observation);
+}

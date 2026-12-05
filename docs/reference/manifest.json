@@ -1,0 +1,16 @@
+{
+  "title": "Spitzli Cloud",
+  "version": "0.1.0",
+  "mcpVersion": "2026-07-28",
+  "digestAlgorithm": "SHA-256",
+  "sourceDigest": "393edf35290d537a996f89b9ad8465c618612cfbf05e394e1afd9e9a4e02ffcc",
+  "artifacts": {
+    "docs/reference/openapi.json": "df403980b9a645a2bbb8f955f4a55a9b8c495994fe13d61d75c1c3de20f16e1c",
+    "docs/reference/asyncapi.json": "6fcd736e9a01afee2bb89a1ffbdc8748d06589543465698df182c0eca7926bbe",
+    "docs/reference/examples.json": "c432dcf2d8fa212c7be1fd062fbe547ce13fbe8ed496b26f06658734d26914b9",
+    "docs/reference/mcp.json": "d6ee02074961169d14b3d3d21607c25f0ff56a600669b13ff34ed4698c437ab0",
+    "docs/reference/README.md": "91c96bd984f5a012a62ed6ea2f8794deff63c56cb9702edb85b6e41200eec87e",
+    "packages/client/src/gen/catalog.ts": "3aa2e0d60a9cbe81cf1c066d407ee23b972a4897adea09ca613551ce0b9fb66b",
+    "packages/client/src/gen/spitzli/cloud/v1/cloud_pb.ts": "ccb8682c951955238da650b0fb889578a6e12eefab93a3d8eb5cbaff1b2933e9"
+  }
+}

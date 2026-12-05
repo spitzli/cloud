@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package spitzli.cloud.v1;
+
+// Project, app and operation IDs use positive signed 64-bit decimal strings.
+message ProjectId { string value = 1; }
+message AppId { string value = 1; }
+message OperationId { string value = 1; }
+
+message CreateAppRequest {
+  ProjectId project = 1;
+  string name = 2;
+  string image = 3;
+  optional uint32 replicas = 4;
+}
+message GetAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+}
+message UpdateAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+  string image = 4;
+  uint32 replicas = 5;
+}
+message DeleteAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+}
+message GetOperationRequest {
+  ProjectId project = 1;
+  OperationId operation = 2;
+}
+enum ResourceState {
+  RESOURCE_STATE_UNSPECIFIED = 0;
+  RESOURCE_STATE_PENDING = 1;
+  RESOURCE_STATE_READY = 2;
+  RESOURCE_STATE_DELETED = 3;
+  RESOURCE_STATE_FAILED = 4;
+  RESOURCE_STATE_OUTCOME_UNKNOWN = 5;
+}
+message App {
+  AppId id = 1;
+  ProjectId project = 2;
+  string name = 3;
+  string image = 4;
+  uint32 replicas = 5;
+  uint32 generation = 6;
+  uint32 observed_generation = 7;
+  ResourceState state = 8;
+}
+message OperationReceipt {
+  AppId app = 1;
+  OperationId operation = 2;
+}
+enum OperationState {
+  OPERATION_STATE_UNSPECIFIED = 0;
+  OPERATION_STATE_PENDING = 1;
+  OPERATION_STATE_RUNNING = 2;
+  OPERATION_STATE_SUCCEEDED = 3;
+  OPERATION_STATE_FAILED = 4;
+  OPERATION_STATE_OUTCOME_UNKNOWN = 5;
+}
+enum FailureCode {
+  FAILURE_CODE_UNSPECIFIED = 0;
+  FAILURE_CODE_UNAUTHENTICATED = 1;
+  FAILURE_CODE_FORBIDDEN = 2;
+  FAILURE_CODE_INVALID_INPUT = 3;
+  FAILURE_CODE_NOT_FOUND = 4;
+  FAILURE_CODE_QUOTA_EXHAUSTED = 5;
+  FAILURE_CODE_IDEMPOTENCY_CONFLICT = 6;
+  FAILURE_CODE_STALE_GENERATION = 7;
+  FAILURE_CODE_BUSY = 8;
+  FAILURE_CODE_UNAVAILABLE = 9;
+  FAILURE_CODE_PROVIDER_FAILED = 10;
+  FAILURE_CODE_OUTCOME_UNKNOWN = 11;
+  FAILURE_CODE_CURSOR_INVALID = 12;
+  FAILURE_CODE_OFFERING_UNAVAILABLE = 13;
+}
+message Failure {
+  FailureCode code = 1;
+  optional string field = 2;
+}
+message Operation {
+  OperationReceipt receipt = 1;
+  OperationState state = 2;
+  uint32 attempts = 3;
+  optional Failure failure = 4;
+}
+message ListEventsRequest {
+  ProjectId project = 1;
+  OperationId operation = 2;
+  uint32 after = 3;
+}
+message OperationEvent {
+  string event_id = 1;
+  uint32 cursor = 2;
+  Operation operation = 3;
+}
+message EventPage {
+  repeated OperationEvent events = 1;
+  uint32 cursor = 2;
+  bool terminal = 3;
+}
+service Apps {
+  // Reserve quota and submit a desired app. A successful response is an operation receipt.
+  rpc CreateApp(CreateAppRequest) returns (OperationReceipt);
+  // Read the desired and last observed state of an app in the caller's project.
+  rpc GetApp(GetAppRequest) returns (App);
+  // Replace the app image and replica count conditional on its desired generation.
+  rpc UpdateApp(UpdateAppRequest) returns (OperationReceipt);
+  // Request deletion conditional on generation. Quota returns after confirmed deletion.
+  rpc DeleteApp(DeleteAppRequest) returns (OperationReceipt);
+}
+service Operations {
+  // Read progress or the durable terminal result of a previously accepted operation.
+  rpc GetOperation(GetOperationRequest) returns (Operation);
+  // Read up to 32 ordered events strictly after the supplied per-operation cursor.
+  rpc ListEvents(ListEventsRequest) returns (EventPage);
+  // Stream the same authorized events as ListEvents until the operation is terminal.
+  rpc WatchEvents(ListEventsRequest) returns (stream OperationEvent);
+}

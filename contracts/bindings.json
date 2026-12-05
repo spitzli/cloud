@@ -1,0 +1,124 @@
+{
+  "version": "0.1.0",
+  "mcpVersion": "2026-07-28",
+  "websocketProtocol": "spitzli.cloud.v1",
+  "methods": [
+    {
+      "method": "Apps.CreateApp",
+      "action": "apps.create",
+      "http": "POST",
+      "path": "/v1/projects/{project}/apps",
+      "socket": "apps.v1.create",
+      "tool": "apps_v1_create",
+      "key": true,
+      "description": "Reserve quota and accept an app provisioning operation.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "name": "hello-cloud",
+        "image": "registry.example/hello@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "method": "Apps.GetApp",
+      "action": "apps.read",
+      "http": "GET",
+      "path": "/v1/projects/{project}/apps/{app}",
+      "socket": "apps.v1.get",
+      "tool": "apps_v1_get",
+      "key": false,
+      "description": "Read an app's desired and observed state.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "app": {
+          "value": "123456789012345679"
+        }
+      }
+    },
+    {
+      "method": "Apps.UpdateApp",
+      "action": "apps.update",
+      "http": "PUT",
+      "path": "/v1/projects/{project}/apps/{app}",
+      "socket": "apps.v1.update",
+      "tool": "apps_v1_update",
+      "key": true,
+      "description": "Replace the desired image and replica count for the expected generation.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "app": {
+          "value": "123456789012345679"
+        },
+        "image": "registry.example/hello@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "replicas": 2,
+        "expectedGeneration": 1
+      }
+    },
+    {
+      "method": "Apps.DeleteApp",
+      "action": "apps.delete",
+      "http": "DELETE",
+      "path": "/v1/projects/{project}/apps/{app}",
+      "socket": "apps.v1.delete",
+      "tool": "apps_v1_delete",
+      "key": true,
+      "description": "Delete an app at its expected generation.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "app": {
+          "value": "123456789012345679"
+        },
+        "expectedGeneration": 2
+      }
+    },
+    {
+      "method": "Operations.GetOperation",
+      "action": "apps.read",
+      "http": "GET",
+      "path": "/v1/projects/{project}/operations/{operation}",
+      "socket": "operations.v1.get",
+      "tool": "operations_v1_get",
+      "key": false,
+      "description": "Read a durable operation result and attempt count.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "operation": {
+          "value": "123456789012345680"
+        }
+      }
+    },
+    {
+      "method": "Operations.ListEvents",
+      "action": "apps.read",
+      "http": "GET",
+      "path": "/v1/projects/{project}/operations/{operation}/events",
+      "socket": "operations.v1.events",
+      "tool": "operations_v1_events",
+      "key": false,
+      "description": "Replay up to 32 events after an operation cursor.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "operation": {
+          "value": "123456789012345680"
+        },
+        "after": 1
+      }
+    }
+  ],
+  "watch": {
+    "method": "Operations.WatchEvents",
+    "replay": "Operations.ListEvents",
+    "socket": "operations.v1.watch"
+  }
+}
