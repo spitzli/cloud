@@ -12,6 +12,7 @@ use crate::{
 
 use super::ControlStore;
 
+mod extensions;
 mod identity_links;
 mod migrations;
 mod queue;
@@ -19,6 +20,7 @@ mod queue;
 mod rls_tests;
 mod snowflake;
 
+pub use extensions::{ExtensionBinding, ExtensionChange, ProviderBinding, ProviderState};
 pub use queue::PostgresJobStore;
 
 impl From<tokio_postgres::Error> for Error {

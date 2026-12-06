@@ -123,12 +123,62 @@ fixture copied into the guest.
 
 ## Next delivery
 
-1. Prepare the first tagged API/SDK candidate as the compatibility baseline.
-   Qualify the deployed consent profile with the intended MCP client before
-   customer use.
-2. For M5, require an approved namespaced IAM action for each extension
-   operation. Verify default deny after installation, an explicit project
-   grant, tenant isolation, and immediate revocation on discovery and direct
-   calls. Keep the provider's execution permissions separate from caller
-   grants. Prove the same behavior on all four public transports with the
-   same Core binary.
+The local candidate tag `spitzli-cloud-v0.1.0-rc.1` points to `05f561cd`.
+Its source export passed the full local API, Zitadel, Dragonfly and Docker
+test runs. The archive's extracted `contracts` directory passed
+`CLOUD_CONTRACT_BASELINE=/absolute/path/to/contracts just contracts-check`.
+The deployed consent profile still requires qualification with the intended
+MCP client before customer use.
+
+`just test-zitadel` also qualifies local onboarding end to end. Chromium
+approves the read scopes with Zitadel Login V2 and S256 PKCE. A separate
+RMCP client negotiates the pinned protocol over TLS and discovers and calls
+a private `GetStatus` extension. Consent alone and a token with only
+`apps.read` leave the tool hidden. A project grant permits the read,
+cross-project reads are denied, and revocation hides the tool again for the
+same token. The provider receives exactly one read and both processes log
+its Core-generated request ID without the credentials.
+
+`just test-extension` builds the separately authored M5 project-status
+descriptor, validates its checksum and declared bindings, then builds the
+fixture provider and a generated gRPC client separately. It calls `GetStatus`
+through REST, public gRPC, WebSocket and MCP over TLS without rebuilding Core.
+It also verifies gRPC with REST disabled, WebSocket and MCP with REST and gRPC
+disabled, and MCP discovery over local stdio. The built-in gRPC routes remain
+available alongside the extension on an enabled gRPC listener.
+
+The sandbox verifies default deny, explicit project grants under RLS, separate
+provider approval and tenant isolation. The same WebSocket enforces the revoked
+grant on its next command. MCP removes the tool from discovery and denies a
+direct call on the next request. Discovery also checks the token scope, live
+provider approval and principal-specific grant visibility. A denied request
+makes no provider call. The gRPC test rejects unregistered methods, malformed
+messages, oversized payloads and additional unary frames.
+
+The test correlates Core and provider logs using the Core-generated request ID.
+Core request logs include the validated project, resolved principal and outcome.
+It checks the operator audit for installation, provider approval changes and
+project grants. Synthetic credential and payload markers are absent from
+captured logs, audit records and returned errors.
+
+The lifecycle test registers a second provider, rejects removal of an active
+instance, and routes new reads to the second instance on drain. A read already
+admitted to the first instance finishes with its original provider. The test
+approves a new same-descriptor revision alongside its predecessor, rolls back
+with `restore-version`, and checks that retirement denies calls while retaining
+the recorded approval for rollback. The audit captures the transitions.
+The PostgreSQL API suite upgrades a populated version-8 installation and
+checks provider state, revision, project grant and audit preservation.
+
+`just test-extension-sdk` creates the independent project-status SDK and
+contract archive. It installs this package and the shared SDK from separate
+archives in a clean consumer and calls the extension with Node over gRPC and
+with Chromium over WebSocket. The private fixture compares unauthorized
+requests against unknown route and tool responses on all four transports.
+The first profile covers read-only unary calls and same-descriptor upgrades.
+Private-route checks cover response shape and disclosure, with timing
+indistinguishability outside this evidence.
+
+Customer workload logs are a separate feature. Give them a project- and
+resource-scoped permission and verify tenant isolation, bounded history,
+and slow-consumer handling before offering a live WebSocket stream.

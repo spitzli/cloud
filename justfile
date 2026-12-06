@@ -27,8 +27,9 @@ test-api:
     cargo build --locked --workspace
     bun tools/sandbox.ts test
 
-test-zitadel:
+test-zitadel: extension-descriptor
     cargo build --locked -p server
+    cargo build --locked -p m5-project-status-provider
     bun tools/sandbox.ts zitadel
 
 demo:
@@ -54,3 +55,21 @@ test-dragonfly:
 bench-postgres:
     cargo build --locked -p server
     bun tools/sandbox.ts postgres-load
+
+extension-descriptor:
+    mkdir -p target
+    node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts"},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
+
+bundle-extension: bundle extension-descriptor
+    cargo build --locked -p server
+    bun tools/bundle-extension.mjs
+
+test-extension: extension-descriptor
+    cargo build --locked -p server
+    target/debug/server validate-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin
+    cargo build --locked -p m5-project-status-provider
+    bun tools/sandbox.ts extension
+    bun tools/sandbox.ts extension-private
+
+test-extension-sdk: bundle-extension
+    version=$(target/debug/server describe-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin | bun -e 'process.stdout.write((await Bun.stdin.json()).version)'); SPITZLI_EXTENSION_SDK_ARCHIVE="$PWD/target/spitzli-project-status-$version.tar.gz" just test-extension

@@ -24,24 +24,32 @@ use wire::{BINDINGS, WATCH_SOCKET, WEBSOCKET_PROTOCOL, cloud::FailureCode};
 use crate::{
     application::api::{Api, decode},
     domain::{Error, Result},
+    extension::Dispatcher,
     identity::{Actor, Identity},
 };
 
 #[derive(Clone)]
 struct Socket {
     api: Api,
+    extension: Option<Arc<Dispatcher>>,
     identity: Identity,
     origin: Arc<str>,
     tickets: Arc<Mutex<HashMap<String, (Instant, Actor)>>>,
     connections: Arc<tokio::sync::Semaphore>,
 }
 
-pub fn router(api: Api, identity: Identity, origin: String) -> Router {
+pub fn router(
+    api: Api,
+    identity: Identity,
+    origin: String,
+    extension: Option<Arc<Dispatcher>>,
+) -> Router {
     Router::new()
         .route("/v1/socket-ticket", post(ticket))
         .route("/v1/socket", get(upgrade))
         .with_state(Socket {
             api,
+            extension,
             identity,
             origin: origin.into(),
             tickets: Arc::new(Mutex::new(HashMap::new())),
@@ -126,7 +134,7 @@ async fn upgrade(
         .max_write_buffer_size(64 * 1024)
         .on_upgrade(move |stream| async move {
             let _permit = permit;
-            session(socket.api, actor, stream).await;
+            session(socket.api, actor, stream, socket.extension).await;
         }))
 }
 
@@ -150,7 +158,12 @@ async fn write(stream: &mut WebSocket, message: Message) -> bool {
     )
 }
 
-async fn session(api: Api, actor: Actor, mut stream: WebSocket) {
+async fn session(
+    api: Api,
+    actor: Actor,
+    mut stream: WebSocket,
+    extension: Option<Arc<Dispatcher>>,
+) {
     type Watch = std::pin::Pin<
         Box<dyn futures_util::Stream<Item = Result<wire::cloud::OperationEvent>> + Send>,
     >;
@@ -169,7 +182,17 @@ async fn session(api: Api, actor: Actor, mut stream: WebSocket) {
                             continue;
                         };
                         if command.id.is_empty() || command.id.len() > 64 { break; }
-                        let response = match command.operation.as_str() {
+                        let (response, request_id) = if let Some(extension) = &extension
+                            && command.operation == extension.socket_operation() {
+                            if extension.conceals_from(Some(&actor)).await {
+                                (Err(FailureCode::NotFound.into()), None)
+                            } else {
+                                match extension.invoke_json(&actor, "websocket", command.input, command.idempotency_key.is_some()).await {
+                                    Ok((request_id, result)) => (result, Some(request_id)),
+                                    Err(error) => (Err(error), None),
+                                }
+                            }
+                        } else { (match command.operation.as_str() {
                             "operations.v1.cancel" => { watch = None; Ok(json!({})) }
                             WATCH_SOCKET if watch.is_some() => Err(FailureCode::Busy.into()),
                             WATCH_SOCKET => decode(command.input).map(|input| {
@@ -180,11 +203,14 @@ async fn session(api: Api, actor: Actor, mut stream: WebSocket) {
                                 Some(binding) => api.json(&actor, binding.method, command.idempotency_key.as_deref(), command.input).await,
                                 None => Err(FailureCode::NotFound.into()),
                             },
-                        };
-                        let value = match response {
+                        }, None) };
+                        let mut value = match response {
                             Ok(result) => json!({"type":"result","id":command.id,"result":result}),
                             Err(error) => json!({"type":"error","id":command.id,"error":error.wire()}),
                         };
+                        if let Some(request_id) = request_id {
+                            value["requestId"] = json!(request_id);
+                        }
                         if !send(&mut stream, value).await { break; }
                     }
                     _ => break,

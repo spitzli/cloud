@@ -6,13 +6,17 @@ use std::{
 
 use anyhow::Context as _;
 use serde::Deserialize;
-use server::cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache};
+use server::{
+    cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
+    extension::ExtensionFiles,
+};
 use url::Url;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Config {
+pub struct Config {
     cache: Option<Cache>,
+    pub extension: Option<ExtensionFiles>,
 }
 
 #[derive(Deserialize)]
@@ -22,25 +26,46 @@ enum Cache {
     Dragonfly { url: String, password_file: PathBuf },
 }
 
-pub fn jwks_cache(path: Option<&Path>) -> anyhow::Result<Arc<dyn JwksCache>> {
-    let Some(path) = path else {
-        return Ok(Arc::new(MemoryJwksCache::default()));
-    };
-    let yaml = fs::read(path).with_context(|| format!("read server config {}", path.display()))?;
-    let config: Config = yaml_serde::from_slice(&yaml).map_err(|error| match error.location() {
-        Some(location) => anyhow::anyhow!(
-            "invalid server YAML at line {}, column {}",
-            location.line(),
-            location.column()
-        ),
-        None => anyhow::anyhow!("invalid server YAML"),
-    })?;
-    let directory = path.parent().unwrap_or_else(|| Path::new("."));
-    match config.cache {
-        None | Some(Cache::Memory {}) => Ok(Arc::new(MemoryJwksCache::default())),
-        Some(Cache::Dragonfly { url, password_file }) => {
-            let url = dragonfly_url(&url, &directory.join(password_file))?;
-            Ok(Arc::new(DragonflyJwksCache::new(url.as_str())?))
+impl Config {
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
+        let Some(path) = path else {
+            return Ok(Self::default());
+        };
+        let yaml =
+            fs::read(path).with_context(|| format!("read server config {}", path.display()))?;
+        let mut config: Self =
+            yaml_serde::from_slice(&yaml).map_err(|error| match error.location() {
+                Some(location) => anyhow::anyhow!(
+                    "invalid server YAML at line {}, column {}",
+                    location.line(),
+                    location.column()
+                ),
+                None => anyhow::anyhow!("invalid server YAML"),
+            })?;
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        if let Some(Cache::Dragonfly { password_file, .. }) = &mut config.cache {
+            *password_file = directory.join(&*password_file);
+        }
+        if let Some(extension) = &mut config.extension {
+            extension.manifest = directory.join(&extension.manifest);
+            extension.descriptors = directory.join(&extension.descriptors);
+            if let Some(token_file) = &mut extension.provider_token_file {
+                *token_file = directory.join(&*token_file);
+            }
+            for provider in &mut extension.providers {
+                provider.token_file = directory.join(&provider.token_file);
+            }
+        }
+        Ok(config)
+    }
+
+    pub fn jwks_cache(&self) -> anyhow::Result<Arc<dyn JwksCache>> {
+        match &self.cache {
+            None | Some(Cache::Memory {}) => Ok(Arc::new(MemoryJwksCache::default())),
+            Some(Cache::Dragonfly { url, password_file }) => {
+                let url = dragonfly_url(url, password_file)?;
+                Ok(Arc::new(DragonflyJwksCache::new(url.as_str())?))
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chromium, type Browser } from 'playwright';
 import { asRecord } from '../tests/client';
-import { startZitadelConsent, zitadelReadScope } from './zitadel-consent';
+import { startZitadelConsent, zitadelRoleScope } from './zitadel-consent';
 
 export async function zitadelPkce(settings: {
   issuer: string;
@@ -11,6 +11,7 @@ export async function zitadelPkce(settings: {
   password: string;
   subject: string;
   loginCredential: string;
+  actions: readonly string[];
 }) {
   const discovery = await fetch(`${settings.issuer}/.well-known/openid-configuration`);
   if (!discovery.ok) throw new Error('Zitadel OIDC discovery failed');
@@ -48,7 +49,8 @@ export async function zitadelPkce(settings: {
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: `openid ${zitadelReadScope} urn:zitadel:iam:org:project:id:${settings.audience}:aud ${extraScope}`.trim(),
+        scope: ['openid', ...settings.actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${settings.audience}:aud`, extraScope]
+          .filter(Boolean).join(' '),
         prompt: 'consent',
         state,
         code_challenge_method: 'S256',
@@ -76,7 +78,8 @@ export async function zitadelPkce(settings: {
             page.getByRole('button', { name: 'Sign in' }).click(),
           ]);
           if (!login.ok()) throw new Error(`Zitadel consent sign-in returned HTTP ${login.status()}`);
-          await page.getByRole('heading', { name: 'Allow Sandbox MCP to read apps and operations?' }).waitFor();
+          await page.getByRole('heading', { name: 'Allow Sandbox MCP to use these permissions?' }).waitFor();
+          for (const action of settings.actions) await page.getByText(action, { exact: true }).waitFor();
           await page.getByRole('button', { name: decision, exact: true }).click();
         }
         try {

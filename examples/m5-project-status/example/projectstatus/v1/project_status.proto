@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package example.projectstatus.v1;
+
+import "spitzli/cloud/v1/cloud.proto";
+
+service ProjectStatus {
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+message GetStatusRequest {
+  spitzli.cloud.v1.ProjectId project = 1;
+}
+
+message GetStatusResponse {
+  string status = 1;
+}

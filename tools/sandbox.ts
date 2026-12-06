@@ -5,10 +5,13 @@ import { resolve } from 'node:path';
 import { allScopes, apiAudience, mcpAudience, startIssuer } from '../tests/issuer';
 import { asRecord, image, rpcMeta } from '../tests/client';
 import { benchmarkPostgres } from './postgres-bench';
+import { extensionEvidence } from './extension-evidence';
+import { extensionLifecycle } from './extension-lifecycle';
+import { privateExtensionEvidence } from './extension-private';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'zitadel', 'baseline', 'docker', 'dragonfly', 'dragonfly-tls', 'postgres-load'].includes(mode)) throw new Error('Expected sandbox mode test, serve, zitadel, baseline, docker, dragonfly dragonfly-tls or postgres-load');
+if (!['test', 'serve', 'zitadel', 'baseline', 'docker', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'extension', 'extension-private'].includes(mode)) throw new Error('Unknown sandbox mode');
 const suffix = randomBytes(5).toString('hex');
 const pg = `spitzli-rebuild-db-${suffix}`;
 const proxy = `spitzli-rebuild-proxy-${suffix}`;
@@ -122,9 +125,26 @@ try {
   };
   const cert = resolve(dir, 'cert.pem');
   const key = resolve(dir, 'key.pem');
-  run(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
-    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost',
-    '-keyout', key, '-out', cert], {}, true);
+  const extensionMode = mode === 'extension' || mode === 'extension-private';
+  const separateTrust = extensionMode || mode === 'zitadel';
+  const trust = separateTrust ? resolve(dir, 'ca.pem') : cert;
+  if (separateTrust) {
+    const caKey = resolve(dir, 'ca-key.pem');
+    const csr = resolve(dir, 'server.csr');
+    const extensions = resolve(dir, 'server.ext');
+    writeFileSync(extensions, 'basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n');
+    run(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+      '-subj', '/CN=Spitzli extension sandbox CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+      '-keyout', caKey, '-out', trust], {}, true);
+    run(['openssl', 'req', '-nodes', '-newkey', 'rsa:2048', '-subj', '/CN=localhost',
+      '-keyout', key, '-out', csr], {}, true);
+    run(['openssl', 'x509', '-req', '-in', csr, '-CA', trust, '-CAkey', caKey, '-set_serial', '1',
+      '-days', '1', '-extfile', extensions, '-out', cert], {}, true);
+  } else {
+    run(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost',
+      '-keyout', key, '-out', cert], {}, true);
+  }
   writeFileSync(resolve(dir, 'nginx.conf'), `
     pid /tmp/nginx.pid;
     error_log stderr warn;
@@ -209,9 +229,24 @@ try {
       return child;
     };
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
-      tls: { ca: await Bun.file(cert).text() },
+      tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (mode === 'docker') {
+    if (extensionMode) {
+      const extensionContext = {
+        dir, server, base, env, services, ready, run, adminDsn, origin: publicOrigin,
+        project, neighbor, ca: await Bun.file(trust).text(), caPath: trust,
+        grpcTarget: test.TEST_GRPC_TLS, providerPort: remote,
+        token: test.TEST_TOKEN, otherToken: test.TEST_OTHER_TOKEN, mcpToken: test.TEST_MCP_TOKEN,
+        extensionMcpToken: issuer.token('developer-a', mcpAudience, 'example.projectstatus.v1.status.read'),
+        otherExtensionMcpToken: issuer.token('developer-b', mcpAudience, 'example.projectstatus.v1.status.read'),
+      };
+      if (mode === 'extension-private') {
+        await privateExtensionEvidence(extensionContext);
+      } else {
+        await extensionEvidence(extensionContext);
+        await extensionLifecycle(extensionContext, port, until);
+      }
+    } else if (mode === 'docker') {
       await dockerEvidence(remote);
     } else if (mode === 'dragonfly' || mode === 'dragonfly-tls') {
       await dragonflyEvidence(http, mode === 'dragonfly-tls');
@@ -327,12 +362,14 @@ try {
       const nodeScript = resolve(dir, 'node-client.mjs');
       run(['bun', 'build', 'tests/node-client.ts', '--target=node', `--outfile=${nodeScript}`]);
       await launch(['node', nodeScript], test, true);
-      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock', '-c', 'CREATE DATABASE cloud_migrations']);
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
+        '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations']);
       await launch(['cargo', 'test', '--locked', '-p', 'server', '--', '--ignored', '--test-threads=1'], {
         ...test, ...remoteConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored`,
         CLOUD_ADMIN_DSN: adminDsn,
         CLOUD_CLOCK_DSN: `${dbAuthority}/cloud_clock`,
         CLOUD_MIGRATIONS_DSN: `${dbAuthority}/cloud_migrations`,
+        CLOUD_EXTENSION_MIGRATIONS_DSN: `${dbAuthority}/cloud_extension_migrations`,
       }, true);
       await stopChild(core);
       await launch([server], { ...restored, ...remoteConfig, CLOUD_GRPC_DISABLED: '1' });
@@ -734,12 +771,31 @@ try {
     const adminSettings = { ...settings, CLOUD_ADMIN_DSN: adminDsn };
     const project = run([server, 'bootstrap', sourceSubject, '5'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
     const neighbor = run([server, 'bootstrap', bob.subject, '5'], adminSettings);
+    const extensionScope = 'example.projectstatus.v1.status.read';
+    const extensionConfig = resolve(dir, 'zitadel-extension.yml');
+    const extensionManifest = resolve(dir, 'zitadel-extension-manifest.yml');
+    const extensionToken = randomBytes(32).toString('hex');
+    writeFileSync(extensionManifest, `${await Bun.file('examples/m5-project-status/manifest.yml').text()}private: true\n`);
+    writeFileSync(resolve(dir, 'zitadel-extension.token'), extensionToken, { mode: 0o600 });
+    writeFileSync(extensionConfig, JSON.stringify({ extension: {
+      manifest: extensionManifest, descriptors: resolve('target/m5-project-status.bin'),
+      provider_endpoint: `http://127.0.0.1:${remote}`, provider_token_file: 'zitadel-extension.token',
+    } }));
+    const extensionAdmin = (...args: string[]) => run([server, '--config', extensionConfig, 'extension', ...args], adminSettings);
+    extensionAdmin('install');
+    extensionAdmin('enable-provider');
+    const extensionProvider = Bun.spawn([resolve('target/debug/m5-project-status-provider')], {
+      env: { ...env, PROVIDER_LISTEN: `127.0.0.1:${remote}`, PROVIDER_TOKEN: extensionToken },
+      stdout: 'ignore', stderr: 'pipe',
+    });
+    services.add(extensionProvider);
+    const providerLogs = new Response(extensionProvider.stderr).text();
     const startCore = (configuration: typeof base) => {
       const child = Bun.spawn([server], { env: { ...env, ...configuration, ...fixtures }, stdout: 'inherit', stderr: 'inherit' });
       services.add(child);
       return child;
     };
-    await Bun.file(cert).text().then(async ca => {
+    await Bun.file(trust).text().then(async ca => {
       const path = `${publicOrigin}/v1/projects/${project}/apps`;
       const tls = { ca };
       const ready = async (label: string) => until(label, async () => (await fetch(`${publicOrigin}/healthz`, { tls })).ok);
@@ -766,7 +822,11 @@ try {
       await originalCore.exited;
       services.delete(originalCore);
 
-      startCore(settings);
+      const localCore = Bun.spawn([server, '--config', extensionConfig], {
+        env: { ...env, ...settings, ...fixtures }, stdout: 'ignore', stderr: 'pipe',
+      });
+      services.add(localCore);
+      const coreLogs = new Response(localCore.stderr).text();
       await ready('Cloud API with Zitadel');
       const [a, b, wrong, dualAudience] = await Promise.all([
         alice.token(audience), bob.token(audience), alice.token(delegateAudience, 'apps.read'),
@@ -865,10 +925,11 @@ try {
       }
       const { zitadelPkce } = await import('./zitadel-pkce');
       const { readScope } = await import('./zitadel-consent');
-      const readRole = await admin(`/management/v1/projects/${delegateAudience}/roles`, 'POST', {
-        roleKey: readScope, displayName: 'Read apps and operations',
-      });
-      if (!readRole.ok) throw new Error(`Could not register the Zitadel scope (${readRole.status})`);
+      const actions = [readScope, extensionScope];
+      for (const roleKey of actions) {
+        const role = await admin(`/management/v1/projects/${delegateAudience}/roles`, 'POST', { roleKey, displayName: roleKey });
+        if (!role.ok) throw new Error(`Could not register the Zitadel scope (${role.status})`);
+      }
       const loginSubject = await field(await admin('/management/v1/users/machine', 'POST', {
         userName: 'sandbox-login', name: 'Sandbox consent login',
       }), 'userId');
@@ -878,7 +939,7 @@ try {
         expirationDate: new Date(Date.now() + 600_000).toISOString(),
       }), 'token');
       const interactive = await zitadelPkce({
-        issuer, audience: delegateAudience, login: humanLogin, password: humanPassword, subject: humanSubject, loginCredential,
+        issuer, audience: delegateAudience, login: humanLogin, password: humanPassword, subject: humanSubject, loginCredential, actions,
         register: async (redirectUri, loginOrigin) => {
           const clientId = await field(await admin(`/management/v1/projects/${delegateAudience}/apps/oidc`, 'POST', {
             name: 'Sandbox MCP', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
@@ -890,7 +951,7 @@ try {
             name: 'sandboxInteractiveDelegate',
             script: `function sandboxInteractiveDelegate(ctx, api) {
               if (ctx.v1.getUser().id === ${JSON.stringify(humanSubject)} && ctx.v1.application.getClientId() === ${JSON.stringify(clientId)}) {
-                api.v1.claims.setClaim("scope", ${JSON.stringify(readScope)});
+                api.v1.claims.setClaim("scope", ${JSON.stringify(actions.join(' '))});
               }
             }`,
             timeout: '2s', allowedToFail: false,
@@ -918,6 +979,25 @@ try {
         project: { value: neighbor }, operation: neighborReceipt.operation,
       } }, 'operations_v1_get');
       if (!forbidden(crossTenant)) throw new Error('Interactive delegation exposed a foreign project');
+      async function probe(mode: 'hidden' | 'visible', token = interactive) {
+        const child = Bun.spawn([resolve('target/debug/m5-mcp-client'), mode], {
+          env: { ...env, TEST_ORIGIN: publicOrigin, TEST_CA: trust, TEST_MCP_TOKEN: token,
+            TEST_PROJECT: project, TEST_NEIGHBOR: neighbor }, stdout: 'pipe', stderr: 'inherit',
+        });
+        services.add(child);
+        const [exit, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+        services.delete(child);
+        if (exit !== 0) throw new Error(`Independent MCP client failed (${mode})`);
+        return output.trim();
+      }
+      await probe('hidden');
+      extensionAdmin('grant', project, humanSubject);
+      // Alice and the interactive user share a principal, but Alice's token has only apps.read.
+      await probe('hidden', wrong);
+      const extensionRequestId = await probe('visible');
+      if (!/^[a-f0-9]{32}$/.test(extensionRequestId)) throw new Error('Independent MCP client omitted the request ID');
+      extensionAdmin('revoke', project, humanSubject);
+      await probe('hidden');
       audit(`DELETE FROM project_roles WHERE project=${project} AND principal=${principal}`);
       if (JSON.stringify((await interactiveCatalog()).tools) !== '[]' || !forbidden(await readOperation())) {
         throw new Error('Interactive MCP login kept access after IAM revocation');
@@ -925,7 +1005,20 @@ try {
       if (audit(`SELECT count(*) FROM idempotency WHERE project=${project} AND key IN ('denied','denied-by-delegation','bad-audience','dual-audience')`) !== '0') {
         throw new Error('A denied request persisted an operation receipt');
       }
+      for (const child of [localCore, extensionProvider]) child.kill('SIGTERM');
+      await Promise.all([localCore.exited, extensionProvider.exited]);
+      services.delete(localCore);
+      services.delete(extensionProvider);
+      const [coreOutput, providerOutput] = await Promise.all([coreLogs, providerLogs]);
+      const providerReads = providerOutput.split('\n').filter(line => line.includes('project status request received'));
+      if (providerReads.length !== 1 || !coreOutput.includes(extensionRequestId) || !providerOutput.includes(extensionRequestId)) {
+        throw new Error('Local onboarding did not preserve request correlation or dispatched a denied call');
+      }
+      if ([coreOutput, providerOutput].some(output => [interactive, wrong, extensionToken].some(secret => output.includes(secret)))) {
+        throw new Error('Local onboarding logs contained credentials');
+      }
       log('Zitadel browser login verified: explicit consent and refusal, scope limits, S256 PKCE, tenant denial and live IAM revocation');
+      log('local onboarding verified: Zitadel consent, independent RMCP discovery and call, separate scope and grant, correlated provider read and revocation');
     });
   }
 } finally {

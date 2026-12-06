@@ -31,11 +31,24 @@ export type CallOptions = { signal?: AbortSignal; };
 export type MutationOptions = CallOptions & { idempotencyKey: string; };
 export type WatchInput = { project: ProjectId; operation: OperationId; after?: number; };
 
+export type ExtensionBinding = {
+  rpc: `/${string}/${string}`;
+  socket: string;
+  input: object;
+  output: object;
+};
+
 export interface Transport {
   call<I extends DescMessage, O extends DescMessage>(
     binding: typeof methods[keyof typeof methods],
     inputType: I, outputType: O, input: MessageShape<I>,
     options?: CallOptions & { idempotencyKey?: string },
+  ): Promise<MessageShape<O>>;
+}
+
+export interface ExtensionTransport extends Transport {
+  callExtension<I extends DescMessage, O extends DescMessage>(
+    binding: ExtensionBinding, inputType: I, outputType: O, input: MessageShape<I>, options?: CallOptions,
   ): Promise<MessageShape<O>>;
 }
 

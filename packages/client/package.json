@@ -1,10 +1,11 @@
 {
   "name": "@spitzli/cloud-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
+    "./proto": "./src/gen/spitzli/cloud/v1/cloud_pb.ts",
     "./browser": "./src/browser.ts",
     "./node": "./src/node.ts"
   },

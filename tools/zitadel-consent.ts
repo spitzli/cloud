@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { asRecord } from '../tests/client';
 
 export const readScope = 'apps.read';
-export const zitadelReadScope = `urn:zitadel:iam:org:project:role:${readScope}`;
+export const zitadelRoleScope = (action: string) => `urn:zitadel:iam:org:project:role:${action}`;
 
 type Session = { sessionId: string; sessionToken: string };
 type Login = { authPath: string; expires: number; session?: Session };
@@ -15,8 +15,12 @@ export function startZitadelConsent(settings: {
   login: string;
   subject: string;
   redirectUri: string;
+  actions: readonly string[];
 }) {
-  const allowedScopes = ['openid', zitadelReadScope, `urn:zitadel:iam:org:project:id:${settings.audience}:aud`];
+  if (!settings.actions.length || !settings.actions.every(action => /^[a-z][a-z0-9._]*$/.test(action))) {
+    throw new Error('Invalid sandbox consent actions');
+  }
+  const allowedScopes = ['openid', ...settings.actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${settings.audience}:aud`];
   const callbackOrigin = new URL(settings.redirectUri).origin;
   const logins = new Map<string, Login>();
   let clientId: string | undefined;
@@ -91,7 +95,8 @@ export function startZitadelConsent(settings: {
           throw new Error('Zitadel omitted the authenticated session');
         }
         login.session = { sessionId: session.sessionId, sessionToken: session.sessionToken };
-        return page('Allow Sandbox MCP to read apps and operations?', `<p>Requested permission <code>${readScope}</code></p>
+        const permissions = settings.actions.map(action => `<li><code>${action}</code></li>`).join('');
+        return page('Allow Sandbox MCP to use these permissions?', `<ul>${permissions}</ul>
           <form method="post" action="/consent">
           <button name="decision" value="allow">Allow</button>
           <button name="decision" value="deny">Deny</button></form>`);

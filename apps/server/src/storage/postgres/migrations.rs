@@ -28,6 +28,26 @@ const MIGRATIONS: &[Migration] = &[
         name: "tenant_rls",
         sql: include_str!("../../../migrations/0006_tenant_rls.sql"),
     },
+    Migration {
+        version: 7,
+        name: "read_extensions",
+        sql: include_str!("../../../migrations/0007_read_extensions.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "extension_discovery",
+        sql: include_str!("../../../migrations/0008_extension_discovery.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "extension_lifecycle",
+        sql: include_str!("../../../migrations/0009_extension_lifecycle.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "extension_revision_retirement",
+        sql: include_str!("../../../migrations/0010_extension_revision_retirement.sql"),
+    },
 ];
 
 impl Migration {
@@ -76,6 +96,10 @@ pub(super) async fn verify(db: &impl GenericClient) -> anyhow::Result<()> {
 }
 
 pub(super) async fn run(pool: &Pool) -> anyhow::Result<()> {
+    run_plan(pool, MIGRATIONS).await
+}
+
+async fn run_plan(pool: &Pool, plan: &[Migration]) -> anyhow::Result<()> {
     use anyhow::Context as _;
 
     let mut connection = pool.get().await?;
@@ -119,10 +143,10 @@ pub(super) async fn run(pool: &Pool) -> anyhow::Result<()> {
         )
         .await?;
     anyhow::ensure!(
-        applied.len() <= MIGRATIONS.len(),
+        applied.len() <= plan.len(),
         "Cloud database is newer than this binary"
     );
-    for (index, migration) in MIGRATIONS.iter().enumerate() {
+    for (index, migration) in plan.iter().enumerate() {
         let checksum = migration.checksum(&*tx).await?;
         if let Some(row) = applied.get(index) {
             let version: i32 = row.try_get("version")?;
@@ -173,6 +197,55 @@ pub(super) async fn run(pool: &Pool) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::storage::postgres::open_pool;
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL sandbox"]
+    async fn upgrades_extension_bindings_and_preserves_grants_and_audit() -> anyhow::Result<()> {
+        let pool = open_pool(&std::env::var("CLOUD_EXTENSION_MIGRATIONS_DSN")?)?;
+        let legacy = MIGRATIONS.partition_point(|migration| migration.version <= 8);
+        run_plan(&pool, &MIGRATIONS[..legacy]).await?;
+        let db = pool.get().await?;
+        db.batch_execute(
+            "INSERT INTO organizations VALUES (11);
+             INSERT INTO projects (id, organization, quota) VALUES (12,11,1);
+             INSERT INTO principals VALUES (13,'service');
+             INSERT INTO read_extensions VALUES ('example.v1.status.read',repeat('a',64),'http://127.0.0.1:50071',true);
+             INSERT INTO project_action_grants VALUES (12,13,'example.v1.status.read');
+             INSERT INTO extension_audit (event,action) VALUES ('installed','example.v1.status.read');",
+        ).await?;
+        run(&pool).await?;
+        let provider = db
+            .query_one(
+                "SELECT instance,endpoint,state FROM extension_providers",
+                &[],
+            )
+            .await?;
+        assert_eq!(provider.get::<_, &str>(0), "default");
+        assert_eq!(provider.get::<_, &str>(1), "http://127.0.0.1:50071");
+        assert_eq!(provider.get::<_, &str>(2), "active");
+        let revision = db
+            .query_one(
+                "SELECT manifest_sha256,approved FROM extension_revisions",
+                &[],
+            )
+            .await?;
+        assert_eq!(revision.get::<_, &str>(0), "a".repeat(64));
+        assert!(revision.get::<_, bool>(1));
+        let grant = db
+            .query_one(
+                "SELECT project,principal,action FROM project_action_grants",
+                &[],
+            )
+            .await?;
+        assert_eq!(grant.get::<_, i64>(0), 12);
+        assert_eq!(grant.get::<_, i64>(1), 13);
+        assert_eq!(grant.get::<_, &str>(2), "example.v1.status.read");
+        let audit = db
+            .query_one("SELECT event FROM extension_audit", &[])
+            .await?;
+        assert_eq!(audit.get::<_, &str>(0), "installed");
+        Ok(())
+    }
 
     #[test]
     fn embedded_plan_matches_the_numbered_files() {

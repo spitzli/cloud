@@ -27,6 +27,7 @@ use wire::{BINDINGS, MCP_VERSION, VERSION, cloud};
 use crate::{
     application::api::Api,
     domain::{Error, Result},
+    extension::Dispatcher,
     identity::{Actor, Identity},
 };
 
@@ -40,6 +41,7 @@ struct Catalog {
 #[derive(Clone)]
 struct Mcp {
     api: Api,
+    extension: Option<Arc<Dispatcher>>,
     identity: Identity,
     origin: Arc<str>,
     host: Arc<str>,
@@ -50,6 +52,7 @@ struct Mcp {
 #[derive(Clone)]
 struct Handler {
     api: Api,
+    extension: Option<Arc<Dispatcher>>,
     actor: Actor,
     tools: Arc<Vec<ToolSchema>>,
 }
@@ -89,12 +92,14 @@ pub fn router(
     identity: Identity,
     origin: String,
     host: String,
+    extension: Option<Arc<Dispatcher>>,
 ) -> anyhow::Result<Router> {
     Ok(Router::new()
         .route("/mcp", any(http))
         .route("/.well-known/oauth-protected-resource/mcp", get(metadata))
         .with_state(Mcp {
             api,
+            extension,
             identity,
             origin: origin.into(),
             host: host.into(),
@@ -134,6 +139,7 @@ async fn http(State(state): State<Mcp>, request: Request<Body>) -> Result<Respon
     };
     let handler = Handler {
         api: state.api,
+        extension: state.extension,
         actor,
         tools: state.tools,
     };
@@ -156,12 +162,18 @@ async fn http(State(state): State<Mcp>, request: Request<Body>) -> Result<Respon
     Ok(response)
 }
 
-pub async fn stdio_session(api: Api, identity: Identity, token: &str) -> anyhow::Result<()> {
+pub async fn stdio_session(
+    api: Api,
+    identity: Identity,
+    token: &str,
+    extension: Option<Arc<Dispatcher>>,
+) -> anyhow::Result<()> {
     let actor = identity
         .bearer(Some(&format!("Bearer {token}")), true)
         .await?;
     let handler = Handler {
         api,
+        extension,
         actor,
         tools: load_tools()?,
     };
@@ -205,6 +217,11 @@ impl ServerHandler for Handler {
                 tools.push(tool.clone());
             }
         }
+        if let Some(extension) = &self.extension
+            && extension.discover(&self.actor).await.map_err(mcp_error)?
+        {
+            tools.push(extension.tool().clone());
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -213,6 +230,16 @@ impl ServerHandler for Handler {
             .iter()
             .find(|schema| schema.tool.name == name)
             .map(|schema| schema.tool.clone())
+            .or_else(|| {
+                self.extension
+                    .as_ref()
+                    .filter(|extension| {
+                        !extension.is_private()
+                            && extension.tool().name == name
+                            && self.actor.permits(extension.action())
+                    })
+                    .map(|extension| extension.tool().clone())
+            })
     }
 
     async fn call_tool(
@@ -220,6 +247,32 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
+        if let Some(extension) = &self.extension
+            && extension.tool().name == request.name
+        {
+            if extension.conceals_from(Some(&self.actor)).await {
+                return Err(ErrorData::invalid_params("Unknown tool", None));
+            }
+            let (request_id, result) = extension
+                .invoke_json(
+                    &self.actor,
+                    "mcp",
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    false,
+                )
+                .await
+                .map_err(mcp_error)?;
+            let reply = match result {
+                Ok(output) => CallToolResult::structured(output),
+                Err(error) => CallToolResult::structured_error(json!({"error":error.wire()})),
+            };
+            return Ok(reply
+                .with_meta(Some(MetaObject(JsonObject::from_iter([(
+                    "requestId".into(),
+                    json!(request_id),
+                )]))))
+                .into());
+        }
         let binding = BINDINGS
             .iter()
             .find(|binding| binding.tool == request.name)

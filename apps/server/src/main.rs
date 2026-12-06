@@ -10,12 +10,13 @@ use axum::{
 use provider::{Provider, Remote};
 use server::{
     application::{api::Api, worker},
-    domain::Error,
+    domain::{Error, Project},
+    extension::{self, ConfiguredExtension, Dispatcher},
     identity::{Identity, IdentityBinding},
-    storage::postgres::{PostgresJobStore, PostgresStore, migrate},
+    storage::postgres::{ExtensionChange, PostgresJobStore, PostgresStore, ProviderState, migrate},
     transport::{grpc::Grpc, http, mcp, socket},
 };
-use wire::cloud::{apps_server::AppsServer, operations_server::OperationsServer};
+use wire::cloud::{ProjectId, apps_server::AppsServer, operations_server::OperationsServer};
 
 mod config;
 
@@ -35,6 +36,26 @@ async fn main() -> anyhow::Result<()> {
         None
     };
     let command = args.next();
+    if matches!(
+        command.as_deref(),
+        Some("validate-extension" | "describe-extension")
+    ) {
+        let input: Vec<_> = args.collect();
+        let [manifest, descriptors] = input.as_slice() else {
+            anyhow::bail!("usage: server validate-extension MANIFEST DESCRIPTORS");
+        };
+        let extension = extension::validate(manifest.as_ref(), descriptors.as_ref())?;
+        if command.as_deref() == Some("describe-extension") {
+            println!("{}", serde_json::to_string_pretty(&extension.reference()?)?);
+        } else {
+            println!(
+                "{} requires project permission {}",
+                extension.rpc(),
+                extension.permission()
+            );
+        }
+        return Ok(());
+    }
     if command.as_deref() == Some("migrate") {
         anyhow::ensure!(args.next().is_none(), "usage: server migrate");
         migrate(&env::var("CLOUD_ADMIN_DSN")?).await?;
@@ -72,8 +93,67 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    let mut config = config::Config::load(config_path.as_deref())?;
+    if command.as_deref() == Some("extension") {
+        let files = config
+            .extension
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("configure extension in --config PATH"))?;
+        let extension = ConfiguredExtension::load(files)?;
+        let input: Vec<_> = args.collect();
+        let input: Vec<_> = input.iter().map(String::as_str).collect();
+        let issuer;
+        let previous;
+        let change = match input.as_slice() {
+            ["install"] => ExtensionChange::Install(extension.provider(None)?),
+            ["add-provider", instance] => {
+                ExtensionChange::AddProvider(extension.provider(Some(instance))?)
+            }
+            ["remove-provider", instance] => {
+                ExtensionChange::RemoveProvider(extension.provider(Some(instance))?)
+            }
+            [
+                verb @ ("enable-provider" | "disable-provider" | "drain-provider"),
+                instance @ ..,
+            ] if instance.len() <= 1 => {
+                let state = match *verb {
+                    "enable-provider" => ProviderState::Active,
+                    "drain-provider" => ProviderState::Draining,
+                    _ => ProviderState::Disabled,
+                };
+                ExtensionChange::Provider(extension.provider(instance.first().copied())?, state)
+            }
+            ["upgrade", manifest, descriptor] => {
+                previous = extension::validate(manifest.as_ref(), descriptor.as_ref())?;
+                extension.check_upgrade(&previous)?;
+                ExtensionChange::Upgrade {
+                    previous_sha256: previous.manifest_sha256(),
+                }
+            }
+            ["retire-version"] => ExtensionChange::RetireRevision,
+            ["restore-version"] => ExtensionChange::RestoreRevision,
+            [verb @ ("grant" | "revoke"), project, subject] => {
+                issuer = env::var("CLOUD_ISSUER")?;
+                ExtensionChange::Grant {
+                    project: Project::parse(Some(ProjectId {
+                        value: (*project).to_owned(),
+                    }))?,
+                    identity: IdentityBinding::new(&issuer, subject)?,
+                    enabled: *verb == "grant",
+                }
+            }
+            _ => anyhow::bail!(
+                "usage: server --config PATH extension install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
+            ),
+        };
+        PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
+            .await?
+            .change_extension(extension.binding(), change)
+            .await?;
+        return Ok(());
+    }
     let dsn = env::var("CLOUD_DSN")?;
-    let cache = config::jwks_cache(config_path.as_deref())?;
+    let cache = config.jwks_cache()?;
     let identity = match env::var("CLOUD_ISSUER") {
         Ok(issuer) => Some(Identity::new(
             issuer,
@@ -102,17 +182,30 @@ async fn main() -> anyhow::Result<()> {
         let offering = (provider_configured
             && env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1"))
         .then_some(instance);
-        let store = PostgresStore::open(&dsn, offering)
-            .await?
-            .with_replica_limit(max_replicas);
+        let store = Arc::new(
+            PostgresStore::open(&dsn, offering)
+                .await?
+                .with_replica_limit(max_replicas),
+        );
+        let extension = config
+            .extension
+            .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
+            .transpose()?;
         return mcp::stdio_session(
-            Api::new(Arc::new(store)),
+            Api::new(store),
             identity,
             &env::var("CLOUD_MCP_TOKEN")?,
+            extension,
         )
         .await;
     }
     anyhow::ensure!(command.is_none(), "unknown command");
+    let rest_enabled = env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1");
+    let grpc_enabled = env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1");
+    anyhow::ensure!(
+        config.extension.is_none() || identity.is_some(),
+        "extension requires an issuer"
+    );
     let instance = env::var("CLOUD_PROVIDER_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
     anyhow::ensure!(
         (1..=64).contains(&instance.len())
@@ -166,30 +259,49 @@ async fn main() -> anyhow::Result<()> {
             "CLOUD_PUBLIC_ORIGIN must be the exact public origin"
         );
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
+        let extension: Option<Arc<Dispatcher>> = config
+            .extension
+            .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
+            .transpose()?;
         let api = Api::new(store);
-        if env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1") {
+        if rest_enabled {
             router = router.merge(http::router(api.clone(), identity.clone())?);
+            if let Some(extension) = &extension {
+                router = router.merge(extension.clone().rest_router(identity.clone()));
+            }
         }
         router = router
             .merge(socket::router(
                 api.clone(),
                 identity.clone(),
                 origin.clone(),
+                extension.clone(),
             ))
             .merge(mcp::router(
                 api.clone(),
                 identity.clone(),
                 origin,
                 authority,
+                extension.clone(),
             )?);
-        if env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1") {
+        if grpc_enabled {
             let grpc_listen = local_address("CLOUD_GRPC_LISTEN", "127.0.0.1:8081")?;
             let listener = tokio::net::TcpListener::bind(grpc_listen).await?;
-            let grpc = Grpc { api, identity };
+            let grpc = Grpc {
+                api,
+                identity: identity.clone(),
+            };
+            let routes = tonic::service::Routes::new(
+                AppsServer::new(grpc.clone()).max_decoding_message_size(16_384),
+            )
+            .add_service(OperationsServer::new(grpc).max_decoding_message_size(16_384));
+            let routes = match extension {
+                Some(extension) => extension.grpc_routes(identity, routes),
+                None => routes,
+            };
             let serving = tonic::transport::Server::builder()
                 .concurrency_limit_per_connection(32)
-                .add_service(AppsServer::new(grpc.clone()).max_decoding_message_size(16_384))
-                .add_service(OperationsServer::new(grpc).max_decoding_message_size(16_384))
+                .add_routes(routes)
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
             let http = serve_http(listen, router);
             tokio::select! {

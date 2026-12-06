@@ -1,6 +1,6 @@
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import { credentials, Client, Metadata, type ServiceError } from '@grpc/grpc-js';
-import { CloudError, type Transport, type WatchInput, type OperationEvent } from './index.js';
+import { CloudError, type CallOptions, type ExtensionBinding, type ExtensionTransport, type Transport, type WatchInput, type OperationEvent } from './index.js';
 import { FailureSchema, ListEventsRequestSchema, OperationEventSchema } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
 function domainError(error: ServiceError): Error {
@@ -28,38 +28,40 @@ export function grpcTransport(settings: {
     settings.insecureLoopback ? credentials.createInsecure() : credentials.createSsl(settings.rootCertificate),
     { 'grpc.max_receive_message_length': 65536 },
   );
-  const transport: Transport = {
-    async call(binding, inputType, outputType, input, options) {
-      options?.signal?.throwIfAborted();
-      const metadata = new Metadata();
-      metadata.set('authorization', `Bearer ${await settings.accessToken()}`);
-      if (options?.idempotencyKey) metadata.set('idempotency-key', options.idempotencyKey);
-      options?.signal?.throwIfAborted();
-      const [service, method] = binding.method.split('.');
-      return new Promise((resolve, reject) => {
-        const cancel = () => call.cancel();
-        const call = grpc.makeUnaryRequest(
-          `/spitzli.cloud.v1.${service ?? ''}/${method ?? ''}`,
-          message => Buffer.from(toBinary(inputType, message)), bytes => fromBinary(outputType, bytes),
-          input, metadata, { deadline: Date.now() + 8_000 },
-          (error, output) => {
-            options?.signal?.removeEventListener('abort', cancel);
-            if (options?.signal?.aborted) {
-              reject(options.signal.reason instanceof Error ? options.signal.reason : new Error('Call aborted'));
-            } else if (error) {
-              reject(domainError(error));
-            } else if (output) {
-              resolve(output);
-            } else {
-              reject(new Error('Missing gRPC response'));
-            }
-          },
-        );
-        options?.signal?.addEventListener('abort', cancel, { once: true });
-        if (options?.signal?.aborted) cancel();
-      });
-    },
-  };
+  async function call<I extends DescMessage, O extends DescMessage>(
+    binding: Parameters<Transport['call']>[0] | ExtensionBinding, inputType: I, outputType: O, input: MessageShape<I>,
+    options?: CallOptions & { idempotencyKey?: string },
+  ): Promise<MessageShape<O>> {
+    options?.signal?.throwIfAborted();
+    const metadata = new Metadata();
+    metadata.set('authorization', `Bearer ${await settings.accessToken()}`);
+    if (options?.idempotencyKey) metadata.set('idempotency-key', options.idempotencyKey);
+    options?.signal?.throwIfAborted();
+    const rpc = 'rpc' in binding ? binding.rpc : coreRpc(binding.method);
+    return new Promise((resolve, reject) => {
+      const cancel = () => call.cancel();
+      const call = grpc.makeUnaryRequest(
+        rpc,
+        message => Buffer.from(toBinary(inputType, message)), bytes => fromBinary(outputType, bytes),
+        input, metadata, { deadline: Date.now() + 8_000 },
+        (error, output) => {
+          options?.signal?.removeEventListener('abort', cancel);
+          if (options?.signal?.aborted) {
+            reject(options.signal.reason instanceof Error ? options.signal.reason : new Error('Call aborted'));
+          } else if (error) {
+            reject(domainError(error));
+          } else if (output) {
+            resolve(output);
+          } else {
+            reject(new Error('Missing gRPC response'));
+          }
+        },
+      );
+      options?.signal?.addEventListener('abort', cancel, { once: true });
+      if (options?.signal?.aborted) cancel();
+    });
+  }
+  const transport: ExtensionTransport = { call, callExtension: call };
   async function watch(input: WatchInput, onEvent: (event: OperationEvent) => void, signal?: AbortSignal) {
     const metadata = new Metadata();
     metadata.set('authorization', `Bearer ${await settings.accessToken()}`);
@@ -92,4 +94,9 @@ export function grpcTransport(settings: {
     });
   }
   return { ...transport, watch, close: () => grpc.close() };
+}
+
+function coreRpc(binding: string): string {
+  const [service, method] = binding.split('.');
+  return `/spitzli.cloud.v1.${service ?? ''}/${method ?? ''}`;
 }

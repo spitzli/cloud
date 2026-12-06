@@ -1,6 +1,6 @@
-import { create, fromJsonString, toJson } from '@bufbuild/protobuf';
+import { create, fromJsonString, toJson, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import Ajv from 'ajv';
-import { CloudError, type Transport, type WatchInput, type OperationEvent } from './index.js';
+import { CloudError, type CallOptions, type ExtensionBinding, type ExtensionTransport, type Transport, type WatchInput, type OperationEvent } from './index.js';
 import { schemas, watchOperation, websocketProtocol } from './gen/catalog.js';
 import { FailureSchema, ListEventsRequestSchema, OperationEventSchema } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
@@ -11,9 +11,19 @@ function record(value: unknown): value is ObjectValue {
 
 const ajv = new Ajv();
 const validators = new Map(Object.entries(schemas).map(([name, schema]) => [name, ajv.compile<unknown>(schema)]));
+const extensionValidators = new WeakMap<object, ReturnType<typeof ajv.compile<unknown>>>();
 
-function validate(name: string, value: unknown) {
-  if (!validators.get(name)?.(value)) throw new TypeError(`Invalid ${name} payload`);
+function validate(schema: string | object, value: unknown) {
+  if (typeof schema === 'string') {
+    if (!validators.get(schema)?.(value)) throw new TypeError(`Invalid ${schema} payload`);
+    return;
+  }
+  let validator = extensionValidators.get(schema);
+  if (!validator) {
+    validator = ajv.compile<unknown>(schema);
+    extensionValidators.set(schema, validator);
+  }
+  if (!validator(value)) throw new TypeError('Invalid extension payload');
 }
 
 function domainError(input: unknown): Error {
@@ -84,45 +94,47 @@ export async function connectBrowser(accessToken: string, base = window.location
     socket.send(JSON.stringify(value));
   }
 
-  const transport: Transport = {
-    async call(binding, inputType, outputType, input, options) {
-      const payload = toJson(inputType, input);
-      validate(binding.input, payload);
-      options?.signal?.throwIfAborted();
-      if (pending.size >= 16) throw new Error('Too many pending calls');
-      const id = String(++correlation);
-      return new Promise((resolve, reject) => {
-        const done = () => {
-          clearTimeout(timer);
-          pending.delete(id);
-          options?.signal?.removeEventListener('abort', abort);
-        };
-        const fail = (error: Error) => { done(); reject(error); };
-        const abort = () => fail(new Error('WebSocket wait aborted'));
-        const timer = setTimeout(() => fail(new Error('WebSocket response timed out')), 8_000);
-        pending.set(id, {
-          fail,
-          receive(value) {
-            try {
-              if (value.type !== 'result') throw new Error('Unexpected reply type');
-              validate(binding.output, value.result);
-              const output = fromJsonString(outputType, JSON.stringify(value.result));
-              done();
-              resolve(output);
-            } catch (error) {
-              fail(error instanceof Error ? error : new Error('Invalid response'));
-            }
-          },
-        });
-        options?.signal?.addEventListener('abort', abort, { once: true });
-        try {
-          send({ id, operation: binding.socket, input: payload, idempotencyKey: options?.idempotencyKey });
-        } catch (error) {
-          fail(error instanceof Error ? error : new Error('Socket send failed'));
-        }
+  async function call<I extends DescMessage, O extends DescMessage>(
+    binding: Parameters<Transport['call']>[0] | ExtensionBinding, inputType: I, outputType: O, input: MessageShape<I>,
+    options?: CallOptions & { idempotencyKey?: string },
+  ): Promise<MessageShape<O>> {
+    const payload = toJson(inputType, input);
+    validate(binding.input, payload);
+    options?.signal?.throwIfAborted();
+    if (pending.size >= 16) throw new Error('Too many pending calls');
+    const id = String(++correlation);
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        pending.delete(id);
+        options?.signal?.removeEventListener('abort', abort);
+      };
+      const fail = (error: Error) => { done(); reject(error); };
+      const abort = () => fail(new Error('WebSocket wait aborted'));
+      const timer = setTimeout(() => fail(new Error('WebSocket response timed out')), 8_000);
+      pending.set(id, {
+        fail,
+        receive(value) {
+          try {
+            if (value.type !== 'result') throw new Error('Unexpected reply type');
+            validate(binding.output, value.result);
+            const output = fromJsonString(outputType, JSON.stringify(value.result));
+            done();
+            resolve(output);
+          } catch (error) {
+            fail(error instanceof Error ? error : new Error('Invalid response'));
+          }
+        },
       });
-    },
-  };
+      options?.signal?.addEventListener('abort', abort, { once: true });
+      try {
+        send({ id, operation: binding.socket, input: payload, idempotencyKey: options?.idempotencyKey });
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error('Socket send failed'));
+      }
+    });
+  }
+  const transport: ExtensionTransport = { call, callExtension: call };
 
   let watching = false;
   function watch(input: WatchInput, onEvent: (event: OperationEvent) => void, signal?: AbortSignal) {

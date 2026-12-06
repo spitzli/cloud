@@ -26,12 +26,14 @@ For interactive testing, `just test-zitadel` registers a public native
 client with S256 PKCE and a loopback redirect. It exercises a disposable
 Login V2 consent page backed by a separate `IAM_LOGIN_CLIENT` credential.
 The page binds the decision to Zitadel's authorization request, registered
-client, redirect URI and authenticated browser session. The fixture accepts
-Zitadel's requested `urn:zitadel:iam:org:project:role:apps.read` scope and
-maps it to `apps.read` in the JWT for the registered test client. Refusal
-returns `access_denied`. The fixture covers a single client and synthetic
-account. Qualify the consent configuration on the deployed login profile
-with the intended MCP client before enabling it for customers.
+client, redirect URI and authenticated browser session. The fixture maps
+Zitadel's requested project role scopes to `apps.read` and
+`example.projectstatus.v1.status.read` for the registered test client. Refusal
+returns `access_denied`. A separate RMCP process connects through the local
+TLS proxy and checks discovery, the provider read, scope restriction and
+revocation. The sandbox provisions all credentials and disposes of its
+containers after the test. Qualify the deployed login profile with the
+intended customer MCP client before enabling customer access.
 [Zitadel custom login](https://zitadel.com/docs/guides/integrate/login-ui/oidc-standard) · [Zitadel scopes](https://zitadel.com/docs/apis/openidoauth/scopes)
 
 ## Switch the identity issuer
@@ -95,6 +97,86 @@ Add a new numbered SQL file and register it in
 new forward migration for corrections. Write migrations that can run inside
 a transaction. Keep a database backup for schema changes that require a
 restore.
+
+## Project status extension sandbox
+
+`just test-extension` runs `GetStatus` against separately started loopback
+gRPC provider instances through REST, public gRPC, WebSocket and MCP. The
+fixture returns synthetic status and uses migrations 7 through 10. Stop older
+Core instances before migrating so they release connections to the old provider
+schema. `just test-extension-sdk` also installs the generated SDK and shared
+client from their separate local archives and calls the fixture from Node and
+Chromium. `just bundle-extension` writes the versioned extension archive and
+reference to `target/`.
+
+For a local Core configured with an issuer, the extension paths below are
+relative to `cloud.yml` unless absolute. The provider and Core share the private
+fixture credential through their respective configuration.
+
+```yaml
+extension:
+  manifest: examples/m5-project-status/manifest.yml
+  descriptors: target/m5-project-status.bin
+  providers:
+    - instance: default
+      endpoint: http://127.0.0.1:50071
+      token_file: /run/secrets/project-status-primary-token
+    - instance: standby
+      endpoint: http://127.0.0.1:50072
+      token_file: /run/secrets/project-status-standby-token
+```
+
+Run the operator commands with `CLOUD_ADMIN_DSN` and the configured
+`CLOUD_ISSUER`. `install` pins the manifest and registers the first configured
+provider. The legacy `provider_endpoint` and `provider_token_file` configuration
+maps to instance `default`. Core chooses the first configured instance with an
+approved, active endpoint. Provider state and project grants are live.
+
+A direct project grant authorizes only this extension action and remains in
+effect until revoked. Revoke extension grants alongside project role changes
+when offboarding a principal. Use attributable database logins for operator
+actions that require individual attribution in the audit trail.
+
+```sh
+server --config cloud.yml extension install
+server --config cloud.yml extension enable-provider default
+server --config cloud.yml extension add-provider standby
+server --config cloud.yml extension enable-provider standby
+server --config cloud.yml extension grant PROJECT SUBJECT
+server --config cloud.yml extension drain-provider default
+server --config cloud.yml extension remove-provider default
+server --config cloud.yml extension revoke PROJECT SUBJECT
+server --config cloud.yml extension disable-provider standby
+```
+
+Draining stops new reads from selecting that instance. Reads admitted before
+the change can finish. Remove an instance once it is draining or disabled.
+An extension upgrade approves a newer manifest with the same Protobuf
+descriptor, bindings, permission and visibility. Point the new Core profile
+at the new manifest and run `server --config next.yml extension upgrade
+OLD_MANIFEST OLD_DESCRIPTOR`. The old profile stays eligible until
+`retire-version` is run from its config. For rollback, run `restore-version`
+from a previously approved profile's config. The audit trail records provider
+instances and revision digests. The registry retains one approved revision.
+
+The REST call is `GET /v1/projects/{project_id}/extensions/example.projectstatus.v1/status`.
+The public gRPC method is `/example.projectstatus.v1.ProjectStatus/GetStatus`.
+WebSocket uses `example.projectstatus.v1.status` with `{"project":{"value":"PROJECT_ID"}}`.
+MCP uses `example_projectstatus_v1_status` with the same input and displays the
+tool only for a caller with the extension scope, a current project grant and an
+approved provider. Configure the `example.projectstatus.v1.status.read` scope
+for approved MCP clients at the issuer. The public discovery document advertises
+the built-in scopes.
+
+An approved manifest with `private: true` gives callers without a current
+grant the normal unknown-route or unknown-tool response on a direct guess.
+Authorized callers receive the standard typed result and failure envelopes.
+
+Core returns its log correlation ID in `X-Request-ID` on REST and in gRPC
+metadata, in `requestId` on WebSocket and in `_meta.requestId` on MCP tool
+replies. This profile supports one read-only unary extension with a project
+input and a loopback provider endpoint. The public gRPC binding takes one
+uncompressed Protobuf message up to 16 KiB.
 
 ## Dragonfly key cache
 
