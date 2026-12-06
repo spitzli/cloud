@@ -4,6 +4,9 @@ use spitzli_database_gateway::{
     server::{Gateway, Options},
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 #[derive(clap::Parser)]
 struct Args {
@@ -13,8 +16,18 @@ struct Args {
 fn required(name: &str) -> Result<String, Error> {
     std::env::var(name).map_err(|_| format!("Missing {name}").into())
 }
-#[tokio::main]
-async fn main() -> Result<(), Error> {
+fn main() -> Result<(), Error> {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(cores)
+        .max_blocking_threads(64)
+        .thread_name("spitzli-db-gw")
+        .build()?;
+    runtime.block_on(run())
+}
+
+async fn run() -> Result<(), Error> {
     use clap::Parser;
     if Args::parse().healthcheck {
         let port: u16 = std::env::var("PORT")
@@ -120,9 +133,51 @@ async fn main() -> Result<(), Error> {
         tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
         shutdown_gateway.shutdown().await;
     };
-    axum::serve(listener, gateway.router())
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    let app = gateway.router();
+    let mut http1_builder = hyper::server::conn::http1::Builder::new();
+    http1_builder
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(30))
+        .max_headers(100);
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    let permits = Arc::new(tokio::sync::Semaphore::new(4096));
+    tokio::pin!(shutdown);
+    loop {
+        let stream = tokio::select! {
+            () = &mut shutdown => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    if !matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionRefused
+                            | std::io::ErrorKind::ConnectionReset
+                    ) {
+                        tracing::warn!(%error, "Gateway accept error");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    continue;
+                }
+            }
+        };
+        let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+            tracing::warn!("Gateway HTTP connection limit reached, dropping connection");
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        let service = hyper_util::service::TowerToHyperService::new(app.clone());
+        let io = hyper_util::rt::TokioIo::new(stream);
+        let conn = graceful.watch(http1_builder.serve_connection(io, service).with_upgrades());
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(error) = conn.await {
+                tracing::debug!(%error, "Gateway connection closed with error");
+            }
+        });
+    }
+    drop(listener);
+    let _ = tokio::time::timeout(Duration::from_secs(15), graceful.shutdown()).await;
     gateway.shutdown().await;
     Ok(())
 }

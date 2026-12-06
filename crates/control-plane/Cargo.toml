@@ -43,7 +43,10 @@ base64 = "0.22"
 percent-encoding = "2"
 sea-orm.workspace = true
 axum.workspace = true
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server", "server-graceful", "service", "http1"] }
 tower = { version = "0.5", features = ["util"] }
+mimalloc.workspace = true
 tokio.workspace = true
 tokio-stream={version="0.1",features=["net"]}
 serde.workspace = true

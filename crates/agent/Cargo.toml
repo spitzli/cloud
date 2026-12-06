@@ -45,6 +45,7 @@ tonic = { version = "0.14.6", features = ["transport", "tls-ring"] }
 tonic-prost = "0.14.6"
 prost = "0.14"
 clap = { version = "4", features = ["derive"] }
+mimalloc.workspace = true
 x509-parser = "0.18"
 rustix = { version = "1", features = ["fs", "process"] }
 thiserror = "2"

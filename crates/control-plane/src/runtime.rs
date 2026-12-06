@@ -1,11 +1,17 @@
 //! Native HTTP lifecycle; no framework queue, migration or account bootstrap hooks.
 use axum::Router;
-use std::{
-    future::{Future, IntoFuture},
-    io,
-    time::Duration,
+use hyper::server::conn::http1;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    server::graceful::GracefulShutdown,
+    service::TowerToHyperService,
 };
-use tokio::{net::TcpListener, sync::oneshot};
+use std::{future::Future, io, sync::Arc, time::Duration};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+const MAX_HTTP_CONNECTIONS: usize = 4096;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_HEADERS: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -29,22 +35,57 @@ pub async fn serve_with_shutdown(
             "Shutdown grace must be bounded and positive",
         ));
     }
-    let (begin, begun) = oneshot::channel();
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            let _ = begin.send(());
-        })
-        .into_future();
-    tokio::pin!(server);
-    tokio::select! {
-        result = &mut server => result,
-        started = begun => {
-            started.map_err(|_| io::Error::other("Shutdown listener ended unexpectedly"))?;
-            tokio::time::timeout(grace, &mut server).await
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "HTTP shutdown grace expired"))?
-        }
+    let mut http1_builder = http1::Builder::new();
+    http1_builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_READ_TIMEOUT)
+        .max_headers(MAX_HEADERS);
+    let graceful = GracefulShutdown::new();
+    let permits = Arc::new(Semaphore::new(MAX_HTTP_CONNECTIONS));
+    tokio::pin!(shutdown);
+
+    loop {
+        let stream = tokio::select! {
+            () = &mut shutdown => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    if !matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::ConnectionReset
+                    ) {
+                        tracing::warn!(%error, "HTTP accept error");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    continue;
+                }
+            }
+        };
+        let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+            tracing::warn!(
+                limit = MAX_HTTP_CONNECTIONS,
+                "HTTP connection limit reached, dropping connection"
+            );
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        let service = TowerToHyperService::new(app.clone());
+        let io = TokioIo::new(stream);
+        let conn = graceful.watch(http1_builder.serve_connection(io, service).with_upgrades());
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(error) = conn.await {
+                tracing::debug!(%error, "HTTP connection closed with error");
+            }
+        });
     }
+
+    drop(listener);
+    tokio::time::timeout(grace, graceful.shutdown())
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "HTTP shutdown grace expired"))
 }
 
 #[cfg(unix)]

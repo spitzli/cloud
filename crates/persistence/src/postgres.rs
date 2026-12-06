@@ -4,6 +4,7 @@ use deadpool_postgres::{Manager, ManagerConfig, Object, RecyclingMethod, Runtime
 use std::{ops::Deref, sync::Arc, time::Duration};
 
 pub(crate) const TRANSACTION_BUDGET: Duration = Duration::from_secs(30);
+const MAX_CONNECTION_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -85,6 +86,18 @@ impl Pool {
         let mut connection = result.acquire().await?;
         connection.transaction().await?.rollback().await?;
         drop(connection);
+        // Pre-warm up to min_connections (capped at 4) so initial requests avoid handshake latency.
+        let warm_target = limits.min_connections.min(4);
+        if warm_target > 1 {
+            let mut warmed = Vec::with_capacity(warm_target);
+            for _ in 0..warm_target {
+                match result.acquire().await {
+                    Ok(conn) => warmed.push(conn),
+                    Err(_) => break,
+                }
+            }
+            drop(warmed);
+        }
         // Weak ownership: cleanup cannot keep pools/credentials alive after their caller exits.
         let owner = Arc::downgrade(&result.inner);
         let _idle_cleanup = tokio::spawn(async move {
@@ -93,7 +106,10 @@ impl Pool {
                 let Some(inner) = owner.upgrade() else { break };
                 let mut remaining = inner.pool.status().size;
                 drop(inner.pool.retain(|_, metrics| {
-                    if remaining > limits.min_connections
+                    if metrics.age() >= MAX_CONNECTION_LIFETIME {
+                        remaining = remaining.saturating_sub(1);
+                        false
+                    } else if remaining > limits.min_connections
                         && metrics.last_used() >= limits.idle_timeout
                     {
                         remaining -= 1;
@@ -220,7 +236,62 @@ impl<'a> Deref for Transaction<'a> {
         self.inner.as_ref().expect("live native transaction")
     }
 }
+type SqlParam<'p> = &'p (dyn tokio_postgres::types::ToSql + Sync);
+type TypedParam<'p> = (SqlParam<'p>, tokio_postgres::types::Type);
+
 impl Transaction<'_> {
+    fn live(&self) -> &deadpool_postgres::Transaction<'_> {
+        self.inner.as_ref().expect("live native transaction")
+    }
+    pub async fn prepare_cached(
+        &self,
+        statement: &str,
+    ) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
+        self.live().prepare_cached(statement).await
+    }
+    pub async fn prepare_typed_cached(
+        &self,
+        statement: &str,
+        types: &[tokio_postgres::types::Type],
+    ) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
+        self.live().prepare_typed_cached(statement, types).await
+    }
+    pub async fn query_typed(
+        &self,
+        statement: &str,
+        params: &[TypedParam<'_>],
+    ) -> std::result::Result<Vec<tokio_postgres::Row>, tokio_postgres::Error> {
+        let (values, types) = split_typed(params);
+        let prepared = self.live().prepare_typed_cached(statement, &types).await?;
+        self.live().query(&prepared, &values).await
+    }
+    pub async fn query_typed_one(
+        &self,
+        statement: &str,
+        params: &[TypedParam<'_>],
+    ) -> std::result::Result<tokio_postgres::Row, tokio_postgres::Error> {
+        let (values, types) = split_typed(params);
+        let prepared = self.live().prepare_typed_cached(statement, &types).await?;
+        self.live().query_one(&prepared, &values).await
+    }
+    pub async fn query_typed_opt(
+        &self,
+        statement: &str,
+        params: &[TypedParam<'_>],
+    ) -> std::result::Result<Option<tokio_postgres::Row>, tokio_postgres::Error> {
+        let (values, types) = split_typed(params);
+        let prepared = self.live().prepare_typed_cached(statement, &types).await?;
+        self.live().query_opt(&prepared, &values).await
+    }
+    pub async fn execute_typed(
+        &self,
+        statement: &str,
+        params: &[TypedParam<'_>],
+    ) -> std::result::Result<u64, tokio_postgres::Error> {
+        let (values, types) = split_typed(params);
+        let prepared = self.live().prepare_typed_cached(statement, &types).await?;
+        self.live().execute(&prepared, &values).await
+    }
     pub async fn commit(mut self) -> Result<()> {
         let tx = self.inner.take().ok_or(Error::Unavailable)?;
         tokio::time::timeout_at(self.deadline, tx.commit())
@@ -248,11 +319,24 @@ const AUTHORITY_SQL:&str="SELECT current_user::text=$1 AND session_user::text=$1
         AND NOT pg_catalog.pg_has_role(current_user,'webdock_website_owner','MEMBER')
         AND coalesce(pg_catalog.current_setting('webdock.rls_context',true),'')=''
         AND coalesce(pg_catalog.current_setting('webdock.rls_signature',true),'')='' AS restricted,
-        pg_catalog.set_config('statement_timeout','30000',true),pg_catalog.set_config('lock_timeout','5000',true)
+        pg_catalog.set_config('statement_timeout','30000',true),pg_catalog.set_config('lock_timeout','5000',true),
+        pg_catalog.set_config('jit','off',true),pg_catalog.set_config('max_parallel_workers_per_gather','0',true),pg_catalog.set_config('plan_cache_mode','force_generic_plan',true)
         FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) b ON b.pid=pg_catalog.pg_backend_pid()
         WHERE r.rolname=current_user";
 
-async fn verify(tx: &tokio_postgres::Transaction<'_>, role: &str) -> Result<()> {
+fn split_typed<'p>(
+    params: &[TypedParam<'p>],
+) -> (Vec<SqlParam<'p>>, Vec<tokio_postgres::types::Type>) {
+    let mut values = Vec::with_capacity(params.len());
+    let mut types = Vec::with_capacity(params.len());
+    for (value, ty) in params {
+        values.push(*value);
+        types.push(ty.clone());
+    }
+    (values, types)
+}
+
+async fn verify(tx: &Transaction<'_>, role: &str) -> Result<()> {
     let row = tx
         .query_typed_one(AUTHORITY_SQL, &[(&role, tokio_postgres::types::Type::TEXT)])
         .await

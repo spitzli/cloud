@@ -4,9 +4,16 @@ use spitzli_control_plane::{
     runtime::{self, Error, Result},
 };
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> Result<()> {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .worker_threads(cores)
+        .max_blocking_threads(64)
+        .thread_name("spitzli-rt")
         .build()?;
     let result = executor.block_on(run());
     // A cancelled resolver/blocking task must not hold process teardown indefinitely.

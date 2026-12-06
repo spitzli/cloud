@@ -9,6 +9,7 @@ pub async fn independent_pool(
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
         .max_connections(4)
         .min_connections(1)
+        .max_lifetime(std::time::Duration::from_secs(30 * 60))
         .connect_with((*options).clone())
         .await
         .map_err(|_| "Independent runtime pool unavailable")?;
@@ -41,6 +42,7 @@ pub async fn connect_runtime(
     options
         .max_connections(10)
         .min_connections(1)
+        .max_lifetime(std::time::Duration::from_secs(30 * 60))
         .sqlx_logging(false);
     let db = Database::connect(options)
         .await
@@ -61,6 +63,7 @@ pub async fn connect_bootstrap(
         .connect_timeout(database.connect_timeout)
         .acquire_timeout(database.acquire_timeout)
         .idle_timeout(database.idle_timeout)
+        .max_lifetime(std::time::Duration::from_secs(30 * 60))
         .sqlx_logging(false);
     let db = Database::connect(options)
         .await
