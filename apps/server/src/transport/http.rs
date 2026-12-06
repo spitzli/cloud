@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use wire::{BINDINGS, Binding, Method, cloud::FailureCode};
 
 use crate::{
-    api::Api,
+    application::api::Api,
     domain::{Error, Result},
     identity::Identity,
 };

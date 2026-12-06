@@ -41,3 +41,16 @@ baseline:
 
 bundle: contracts-check docs-check
     bash tools/bundle.sh
+
+test-docker:
+    cargo build --locked --workspace
+    bun tools/sandbox.ts docker
+
+test-dragonfly:
+    cargo build --locked -p server
+    bun tools/sandbox.ts dragonfly
+    bun tools/sandbox.ts dragonfly-tls
+
+bench-postgres:
+    cargo build --locked -p server
+    bun tools/sandbox.ts postgres-load

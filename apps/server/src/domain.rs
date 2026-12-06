@@ -37,22 +37,6 @@ impl From<w::FailureCode> for Error {
     }
 }
 
-impl From<tokio_postgres::Error> for Error {
-    fn from(error: tokio_postgres::Error) -> Self {
-        tracing::warn!(
-            sqlstate = error.code().map(tokio_postgres::error::SqlState::code),
-            "database request failed"
-        );
-        w::FailureCode::Unavailable.into()
-    }
-}
-
-impl From<deadpool_postgres::PoolError> for Error {
-    fn from(_: deadpool_postgres::PoolError) -> Self {
-        w::FailureCode::Unavailable.into()
-    }
-}
-
 pub type Result<T> = std::result::Result<T, Error>;
 
 macro_rules! id {

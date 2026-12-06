@@ -65,16 +65,16 @@ mod tests {
 
 #[cfg(test)]
 mod database_tests {
+    use super::super::PostgresStore;
     use super::*;
-    use crate::store::Store;
 
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL sandbox"]
     async fn concurrent_generators_share_the_clock_and_preserve_it_on_restart() -> anyhow::Result<()>
     {
         let dsn = std::env::var("CLOUD_CLOCK_DSN")?;
-        let first = Store::open(&dsn, None).await?;
-        let second = Store::open(&dsn, None).await?;
+        let first = PostgresStore::open_admin(&dsn).await?;
+        let second = PostgresStore::open_admin(&dsn).await?;
         let connection = first.pool.get().await?;
         connection
             .batch_execute(
@@ -84,7 +84,7 @@ mod database_tests {
             )
             .await?;
 
-        async fn allocate(store: &Store) -> anyhow::Result<i64> {
+        async fn allocate(store: &PostgresStore) -> anyhow::Result<i64> {
             let mut connection = store.pool.get().await?;
             let tx = connection.transaction().await?;
             let id = next(&tx).await?;
@@ -94,7 +94,7 @@ mod database_tests {
 
         let (one, two) = tokio::try_join!(allocate(&first), allocate(&second))?;
         assert_eq!(one.abs_diff(two), 1);
-        let restarted = Store::open(&dsn, None).await?;
+        let restarted = PostgresStore::open_admin(&dsn).await?;
         let mut connection = restarted.pool.get().await?;
         let tx = connection.transaction().await?;
         assert_eq!(next(&tx).await.unwrap_err().code, FailureCode::Unavailable);

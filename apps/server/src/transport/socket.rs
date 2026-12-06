@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 use wire::{BINDINGS, WATCH_SOCKET, WEBSOCKET_PROTOCOL, cloud::FailureCode};
 
 use crate::{
-    api::{Api, decode},
+    application::api::{Api, decode},
     domain::{Error, Result},
     identity::{Actor, Identity},
 };

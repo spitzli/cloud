@@ -6,7 +6,7 @@ use tonic::{Code, Request, Response, Status};
 use wire::cloud::{self as w, apps_server::Apps, operations_server::Operations};
 
 use crate::{
-    api::Api,
+    application::api::Api,
     domain::Error,
     identity::{Actor, Identity},
 };

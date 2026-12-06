@@ -1,0 +1,4 @@
+cache:
+  backend: dragonfly
+  url: redis://127.0.0.1:6379/0
+  password_file: /run/secrets/dragonfly-password

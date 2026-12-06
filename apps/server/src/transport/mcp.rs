@@ -25,7 +25,7 @@ use tower::ServiceExt as _;
 use wire::{BINDINGS, MCP_VERSION, VERSION, cloud};
 
 use crate::{
-    api::Api,
+    application::api::Api,
     domain::{Error, Result},
     identity::{Actor, Identity},
 };
@@ -60,7 +60,10 @@ struct ToolSchema {
 }
 
 fn load_tools() -> anyhow::Result<Arc<Vec<ToolSchema>>> {
-    let catalog: Catalog = serde_json::from_str(include_str!("../../../docs/reference/mcp.json"))?;
+    let catalog: Catalog = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/reference/mcp.json"
+    )))?;
     anyhow::ensure!(
         catalog.protocol_version == MCP_VERSION,
         "MCP protocol artifact is out of sync"
@@ -195,7 +198,6 @@ impl ServerHandler for Handler {
             };
             if self
                 .api
-                .0
                 .discover(&self.actor, binding.action)
                 .await
                 .map_err(mcp_error)?
@@ -267,7 +269,6 @@ impl ServerHandler for Handler {
     ) -> std::result::Result<ListResourceTemplatesResult, ErrorData> {
         if !self
             .api
-            .0
             .discover(&self.actor, "apps.read")
             .await
             .map_err(mcp_error)?

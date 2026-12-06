@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -7,13 +7,21 @@ use wire::{Method, cloud as w};
 use crate::{
     domain::{self, App, Change, Error, Key, Operation, Project, Result},
     identity::Actor,
-    store::Store,
+    storage::ControlStore,
 };
 
 #[derive(Clone)]
-pub struct Api(pub Store);
+pub struct Api(Arc<dyn ControlStore>);
 
 impl Api {
+    pub fn new(store: Arc<dyn ControlStore>) -> Self {
+        Self(store)
+    }
+
+    pub async fn discover(&self, actor: &Actor, action: &str) -> Result<bool> {
+        self.0.discover(actor, action).await
+    }
+
     pub async fn create(
         &self,
         actor: &Actor,

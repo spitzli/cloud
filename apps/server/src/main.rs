@@ -1,4 +1,4 @@
-use std::{env, net::SocketAddr, sync::Arc, time::Duration};
+use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -9,10 +9,15 @@ use axum::{
 };
 use provider::{Provider, Remote};
 use server::{
-    api::Api, domain::Error, grpc::Grpc, http, identity::Identity, mcp, socket, store::Store,
-    worker,
+    application::{api::Api, worker},
+    domain::Error,
+    identity::{Identity, IdentityBinding},
+    storage::postgres::{PostgresJobStore, PostgresStore, migrate},
+    transport::{grpc::Grpc, http, mcp, socket},
 };
 use wire::cloud::{apps_server::AppsServer, operations_server::OperationsServer};
+
+mod config;
 
 const INSTANCE: &str = "reference-container-v1";
 
@@ -21,14 +26,27 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let command = env::args().nth(1);
-    let dsn = env::var("CLOUD_DSN")?;
+    let mut args = env::args().skip(1).peekable();
+    let config_path = if args.next_if(|argument| argument == "--config").is_some() {
+        Some(PathBuf::from(args.next().ok_or_else(|| {
+            anyhow::anyhow!("--config requires a YAML path")
+        })?))
+    } else {
+        None
+    };
+    let command = args.next();
+    if command.as_deref() == Some("migrate") {
+        anyhow::ensure!(args.next().is_none(), "usage: server migrate");
+        migrate(&env::var("CLOUD_ADMIN_DSN")?).await?;
+        println!("Cloud schema is up to date");
+        return Ok(());
+    }
     if command.as_deref() == Some("bootstrap") {
-        let input: Vec<_> = env::args().skip(2).collect();
+        let input: Vec<_> = args.collect();
         let [subject, quota] = input.as_slice() else {
             anyhow::bail!("usage: server bootstrap SUBJECT QUOTA");
         };
-        let project = Store::open(&dsn, None)
+        let project = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
             .await?
             .bootstrap_project(&env::var("CLOUD_ISSUER")?, subject, quota.parse()?)
             .await?;
@@ -36,15 +54,45 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if command.as_deref() == Some("link-identity") {
+        let input: Vec<_> = args.collect();
+        let [source_issuer, source_subject, target_issuer, target_subject] = input.as_slice()
+        else {
+            anyhow::bail!(
+                "usage: server link-identity SOURCE_ISSUER SOURCE_SUBJECT TARGET_ISSUER TARGET_SUBJECT"
+            );
+        };
+        let source = IdentityBinding::new(source_issuer, source_subject)?;
+        let target = IdentityBinding::new(target_issuer, target_subject)?;
+        let principal = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
+            .await?
+            .link_identity(source, target)
+            .await?;
+        println!("{principal}");
+        return Ok(());
+    }
+
+    let dsn = env::var("CLOUD_DSN")?;
+    let cache = config::jwks_cache(config_path.as_deref())?;
     let identity = match env::var("CLOUD_ISSUER") {
         Ok(issuer) => Some(Identity::new(
             issuer,
             env::var("CLOUD_API_AUDIENCE")?,
             env::var("CLOUD_MCP_AUDIENCE")?,
+            cache,
         )?),
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let mut max_replicas = match env::var("CLOUD_PROVIDER_MAX_REPLICAS") {
+        Ok(value) => value.parse::<u32>()?,
+        Err(env::VarError::NotPresent) => provider::MAX_REPLICAS,
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(
+        (1..=provider::MAX_REPLICAS).contains(&max_replicas),
+        "invalid provider replica limit"
+    );
     if command.as_deref() == Some("mcp-stdio") {
         let identity =
             identity.ok_or_else(|| anyhow::anyhow!("mcp-stdio requires CLOUD_ISSUER"))?;
@@ -54,8 +102,15 @@ async fn main() -> anyhow::Result<()> {
         let offering = (provider_configured
             && env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1"))
         .then_some(instance);
-        let store = Store::open(&dsn, offering).await?;
-        return mcp::stdio_session(Api(store), identity, &env::var("CLOUD_MCP_TOKEN")?).await;
+        let store = PostgresStore::open(&dsn, offering)
+            .await?
+            .with_replica_limit(max_replicas);
+        return mcp::stdio_session(
+            Api::new(Arc::new(store)),
+            identity,
+            &env::var("CLOUD_MCP_TOKEN")?,
+        )
+        .await;
     }
     anyhow::ensure!(command.is_none(), "unknown command");
     let instance = env::var("CLOUD_PROVIDER_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
@@ -69,10 +124,13 @@ async fn main() -> anyhow::Result<()> {
     let provider = configured_provider().await?;
     if let Some(provider) = &provider {
         match provider.inspect().await {
-            Ok(caps) => anyhow::ensure!(
-                caps.contract == provider::CONTRACT && caps.max_replicas >= provider::MAX_REPLICAS,
-                "incompatible provider capability"
-            ),
+            Ok(caps) => {
+                anyhow::ensure!(
+                    caps.contract == provider::CONTRACT && caps.max_replicas > 0,
+                    "incompatible provider capability"
+                );
+                max_replicas = max_replicas.min(caps.max_replicas);
+            }
             Err(_) => {
                 tracing::warn!("provider unavailable at startup; durable operations will retry")
             }
@@ -81,16 +139,23 @@ async fn main() -> anyhow::Result<()> {
     let offering = (env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1"))
         .then(|| provider.as_ref().map(|_| instance.clone()))
         .flatten();
-    let store = Store::open(&dsn, offering).await?;
+    let store = Arc::new(
+        PostgresStore::open(&dsn, offering)
+            .await?
+            .with_replica_limit(max_replicas),
+    );
     if let Some(provider) = provider {
-        tokio::spawn(worker::run(store.clone(), instance, provider));
+        let jobs = PostgresJobStore::open(&env::var("CLOUD_WORKER_DSN")?).await?;
+        tokio::spawn(worker::run(Arc::new(jobs), instance, provider));
     }
 
     let listen = local_address("CLOUD_HTTP_LISTEN", "127.0.0.1:8080")?;
     let mut router = Router::new()
         .route(
             "/healthz",
-            get(|State(store): State<Store>| async move { store.healthy().await.map(|()| "ok") }),
+            get(|State(store): State<Arc<PostgresStore>>| async move {
+                store.healthy().await.map(|()| "ok")
+            }),
         )
         .with_state(store.clone());
     if let Some(identity) = identity {
@@ -101,7 +166,7 @@ async fn main() -> anyhow::Result<()> {
             "CLOUD_PUBLIC_ORIGIN must be the exact public origin"
         );
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
-        let api = Api(store);
+        let api = Api::new(store);
         if env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1") {
             router = router.merge(http::router(api.clone(), identity.clone())?);
         }

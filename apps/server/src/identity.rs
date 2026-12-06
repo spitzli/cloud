@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
@@ -10,7 +10,10 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 
-use crate::domain::{Error, Result};
+use crate::{
+    cache::{JWKS_TTL, JwksCache},
+    domain::{Error, Result},
+};
 
 #[derive(Clone)]
 pub struct Actor {
@@ -38,6 +41,22 @@ impl Actor {
     }
 }
 
+pub struct IdentityBinding<'a> {
+    pub(crate) issuer: &'a str,
+    pub(crate) subject: &'a str,
+}
+
+impl<'a> IdentityBinding<'a> {
+    pub fn new(issuer: &'a str, subject: &'a str) -> anyhow::Result<Self> {
+        validate_issuer(issuer)?;
+        anyhow::ensure!(
+            (1..=256).contains(&subject.len()),
+            "invalid identity subject"
+        );
+        Ok(Self { issuer, subject })
+    }
+}
+
 #[derive(Clone)]
 pub struct Identity(Arc<Verifier>);
 
@@ -47,7 +66,8 @@ struct Verifier {
     mcp: String,
     discovery: Url,
     http: reqwest::Client,
-    keys: Mutex<Option<(Instant, JwkSet)>>,
+    keys: Arc<dyn JwksCache>,
+    refresh: Mutex<()>,
 }
 
 #[derive(Deserialize)]
@@ -60,25 +80,43 @@ struct Discovery {
 struct Claims {
     sub: String,
     exp: u64,
+    aud: Audience,
     #[serde(default)]
     scope: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl Audience {
+    fn contains(&self, audience: &str) -> bool {
+        match self {
+            Self::Single(value) => value == audience,
+            Self::Multiple(values) => values.iter().any(|value| value == audience),
+        }
+    }
+}
+
 impl Identity {
-    pub fn new(issuer: String, api: String, mcp: String) -> anyhow::Result<Self> {
+    pub fn new(
+        issuer: String,
+        api: String,
+        mcp: String,
+        keys: Arc<dyn JwksCache>,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !api.is_empty() && !mcp.is_empty() && api != mcp,
             "configure distinct API and MCP audiences"
         );
+        validate_issuer(&issuer)?;
         let discovery = Url::parse(&format!(
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
         ))?;
-        let issuer_url = Url::parse(&issuer)?;
-        anyhow::ensure!(
-            allowed_url(&issuer_url) && issuer_url.query().is_none(),
-            "issuer requires HTTPS or loopback"
-        );
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(3))
             .redirect(reqwest::redirect::Policy::none())
@@ -89,7 +127,8 @@ impl Identity {
             mcp,
             discovery,
             http,
-            keys: Mutex::new(None),
+            keys,
+            refresh: Mutex::new(()),
         })))
     }
 
@@ -126,7 +165,8 @@ impl Identity {
         let claims = jsonwebtoken::decode::<Claims>(token, &key, &rules)
             .map_err(|_| FailureCode::Unauthenticated)?
             .claims;
-        if claims.sub.is_empty() || claims.sub.len() > 256 {
+        let other_audience = if mcp { &verifier.api } else { &verifier.mcp };
+        if claims.sub.is_empty() || claims.sub.len() > 256 || claims.aud.contains(other_audience) {
             return Err(FailureCode::Unauthenticated.into());
         }
         let scopes = mcp.then(|| {
@@ -148,27 +188,33 @@ impl Identity {
 
 impl Verifier {
     async fn key(&self, kid: &str) -> Result<DecodingKey> {
-        let mut cache = self.keys.lock().await;
-        if cache
-            .as_ref()
-            .is_none_or(|(time, _)| time.elapsed() >= Duration::from_secs(30))
-        {
-            let discovery: Discovery = self.load(self.discovery.clone()).await?;
-            let jwks = Url::parse(&discovery.jwks_uri).map_err(|_| FailureCode::Unavailable)?;
-            if discovery.issuer != self.issuer
-                || !allowed_url(&jwks)
-                || jwks.origin() != self.discovery.origin()
-            {
-                return Err(FailureCode::Unavailable.into());
-            }
-            let keys = self.load(jwks).await?;
-            *cache = Some((Instant::now(), keys));
-        }
-        let key = cache
-            .as_ref()
-            .and_then(|(_, set)| set.find(kid))
-            .ok_or(FailureCode::Unauthenticated)?;
+        let keys = self.key_set().await?;
+        let key = keys.find(kid).ok_or(FailureCode::Unauthenticated)?;
         DecodingKey::from_jwk(key).map_err(|_| Error::from(FailureCode::Unauthenticated))
+    }
+
+    async fn key_set(&self) -> Result<Arc<JwkSet>> {
+        if let Some(keys) = self.keys.get(&self.issuer).await {
+            return Ok(keys);
+        }
+        let _refresh = self.refresh.lock().await;
+        if let Some(keys) = self.keys.get(&self.issuer).await {
+            return Ok(keys);
+        }
+
+        let discovery: Discovery = self.load(self.discovery.clone()).await?;
+        let jwks = Url::parse(&discovery.jwks_uri).map_err(|_| FailureCode::Unavailable)?;
+        if discovery.issuer != self.issuer
+            || !allowed_url(&jwks)
+            || jwks.origin() != self.discovery.origin()
+        {
+            return Err(FailureCode::Unavailable.into());
+        }
+        let keys = Arc::new(self.load(jwks).await?);
+        self.keys
+            .put(&self.issuer, Arc::clone(&keys), JWKS_TTL)
+            .await;
+        Ok(keys)
     }
 
     async fn load<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<T> {
@@ -192,6 +238,15 @@ impl Verifier {
         }
         serde_json::from_slice(&body).map_err(|_| FailureCode::Unavailable.into())
     }
+}
+
+fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
+    let url = Url::parse(issuer)?;
+    anyhow::ensure!(
+        allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
+        "issuer requires HTTPS or loopback HTTP"
+    );
+    Ok(())
 }
 
 fn allowed_url(url: &Url) -> bool {

@@ -10,7 +10,7 @@
     "contracts:generate": "bun tools/contracts.mjs",
     "contracts:check": "bun tools/contracts.mjs --check",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --max-warnings 0 packages/client tests tools/sandbox.ts",
+    "lint": "eslint --max-warnings 0 packages/client tests tools/sandbox.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts",
     "test": "bun test"
   },
   "devDependencies": {

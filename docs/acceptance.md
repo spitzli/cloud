@@ -13,11 +13,34 @@ The Snowflake suite verifies decimal IDs through all four interfaces and
 checks the shared PostgreSQL clock across Core instances and during sequence
 exhaustion.
 
+`just test-dragonfly` checks the issuer key cache over loopback and over
+TLS with a local CA. A second Core authenticates with the shared key set
+while the issuer is unavailable. The test checks the entry TTL, rejects
+expired tokens and verifies issuer fallback after corruption or shutdown.
+
 The provider recovery test uses a loopback gRPC provider with persisted fixture
 allocations. It delays one accepted response beyond the old deadline and loses
 another response after committing the allocation. A reopened Core observes
 the result and completes the original order with one allocation. Deleting the
 app then releases its reservation.
+
+`just test-docker` covers the first real M4 provider on an isolated Docker
+daemon. It pulls two pinned images from a disposable local registry, observes
+the running container, resumes after a provider restart before recording
+readiness, replays the original receipt, observes the same container running
+after a daemon restart, replaces the image, deletes the container and releases
+quota. This profile supports one replica and private app ports.
+
+The M4 identity test in `just test-zitadel` creates an app under the local test
+issuer and switches the Core to Zitadel. A valid but unlinked Zitadel subject
+is denied. After an explicit operator link, the same principal can read the app
+and replay the original operation receipt. The test verifies one audit record,
+the original actor and rejection of a subject already bound to another principal.
+
+The Docker test also holds a real daemon pull behind a Unix socket test proxy.
+An app with a cached image starts during the hold. Two requests for the same
+digest share the pull. A delete and a newer generation finish before the hold
+is released and survive the late pull.
 
 ## Baseline
 
@@ -25,14 +48,87 @@ One minimal debug run with one cold start and 100 sequential warm loopback healt
 
 The Cedar proof of concept covers built-in allow and default deny, evaluation-error deny, tenant scope, team inheritance, a second Core connection, next-call revocation and an unknown plugin action. A representative list cost study and runtime plugin registration are open.
 
+### PostgreSQL create load
+
+On 6 December 2026, `just bench-postgres` ran three 128-create rounds for each
+configuration with 24 concurrent clients targeting one project. The runs used
+the native fixture provider, local PostgreSQL 18.6 and a debug server build on
+the Ryzen 7 9800X3D. Each round started with a fresh Core and fixture database.
+The table gives the median of the three per-round values.
+
+| Metric | One Core | Two Cores |
+|---|---:|---:|
+| HTTP acceptance p95 | 246 ms | 354 ms |
+| Queue wait p95 | 2,290 ms | 1,927 ms |
+| End-to-end operation p95 | 2,301 ms | 1,947 ms |
+| Completed operations per second | 35.7 | 38.0 |
+| PostgreSQL lock waits logged above 5 ms | 862 | 1,876 |
+
+Two workers drained a single project's queue sooner in this run. HTTP
+acceptance latency and logged lock waits rose. This workload does not establish
+production capacity. The next measurement should separate contention on the
+project row from the shared Snowflake clock and repeat the run across projects.
+
+The separate recovery case killed Core after it claimed work and replayed all
+eight requests. It retained eight operations, eight fixture allocations and
+eight reservations. The same workload passed after RLS with restricted roles.
+In that rerun, median acceptance p95 was 419 ms with one Core and 623 ms
+with two. Those runs were measured separately. The harness writes the latest
+raw results to `target/postgres-load.json`.
+
+`just test-api` applies migration 6 and exercises PostgreSQL Row-Level
+Security with distinct API and worker logins. The test reuses one physical
+connection across tenants, checks raw reads and cross-project writes,
+verifies that commit and rollback clear the request context, and confirms
+that the worker recovers jobs across projects. The API also boots and
+provisions with production-style role grants after database restore.
+
+`just test-zitadel` uses Chromium and a registered public native client to
+exercise a dedicated Zitadel 4.15.0 Login V2 consent profile. Approval yields
+a code for the read-only scope. Refusal returns `access_denied`. The test
+rejects an additional scope, consent before login, a repeated decision, an
+incorrect S256 verifier and reuse of a redeemed code. Callback state is
+checked in each flow.
+
+Over MCP, the same approved token cannot discover or read resources until
+the subject has a Cloud binding and Cedar grant. It then reads its own
+project and receives a typed denial for writes and foreign projects. Grant
+revocation takes effect on the next discovery and direct call. Both Cloud
+surfaces reject a JWT carrying both API and MCP audiences. Denied mutations
+leave no persisted receipt.
+
 ## Remaining release gates
 
-The fixture models one provider instance with a single capability. Existing operations retain their pinned instance during drain. General placement, manual reconciliation actions, declarative provider runtime installation, real non-Kubernetes provisioning and identity portability require later milestones.
+The fixture models one provider instance with a single capability. Existing operations retain their pinned instance during drain. General placement, manual reconciliation actions and declarative provider runtime installation remain open.
 
-Further first-handoff evidence remains for a clean-host smoke, exhaustive slow-consumer and malformed-input matrices, per-operation tracing and production profiling. The Zitadel fixture uses machine-account OAuth client credentials. Interactive MCP client onboarding with user consent and PKCE remains open. Compatibility against a previously published contract begins with the first published baseline. Metrics, detailed recovery tooling and administrative grant automation are still limited. The checked-in workflow requires an available EU self-hosted runner.
+Further first-handoff evidence remains for exhaustive slow-consumer and malformed-input matrices, per-operation tracing and production profiling. Compatibility against a previously published contract begins with the first published baseline. Metrics, detailed recovery tooling and administrative grant automation are still limited. The checked-in workflow requires an available EU self-hosted runner.
 
-## Next test session · 6 December 2026
+## Local verification · 6 December 2026
 
-- Start a fresh demo and repeat the Snowflake create flow. Follow the receipt to `OPERATION_STATE_SUCCEEDED`, then replay the same key and payload and check that both IDs match. The manual run on 5 December reached `202 Accepted` and returned decimal IDs.
-- Run `just check`, `just test-api` and `just test-zitadel` from the saved branch. Record any differences from the existing evidence.
-- Finish the local verification before moving on to M4. The first M4 candidate is an isolated Docker daemon with a create, observe, update and delete test. A replay must leave exactly one container for the app. Interactive MCP onboarding with PKCE is still open under M3.
+`just check`, `just test-api`, `just test-zitadel`, `just test-dragonfly`,
+`just test-docker` and `just bundle` passed on the working tree. A fresh Node
+consumer installed the SDK from the extracted archive and connected to a
+fresh local demo via TLS gRPC. The create call returned decimal IDs, the
+operation reached `SUCCEEDED`, the app reached `READY`, and repeating the
+request with the same idempotency key returned the same receipt.
+
+A source-only copy passed a frozen Bun install and locked workspace build in
+a fresh Debian build container. A separate Debian runtime container used that
+binary and the packaged SDK to create, wait and replay against fresh PostgreSQL
+18.6, and rejected a cross-tenant read. The same runtime smoke passed with
+PostgreSQL 15. The database owner, API, worker and fixture each used their own
+login. A fresh Debian 13 KVM guest with its own PostgreSQL 17 installation
+passed the same SDK smoke test using only the Core binary, SDK and test
+fixture copied into the guest.
+
+## Next delivery
+
+1. Prepare the first tagged API/SDK candidate as the compatibility baseline.
+   Qualify the deployed consent profile with the intended MCP client before
+   customer use.
+2. For M5, require an approved namespaced IAM action for each extension
+   operation. Verify default deny after installation, an explicit project
+   grant, tenant isolation, and immediate revocation on discovery and direct
+   calls. Keep the provider's execution permissions separate from caller
+   grants. Prove the same behavior on all four public transports with the
+   same Core binary.
