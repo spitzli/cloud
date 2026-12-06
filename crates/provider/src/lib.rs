@@ -16,6 +16,7 @@ pub mod fixture;
 
 pub const CONTRACT: &str = "spitzli.provider.v1.Container";
 pub const MAX_REPLICAS: u32 = 10;
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -44,7 +45,7 @@ pub struct Remote {
 impl Remote {
     pub fn new(uri: String, token: &str) -> anyhow::Result<Self> {
         let mut endpoint = Endpoint::from_shared(uri)?
-            .timeout(Duration::from_secs(3))
+            .timeout(CALL_TIMEOUT)
             .connect_timeout(Duration::from_secs(2));
         match (endpoint.uri().scheme_str(), endpoint.uri().host()) {
             (Some("https"), _) => {
@@ -66,7 +67,7 @@ impl Remote {
 
     fn request<T>(&self, input: T) -> Request<T> {
         let mut request = Request::new(input);
-        request.set_timeout(Duration::from_secs(3));
+        request.set_timeout(CALL_TIMEOUT);
         request
             .metadata_mut()
             .insert("authorization", self.token.clone());

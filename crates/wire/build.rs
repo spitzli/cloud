@@ -40,6 +40,7 @@ struct Binding {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = "../../contracts";
+    println!("cargo:rerun-if-changed={source}");
     let out = PathBuf::from(env::var("OUT_DIR")?);
     let descriptor = out.join("contracts.bin");
     let mut prost = tonic_prost_build::Config::new();
@@ -60,7 +61,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build(&[".spitzli.cloud.v1", ".spitzli.provider.v1"])?;
 
     let path = format!("{source}/bindings.json");
-    println!("cargo:rerun-if-changed={path}");
     let catalog: Catalog = serde_json::from_slice(&fs::read(path)?)?;
     let descriptors = FileDescriptorSet::decode(bytes.as_slice())?;
     let mut methods = std::collections::BTreeMap::new();

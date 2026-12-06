@@ -269,7 +269,7 @@ try {
       run(['bun', 'build', 'tests/node-client.ts', '--target=node', `--outfile=${nodeScript}`]);
       await launch(['node', nodeScript], test, true);
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock']);
-      await launch(['cargo', 'test', '--locked', '-p', 'server', '--', '--ignored'], {
+      await launch(['cargo', 'test', '--locked', '-p', 'server', '--', '--ignored', '--test-threads=1'], {
         ...test, ...remoteConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored`,
         CLOUD_CLOCK_DSN: `${dbAuthority}/cloud_clock`,
       }, true);

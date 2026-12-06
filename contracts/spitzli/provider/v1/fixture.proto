@@ -26,6 +26,8 @@ enum AllocationState {
   ALLOCATION_STATE_DELETED = 2;
   ALLOCATION_STATE_ABSENT = 3;
   ALLOCATION_STATE_REJECTED = 4;
+  // The provider durably accepted the generation. Observe reports its progress.
+  ALLOCATION_STATE_PROGRESSING = 5;
 }
 message Observation {
   AllocationState state = 1;
@@ -35,7 +37,11 @@ message Observation {
 service Container {
   rpc InspectCapabilities(InspectRequest) returns (Capabilities);
   rpc ValidateConfig(FixtureConfig) returns (ConfigStatus);
+  // Repeated or overlapping calls for the same resource, operation and generation must deduplicate.
+  // Older generations must never replace a newer allocation or a deletion tombstone.
   rpc Ensure(Allocation) returns (Observation);
+  // Read authoritative provider state without creating, changing or deleting an allocation.
   rpc Observe(ResourceRef) returns (Observation);
+  // Keep the generation and external reference available to Observe after deletion.
   rpc Delete(Allocation) returns (Observation);
 }

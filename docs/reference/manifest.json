@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "mcpVersion": "2026-07-28",
   "digestAlgorithm": "SHA-256",
-  "sourceDigest": "393edf35290d537a996f89b9ad8465c618612cfbf05e394e1afd9e9a4e02ffcc",
+  "sourceDigest": "0185c318e7a99d0f83b8ec3cc33aca60b4bc13d19d2810525c5aa0b5933a99bf",
   "artifacts": {
     "docs/reference/openapi.json": "df403980b9a645a2bbb8f955f4a55a9b8c495994fe13d61d75c1c3de20f16e1c",
     "docs/reference/asyncapi.json": "6fcd736e9a01afee2bb89a1ffbdc8748d06589543465698df182c0eca7926bbe",

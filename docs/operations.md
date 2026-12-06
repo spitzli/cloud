@@ -26,7 +26,9 @@ The verifier uses the configured issuer's own discovery and JWKS endpoint, RS256
 
 Idempotency keys are scoped to project, principal and action. The prototype retains receipts and event history for the lifetime of the database. Cursor zero starts replay and a cursor ahead of the latest event returns `CURSOR_INVALID`. A terminal or canceled watch leaves the provisioning operation intact. Reconnect with a new one-use ticket and the last processed cursor. Socket frames are limited to 16 KiB, each socket supports one watch, and stalled writes close the socket. Renew identity by reconnecting after its token expires.
 
-An event records pending acceptance, a running worker attempt, a pending retry or a terminal result. Cursors are per operation, and each event has a stable event ID. One reservation covers each app until the provider confirms deletion. Retryable errors have at most four deliveries. After uncertain delivery the Core keeps quota and marks the outcome unknown. Inspect the resource's pinned fixture allocation by its Core resource ID before attempting an operator repair. The current handoff keeps the record blocked for operator inspection.
+An event records pending acceptance, a running worker attempt, a pending retry or a terminal result. Cursors are per operation, and each event has a stable event ID. One reservation covers each app until the provider confirms deletion. The worker observes before retrying an uncertain delivery. A provider that reports progress is polled until it confirms the generation. Automatic mutations have a budget of four worker attempts. If that budget runs out without confirmation, the Core keeps the reservation, marks the outcome unknown and continues read-only checks against the pinned provider. Fetch the operation again or replay from the last cursor to see a later resolution.
+
+The worker accepts a later confirmation only for the requested generation and state. If the provider cannot confirm the effect, the record remains blocked and an operator should inspect the allocation by Core resource ID before intervening.
 
 To inspect the queue without customer content:
 

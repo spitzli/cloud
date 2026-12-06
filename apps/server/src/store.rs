@@ -55,10 +55,16 @@ impl Store {
                 tx.execute("INSERT INTO cloud_schema VALUES (3)", &[])
                     .await?;
             }
-            Some(3) => {}
+            Some(3 | 4) => {}
             Some(_) => {
                 anyhow::bail!("unsupported Cloud database schema; initialize a fresh database")
             }
+        }
+        if version != Some(4) {
+            tx.batch_execute(include_str!("../migrations/provider-reconciliation.sql"))
+                .await?;
+            tx.execute("INSERT INTO cloud_schema VALUES (4)", &[])
+                .await?;
         }
         tx.commit().await?;
         Ok(Self {

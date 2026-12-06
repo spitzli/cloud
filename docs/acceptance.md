@@ -13,6 +13,12 @@ The Snowflake suite verifies decimal IDs through all four interfaces and
 checks the shared PostgreSQL clock across Core instances and during sequence
 exhaustion.
 
+The provider recovery test uses a loopback gRPC provider with persisted fixture
+allocations. It delays one accepted response beyond the old deadline and loses
+another response after committing the allocation. A reopened Core observes
+the result and completes the original order with one allocation. Deleting the
+app then releases its reservation.
+
 ## Baseline
 
 One minimal debug run with one cold start and 100 sequential warm loopback health probes. Binary size 416,016,248 bytes including debug information. Idle RSS 26,852 KiB. Readiness in 127 ms with a 125 ms polling interval. Health response time p50 0.245 ms, p95 0.329 ms and p99 0.430 ms with zero request errors. This is a health and process footprint baseline. It does not measure customer RPC, queue or provider latency under load.
