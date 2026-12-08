@@ -34,3 +34,12 @@ bun apps/operator/server.ts /etc/spitzli/operator.json
 Keep OAuth callback query strings and cookies out of proxy logs. Run
 `just test-config` for the local staff, wizard and customer registration
 flows against Core and PostgreSQL.
+
+## Operator API reference
+
+Open `/docs` on the operator panel. Both the Scalar page and
+`/docs/openapi.json` require a Staff session that the private operator API
+still accepts. The reference covers installation and plugin configuration.
+The panel serves Scalar locally from the pinned dependencies installed by
+`bun install --frozen-lockfile`. Use the private config-serve listener for
+requests to the documented endpoints.

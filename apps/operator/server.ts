@@ -1,10 +1,12 @@
 import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "../console/auth.js";
 import { escaping as e, page, stylesheet } from "../console/view.js";
+import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
+import operatorReference from "./openapi.json";
 
 const LOGIN = "__Host-spitzli-operator-login";
 const SESSION = "__Host-spitzli-operator-session";
 
-type Login = { state: string; verifier: string; expires: number };
+type Login = { state: string; verifier: string; docs?: boolean; expires: number };
 type Session = { accessToken: string; csrf: string; expires: number };
 type Configuration = { revision: number; settings: Record<string, unknown> };
 
@@ -47,6 +49,7 @@ function wizard(current: Configuration, session: Session): Response {
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
+    <nav><a href="/docs">Operator-API</a></nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -90,6 +93,26 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
       const path = url.pathname;
       const session = openCookie<Session>(config, request, SESSION);
       if (request.method === "GET") {
+        const asset = referenceAsset(path);
+        if (asset) return asset;
+        if (path === "/docs" || path === "/docs/openapi.json") {
+          const spec = path === "/docs/openapi.json";
+          const verified = session ? await fetcher(configurationUrl, {
+            method: "HEAD", redirect: "error", signal: AbortSignal.timeout(6000),
+            headers: { authorization: `Bearer ${session.accessToken}` },
+          }) : undefined;
+          if (!verified?.ok) {
+            const status = verified?.status ?? 401;
+            if (spec) return new Response(null, { status, headers: privateReferenceHeaders });
+            if (status === 401) return redirect("/login?next=docs", clearCookie(SESSION));
+            const response = statusPage(status);
+            for (const [key, value] of Object.entries(privateReferenceHeaders)) response.headers.set(key, value);
+            return response;
+          }
+          return spec
+            ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
+            : referencePage("Spitzli Cloud Operator API", true);
+        }
         if (path === "/console.css") return new Response(stylesheet, { headers: { "content-type": "text/css; charset=utf-8" } });
         if (path === "/") {
           return session ? redirect("/setup") : page("Spitzli Cloud Betrieb",
@@ -97,7 +120,8 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
         }
         if (path === "/login") {
           const login = await flow.begin(config.scopes, "login");
-          return redirect(login.destination, sealCookie(config, LOGIN, { state: login.state, verifier: login.verifier }, now() + 600));
+          const docs = url.searchParams.get("next") === "docs";
+          return redirect(login.destination, sealCookie(config, LOGIN, { state: login.state, verifier: login.verifier, docs }, now() + 600));
         }
         if (path === "/api/auth/callback") {
           const login = openCookie<Login>(config, request, LOGIN);
@@ -112,7 +136,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
             response.headers.append("Set-Cookie", clearCookie(LOGIN));
             return response;
           }
-          return redirect("/setup", clearCookie(LOGIN), sealCookie(config, SESSION, { ...token, csrf: random() }, token.expires));
+          return redirect(login.docs ? "/docs" : "/setup", clearCookie(LOGIN), sealCookie(config, SESSION, { ...token, csrf: random() }, token.expires));
         }
         if (path === "/setup") {
           if (!session) return redirect("/");

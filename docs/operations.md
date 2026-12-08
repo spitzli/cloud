@@ -325,6 +325,8 @@ UserInfo on each request. When using the same issuer, include the staff
 audience profile in the public API's deployment YAML so the API rejects
 tokens that also carry that audience. Audit records store the staff issuer
 and subject for installation and plugin changes.
+The operator panel serves the installation and plugin API reference under
+`/docs`. Both the page and its JSON document recheck Staff access.
 
 Grant the named configuration login only the functions and reads used by
 the private service. Configure the storage host allowlist independently

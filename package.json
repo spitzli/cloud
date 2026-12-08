@@ -28,5 +28,8 @@
     "stripe": "23.2.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.56.1"
+  },
+  "dependencies": {
+    "@scalar/api-reference": "1.87.1"
   }
 }

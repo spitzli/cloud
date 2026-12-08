@@ -180,7 +180,7 @@ export async function testInstallationConfig(ctx: Context) {
   assert.equal(sql('SELECT count(*) FROM extension_configuration_audit'), '1');
   const accountToken = (subject: string, org: string, verified: boolean) =>
     issuer.userInfoToken(subject, accountAudience, { azp: accountClient }, { email_verified:verified,[homeClaim]:org });
-  await testOnboarding({
+  const staffPage = await testOnboarding({
     issuer:issuer.origin, core, operatorOrigin, operatorClient:staffClient, operatorAudience:staffAudience, operatorToken:staffToken,
     accountClient, accountAudience, registrationOrganization:organization,
     customer:accountToken('registered-fixture',organization,true),
@@ -198,6 +198,8 @@ export async function testInstallationConfig(ctx: Context) {
   assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'1');
   issuer.revokeUserInfo(staffToken);
   assert.equal((await asStaff(staffToken)).status,401);
+  assert.equal((await staffPage('/docs/openapi.json')).status, 401);
+  assert.equal((await staffPage('/docs')).status, 303);
   const servicePort = await port();
   await launch([server,'config-serve'], {
     CLOUD_CONFIG_DSN: configDsn.href,

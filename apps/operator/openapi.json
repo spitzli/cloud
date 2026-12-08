@@ -1,0 +1,140 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Spitzli Cloud Operator API",
+    "version": "1.0.0",
+    "description": "Configuration for a single Spitzli Cloud installation. Send requests to the private config-serve listener with its configured operator credential."
+  },
+  "security": [{ "operatorBearer": [] }],
+  "paths": {
+    "/v1/operator/config": {
+      "get": {
+        "operationId": "getInstallationConfiguration",
+        "summary": "Read installation configuration",
+        "responses": {
+          "200": { "$ref": "#/components/responses/InstallationConfiguration" },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      },
+      "put": {
+        "operationId": "replaceInstallationConfiguration",
+        "summary": "Replace installation configuration",
+        "description": "Send the complete settings document. A changed storage default applies to new areas. Workers read their concurrency setting on restart.",
+        "parameters": [{ "$ref": "#/components/parameters/Revision" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/InstallationConfiguration" },
+          "409": { "description": "The replacement would change an existing file area's destination." },
+          "412": { "description": "The revision in If-Match is stale." },
+          "428": { "description": "A valid If-Match header is required." },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      }
+    },
+    "/v1/operator/plugin/{instance}": {
+      "parameters": [
+        { "name": "instance", "in": "path", "required": true, "schema": { "type": "string" }, "example": "default" }
+      ],
+      "get": {
+        "operationId": "getPluginConfiguration",
+        "summary": "Read plugin configuration and contract",
+        "responses": {
+          "200": {
+            "description": "Current configuration and the approved plugin contract.",
+            "headers": { "ETag": { "$ref": "#/components/headers/Revision" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/PluginSnapshot" },
+                    { "type": "object", "required": ["contract"], "properties": { "contract": { "type": "object" } } }
+                  ]
+                }
+              }
+            }
+          },
+          "404": { "description": "The plugin is unavailable for this instance." },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      },
+      "put": {
+        "operationId": "replacePluginConfiguration",
+        "summary": "Replace plugin configuration",
+        "description": "The request is Protobuf JSON matching the configuration schema in the approved plugin contract.",
+        "parameters": [{ "$ref": "#/components/parameters/Revision" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved plugin configuration.",
+            "headers": { "ETag": { "$ref": "#/components/headers/Revision" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PluginSnapshot" } } }
+          },
+          "412": { "description": "The instance, approval or revision has changed." },
+          "428": { "description": "A valid If-Match header is required." },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "operatorBearer": { "type": "http", "scheme": "bearer" }
+    },
+    "parameters": {
+      "Revision": {
+        "name": "If-Match", "in": "header", "required": true,
+        "description": "The quoted ETag from the latest GET.",
+        "schema": { "$ref": "#/components/schemas/RevisionTag" }
+      }
+    },
+    "headers": {
+      "Revision": { "description": "The quoted settings revision.", "schema": { "$ref": "#/components/schemas/RevisionTag" } }
+    },
+    "responses": {
+      "InstallationConfiguration": {
+        "description": "Current installation settings.",
+        "headers": { "ETag": { "$ref": "#/components/headers/Revision" } },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["revision", "settings"],
+              "properties": {
+                "revision": { "type": "integer", "minimum": 0 },
+                "settings": { "$ref": "#/components/schemas/Settings" }
+              }
+            }
+          }
+        }
+      },
+      "Failure": { "description": "Invalid input, access denied or service unavailable." }
+    },
+    "schemas": {
+      "RevisionTag": { "type": "string", "pattern": "^\"[0-9]+\"$", "examples": ["\"0\""] },
+      "Settings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "worker_concurrency": { "type": ["integer", "null"], "minimum": 1, "maximum": 8 },
+          "file_storage": {
+            "type": ["object", "null"],
+            "description": "Named backends and placement by purpose, with optional per-workspace overrides. Use references to files in the configured secret store."
+          }
+        }
+      },
+      "PluginSnapshot": {
+        "type": "object", "required": ["revision", "configuration"],
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "configuration": { "type": "object" }
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,7 @@
 import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
 import { escaping as e, page, stylesheet } from "./view.js";
+import { referenceAsset, referencePage } from "../api-reference.js";
+import publicReference from "../../docs/reference/openapi.json";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
@@ -217,10 +219,19 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
           clearCookie(ACCOUNT_LOGIN), clearCookie(ACCOUNT_SESSION));
       }
       if (request.method === "GET") {
+        const asset = referenceAsset(path);
+        if (asset) return asset;
+        if (path === "/docs") return referencePage("Spitzli Cloud API");
+        if (path === "/docs/openapi.json") {
+          const servers = config.publicApiOrigin ? [{ url: config.publicApiOrigin }] : undefined;
+          return Response.json({ ...publicReference, servers }, {
+            headers: { "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" },
+          });
+        }
         if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });
         if (path === "/") {
-          const account = accountFlow ? '<nav><a href="/register">Konto erstellen</a><a href="/account">Mein Konto</a></nav>' : "";
-          return page("App öffnen", `${account}<section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
+          const account = accountFlow ? '<a href="/register">Konto erstellen</a><a href="/account">Mein Konto</a>' : "";
+          return page("App öffnen", `<nav>${account}<a href="/docs">API-Referenz</a></nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");

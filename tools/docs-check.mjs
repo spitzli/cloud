@@ -4,7 +4,15 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-await SwaggerParser.validate('docs/reference/openapi.json');
+const publicReference = await SwaggerParser.validate('docs/reference/openapi.json');
+const operatorReference = await SwaggerParser.validate('apps/operator/openapi.json');
+const isOperatorRoute = path => path === '/v1/operator' || path.startsWith('/v1/operator/');
+if (Object.keys(publicReference.paths).some(path => isOperatorRoute(path) || path.startsWith('/internal/'))) {
+  throw new Error('Public API reference includes a private route');
+}
+if (Object.keys(operatorReference.paths).some(path => !isOperatorRoute(path))) {
+  throw new Error('Operator API reference includes a public route');
+}
 const { diagnostics, document } = await new Parser().parse(readFileSync('docs/reference/asyncapi.json', 'utf8'));
 if (!document || diagnostics.some(item => item.severity === 0)) throw new Error(JSON.stringify(diagnostics, null, 2));
 

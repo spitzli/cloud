@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createConsole } from '../apps/console/server';
 import { createOperator } from '../apps/operator/server';
 import { challenge, type ConsoleConfig, type Fetch } from '../apps/console/auth';
+import { asRecord } from '../tests/client';
 
 type Surface = (request: Request) => Promise<Response>;
 type Context = {
@@ -70,14 +71,32 @@ export async function testOnboarding(ctx: Context) {
   const staffFlow = mockOAuth(staff, ctx.operatorClient, '/api/auth/callback', ctx.operatorToken);
   const operator = createOperator(staff, staffFlow.fetcher);
   assert.equal((await operator(new Request(staff.origin + '/setup'))).status, 303);
-  const started = await operator(new Request(staff.origin + '/login'));
+  const anonymousDocs = await operator(new Request(staff.origin + '/docs'));
+  assert.equal(anonymousDocs.status, 303);
+  assert.equal(anonymousDocs.headers.get('location'), '/login?next=docs');
+  const anonymousSpec = await operator(new Request(staff.origin + '/docs/openapi.json'));
+  assert.equal(anonymousSpec.status, 401);
+  assert.equal(await anonymousSpec.text(), '');
+  const started = await operator(new Request(staff.origin + '/login?next=docs'));
   const requested = staffFlow.seenAuthorize(started.headers.get('location'));
   assert.equal(requested.searchParams.get('prompt'), 'login');
   const staffLogin = cookie(started, '__Host-spitzli-operator-login=');
   assert.equal((await callback(operator, staff.origin, '/api/auth/callback', 'unexpected-state', staffLogin)).status, 400);
   const signedIn = await callback(operator, staff.origin, '/api/auth/callback', requested.searchParams.get('state'), staffLogin);
-  assert.equal(signedIn.headers.get('location'), '/setup');
+  assert.equal(signedIn.headers.get('location'), '/docs');
   const session = cookie(signedIn, '__Host-spitzli-operator-session=');
+  const staffPage = (path: string) => operator(new Request(staff.origin + path, { headers: { cookie: session } }));
+  const docs = await staffPage('/docs');
+  assert.equal(docs.status, 200);
+  assert.match(docs.headers.get('cache-control') ?? '', /private, no-store/);
+  assert.match(await docs.text(), /src="\/docs\/scalar\.js"/);
+  const spec = await staffPage('/docs/openapi.json');
+  assert.equal(spec.status, 200);
+  assert.equal(spec.headers.get('vary'), 'Cookie');
+  assert.match(spec.headers.get('cache-control') ?? '', /private, no-store/);
+  const privateSpec = await spec.text();
+  assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), ['/v1/operator/config', '/v1/operator/plugin/{instance}']);
+  assert(!privateSpec.includes(ctx.operatorToken) && !privateSpec.includes(ctx.operatorOrigin));
   const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));
   assert.equal(view.status, 200);
   const html = await view.text();
@@ -104,12 +123,20 @@ export async function testOnboarding(ctx: Context) {
   }));
   assert.equal(placement.status, 303);
 
-  const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core,
+  const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core, publicApiOrigin: 'https://api.fixture.test',
     clientId: 'fixture-product-client', scopes: 'openid',
     accounts: { clientId: ctx.accountClient, scopes: `openid email audience:${ctx.accountAudience}`,
       registrationOrganization: ctx.registrationOrganization } };
   const accountFlow = mockOAuth(console, ctx.accountClient, '/api/account/callback', ctx.customer);
   const customer = createConsole(console, accountFlow.fetcher);
+  const publicDocs = await customer(new Request(console.origin + '/docs'));
+  assert.equal(publicDocs.status, 200);
+  assert.match(await publicDocs.text(), /src="\/docs\/scalar\.js"/);
+  const publicSpec = await customer(new Request(console.origin + '/docs/openapi.json'));
+  assert.equal(publicSpec.status, 200);
+  const publicDocument = await publicSpec.text();
+  assert(!publicDocument.includes('/v1/operator') && !publicDocument.includes('/internal/'));
+  assert.deepEqual(asRecord(JSON.parse(publicDocument)).servers, [{ url: console.publicApiOrigin }]);
   async function register(token: string) {
     accountFlow.token(token);
     const kickoff = await customer(new Request(console.origin + '/register?organization=ignored'));
@@ -133,5 +160,7 @@ export async function testOnboarding(ctx: Context) {
   assert(overview.includes('Persönlicher Workspace'));
   assert(!overview.includes(ctx.customer));
   assert.equal((await operator(new Request(staff.origin + '/setup', { headers: { cookie: accountCookie } }))).status, 303);
+  assert.equal((await operator(new Request(staff.origin + '/docs/openapi.json', { headers: { cookie: accountCookie } }))).status, 401);
   assert.equal((await register(ctx.customer)).headers.get('location'), '/account');
+  return staffPage;
 }
