@@ -138,8 +138,8 @@ predefined roles are shared by all workspaces.
 | Title | Role key | Permissions |
 |---|---|---|
 | Reader | `viewer` | `apps.read` |
-| Writer | `operator` | `apps.read`, `apps.update` |
-| Admin | `deployer` | `apps.read`, `apps.create`, `apps.update`, `apps.delete` |
+| Writer | `operator` | `apps.read`, `apps.update`, `apps.deploy` |
+| Admin | `deployer` | `apps.read`, `apps.create`, `apps.update`, `apps.delete`, `apps.deploy` |
 | Owner | `owner` | Admin app permissions and workspace membership, invitation and role management |
 
 Use the role catalog to select from the supported app permissions when
