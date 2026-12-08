@@ -168,6 +168,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "extension_configuration",
         sql: include_str!("../../../migrations/0034_extension_configuration.sql"),
     },
+    Migration {
+        version: 35,
+        name: "staff_configuration_actor",
+        sql: include_str!("../../../migrations/0035_staff_configuration_actor.sql"),
+    },
 ];
 
 impl Migration {

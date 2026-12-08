@@ -21,8 +21,9 @@ commit together. The audit records the database operator identity, source,
 request ID and changed sections, without configuration payloads.
 
 The operator API is a separate loopback listener with a named database
-login and a private bearer credential file. The production web panel needs a
-staff identity flow and a server-side client for this API. Host-local trust
+login. It accepts a dedicated staff OIDC profile or a private machine bearer
+credential file. The [operator panel](../../apps/operator/README.md) calls the
+API server-side with the staff credential. Host-local trust
 roots, executable paths and secret resolution stay with deployment
 configuration. Ordinary product APIs cannot change the installation settings.
 

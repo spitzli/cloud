@@ -12,7 +12,7 @@ use server::{
     application::builds::BuildConfig,
     cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
     extension::ExtensionFiles,
-    identity::AccountIdentityConfig,
+    identity::{AccountIdentityConfig, OperatorIdentityConfig},
     storage::file_config::FileStorageConfig,
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
@@ -24,6 +24,7 @@ pub struct Config {
     cache: Option<Cache>,
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
+    pub operator_identity: Option<OperatorIdentityConfig>,
     pub mcp_delegations: Option<McpDelegationConfig>,
     pub extension: Option<ExtensionFiles>,
     pub builds: Option<BuildConfig>,

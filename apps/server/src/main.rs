@@ -114,14 +114,25 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string(&updated)?);
         } else {
             let bind = local_address("CLOUD_CONFIG_LISTEN", "127.0.0.1:8090")?;
-            let token = env::var("CLOUD_CONFIG_TOKEN_FILE")?;
-            let plugin = config::Config::load(config_path.as_deref())?
+            let token = env::var_os("CLOUD_CONFIG_TOKEN_FILE").map(PathBuf::from);
+            let config = config::Config::load(config_path.as_deref())?;
+            let operator = config
+                .operator_identity
+                .map(|profile| {
+                    server::identity::OperatorIdentity::new(
+                        profile,
+                        Arc::new(server::cache::MemoryJwksCache::default()),
+                    )
+                })
+                .transpose()?;
+            let plugin = config
                 .extension
                 .map(|files| extension::validate(&files.manifest, &files.descriptors))
                 .transpose()?;
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
-                std::path::Path::new(&token),
+                token.as_deref(),
+                operator,
                 plugin,
             )?;
             let shutdown = process_shutdown()?;
@@ -501,6 +512,7 @@ async fn main() -> anyhow::Result<()> {
                 .mcp_delegations
                 .as_ref()
                 .map(|settings| settings.client_id.clone()),
+            config.operator_identity.as_ref(),
         )?),
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),

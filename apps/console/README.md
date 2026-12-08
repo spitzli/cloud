@@ -34,6 +34,31 @@ query strings and cookies out of reverse-proxy and request logs.
 bun apps/console/server.ts /etc/spitzli/console.json
 ```
 
+## Customer registration
+
+Add the following `accounts` section to the Console JSON file. Use the
+immutable Zitadel ID of `Cloud` and a dedicated public account client with
+JWT access tokens, S256 PKCE and the exact callback
+`https://console.example.com/api/account/callback`.
+
+```json
+{
+  "accounts": {
+    "clientId": "ACCOUNT_CLIENT_ID",
+    "scopes": "openid email urn:zitadel:iam:user:resourceowner urn:zitadel:iam:org:project:id:ACCOUNT_RESOURCE_ID:aud",
+    "registrationOrganization": "CLOUD_ORG_ID"
+  }
+}
+```
+
+`/register` opens the branded hosted sign-up in that organization.
+`/account/sign-in` signs in an existing user. In both cases Core verifies
+email and the home organization before ensuring the personal workspace.
+Enable [the Core account profile](../../docs/operations.md#account-onboarding)
+and verify mail delivery and the return to Console before exposing sign-up.
+
+## GitHub repository verification
+
 In the Core profile that already defines `github_webhook` and
 `github_reporting` on an app, configure the GitHub App user OAuth client.
 Mount its client secret in a file owned by the Core API user with mode `0600`.

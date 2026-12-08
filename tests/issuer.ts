@@ -11,7 +11,7 @@ export const allScopes = 'apps.create apps.read apps.update apps.delete';
 
 export function startIssuer() {
   let available = true;
-  const accountTokens = new Map<string, { sub: string; email_verified: boolean; email?: string }>();
+  const accountTokens = new Map<string, Record<string, unknown>>();
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -42,9 +42,13 @@ export function startIssuer() {
     return `${body}.${sign('sha256', Buffer.from(body), privateKey).toString('base64url')}`;
   };
   function accountToken(subject: string, verified = true, claims: Record<string, unknown> = {}, email?: string) {
-    const bearer = token(subject, accountAudience, 'openid email', 300, { azp: accountClient, ...claims });
-    accountTokens.set(bearer, { sub: subject, email_verified: verified, email });
+    return userInfoToken(subject, accountAudience, { azp: accountClient, ...claims }, { email_verified: verified, email });
+  }
+  function userInfoToken(subject: string, audience: string | string[], claims: Record<string, unknown>, info: Record<string, unknown>) {
+    const bearer = token(subject, audience, 'openid email', 300, { jti: crypto.randomUUID(), ...claims });
+    accountTokens.set(bearer, { sub: subject, ...info });
     return bearer;
   }
-  return { origin, token, accountToken, setAvailable: (next: boolean) => { available = next; }, stop: () => server.stop(true) };
+  return { origin, token, accountToken, userInfoToken, revokeUserInfo: (bearer: string) => accountTokens.delete(bearer),
+    setAvailable: (next: boolean) => { available = next; }, stop: () => server.stop(true) };
 }

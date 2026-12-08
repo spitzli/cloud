@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
+import { accountAudience, accountClient, apiAudience, type startIssuer } from '../tests/issuer';
+import { testOnboarding } from './onboarding-evidence';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -13,6 +15,7 @@ type Context = {
   userToken: string;
   adminDsn: string;
   base: Settings;
+  issuer: ReturnType<typeof startIssuer>;
   run(this: void, command: string[], settings?: Settings): string;
   launch(this: void, command: string[], settings: Settings): Promise<unknown>;
   port(this: void): Promise<number>;
@@ -20,11 +23,22 @@ type Context = {
 };
 
 export async function testInstallationConfig(ctx: Context) {
-  const { dir, server, base, run, launch, port, until, adminDsn } = ctx;
+  const { dir, server, base, run, launch, port, until, adminDsn, issuer } = ctx;
   const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
   const [operatorPort, providerPort, corePort] = await Promise.all([port(), port(), port()]);
   const operatorOrigin = `http://127.0.0.1:${operatorPort}`;
   const operatorToken = randomBytes(32).toString('hex');
+  const staffAudience = 'sandbox-staff', staffClient = 'sandbox-staff-client';
+  const staffSubject = 'staff-fixture';
+  const organization = '1000001';
+  const homeClaim = 'urn:zitadel:iam:user:resourceowner:id';
+  const staffToken = issuer.userInfoToken(staffSubject, staffAudience, { azp: staffClient }, {
+    email_verified: true, [homeClaim]: '1000002',
+  });
+  const staffIdentity = { issuer: issuer.origin, audience: staffAudience, client_id: staffClient, subjects: [staffSubject],
+    userinfo_url: `${issuer.origin}/userinfo`, required_userinfo_claim: { name: homeClaim, value: '1000002' } };
+  const accounts = { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo`,
+    required_userinfo_claim: { name: homeClaim, value: organization }, self_service_registration: true };
   const providerToken = randomBytes(32).toString('hex');
   const operatorKey = resolve(dir, 'config-operator.token');
   const providerKey = resolve(dir, 'config-example-provider.token');
@@ -59,7 +73,7 @@ export async function testInstallationConfig(ctx: Context) {
     backends, placement: { customer_files: { default: fallback, workspaces: { [workspaceB]: 'objects' } } },
   });
   const write = (concurrency: number, fallback: string) =>
-    writeFileSync(file, JSON.stringify({ extension, worker_concurrency: concurrency,
+    writeFileSync(file, JSON.stringify({ extension, operator_identity: staffIdentity, accounts, worker_concurrency: concurrency,
       file_storage: fileStorage(fallback) }), { mode: 0o600 });
   write(1, 'box');
   run([server, '--config', file, 'extension', 'install'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
@@ -70,19 +84,36 @@ export async function testInstallationConfig(ctx: Context) {
   });
   await launch([server, '--config', file, 'config-serve'], {
     CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: `127.0.0.1:${operatorPort}`,
-    CLOUD_CONFIG_TOKEN_FILE: operatorKey, CLOUD_CONFIG_STORAGE_HOSTS: 'box.example.test,objects.example.test',
+    CLOUD_CONFIG_STORAGE_HOSTS: 'box.example.test,objects.example.test',
   });
   const configPath = '/v1/operator/config';
   const pluginPath = '/v1/operator/plugin/default';
   const operator = (path: string, value?: object, revision?: string) =>
     fetch(operatorOrigin + path, { method: value ? 'PUT' : 'GET', headers: {
-      authorization: `Bearer ${operatorToken}`,
+      authorization: `Bearer ${staffToken}`,
       ...(value ? { 'content-type': 'application/json' } : {}),
       ...(revision ? { 'if-match': revision } : {}),
     }, body: value && JSON.stringify(value) });
   const snapshot = async () => asRecord(await (await operator(configPath)).json());
+  const asStaff = (token: string, path = configPath, value?: object, revision?: string) =>
+    fetch(operatorOrigin + path, { method: value ? 'PUT' : 'GET', headers: {
+      authorization: `Bearer ${token}`,
+      ...(value ? { 'content-type': 'application/json' } : {}),
+      ...(revision ? { 'if-match': revision } : {}),
+    }, body: value && JSON.stringify(value) });
   await until('first configuration import', async () => (await snapshot()).revision === 1);
   assert.equal((await fetch(operatorOrigin + configPath)).status, 401);
+  for (const denied of [
+    { token: ctx.userToken, status: 401 },
+    { token: operatorToken, status: 401 },
+    { token: issuer.userInfoToken(staffSubject,[staffAudience,apiAudience],{ azp: staffClient },{ email_verified:true }), status:401 },
+    { token: issuer.userInfoToken(staffSubject,staffAudience,{ azp: accountClient },{ email_verified:true }), status:401 },
+    { token: issuer.userInfoToken(staffSubject,staffAudience,{ azp:staffClient,act:{sub:'fixture'} },{ email_verified:true }), status:401 },
+    { token: issuer.userInfoToken('unlisted-staff',staffAudience,{ azp: staffClient },{ email_verified:true }), status:403 },
+    { token: issuer.userInfoToken(staffSubject,staffAudience,{ azp: staffClient },{ email_verified:true,[homeClaim]:organization }), status:403 },
+    { token: issuer.userInfoToken(staffSubject,staffAudience,{ azp:staffClient },{ email_verified:true,[homeClaim]:'1000002',sub:'other' }), status:403 },
+  ]) assert.equal((await asStaff(denied.token)).status,denied.status);
+  assert.equal((await asStaff(staffToken)).status,200);
   const initial = await operator(configPath);
   assert.equal(initial.headers.get('etag'), '"1"');
   const initialSettings = asRecord(asRecord(await initial.json()).settings);
@@ -132,16 +163,47 @@ export async function testInstallationConfig(ctx: Context) {
   });
   const core = `http://127.0.0.1:${corePort}`;
   await until('plugin API', async () => (await fetch(core + '/healthz')).ok);
+  const mixed = issuer.token('developer-a',[apiAudience,staffAudience]);
+  assert.equal((await fetch(`${core}/v1/projects/${ctx.project}/apps`,{headers:{authorization:`Bearer ${mixed}`}})).status,401);
+  assert.equal((await fetch(`${core}/v1/account/register`,{method:'POST',headers:{authorization:`Bearer ${staffToken}`}})).status,401);
   const plugin = await operator(pluginPath);
   assert.equal(plugin.status, 200);
   const described = asRecord(asRecord(await plugin.json()).contract);
   assert(Array.isArray(described.ui) && described.ui.length === 2);
   assert(asRecord(described.configuration).message === 'example.projectstatus.v1.ProjectStatusConfiguration');
   assert.equal((await operator(pluginPath, { unexpected: 'invalid' }, '"0"')).status, 400);
-  assert.equal((await operator(pluginPath, { statusLabel: 'configured' }, '"0"')).status, 200);
+  assert.equal((await asStaff(staffToken,pluginPath, { statusLabel: 'configured' }, '"0"')).status, 200);
   assert.equal((await operator(pluginPath, { statusLabel: 'stale' }, '"0"')).status, 412);
   const extensionPath = `/v1/projects/${ctx.project}/extensions/example.projectstatus.v1/status`;
   await until('configured plugin receives typed settings', async () =>
     asRecord(await (await fetch(core + extensionPath, { headers: { authorization: `Bearer ${ctx.userToken}` } })).json()).status === 'configured');
   assert.equal(sql('SELECT count(*) FROM extension_configuration_audit'), '1');
+  const accountToken = (subject: string, org: string, verified: boolean) =>
+    issuer.userInfoToken(subject, accountAudience, { azp: accountClient }, { email_verified:verified,[homeClaim]:org });
+  await testOnboarding({
+    issuer:issuer.origin, core, operatorOrigin, operatorClient:staffClient, operatorAudience:staffAudience, operatorToken:staffToken,
+    accountClient, accountAudience, registrationOrganization:organization,
+    customer:accountToken('registered-fixture',organization,true),
+    unverified:accountToken('unverified-fixture',organization,false),
+    otherOrganization:accountToken('wrong-org-fixture','1000003',true),
+  });
+  assert.equal(sql("SELECT count(*) FROM identities i JOIN personal_workspaces w ON w.principal=i.principal WHERE i.subject='registered-fixture'"),'1');
+  assert.equal(sql("SELECT count(*) FROM identities WHERE subject IN ('unverified-fixture','wrong-org-fixture')"),'0');
+  assert.equal(sql(`SELECT count(*) FROM installation_config_audit WHERE revision IN (4,5) AND staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`), '2');
+  const saved = asRecord(asRecord(await (await asStaff(staffToken)).json()).settings);
+  const placement = asRecord(asRecord(asRecord(saved.file_storage).placement).customer_files);
+  assert.equal(saved.worker_concurrency, 5);
+  assert.equal(placement.default, 'box');
+  assert.equal(asRecord(placement.workspaces)[workspaceB], 'objects');
+  assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'1');
+  issuer.revokeUserInfo(staffToken);
+  assert.equal((await asStaff(staffToken)).status,401);
+  const servicePort = await port();
+  await launch([server,'config-serve'], {
+    CLOUD_CONFIG_DSN: configDsn.href,
+    CLOUD_CONFIG_LISTEN: `127.0.0.1:${servicePort}`,
+    CLOUD_CONFIG_TOKEN_FILE: operatorKey,
+  });
+  await until('separate service credential mode', async () => (await fetch(
+    `http://127.0.0.1:${servicePort}${configPath}`, { headers:{authorization:`Bearer ${operatorToken}`} })).status===200);
 }

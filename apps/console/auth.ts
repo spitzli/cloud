@@ -11,6 +11,13 @@ export type ConsoleConfig = {
   bind: string;
   port: number;
   key: Buffer;
+  accounts?: AccountSignInConfig;
+};
+
+export type AccountSignInConfig = {
+  clientId: string;
+  scopes: string;
+  registrationOrganization: string;
 };
 
 export function exactOrigin(input: string, allowLoopback: boolean): string {
@@ -40,13 +47,26 @@ export function loadConfig(file: string): ConsoleConfig {
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid Console port");
   const bind = input.bind ?? "127.0.0.1";
   if (typeof bind !== "string" || !bind) throw new Error("Invalid Console bind address");
+  let accounts: AccountSignInConfig | undefined;
+  if (input.accounts !== undefined) {
+    const account = input.accounts as Partial<AccountSignInConfig> | null;
+    if (!account || typeof account.clientId !== "string" || account.clientId === required("clientId")
+      || !/^[!-~]{1,256}$/.test(account.clientId)
+      || typeof account.scopes !== "string" || !account.scopes.split(/\s+/).includes("openid")
+      || !account.scopes.split(/\s+/).includes("email")
+      || account.scopes.split(/\s+/).some(scope => scope.startsWith("urn:zitadel:iam:org:id:") || scope.startsWith("urn:zitadel:iam:org:domain:"))
+      || typeof account.registrationOrganization !== "string" || !/^[1-9][0-9]{0,19}$/.test(account.registrationOrganization)) {
+      throw new Error("Invalid dedicated Console account identity profile");
+    }
+    accounts = { clientId: account.clientId, scopes: account.scopes, registrationOrganization: account.registrationOrganization };
+  }
   return {
     origin: exactOrigin(required("origin"), false),
     coreOrigin: exactOrigin(required("coreOrigin"), true),
     issuer: exactOrigin(required("issuer"), true),
     clientId: required("clientId"),
     scopes: required("scopes"),
-    bind, port,
+    bind, port, accounts,
     key: Buffer.from(raw, "hex"),
   };
 }
@@ -100,7 +120,7 @@ export function openCookie<T extends { expires: number }>(
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export function discovery(config: ConsoleConfig, fetcher: Fetch) {
+export function discovery(config: Pick<ConsoleConfig, "issuer">, fetcher: Fetch) {
   let cached: { value: { authorize: string; token: string }; expires: number } | undefined;
   return async () => {
     if (cached && cached.expires > now()) return cached.value;
@@ -119,5 +139,42 @@ export function discovery(config: ConsoleConfig, fetcher: Fetch) {
     const value = { authorize: meta.authorization_endpoint, token: meta.token_endpoint };
     cached = { value, expires: now() + 300 };
     return value;
+  };
+}
+
+export function authorizationCode(
+  config: Pick<ConsoleConfig, "issuer" | "clientId" | "scopes">,
+  fetcher: Fetch,
+  callback: string,
+) {
+  const oidc = discovery(config, fetcher);
+  return {
+    async begin(scopes = config.scopes, prompt?: "create" | "login") {
+      const provider = await oidc();
+      const state = random(), verifier = random();
+      const destination = new URL(provider.authorize);
+      destination.search = new URLSearchParams({
+        client_id: config.clientId, response_type: "code", redirect_uri: callback,
+        scope: scopes, state, code_challenge: challenge(verifier), code_challenge_method: "S256",
+        ...(prompt ? { prompt } : {}),
+      }).toString();
+      return { destination: destination.href, state, verifier };
+    },
+    async exchange(code: string, verifier: string) {
+      const provider = await oidc();
+      const response = await fetcher(provider.token, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(6000),
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code", client_id: config.clientId,
+          redirect_uri: callback, code, code_verifier: verifier,
+        }),
+      });
+      if (!response.ok) return;
+      const token = await response.json() as { access_token?: string; token_type?: string; expires_in?: number };
+      if (!token.access_token || !/^[!-~]{1,12288}$/.test(token.access_token) || token.token_type?.toLowerCase() !== "bearer" ||
+          typeof token.expires_in !== "number" || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) return;
+      return { accessToken: token.access_token, expires: now() + Math.min(token.expires_in, 3600) };
+    },
   };
 }

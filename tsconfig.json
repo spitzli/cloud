@@ -19,6 +19,7 @@
   },
   "include": [
     "apps/console/**/*.ts",
+    "apps/operator/**/*.ts",
     "packages/client/**/*.ts",
     "tests/**/*.ts",
     "tools/sandbox.ts"

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { createConsole } from '../apps/console/server';
+import { createOperator } from '../apps/operator/server';
+import { challenge, type ConsoleConfig, type Fetch } from '../apps/console/auth';
+
+type Surface = (request: Request) => Promise<Response>;
+type Context = {
+  issuer: string;
+  operatorOrigin: string;
+  core: string;
+  operatorClient: string;
+  operatorAudience: string;
+  operatorToken: string;
+  accountClient: string;
+  accountAudience: string;
+  registrationOrganization: string;
+  customer: string;
+  unverified: string;
+  otherOrganization: string;
+};
+
+function cookie(response: Response, prefix: string) {
+  const found = response.headers.getSetCookie().find(value => value.startsWith(prefix));
+  assert(found);
+  return found.split(';')[0]!;
+}
+
+function mockOAuth(config: ConsoleConfig, client: string, originPath: string, initialToken: string) {
+  let token = initialToken;
+  let challengeSent = '';
+  const fetcher: Fetch = (url, init) => {
+    if (url === `${config.issuer}/.well-known/openid-configuration`) {
+      return Promise.resolve(Response.json({
+        issuer: config.issuer, authorization_endpoint: `${config.issuer}/authorize`, token_endpoint: `${config.issuer}/token`,
+      }));
+    }
+    if (url === `${config.issuer}/token`) {
+      assert(init?.body instanceof URLSearchParams);
+      assert.equal(init.body.get('client_id'), client);
+      assert.equal(init.body.get('redirect_uri'), config.origin + originPath);
+      assert.equal(challenge(init.body.get('code_verifier') ?? ''), challengeSent);
+      return Promise.resolve(Response.json({ token_type: 'Bearer', access_token: token, expires_in: 300 }));
+    }
+    return fetch(url, init);
+  };
+  return {
+    fetcher, token: (next: string) => { token = next; },
+    seenAuthorize: (location: string | null) => {
+      assert(location);
+      const request = new URL(location);
+      assert.equal(request.origin, config.issuer);
+      assert.equal(request.searchParams.get('code_challenge_method'), 'S256');
+      assert.equal(request.searchParams.get('client_id'), client);
+      challengeSent = request.searchParams.get('code_challenge') ?? '';
+      return request;
+    },
+  };
+}
+
+async function callback(surface: Surface, origin: string, path: string, state: string | null, authorizationCookie: string) {
+  assert(state);
+  return surface(new Request(`${origin}${path}?code=fixture-code&state=${encodeURIComponent(state)}`, { headers: { cookie: authorizationCookie } }));
+}
+
+export async function testOnboarding(ctx: Context) {
+  const base = { issuer: ctx.issuer, key: randomBytes(32), bind: '127.0.0.1', port: 3000 };
+  const staff = { ...base, origin: 'https://ops.fixture.test', coreOrigin: ctx.operatorOrigin,
+    clientId: ctx.operatorClient, scopes: `openid email audience:${ctx.operatorAudience}` };
+  const staffFlow = mockOAuth(staff, ctx.operatorClient, '/api/auth/callback', ctx.operatorToken);
+  const operator = createOperator(staff, staffFlow.fetcher);
+  assert.equal((await operator(new Request(staff.origin + '/setup'))).status, 303);
+  const started = await operator(new Request(staff.origin + '/login'));
+  const requested = staffFlow.seenAuthorize(started.headers.get('location'));
+  assert.equal(requested.searchParams.get('prompt'), 'login');
+  const staffLogin = cookie(started, '__Host-spitzli-operator-login=');
+  assert.equal((await callback(operator, staff.origin, '/api/auth/callback', 'unexpected-state', staffLogin)).status, 400);
+  const signedIn = await callback(operator, staff.origin, '/api/auth/callback', requested.searchParams.get('state'), staffLogin);
+  assert.equal(signedIn.headers.get('location'), '/setup');
+  const session = cookie(signedIn, '__Host-spitzli-operator-session=');
+  const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));
+  assert.equal(view.status, 200);
+  const html = await view.text();
+  assert(html.includes('Datenbank') && html.includes('customer_files'));
+  assert(!html.includes(ctx.operatorToken));
+  const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1];
+  const revision = /name="revision" value="([^"]+)"/.exec(html)?.[1];
+  assert(csrf && revision === '3');
+  const submit = (origin: string, expected: string, proof = csrf) => operator(new Request(staff.origin + '/setup', {
+    method: 'POST', headers: { origin, cookie: session },
+    body: new URLSearchParams({ action: 'workers', csrf: proof, revision: expected, lanes: '5' }),
+  }));
+  assert.equal((await submit('https://outside.fixture.test', revision)).status, 403);
+  assert.equal((await submit(staff.origin, revision, 'wrong-proof')).status, 403);
+  assert.equal((await submit(staff.origin, '1')).status, 412);
+  assert.equal((await submit(staff.origin, revision)).status, 303);
+  assert.equal((await submit(staff.origin, revision)).status, 412);
+  const updated = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));
+  const currentRevision = /name="revision" value="([^"]+)"/.exec(await updated.text())?.[1];
+  assert.equal(currentRevision, '4');
+  const placement = await operator(new Request(staff.origin + '/setup', {
+    method: 'POST', headers: { origin: staff.origin, cookie: session },
+    body: new URLSearchParams({ action: 'placement', csrf, revision: currentRevision, purpose: 'customer_files', backend: 'box' }),
+  }));
+  assert.equal(placement.status, 303);
+
+  const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core,
+    clientId: 'fixture-product-client', scopes: 'openid',
+    accounts: { clientId: ctx.accountClient, scopes: `openid email audience:${ctx.accountAudience}`,
+      registrationOrganization: ctx.registrationOrganization } };
+  const accountFlow = mockOAuth(console, ctx.accountClient, '/api/account/callback', ctx.customer);
+  const customer = createConsole(console, accountFlow.fetcher);
+  async function register(token: string) {
+    accountFlow.token(token);
+    const kickoff = await customer(new Request(console.origin + '/register?organization=ignored'));
+    const request = accountFlow.seenAuthorize(kickoff.headers.get('location'));
+    assert.equal(request.searchParams.get('prompt'), 'create');
+    assert.equal(request.searchParams.get('scope'), `${console.accounts.scopes} urn:zitadel:iam:org:id:${ctx.registrationOrganization}`);
+    const login = cookie(kickoff, '__Host-spitzli-account-login=');
+    return callback(customer, console.origin, '/api/account/callback', request.searchParams.get('state'), login);
+  }
+  for (const token of [ctx.unverified, ctx.otherOrganization]) {
+    const denied = await register(token);
+    assert.equal(denied.status, 403);
+    assert(!denied.headers.getSetCookie().some(value => value.startsWith('__Host-spitzli-account-session=')));
+  }
+  const completed = await register(ctx.customer);
+  assert.equal(completed.headers.get('location'), '/account');
+  const accountCookie = cookie(completed, '__Host-spitzli-account-session=');
+  const account = await customer(new Request(console.origin + '/account', { headers: { cookie: accountCookie } }));
+  assert.equal(account.status, 200);
+  const overview = await account.text();
+  assert(overview.includes('Persönlicher Workspace'));
+  assert(!overview.includes(ctx.customer));
+  assert.equal((await operator(new Request(staff.origin + '/setup', { headers: { cookie: accountCookie } }))).status, 303);
+  assert.equal((await register(ctx.customer)).headers.get('location'), '/account');
+}

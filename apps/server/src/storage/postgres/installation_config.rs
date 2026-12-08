@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use tokio_postgres::GenericClient;
 
 use super::{migrations, open_pool};
-use crate::storage::file_config::FileStorageConfig;
+use crate::{identity::IdentityBinding, storage::file_config::FileStorageConfig};
 
 pub const SECTIONS: &[&str] = &["file_storage", "worker_concurrency"];
 
@@ -161,9 +161,12 @@ impl InstallationConfig {
         expected: i64,
         configuration: Value,
         request_id: &str,
+        staff: Option<IdentityBinding<'_>>,
     ) -> Result<PluginSnapshot, SaveError> {
-        let db = self.pool.get().await.map_err(anyhow::Error::from)?;
-        let revision: Option<i64> = db
+        let mut db = self.pool.get().await.map_err(anyhow::Error::from)?;
+        let tx = db.transaction().await.map_err(anyhow::Error::from)?;
+        bind_staff(&*tx, staff).await?;
+        let revision: Option<i64> = tx
             .query_one(
                 "SELECT public.save_extension_configuration($1,$2,$3,$4,$5,$6)",
                 &[
@@ -180,6 +183,7 @@ impl InstallationConfig {
             .try_get(0)
             .map_err(anyhow::Error::from)?;
         let revision = revision.ok_or(SaveError::Stale)?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
         tracing::info!(
             plugin = key.0,
             instance = key.2,
@@ -198,12 +202,13 @@ impl InstallationConfig {
         revision: i64,
         document: Value,
         request: &str,
+        staff: Option<IdentityBinding<'_>>,
     ) -> Result<Snapshot, SaveError> {
-        self.change(Some(revision), document, request).await
+        self.change(Some(revision), document, request, staff).await
     }
 
     pub async fn import(&self, fields: Value, request: &str) -> Result<Snapshot, SaveError> {
-        self.change(None, fields, request).await
+        self.change(None, fields, request, None).await
     }
 
     async fn change(
@@ -211,9 +216,11 @@ impl InstallationConfig {
         revision: Option<i64>,
         value: Value,
         request: &str,
+        staff: Option<IdentityBinding<'_>>,
     ) -> Result<Snapshot, SaveError> {
         let mut db = self.pool.get().await.map_err(anyhow::Error::from)?;
         let tx = db.transaction().await.map_err(anyhow::Error::from)?;
+        bind_staff(&*tx, staff).await?;
         lock(&*tx).await?;
         let current = read(&*tx).await?;
         let (proposed, imported, source) = if let Some(revision) = revision {
@@ -278,6 +285,20 @@ impl InstallationConfig {
             last_import: imported,
         })
     }
+}
+
+async fn bind_staff(
+    db: &impl GenericClient,
+    staff: Option<IdentityBinding<'_>>,
+) -> anyhow::Result<()> {
+    let (issuer, subject) = staff
+        .map(|actor| (actor.issuer, actor.subject))
+        .unwrap_or_default();
+    db.query_one(
+        "SELECT set_config('cloud.config_staff_issuer',$1,true),set_config('cloud.config_staff_subject',$2,true)",
+        &[&issuer,&subject],
+    ).await?;
+    Ok(())
 }
 
 fn object(value: &Value) -> Result<&Map<String, Value>, SaveError> {

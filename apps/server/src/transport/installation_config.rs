@@ -9,24 +9,49 @@ use axum::{
 };
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq as _;
+use wire::cloud::FailureCode;
 
 use crate::{
     extension::ExtensionContract,
+    identity::{IdentityBinding, OperatorIdentity},
     storage::postgres::installation_config::{InstallationConfig, SaveError, Snapshot},
 };
 
 #[derive(Clone)]
 struct Admin {
     settings: InstallationConfig,
-    credential: Arc<[u8]>,
+    credential: Option<Arc<[u8]>>,
+    operator: Option<OperatorIdentity>,
     plugin: Option<Arc<ExtensionContract>>,
 }
 
 pub fn operator_router(
     settings: InstallationConfig,
-    token_file: &Path,
+    token_file: Option<&Path>,
+    operator: Option<OperatorIdentity>,
     plugin: Option<ExtensionContract>,
 ) -> anyhow::Result<Router> {
+    anyhow::ensure!(
+        token_file.is_some() != operator.is_some(),
+        "configure exactly one authentication mode: operator identity or service credential"
+    );
+    let credential = token_file.map(service_credential).transpose()?;
+    Ok(Router::new()
+        .route("/v1/operator/config", get(snapshot).put(replace))
+        .route(
+            "/v1/operator/plugin/{instance}",
+            get(plugin_snapshot).put(plugin_replace),
+        )
+        .layer(DefaultBodyLimit::max(128 * 1024))
+        .with_state(Admin {
+            settings,
+            credential,
+            operator,
+            plugin: plugin.map(Arc::new),
+        }))
+}
+
+fn service_credential(token_file: &Path) -> anyhow::Result<Arc<[u8]>> {
     let file = File::open(token_file)?;
     let metadata = file.metadata()?;
     anyhow::ensure!(
@@ -42,29 +67,44 @@ pub fn operator_router(
         (32..=1024).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic()),
         "operator token must contain 32–1024 non-whitespace ASCII bytes"
     );
-    Ok(Router::new()
-        .route("/v1/operator/config", get(snapshot).put(replace))
-        .route(
-            "/v1/operator/plugin/{instance}",
-            get(plugin_snapshot).put(plugin_replace),
-        )
-        .layer(DefaultBodyLimit::max(128 * 1024))
-        .with_state(Admin {
-            settings,
-            credential: Arc::from(format!("Bearer {token}").into_bytes()),
-            plugin: plugin.map(Arc::new),
-        }))
+    Ok(Arc::from(format!("Bearer {token}").into_bytes()))
 }
 
-fn authorized(admin: &Admin, headers: &HeaderMap) -> bool {
-    headers
-        .get(header::AUTHORIZATION)
-        .is_some_and(|value| admin.credential.ct_eq(value.as_bytes()).into())
+async fn authorize<'a>(
+    admin: &'a Admin,
+    headers: &HeaderMap,
+) -> Result<Option<IdentityBinding<'a>>, StatusCode> {
+    if let Some(credential) = &admin.credential
+        && headers
+            .get(header::AUTHORIZATION)
+            .is_some_and(|value| credential.ct_eq(value.as_bytes()).into())
+    {
+        return Ok(None);
+    }
+    let staff = admin.operator.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
+    match staff.authorize(headers).await {
+        Ok(actor) => {
+            tracing::debug!(
+                staff_issuer = actor.issuer,
+                staff_subject = actor.subject,
+                "operator identity verified"
+            );
+            Ok(Some(actor))
+        }
+        Err(error) if error.code == FailureCode::Forbidden => {
+            tracing::warn!("operator identity denied");
+            Err(StatusCode::FORBIDDEN)
+        }
+        Err(error) if error.code == FailureCode::Unavailable => {
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Err(_) => Err(StatusCode::UNAUTHORIZED),
+    }
 }
 
 async fn snapshot(State(admin): State<Admin>, headers: HeaderMap) -> Response {
-    if !authorized(&admin, &headers) {
-        return reply(StatusCode::UNAUTHORIZED, "invalid operator credential");
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
     }
     match admin.settings.snapshot().await {
         Ok(snapshot) => document(snapshot),
@@ -77,9 +117,10 @@ async fn replace(
     headers: HeaderMap,
     Json(value): Json<Value>,
 ) -> Response {
-    if !authorized(&admin, &headers) {
-        return reply(StatusCode::UNAUTHORIZED, "invalid operator credential");
-    }
+    let staff = match authorize(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(status) => return reply(status, "operator authentication rejected"),
+    };
     let Some(expected) = revision(&headers) else {
         return reply(
             StatusCode::PRECONDITION_REQUIRED,
@@ -89,7 +130,11 @@ async fn replace(
     let Ok(request_id) = super::accounts::request_id() else {
         return reply(StatusCode::SERVICE_UNAVAILABLE, "configuration unavailable");
     };
-    match admin.settings.replace(expected, value, &request_id).await {
+    match admin
+        .settings
+        .replace(expected, value, &request_id, staff)
+        .await
+    {
         Ok(snapshot) => document(snapshot),
         Err(SaveError::Invalid) => reply(StatusCode::BAD_REQUEST, "invalid managed configuration"),
         Err(SaveError::Stale) => reply(
@@ -126,8 +171,8 @@ async fn plugin_snapshot(
     RoutePath(instance): RoutePath<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !authorized(&admin, &headers) {
-        return reply(StatusCode::UNAUTHORIZED, "invalid operator credential");
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
     }
     let Some(plugin) = &admin.plugin else {
         return reply(StatusCode::NOT_FOUND, "plugin unavailable");
@@ -163,9 +208,10 @@ async fn plugin_replace(
     headers: HeaderMap,
     Json(value): Json<Value>,
 ) -> Response {
-    if !authorized(&admin, &headers) {
-        return reply(StatusCode::UNAUTHORIZED, "invalid operator credential");
-    }
+    let staff = match authorize(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(status) => return reply(status, "operator authentication rejected"),
+    };
     let Some(plugin) = &admin.plugin else {
         return reply(StatusCode::NOT_FOUND, "plugin unavailable");
     };
@@ -194,6 +240,7 @@ async fn plugin_replace(
             expected,
             value,
             &request_id,
+            staff,
         )
         .await
     {

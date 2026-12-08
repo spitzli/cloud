@@ -260,7 +260,7 @@ try {
     if (mode === 'installation-config') {
       const { testInstallationConfig } = await import('./installation-config-evidence');
       await testInstallationConfig({
-        dir, server, project, neighbor, base, adminDsn, userToken: test.TEST_TOKEN, port, run, launch, until,
+        dir, server, project, neighbor, base, adminDsn, issuer, userToken: test.TEST_TOKEN, port, run, launch, until,
       });
       log('configuration import, placement pinning, revision checks and typed provider settings passed');
     } else if (mode === 'demo-ui') {
@@ -2071,14 +2071,17 @@ try {
 
       const accountAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud Account' }), 'id');
       const accountLogin = 'sandbox-account@example.invalid';
-      const accountSubject = await field(await admin('/v2/users/human', 'POST', {
+      const newAccount = await admin('/v2/users/human', 'POST', {
         username: 'sandbox-new-account', profile: { givenName: 'Sandbox', familyName: 'Account' },
         email: { email: accountLogin, isVerified: true },
         password: { password: humanPassword, changeRequired: false },
-      }), 'userId');
+      });
+      const accountSubject = await field(newAccount.clone(), 'userId');
+      const accountOrganization = asRecord(asRecord(await newAccount.json()).details).resourceOwner;
+      if (typeof accountOrganization !== 'string') throw new Error('Zitadel account response omitted its home organization');
       const consoleToken = await zitadelPkce({
         issuer, audience: accountAudience, login: accountLogin, password: humanPassword,
-        subject: accountSubject, loginCredential, actions: [], includeEmail: true,
+        subject: accountSubject, loginCredential, actions: [], includeEmail: true, includeResourceOwner: true,
         register: async (redirectUri, loginOrigin) => field(await admin(`/management/v1/projects/${accountAudience}/apps/oidc`, 'POST', {
           name: 'Sandbox Account', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
           redirectUris: [redirectUri], responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
@@ -2090,6 +2093,8 @@ try {
       writeFileSync(accountConfig, JSON.stringify({
         accounts: {
           audience: accountAudience, client_id: consoleToken.clientId, userinfo_url: `${issuer}/oidc/v1/userinfo`,
+          required_userinfo_claim: { name: 'urn:zitadel:iam:user:resourceowner:id', value: accountOrganization },
+          self_service_registration: true,
         },
       }));
       const accountCore = Bun.spawn([server, '--config', accountConfig, 'api'], {
@@ -2097,7 +2102,7 @@ try {
       });
       services.add(accountCore);
       await ready('Zitadel account Core');
-      const onboard = (token: string) => fetch(`${publicOrigin}/v1/account/personal-workspace`, {
+      const onboard = (token: string) => fetch(`${publicOrigin}/v1/account/register`, {
         method: 'POST', tls, headers: { authorization: `Bearer ${token}` },
       });
       const approved = await onboard(consoleToken.accessToken);
@@ -2118,6 +2123,11 @@ try {
         throw new Error(`Zitadel account credential separation failed (access=${approved.status}, ID=${refused.status}, machine=${machine.status})`);
       }
       const account = asRecord(await approved.json());
+      const repeated = await onboard(consoleToken.accessToken);
+      const sameAccount = asRecord(await repeated.json());
+      if (repeated.status !== 200 || sameAccount.workspace !== account.workspace || sameAccount.project !== account.project) {
+        throw new Error('Zitadel registration did not return the same workspace and project on retry');
+      }
       const accountList = await fetch(`${publicOrigin}/v1/account/workspaces`, {
         tls, headers: { authorization: `Bearer ${consoleToken.accessToken}` },
       });
@@ -2125,7 +2135,7 @@ try {
           || JSON.stringify(asRecord(await accountList.json()).items) !== JSON.stringify([{ id: account.workspace, personal: true }])) {
         throw new Error('Zitadel account did not list its new personal workspace');
       }
-      log('Zitadel account authorization code, JWT access token, verified UserInfo, ID-token rejection and workspace onboarding passed');
+      log('Zitadel account authorization code, JWT access token, verified home organization, ID-token rejection and idempotent workspace registration passed');
     });
   }
 } finally {

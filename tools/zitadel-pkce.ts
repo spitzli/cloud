@@ -13,6 +13,7 @@ export async function zitadelPkce(settings: {
   loginCredential: string;
   actions: readonly string[];
   includeEmail?: boolean;
+  includeResourceOwner?: boolean;
   consentScreenshot?: string;
 }) {
   const discovery = await fetch(`${settings.issuer}/.well-known/openid-configuration`);
@@ -52,7 +53,7 @@ export async function zitadelPkce(settings: {
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: [...sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail), extraScope]
+        scope: [...sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail, settings.includeResourceOwner), extraScope]
           .filter(Boolean).join(' '),
         prompt: 'consent',
         state,

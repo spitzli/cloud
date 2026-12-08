@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -60,7 +61,34 @@ impl<'a> IdentityBinding<'a> {
 }
 
 #[derive(Clone)]
-pub struct Identity(Arc<Verifier>);
+pub struct Identity(Arc<ProductIdentity>);
+
+#[derive(Clone)]
+pub struct OperatorIdentity(Arc<StaffIdentity>);
+
+struct StaffIdentity {
+    verifier: Verifier,
+    profile: AccountIdentityConfig,
+    subjects: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatorIdentityConfig {
+    issuer: String,
+    audience: String,
+    client_id: String,
+    userinfo_url: String,
+    subjects: Vec<String>,
+    required_userinfo_claim: Option<UserInfoClaim>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UserInfoClaim {
+    name: String,
+    value: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +96,9 @@ pub struct AccountIdentityConfig {
     audience: String,
     client_id: String,
     userinfo_url: String,
+    required_userinfo_claim: Option<UserInfoClaim>,
+    #[serde(default)]
+    self_service_registration: bool,
 }
 
 pub(crate) struct AccountActor {
@@ -85,12 +116,17 @@ impl AccountActor {
     }
 }
 
-struct Verifier {
-    issuer: String,
+struct ProductIdentity {
+    verifier: Verifier,
     api: String,
     mcp: String,
     accounts: Option<AccountIdentityConfig>,
     delegated_mcp_client: Option<String>,
+    operator_audience: Option<String>,
+}
+
+struct Verifier {
+    issuer: String,
     discovery: Url,
     http: reqwest::Client,
     keys: Arc<dyn JwksCache>,
@@ -121,6 +157,8 @@ struct UserInfo {
     email: Option<String>,
     #[serde(default)]
     email_verified: bool,
+    #[serde(flatten)]
+    additional: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +175,16 @@ impl Audience {
             Self::Multiple(values) => values.iter().any(|value| value == audience),
         }
     }
+
+    fn staff_only(&self, audience: &str, client: &str) -> bool {
+        self.contains(audience)
+            && match self {
+                Self::Single(_) => true,
+                Self::Multiple(values) => values
+                    .iter()
+                    .all(|value| value == audience || value == client),
+            }
+    }
 }
 
 impl Identity {
@@ -146,7 +194,7 @@ impl Identity {
         mcp: String,
         keys: Arc<dyn JwksCache>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_accounts(issuer, api, mcp, keys, None, None)
+        Self::new_with_accounts(issuer, api, mcp, keys, None, None, None)
     }
 
     pub fn new_with_accounts(
@@ -156,48 +204,43 @@ impl Identity {
         keys: Arc<dyn JwksCache>,
         accounts: Option<AccountIdentityConfig>,
         delegated_mcp_client: Option<String>,
+        operator: Option<&OperatorIdentityConfig>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !api.is_empty() && !mcp.is_empty() && api != mcp,
             "configure distinct API and MCP audiences"
         );
-        validate_issuer(&issuer)?;
-        let discovery = Url::parse(&format!(
-            "{}/.well-known/openid-configuration",
-            issuer.trim_end_matches('/')
-        ))?;
+        let verifier = Verifier::new(issuer, keys)?;
         if let Some(profile) = &accounts {
-            let userinfo = Url::parse(&profile.userinfo_url)?;
             anyhow::ensure!(
-                [&profile.audience, &profile.client_id].iter().all(|value| {
-                    (1..=256).contains(&value.len())
-                        && value.bytes().all(|byte| byte.is_ascii_graphic())
-                }) && ![&api, &mcp, &profile.client_id].contains(&&profile.audience)
-                    && allowed_url(&userinfo)
-                    && userinfo.query().is_none()
-                    && userinfo.origin() == discovery.origin(),
-                "account identity requires a distinct audience, registered client and issuer-local UserInfo URL"
+                ![&api, &mcp].contains(&&profile.audience),
+                "account identity requires a distinct audience"
             );
+            verifier.validate_profile(profile)?;
         }
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self(Arc::new(Verifier {
-            issuer,
+        let operator_audience = operator.map(|profile| profile.audience.clone());
+        anyhow::ensure!(
+            operator_audience
+                .as_ref()
+                .is_none_or(|audience| audience != &api
+                    && audience != &mcp
+                    && accounts
+                        .as_ref()
+                        .is_none_or(|profile| &profile.audience != audience)),
+            "operator identity requires a distinct audience"
+        );
+        Ok(Self(Arc::new(ProductIdentity {
+            verifier,
             api,
             mcp,
             accounts,
             delegated_mcp_client,
-            discovery,
-            http,
-            keys,
-            refresh: Mutex::new(()),
+            operator_audience,
         })))
     }
 
     pub fn issuer(&self) -> &str {
-        &self.0.issuer
+        &self.0.verifier.issuer
     }
 
     pub fn accounts_enabled(&self) -> bool {
@@ -242,7 +285,7 @@ impl Identity {
                 .collect()
         });
         Ok(Actor {
-            issuer: verifier.issuer.clone(),
+            issuer: verifier.verifier.issuer.clone(),
             subject: claims.sub,
             expiry: claims.exp,
             scopes,
@@ -258,32 +301,12 @@ impl Identity {
             .and_then(|value| value.to_str().ok());
         let token = bearer_token(auth)?;
         let claims = self.verify_token(token, &profile.audience).await?;
-        let client = claims.client_id.as_deref().or(claims.azp.as_deref());
-        if client != Some(profile.client_id.as_str())
-            || claims
-                .azp
-                .as_ref()
-                .is_some_and(|azp| azp != &profile.client_id)
-            || claims.act.is_some()
-        {
-            return Err(FailureCode::Unauthenticated.into());
-        }
-        let request = verifier
-            .http
-            .get(profile.userinfo_url.clone())
-            .bearer_auth(token);
-        let response = request.send().await.map_err(|_| FailureCode::Unavailable)?;
-        match response.status().as_u16() {
-            401 | 403 => return Err(FailureCode::Unauthenticated.into()),
-            200 => {}
-            _ => return Err(FailureCode::Unavailable.into()),
-        }
-        let info: UserInfo = read_json(response).await?;
-        if info.sub != claims.sub || !info.email_verified {
-            return Err(FailureCode::Forbidden.into());
-        }
+        let info = verifier
+            .verifier
+            .verify_userinfo(profile, token, &claims)
+            .await?;
         let actor = Actor {
-            issuer: verifier.issuer.clone(),
+            issuer: verifier.verifier.issuer.clone(),
             subject: claims.sub,
             expiry: claims.exp,
             scopes: Some(vec!["account.workspaces".into()]),
@@ -296,6 +319,192 @@ impl Identity {
         })
     }
 
+    pub(crate) fn registration_enabled(&self) -> bool {
+        self.0
+            .accounts
+            .as_ref()
+            .is_some_and(|profile| profile.self_service_registration)
+    }
+
+    async fn verify_token(&self, token: &str, audience: &str) -> Result<Claims> {
+        let claims = self.0.verifier.verify_token(token, audience).await?;
+        let other_resource = [&self.0.api, &self.0.mcp]
+            .into_iter()
+            .chain(self.0.accounts.iter().map(|profile| &profile.audience))
+            .any(|candidate| candidate != audience && claims.aud.contains(candidate));
+        if other_resource
+            || self
+                .0
+                .operator_audience
+                .as_ref()
+                .is_some_and(|staff| claims.aud.contains(staff))
+        {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        Ok(claims)
+    }
+}
+
+impl OperatorIdentity {
+    pub fn new(config: OperatorIdentityConfig, keys: Arc<dyn JwksCache>) -> anyhow::Result<Self> {
+        let verifier = Verifier::new(config.issuer, keys)?;
+        let profile = AccountIdentityConfig {
+            audience: config.audience,
+            client_id: config.client_id,
+            userinfo_url: config.userinfo_url,
+            required_userinfo_claim: config.required_userinfo_claim,
+            self_service_registration: false,
+        };
+        verifier.validate_profile(&profile)?;
+        anyhow::ensure!(
+            !config.subjects.is_empty()
+                && config.subjects.len() <= 128
+                && config
+                    .subjects
+                    .iter()
+                    .all(|subject| valid_profile_value(subject)),
+            "operator identity needs an explicit staff subject allowlist"
+        );
+        let subject_count = config.subjects.len();
+        let subjects: BTreeSet<_> = config.subjects.into_iter().collect();
+        anyhow::ensure!(
+            subjects.len() == subject_count,
+            "duplicate operator subject"
+        );
+        Ok(Self(Arc::new(StaffIdentity {
+            verifier,
+            profile,
+            subjects,
+        })))
+    }
+
+    pub(crate) async fn authorize(&self, headers: &HeaderMap) -> Result<IdentityBinding<'_>> {
+        let staff = &self.0;
+        let token = bearer_token(
+            headers
+                .get(AUTHORIZATION)
+                .and_then(|value| value.to_str().ok()),
+        )?;
+        let claims = staff
+            .verifier
+            .verify_token(token, &staff.profile.audience)
+            .await?;
+        if !claims
+            .aud
+            .staff_only(&staff.profile.audience, &staff.profile.client_id)
+        {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        let subject = staff
+            .subjects
+            .get(&claims.sub)
+            .ok_or(FailureCode::Forbidden)?;
+        staff
+            .verifier
+            .verify_userinfo(&staff.profile, token, &claims)
+            .await?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| FailureCode::Unavailable)?;
+        if now.as_secs() >= claims.exp {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        Ok(IdentityBinding {
+            issuer: &staff.verifier.issuer,
+            subject,
+        })
+    }
+}
+
+fn valid_profile_value(value: &str) -> bool {
+    (1..=256).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+impl Verifier {
+    fn new(issuer: String, keys: Arc<dyn JwksCache>) -> anyhow::Result<Self> {
+        validate_issuer(&issuer)?;
+        let discovery = Url::parse(&format!(
+            "{}/.well-known/openid-configuration",
+            issuer.trim_end_matches('/')
+        ))?;
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            issuer,
+            discovery,
+            http,
+            keys,
+            refresh: Mutex::new(()),
+        })
+    }
+
+    fn validate_profile(&self, profile: &AccountIdentityConfig) -> anyhow::Result<()> {
+        let userinfo = Url::parse(&profile.userinfo_url)?;
+        anyhow::ensure!(
+            valid_profile_value(&profile.audience)
+                && valid_profile_value(&profile.client_id)
+                && profile.audience != profile.client_id
+                && (!profile.self_service_registration
+                    || profile.required_userinfo_claim.is_some())
+                && allowed_url(&userinfo)
+                && userinfo.query().is_none()
+                && userinfo.origin() == self.discovery.origin()
+                && profile.required_userinfo_claim.as_ref().is_none_or(
+                    |claim| valid_profile_value(&claim.name)
+                        && valid_profile_value(&claim.value)
+                        && !["sub", "email", "email_verified"].contains(&claim.name.as_str())
+                ),
+            "identity requires a distinct audience, registered client and issuer-local UserInfo URL"
+        );
+        Ok(())
+    }
+
+    async fn verify_userinfo(
+        &self,
+        profile: &AccountIdentityConfig,
+        token: &str,
+        claims: &Claims,
+    ) -> Result<UserInfo> {
+        let client = claims.client_id.as_deref().or(claims.azp.as_deref());
+        if client != Some(profile.client_id.as_str())
+            || claims
+                .azp
+                .as_ref()
+                .is_some_and(|azp| azp != &profile.client_id)
+            || claims.act.is_some()
+        {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        let request = self
+            .http
+            .get(profile.userinfo_url.clone())
+            .bearer_auth(token);
+        let response = request.send().await.map_err(|_| FailureCode::Unavailable)?;
+        match response.status().as_u16() {
+            401 | 403 => return Err(FailureCode::Unauthenticated.into()),
+            200 => {}
+            _ => return Err(FailureCode::Unavailable.into()),
+        }
+        let info: UserInfo = read_json(response).await?;
+        if info.sub != claims.sub
+            || !info.email_verified
+            || profile
+                .required_userinfo_claim
+                .as_ref()
+                .is_some_and(|claim| {
+                    info.additional
+                        .get(&claim.name)
+                        .and_then(serde_json::Value::as_str)
+                        != Some(claim.value.as_str())
+                })
+        {
+            return Err(FailureCode::Forbidden.into());
+        }
+        Ok(info)
+    }
+
     async fn verify_token(&self, token: &str, audience: &str) -> Result<Claims> {
         let header =
             jsonwebtoken::decode_header(token).map_err(|_| FailureCode::Unauthenticated)?;
@@ -303,22 +512,17 @@ impl Identity {
             return Err(FailureCode::Unauthenticated.into());
         }
         let kid = header.kid.ok_or(FailureCode::Unauthenticated)?;
-        let verifier = &self.0;
-        let key = verifier.key(&kid).await?;
+        let key = self.key(&kid).await?;
         let mut rules = Validation::new(Algorithm::RS256);
         rules.leeway = 0;
         rules.validate_nbf = true;
         rules.set_audience(&[audience]);
-        rules.set_issuer(&[&verifier.issuer]);
+        rules.set_issuer(&[&self.issuer]);
         rules.set_required_spec_claims(&["sub", "exp", "iss", "aud"]);
         let claims = jsonwebtoken::decode::<Claims>(token, &key, &rules)
             .map_err(|_| FailureCode::Unauthenticated)?
             .claims;
-        let other_resource = [&verifier.api, &verifier.mcp]
-            .into_iter()
-            .chain(verifier.accounts.iter().map(|profile| &profile.audience))
-            .any(|candidate| candidate != audience && claims.aud.contains(candidate));
-        if claims.sub.is_empty() || claims.sub.len() > 256 || other_resource {
+        if claims.sub.is_empty() || claims.sub.len() > 256 {
             return Err(FailureCode::Unauthenticated.into());
         }
         Ok(claims)

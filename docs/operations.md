@@ -45,6 +45,10 @@ accounts:
   audience: "ACCOUNT_RESOURCE_ID"
   client_id: "REGISTERED_ACCOUNT_CLIENT_ID"
   userinfo_url: https://auth.spitzli.cloud/oidc/v1/userinfo
+  required_userinfo_claim:
+    name: urn:zitadel:iam:user:resourceowner:id
+    value: "CLOUD_ORG_ID"
+  self_service_registration: true
 ```
 
 Core verifies the issuer, audience and signed authorized party, and queries
@@ -53,9 +57,18 @@ email. The email check is an admission signal. Identity links use only
 issuer and subject. API and MCP audiences stay separate from the account
 audience. Service principals created with `server bootstrap` retain their
 existing grants and are ineligible for personal workspace provisioning.
+When self-service registration is enabled, Core requires the configured
+UserInfo claim. Use the immutable ID of the `Cloud` home organization and
+request `urn:zitadel:iam:user:resourceowner` alongside `openid email`. Enable
+registration with email verification in `Cloud` and keep self-registration
+disabled in `Admin`. Use the separate account client and exact callback
+documented in the [Console README](../apps/console/README.md).
 
-After login, `POST /v1/account/personal-workspace` with the account bearer
-returns decimal-string `workspace` and `project` IDs. The first call creates
+After hosted registration, Console calls `POST /v1/account/register` with the
+account bearer. The route is available only with
+`self_service_registration: true`. Existing verified users can onboard after
+sign-in through `POST /v1/account/personal-workspace`. Both return
+decimal-string `workspace` and `project` IDs. The first call creates
 the user principal, personal workspace and default project with an initial
 quota of one app. The creation audit and response carry the request ID.
 Concurrent calls return the same workspace and project. The two read
@@ -268,6 +281,11 @@ transfer and cleanup tests remain independent of metadata registration.
 
 ### Installation configuration
 
+Supply each PostgreSQL connection string through its process-specific
+`CLOUD_*_DSN` environment variable. In Kubernetes, provide those variables
+from Secrets. Core connects and checks the schema before it can read managed
+installation configuration.
+
 The managed database profile covers `file_storage` and
 `worker_concurrency`. Import these keys from the existing server YAML via
 `server --config PATH config-import`. For automatic file import, start
@@ -283,6 +301,30 @@ the last accepted import. Conflicting file and API edits keep the previous
 database revision. Restart provisioning workers to apply a new lane count.
 The [configuration inventory](adr/0004-installation-config-and-extension-ui.md#configuration-inventory)
 lists remaining deployment-local and managed settings.
+
+Choose one credential mode per `config-serve` listener. In machine mode,
+mount `CLOUD_CONFIG_TOKEN_FILE` for direct API access. For the staff wizard,
+unset that variable and set the profile below. Run the
+[operator panel](../apps/operator/README.md) on its own HTTPS origin and
+point it at this private listener. Enforce MFA on the staff issuer.
+
+```yaml
+operator_identity:
+  issuer: https://auth.spitzli.cloud
+  audience: "STAFF_RESOURCE_ID"
+  client_id: "STAFF_OPERATOR_CLIENT_ID"
+  userinfo_url: https://auth.spitzli.cloud/oidc/v1/userinfo
+  subjects: ["STAFF_IMMUTABLE_SUBJECT"]
+  required_userinfo_claim:
+    name: urn:zitadel:iam:user:resourceowner:id
+    value: "ADMIN_ORG_ID"
+```
+
+Core checks the client, signed audience, subject allowlist and current
+UserInfo on each request. When using the same issuer, include the staff
+audience profile in the public API's deployment YAML so the API rejects
+tokens that also carry that audience. Audit records store the staff issuer
+and subject for installation and plugin changes.
 
 Grant the named configuration login only the functions and reads used by
 the private service. Configure the storage host allowlist independently

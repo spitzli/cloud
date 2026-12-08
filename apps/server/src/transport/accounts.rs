@@ -21,6 +21,7 @@ pub(super) type Accounts = (Arc<PostgresStore>, Identity);
 pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
     Router::new()
         .route("/v1/account/personal-workspace", post(ensure))
+        .route("/v1/account/register", post(register))
         .route("/v1/account/workspaces", get(list))
         .route("/v1/account/workspaces/{workspace}/projects", get(projects))
         .route(
@@ -72,6 +73,16 @@ async fn ensure(
         ],
         Json(workspace),
     ))
+}
+
+async fn register(
+    State(accounts): State<Accounts>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse> {
+    if !accounts.1.registration_enabled() {
+        return Err(FailureCode::OfferingUnavailable.into());
+    }
+    ensure(State(accounts), headers).await
 }
 
 pub(super) fn request_id() -> Result<String> {

@@ -1,9 +1,11 @@
-import { challenge, clearCookie, discovery, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
+import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
 import { escaping as e, page, stylesheet } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
 const GITHUB_LINK = "__Host-spitzli-github-link";
+const ACCOUNT_LOGIN = "__Host-spitzli-account-login";
+const ACCOUNT_SESSION = "__Host-spitzli-account-session";
 const MAX_ID = 9223372036854775807n;
 const APP_PATH = /^\/projects\/([1-9][0-9]{0,18})\/apps\/([1-9][0-9]{0,18})(?:\/(github|github\/connect|github\/disconnect|builds\/([1-9][0-9]{0,18})))?$/;
 
@@ -11,6 +13,8 @@ type Target = { project: string; app: string; action?: string; build?: string };
 type Session = { id: string; accessToken: string; expires: number };
 type Login = { state: string; verifier: string; next: string; expires: number };
 type GithubLink = { state: string; session: string; project: string; app: string; expires: number };
+type AccountLogin = { state: string; verifier: string; register: boolean; expires: number };
+type AccountSession = { accessToken: string; expires: number };
 
 function id(value: string | null | undefined): value is string {
   return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= MAX_ID;
@@ -94,9 +98,12 @@ function buildView(target: Target, build: BuildInfo): Response {
 }
 
 export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
-  const oidc = discovery(config, fetcher);
   const signInCallback = `${config.origin}/api/auth/callback`;
-  function core(session: Session, path: string, method = "GET", data?: object): Promise<Response> {
+  const productFlow = authorizationCode(config, fetcher, signInCallback);
+  const accountFlow = config.accounts
+    ? authorizationCode({ issuer: config.issuer, ...config.accounts }, fetcher, `${config.origin}/api/account/callback`)
+    : undefined;
+  function core(session: AccountSession, path: string, method = "GET", data?: object): Promise<Response> {
     const headers = new Headers({ Authorization: `Bearer ${session.accessToken}`, Accept: "application/json" });
     if (data) headers.set("Content-Type", "application/json");
     return fetcher(`${config.coreOrigin}${path}`, {
@@ -108,14 +115,8 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
   async function beginLogin(url: URL): Promise<Response> {
     const next = url.searchParams.get("next") ?? "";
     if (!displayPath(next)) return fail(400);
-    const provider = await oidc();
-    const state = random(), verifier = random();
-    const destination = new URL(provider.authorize);
-    destination.search = new URLSearchParams({
-      client_id: config.clientId, response_type: "code", redirect_uri: signInCallback,
-      scope: config.scopes, state, code_challenge: challenge(verifier), code_challenge_method: "S256",
-    }).toString();
-    return go(destination.href, sealCookie(config, LOGIN, { state, verifier, next }, now() + 600));
+    const { destination, state, verifier } = await productFlow.begin();
+    return go(destination, sealCookie(config, LOGIN, { state, verifier, next }, now() + 600));
   }
 
   async function finishLogin(request: Request, url: URL): Promise<Response> {
@@ -125,23 +126,52 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return fail(400);
     const target = targetOf(login.next);
     if (!target || !displayPath(login.next)) return fail(400);
-    const provider = await oidc();
-    const response = await fetcher(provider.token, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(6000),
-      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code", client_id: config.clientId,
-        redirect_uri: signInCallback, code, code_verifier: login.verifier,
-      }),
-    });
-    if (!response.ok) return fail(401);
-    const token = await response.json() as { access_token?: string; token_type?: string; expires_in?: number };
-    if (!token.access_token || !/^[!-~]{1,12288}$/.test(token.access_token) || token.token_type?.toLowerCase() !== "bearer" ||
-        typeof token.expires_in !== "number" || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) return fail(401);
-    const session = { id: random(), accessToken: token.access_token, expires: now() + Math.min(token.expires_in, 3600) };
+    const token = await productFlow.exchange(code, login.verifier);
+    if (!token) return fail(401);
+    const session = { id: random(), ...token };
     const allowed = await core(session, coreAppPath(target));
     if (!allowed.ok) return fail(allowed.status);
     return go(login.next, clearCookie(LOGIN), clearCookie(GITHUB_LINK), sealCookie(config, SESSION, session, session.expires));
+  }
+
+  async function beginAccount(register: boolean): Promise<Response> {
+    if (!config.accounts || !accountFlow) return fail(404);
+    const scope = `${config.accounts.scopes} urn:zitadel:iam:org:id:${config.accounts.registrationOrganization}`;
+    const login = await accountFlow.begin(scope, register ? "create" : undefined);
+    return go(login.destination, sealCookie(config, ACCOUNT_LOGIN, {
+      state: login.state, verifier: login.verifier, register,
+    }, now() + 600));
+  }
+
+  async function finishAccount(request: Request, url: URL): Promise<Response> {
+    if (!accountFlow) return fail(404);
+    const login = openCookie<AccountLogin>(config, request, ACCOUNT_LOGIN);
+    const code = url.searchParams.get("code") ?? "";
+    const state = url.searchParams.get("state") ?? "";
+    if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return fail(400);
+    const token = await accountFlow.exchange(code, login.verifier);
+    if (!token) return fail(401);
+    const assured = await core(token, login.register ? "/v1/account/register" : "/v1/account/personal-workspace", "POST");
+    if (!assured.ok) {
+      const response = assured.status === 403
+        ? page("Konto noch nicht freigegeben", '<section><p>Bestätige deine E-Mail-Adresse und melde dich erneut an.</p><a href="/account/sign-in">Anmelden</a></section>', 403)
+        : fail(assured.status);
+      response.headers.append("Set-Cookie", clearCookie(ACCOUNT_LOGIN));
+      return response;
+    }
+    return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
+  }
+
+  async function accountOverview(request: Request): Promise<Response> {
+    if (!accountFlow) return fail(404);
+    const session = openCookie<AccountSession>(config, request, ACCOUNT_SESSION);
+    if (!session) return go("/account/sign-in");
+    const response = await core(session, "/v1/account/workspaces");
+    if (response.status === 401) return go("/account/sign-in", clearCookie(ACCOUNT_SESSION));
+    if (!response.ok) return fail(response.status);
+    const data = await response.json() as { items?: { id?: string; personal?: boolean }[] };
+    const visible = (data.items ?? []).filter(item => id(item.id));
+    return page("Deine Workspaces", `<section><ul>${visible.map(item => `<li>${item.personal ? "Persönlicher Workspace" : "Workspace"} <code>${e(item.id ?? "")}</code></li>`).join("")}</ul><form method="post" action="/logout"><button type="submit">Abmelden</button></form></section>`);
   }
 
   async function beginGithub(session: Session, target: Target): Promise<Response> {
@@ -183,12 +213,14 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
       const session = openCookie<Session>(config, request, SESSION);
       if (request.method === "POST" && path === "/logout") {
         if (request.headers.get("origin") !== config.origin) return fail(403);
-        return go("/", clearCookie(SESSION), clearCookie(LOGIN), clearCookie(GITHUB_LINK));
+        return go("/", clearCookie(SESSION), clearCookie(LOGIN), clearCookie(GITHUB_LINK),
+          clearCookie(ACCOUNT_LOGIN), clearCookie(ACCOUNT_SESSION));
       }
       if (request.method === "GET") {
         if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });
         if (path === "/") {
-          return page("App öffnen", `<section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
+          const account = accountFlow ? '<nav><a href="/register">Konto erstellen</a><a href="/account">Mein Konto</a></nav>' : "";
+          return page("App öffnen", `${account}<section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");
@@ -196,6 +228,9 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         }
         if (path === "/login") return await beginLogin(url);
         if (path === "/api/auth/callback") return await finishLogin(request, url);
+        if (path === "/register" || path === "/account/sign-in") return await beginAccount(path === "/register");
+        if (path === "/api/account/callback") return await finishAccount(request, url);
+        if (path === "/account") return await accountOverview(request);
         if (path === "/api/github/callback") return await finishGithub(request, url, session);
       }
       const target = targetOf(path);

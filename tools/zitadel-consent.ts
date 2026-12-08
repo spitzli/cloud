@@ -3,8 +3,9 @@ import { asRecord } from '../tests/client';
 
 export const readScope = 'apps.read';
 export const zitadelRoleScope = (action: string) => `urn:zitadel:iam:org:project:role:${action}`;
-export const sandboxLoginScopes = (audience: string, actions: readonly string[], includeEmail = false) => [
-  'openid', ...(includeEmail ? ['email'] : []), ...actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${audience}:aud`,
+export const sandboxLoginScopes = (audience: string, actions: readonly string[], includeEmail = false, includeResourceOwner = false) => [
+  'openid', ...(includeEmail ? ['email'] : []), ...(includeResourceOwner ? ['urn:zitadel:iam:user:resourceowner'] : []),
+  ...actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${audience}:aud`,
 ];
 
 type Session = { sessionId: string; sessionToken: string };
@@ -20,11 +21,12 @@ export function startZitadelConsent(settings: {
   redirectUri: string;
   actions: readonly string[];
   includeEmail?: boolean;
+  includeResourceOwner?: boolean;
 }) {
   if ((!settings.actions.length && !settings.includeEmail) || !settings.actions.every(action => /^[a-z][a-z0-9._]*$/.test(action))) {
     throw new Error('Invalid sandbox consent actions');
   }
-  const allowedScopes = sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail);
+  const allowedScopes = sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail, settings.includeResourceOwner);
   const heading = settings.includeEmail ? 'Allow Sandbox Account to verify your email?' : 'Allow Sandbox MCP to use these permissions?';
   const callbackOrigin = new URL(settings.redirectUri).origin;
   const logins = new Map<string, Login>();

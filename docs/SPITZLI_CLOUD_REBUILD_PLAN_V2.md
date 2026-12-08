@@ -293,10 +293,12 @@ workspaces. Address provider organizations by their immutable IDs.
   default workspace per Core principal and grant that principal ownership.
   Reconcile repeated or interrupted signup without duplicating the account or
   workspace.
-  The first Core slice creates the personal workspace and default project
-  under a dedicated account credential and lists workspaces and projects
-  from live Cloud grants. The hosted Console still needs to call this
-  flow after sign-in.
+  The Console now starts hosted registration in the configured `Cloud`
+  organization. Core requires verified email and the immutable home
+  organization claim before ensuring the personal workspace and default
+  project. The local wizard uses a separate Staff OIDC client for
+  installation setup. Qualify the deployed clients, branded sign-up,
+  email delivery and product project grants in staging.
 - [x] **Manage invitations and membership for personal workspaces in Core.**
   The owner can invite a verified account, list active members and remove
   members. Invitations bind a role and confirmed email to a workspace and

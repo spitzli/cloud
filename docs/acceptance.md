@@ -371,6 +371,15 @@ change to a default affects new areas. The example verifies schema-derived
 settings and UI metadata, rejects unknown fields, and reads the configured
 status label from the running extension provider.
 
+The same test exercises Staff sign-in and both wizard forms against the
+private API. It checks audience isolation, live UserInfo, CSRF, stale saves,
+preserved workspace overrides and audited staff attribution. The Console
+registration callback rejects unverified identities and identities from
+another home organization. `just test-zitadel` verifies the actual Zitadel
+home-organization claim and repeated registration with the same workspace
+and project. The hosted sign-up form and verification email delivery are
+staging checks.
+
 ## Kubernetes domain routing
 
 `just test-domain-routing` runs the known-image path on the dedicated
