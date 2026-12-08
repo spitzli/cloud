@@ -61,8 +61,11 @@ JWT access tokens, S256 PKCE and the exact callback
 ```
 
 `/register` opens the branded hosted sign-up in that organization.
-`/account/sign-in` signs in an existing user. In both cases Core verifies
-email and the home organization before ensuring the personal workspace.
+`/account/sign-in` lets the provider resolve the existing user's organization.
+Verified customers and explicitly allowed Staff can use the same sign-in
+page. Keep the top-level API client's `scopes` free of a fixed organization
+so both can open apps from the Console. Verify the Cloud and Staff profiles
+in Core before enabling both.
 Enable [the Core account profile](../../docs/operations.md#account-onboarding)
 and verify mail delivery and the return to Console before exposing sign-up.
 

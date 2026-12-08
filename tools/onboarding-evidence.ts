@@ -13,6 +13,7 @@ type Context = {
   operatorClient: string;
   operatorAudience: string;
   operatorToken: string;
+  staffAccountToken: string;
   accountClient: string;
   accountAudience: string;
   registrationOrganization: string;
@@ -137,21 +138,23 @@ export async function testOnboarding(ctx: Context) {
   const publicDocument = await publicSpec.text();
   assert(!publicDocument.includes('/v1/operator') && !publicDocument.includes('/internal/'));
   assert.deepEqual(asRecord(JSON.parse(publicDocument)).servers, [{ url: console.publicApiOrigin }]);
-  async function register(token: string) {
+  async function accountLogin(token: string, register: boolean) {
     accountFlow.token(token);
-    const kickoff = await customer(new Request(console.origin + '/register?organization=ignored'));
+    const kickoff = await customer(new Request(console.origin + (register ? '/register?organization=ignored' : '/account/sign-in?organization=ignored')));
     const request = accountFlow.seenAuthorize(kickoff.headers.get('location'));
-    assert.equal(request.searchParams.get('prompt'), 'create');
-    assert.equal(request.searchParams.get('scope'), `${console.accounts.scopes} urn:zitadel:iam:org:id:${ctx.registrationOrganization}`);
+    assert.equal(request.searchParams.get('prompt'), register ? 'create' : null);
+    assert.equal(request.searchParams.get('scope'), register
+      ? `${console.accounts.scopes} urn:zitadel:iam:org:id:${ctx.registrationOrganization}`
+      : console.accounts.scopes);
     const login = cookie(kickoff, '__Host-spitzli-account-login=');
     return callback(customer, console.origin, '/api/account/callback', request.searchParams.get('state'), login);
   }
-  for (const token of [ctx.unverified, ctx.otherOrganization]) {
-    const denied = await register(token);
+  for (const token of [ctx.unverified, ctx.otherOrganization, ctx.staffAccountToken]) {
+    const denied = await accountLogin(token, true);
     assert.equal(denied.status, 403);
     assert(!denied.headers.getSetCookie().some(value => value.startsWith('__Host-spitzli-account-session=')));
   }
-  const completed = await register(ctx.customer);
+  const completed = await accountLogin(ctx.customer, true);
   assert.equal(completed.headers.get('location'), '/account');
   const accountCookie = cookie(completed, '__Host-spitzli-account-session=');
   const account = await customer(new Request(console.origin + '/account', { headers: { cookie: accountCookie } }));
@@ -161,6 +164,14 @@ export async function testOnboarding(ctx: Context) {
   assert(!overview.includes(ctx.customer));
   assert.equal((await operator(new Request(staff.origin + '/setup', { headers: { cookie: accountCookie } }))).status, 303);
   assert.equal((await operator(new Request(staff.origin + '/docs/openapi.json', { headers: { cookie: accountCookie } }))).status, 401);
-  assert.equal((await register(ctx.customer)).headers.get('location'), '/account');
+  assert.equal((await accountLogin(ctx.customer, true)).headers.get('location'), '/account');
+  assert.equal((await accountLogin(ctx.customer, false)).headers.get('location'), '/account');
+  const staffAtConsole = await accountLogin(ctx.staffAccountToken, false);
+  assert.equal(staffAtConsole.headers.get('location'), '/account');
+  const staffCustomerCookie = cookie(staffAtConsole, '__Host-spitzli-account-session=');
+  const staffCustomer = await customer(new Request(console.origin + '/account', { headers: { cookie: staffCustomerCookie } }));
+  assert.equal(staffCustomer.status, 200);
+  assert.match(await staffCustomer.text(), /Persönlicher Workspace/);
+  assert.equal((await operator(new Request(staff.origin + '/docs/openapi.json', { headers: { cookie: staffCustomerCookie } }))).status, 401);
   return staffPage;
 }

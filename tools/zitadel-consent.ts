@@ -18,6 +18,7 @@ export function startZitadelConsent(settings: {
   audience: string;
   login: string;
   subject: string;
+  additionalUser?: { login: string; subject: string };
   redirectUri: string;
   actions: readonly string[];
   includeEmail?: boolean;
@@ -94,10 +95,13 @@ export function startZitadelConsent(settings: {
       const fields = await request.formData();
       if (pathname === '/login') {
         const password = fields.get('password');
-        if (login.session || fields.get('login') !== settings.login || typeof password !== 'string') {
+        const name = fields.get('login');
+        const subject = name === settings.login ? settings.subject
+          : settings.additionalUser?.login === name ? settings.additionalUser.subject : undefined;
+        if (login.session || !subject || typeof password !== 'string') {
           return new Response(null, { status: 403 });
         }
-        const session = await zitadel('/v2/sessions', { checks: { user: { userId: settings.subject }, password: { password } } });
+        const session = await zitadel('/v2/sessions', { checks: { user: { userId: subject }, password: { password } } });
         if (typeof session.sessionId !== 'string' || typeof session.sessionToken !== 'string') {
           throw new Error('Zitadel omitted the authenticated session');
         }

@@ -285,6 +285,10 @@ Use `Cloud` as the common home organization for self-service accounts. Each
 Zitadel account has one home organization. A Core organization is a workspace
 and owns its projects and membership roles. A user can join multiple Core
 workspaces. Address provider organizations by their immutable IDs.
+Approved Staff keep their `Admin` identity when using the customer
+application. They receive an ordinary personal workspace and join other
+workspaces through Core IAM. Staff credentials remain scoped to the
+operator application.
 
 - [ ] **Register customers and create their personal workspace.** The Spitzli
   signup flow explicitly provisions ordinary accounts in `Cloud`. Grant the

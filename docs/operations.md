@@ -77,6 +77,23 @@ endpoints use live grants and accept `?after=<nextCursor>` for pages of 50.
 - `GET /v1/account/workspaces`
 - `GET /v1/account/workspaces/{workspace}/projects`
 
+- Staff in `Admin` can sign in to the customer Console with the same account
+  when the API YAML also contains the [Staff profile](#installation-configuration).
+  Configure the same issuer, the same home organization claim name with the
+  distinct `Admin` ID, separate clients and the approved Staff subject list.
+  The Console pins the organization only during registration. Use the
+  full Zitadel login name if names overlap between organizations.
+- Give `Admin` access to the Zitadel projects that own the customer account
+  and API applications when project access checks are enabled. If either
+  project requires a role assignment, assign the ordinary product user role
+  to the Staff users. The owning organization already has project access.
+  [Zitadel projects and grants](https://zitadel.com/docs/guides/manage/console/projects-overview)
+- Core gives Staff their own personal workspace on first customer sign-in.
+  Invite Staff to another workspace using their verified account email.
+  Removing a Staff subject from the deployed profile removes admission via
+  the `Admin` organization. Workspace memberships and issued product
+  credentials have their own revocation rules.
+
 Project list entries include the stored display name and icon. Use
 `server set-project-display PROJECT NAME ICON` with the admin connection
 to name an existing project. Available icons are `grid`, `cube`, `globe`,

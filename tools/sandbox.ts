@@ -2070,18 +2070,29 @@ try {
       log('local onboarding verified: Zitadel consent, independent RMCP discovery and call, separate scope and grant, correlated provider read and revocation');
 
       const accountAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud Account' }), 'id');
+      const accountOrganization = await field(await admin('/v2/organizations', 'POST', { name: 'Cloud Customers' }), 'organizationId');
       const accountLogin = 'sandbox-account@example.invalid';
-      const newAccount = await admin('/v2/users/human', 'POST', {
+      const accountSubject = await field(await admin('/v2/users/human', 'POST', {
+        organization: { orgId: accountOrganization },
         username: 'sandbox-new-account', profile: { givenName: 'Sandbox', familyName: 'Account' },
         email: { email: accountLogin, isVerified: true },
         password: { password: humanPassword, changeRequired: false },
+      }), 'userId');
+      const staffLogin = 'sandbox-staff-account@example.invalid';
+      const newStaff = await admin('/v2/users/human', 'POST', {
+        username: 'sandbox-staff-account', profile: { givenName: 'Sandbox', familyName: 'Staff' },
+        email: { email: staffLogin, isVerified: true },
+        password: { password: humanPassword, changeRequired: false },
       });
-      const accountSubject = await field(newAccount.clone(), 'userId');
-      const accountOrganization = asRecord(asRecord(await newAccount.json()).details).resourceOwner;
-      if (typeof accountOrganization !== 'string') throw new Error('Zitadel account response omitted its home organization');
+      const staffSubject = await field(newStaff.clone(), 'userId');
+      const staffOrganization = asRecord(asRecord(await newStaff.json()).details).resourceOwner;
+      if (typeof staffOrganization !== 'string' || staffOrganization === accountOrganization) {
+        throw new Error('Expected distinct Zitadel Staff and Cloud organizations');
+      }
       const consoleToken = await zitadelPkce({
         issuer, audience: accountAudience, login: accountLogin, password: humanPassword,
         subject: accountSubject, loginCredential, actions: [], includeEmail: true, includeResourceOwner: true,
+        additionalUser: { login: staffLogin, subject: staffSubject },
         register: async (redirectUri, loginOrigin) => field(await admin(`/management/v1/projects/${accountAudience}/apps/oidc`, 'POST', {
           name: 'Sandbox Account', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
           redirectUris: [redirectUri], responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
@@ -2096,13 +2107,18 @@ try {
           required_userinfo_claim: { name: 'urn:zitadel:iam:user:resourceowner:id', value: accountOrganization },
           self_service_registration: true,
         },
+        operator_identity: {
+          issuer, audience: 'sandbox-private-operator', client_id: 'sandbox-private-operator-client',
+          userinfo_url: `${issuer}/oidc/v1/userinfo`, subjects: [staffSubject],
+          required_userinfo_claim: { name: 'urn:zitadel:iam:user:resourceowner:id', value: staffOrganization },
+        },
       }));
       const accountCore = Bun.spawn([server, '--config', accountConfig, 'api'], {
         env: { ...env, ...settings, CLOUD_GRPC_DISABLED: '1' }, stdout: 'inherit', stderr: 'inherit',
       });
       services.add(accountCore);
       await ready('Zitadel account Core');
-      const onboard = (token: string) => fetch(`${publicOrigin}/v1/account/register`, {
+      const onboard = (token: string, route = 'register') => fetch(`${publicOrigin}/v1/account/${route}`, {
         method: 'POST', tls, headers: { authorization: `Bearer ${token}` },
       });
       const approved = await onboard(consoleToken.accessToken);
@@ -2135,7 +2151,16 @@ try {
           || JSON.stringify(asRecord(await accountList.json()).items) !== JSON.stringify([{ id: account.workspace, personal: true }])) {
         throw new Error('Zitadel account did not list its new personal workspace');
       }
+      const staffToken = consoleToken.additionalAccessToken;
+      if (!staffToken || (await onboard(staffToken)).status !== 403) {
+        throw new Error('Zitadel registration must reject Staff through the customer client');
+      }
+      const staffAccount = await onboard(staffToken, 'personal-workspace');
+      if (staffAccount.status !== 200 || asRecord(await staffAccount.json()).workspace === account.workspace) {
+        throw new Error(`Zitadel Staff could not use the customer client with a separate workspace (${staffAccount.status})`);
+      }
       log('Zitadel account authorization code, JWT access token, verified home organization, ID-token rejection and idempotent workspace registration passed');
+      log('Zitadel Staff and Cloud users used the same customer OIDC client, with Cloud-only registration and separate workspaces');
     });
   }
 } finally {

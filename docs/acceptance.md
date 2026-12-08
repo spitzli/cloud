@@ -380,6 +380,12 @@ home-organization claim and repeated registration with the same workspace
 and project. The hosted sign-up form and verification email delivery are
 staging checks.
 
+The Staff/customer checks cover the same subject signing in with a separate
+customer credential, one personal workspace, denial of self-registration
+from `Admin`, and app access to another workspace only after an invitation.
+Zitadel checks exercise both home organizations with the same customer
+client.
+
 ## Kubernetes domain routing
 
 `just test-domain-routing` runs the known-image path on the dedicated

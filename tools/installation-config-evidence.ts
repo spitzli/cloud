@@ -31,12 +31,13 @@ export async function testInstallationConfig(ctx: Context) {
   const staffAudience = 'sandbox-staff', staffClient = 'sandbox-staff-client';
   const staffSubject = 'staff-fixture';
   const organization = '1000001';
+  const staffOrganization = '1000002';
   const homeClaim = 'urn:zitadel:iam:user:resourceowner:id';
   const staffToken = issuer.userInfoToken(staffSubject, staffAudience, { azp: staffClient }, {
-    email_verified: true, [homeClaim]: '1000002',
+    email_verified: true, [homeClaim]: staffOrganization,
   });
   const staffIdentity = { issuer: issuer.origin, audience: staffAudience, client_id: staffClient, subjects: [staffSubject],
-    userinfo_url: `${issuer.origin}/userinfo`, required_userinfo_claim: { name: homeClaim, value: '1000002' } };
+    userinfo_url: `${issuer.origin}/userinfo`, required_userinfo_claim: { name: homeClaim, value: staffOrganization } };
   const accounts = { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo`,
     required_userinfo_claim: { name: homeClaim, value: organization }, self_service_registration: true };
   const providerToken = randomBytes(32).toString('hex');
@@ -178,17 +179,52 @@ export async function testInstallationConfig(ctx: Context) {
   await until('configured plugin receives typed settings', async () =>
     asRecord(await (await fetch(core + extensionPath, { headers: { authorization: `Bearer ${ctx.userToken}` } })).json()).status === 'configured');
   assert.equal(sql('SELECT count(*) FROM extension_configuration_audit'), '1');
-  const accountToken = (subject: string, org: string, verified: boolean) =>
-    issuer.userInfoToken(subject, accountAudience, { azp: accountClient }, { email_verified:verified,[homeClaim]:org });
+  const staffEmail = 'staff-fixture@example.invalid';
+  const accountToken = (subject: string, org: string, verified: boolean, email?: string) =>
+    issuer.userInfoToken(subject, accountAudience, { azp: accountClient }, { email_verified: verified, [homeClaim]: org, email });
+  const customerToken = accountToken('registered-fixture', organization, true);
+  const staffAccountToken = accountToken(staffSubject, staffOrganization, true, staffEmail);
+  const productToken = issuer.token(staffSubject, apiAudience);
+  assert.equal((await asStaff(staffAccountToken)).status, 401);
+  assert.equal((await asStaff(productToken)).status, 401);
+  const accountApi = (token: string, path: string, method = 'GET', body?: object) =>
+    fetch(core + path, { method, headers: { authorization: `Bearer ${token}`,
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    }, body: body && JSON.stringify(body) });
+  const ensure = (token: string) => accountApi(token, '/v1/account/personal-workspace', 'POST');
+  for (const denied of [
+    accountToken('unlisted-staff', staffOrganization, true, staffEmail),
+    accountToken(staffSubject, staffOrganization, false),
+    accountToken(staffSubject, '1000003', true),
+  ]) assert.equal((await ensure(denied)).status, 403);
+  assert.equal((await ensure(staffToken)).status, 401);
   const staffPage = await testOnboarding({
-    issuer:issuer.origin, core, operatorOrigin, operatorClient:staffClient, operatorAudience:staffAudience, operatorToken:staffToken,
+    issuer:issuer.origin, core, operatorOrigin, operatorClient:staffClient, operatorAudience:staffAudience, operatorToken:staffToken, staffAccountToken,
     accountClient, accountAudience, registrationOrganization:organization,
-    customer:accountToken('registered-fixture',organization,true),
+    customer:customerToken,
     unverified:accountToken('unverified-fixture',organization,false),
     otherOrganization:accountToken('wrong-org-fixture','1000003',true),
   });
+  const provisionedStaff = await ensure(staffAccountToken);
+  assert.equal(provisionedStaff.status, 200);
+  const { project: staffProject, workspace: staffWorkspace } = asRecord(await provisionedStaff.json());
+  const { project: customerProject, workspace: customerWorkspace } = asRecord(await (await ensure(customerToken)).json());
+  assert(typeof staffProject === 'string' && typeof staffWorkspace === 'string');
+  assert(typeof customerProject === 'string' && typeof customerWorkspace === 'string');
+  assert.notEqual(staffWorkspace, customerWorkspace);
+  const apps = (project: string) => accountApi(productToken, `/v1/projects/${project}/apps`);
+  assert.equal((await apps(staffProject)).status, 200);
+  assert.equal((await apps(customerProject)).status, 403);
+  const invite = await accountApi(customerToken, `/v1/account/workspaces/${customerWorkspace}/invitations`, 'POST', { email: staffEmail, role: 'viewer' });
+  assert.equal(invite.status, 201);
+  const { token } = asRecord(await invite.json());
+  assert(typeof token === 'string');
+  assert.equal((await accountApi(staffAccountToken, '/v1/account/workspace-invitations/accept', 'POST', { token })).status, 200);
+  assert.equal((await apps(customerProject)).status, 200);
+  assert.equal((await apps(ctx.neighbor)).status, 403);
+  assert.equal(sql(`SELECT count(*) FROM identities i JOIN personal_workspaces w ON w.principal=i.principal WHERE i.subject='${staffSubject}'`), '1');
   assert.equal(sql("SELECT count(*) FROM identities i JOIN personal_workspaces w ON w.principal=i.principal WHERE i.subject='registered-fixture'"),'1');
-  assert.equal(sql("SELECT count(*) FROM identities WHERE subject IN ('unverified-fixture','wrong-org-fixture')"),'0');
+  assert.equal(sql("SELECT count(*) FROM identities WHERE subject IN ('unverified-fixture','wrong-org-fixture','unlisted-staff')"),'0');
   assert.equal(sql(`SELECT count(*) FROM installation_config_audit WHERE revision IN (4,5) AND staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`), '2');
   const saved = asRecord(asRecord(await (await asStaff(staffToken)).json()).settings);
   const placement = asRecord(asRecord(asRecord(saved.file_storage).placement).customer_files);

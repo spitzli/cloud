@@ -83,11 +83,58 @@ pub struct OperatorIdentityConfig {
     required_userinfo_claim: Option<UserInfoClaim>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UserInfoClaim {
     name: String,
     value: String,
+}
+
+impl UserInfoClaim {
+    fn matches(&self, info: &UserInfo) -> bool {
+        info.additional
+            .get(&self.name)
+            .and_then(serde_json::Value::as_str)
+            == Some(self.value.as_str())
+    }
+
+    fn is_valid(&self) -> bool {
+        valid_profile_value(&self.name)
+            && valid_profile_value(&self.value)
+            && !["sub", "email", "email_verified"].contains(&self.name.as_str())
+    }
+}
+
+struct StaffAccountAdmission {
+    home: UserInfoClaim,
+    subjects: BTreeSet<String>,
+}
+
+impl OperatorIdentityConfig {
+    fn account_admission(
+        &self,
+        issuer: &str,
+        accounts: &AccountIdentityConfig,
+    ) -> anyhow::Result<Option<StaffAccountAdmission>> {
+        let Some((admin, cloud)) = self
+            .required_userinfo_claim
+            .as_ref()
+            .zip(accounts.required_userinfo_claim.as_ref())
+        else {
+            return Ok(None);
+        };
+        if self.issuer != issuer || admin.name != cloud.name || admin.value == cloud.value {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            admin.is_valid() && self.client_id != accounts.client_id,
+            "staff customer access requires a valid home claim and separate clients"
+        );
+        Ok(Some(StaffAccountAdmission {
+            home: admin.clone(),
+            subjects: staff_subjects(&self.subjects)?,
+        }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -123,6 +170,7 @@ struct ProductIdentity {
     accounts: Option<AccountIdentityConfig>,
     delegated_mcp_client: Option<String>,
     operator_audience: Option<String>,
+    staff_accounts: Option<StaffAccountAdmission>,
 }
 
 struct Verifier {
@@ -229,6 +277,12 @@ impl Identity {
                         .is_none_or(|profile| &profile.audience != audience)),
             "operator identity requires a distinct audience"
         );
+        let staff_accounts = match (operator, &accounts) {
+            (Some(operator), Some(accounts)) => {
+                operator.account_admission(&verifier.issuer, accounts)?
+            }
+            _ => None,
+        };
         Ok(Self(Arc::new(ProductIdentity {
             verifier,
             api,
@@ -236,6 +290,7 @@ impl Identity {
             accounts,
             delegated_mcp_client,
             operator_audience,
+            staff_accounts,
         })))
     }
 
@@ -294,6 +349,26 @@ impl Identity {
     }
 
     pub(crate) async fn account(&self, headers: &HeaderMap) -> Result<AccountActor> {
+        self.verified_account(headers, false).await
+    }
+
+    pub(crate) async fn registration_account(&self, headers: &HeaderMap) -> Result<AccountActor> {
+        if !self
+            .0
+            .accounts
+            .as_ref()
+            .is_some_and(|profile| profile.self_service_registration)
+        {
+            return Err(FailureCode::OfferingUnavailable.into());
+        }
+        self.verified_account(headers, true).await
+    }
+
+    async fn verified_account(
+        &self,
+        headers: &HeaderMap,
+        registering: bool,
+    ) -> Result<AccountActor> {
         let verifier = &self.0;
         let profile = verifier.accounts.as_ref().ok_or(FailureCode::Forbidden)?;
         let auth = headers
@@ -305,6 +380,19 @@ impl Identity {
             .verifier
             .verify_userinfo(profile, token, &claims)
             .await?;
+        if profile
+            .required_userinfo_claim
+            .as_ref()
+            .is_some_and(|home| !home.matches(&info))
+        {
+            let admitted_staff = !registering
+                && verifier.staff_accounts.as_ref().is_some_and(|staff| {
+                    staff.subjects.contains(&claims.sub) && staff.home.matches(&info)
+                });
+            if !admitted_staff {
+                return Err(FailureCode::Forbidden.into());
+            }
+        }
         let actor = Actor {
             issuer: verifier.verifier.issuer.clone(),
             subject: claims.sub,
@@ -317,13 +405,6 @@ impl Identity {
             actor,
             email: info.email,
         })
-    }
-
-    pub(crate) fn registration_enabled(&self) -> bool {
-        self.0
-            .accounts
-            .as_ref()
-            .is_some_and(|profile| profile.self_service_registration)
     }
 
     async fn verify_token(&self, token: &str, audience: &str) -> Result<Claims> {
@@ -356,25 +437,10 @@ impl OperatorIdentity {
             self_service_registration: false,
         };
         verifier.validate_profile(&profile)?;
-        anyhow::ensure!(
-            !config.subjects.is_empty()
-                && config.subjects.len() <= 128
-                && config
-                    .subjects
-                    .iter()
-                    .all(|subject| valid_profile_value(subject)),
-            "operator identity needs an explicit staff subject allowlist"
-        );
-        let subject_count = config.subjects.len();
-        let subjects: BTreeSet<_> = config.subjects.into_iter().collect();
-        anyhow::ensure!(
-            subjects.len() == subject_count,
-            "duplicate operator subject"
-        );
         Ok(Self(Arc::new(StaffIdentity {
             verifier,
             profile,
-            subjects,
+            subjects: staff_subjects(&config.subjects)?,
         })))
     }
 
@@ -399,10 +465,18 @@ impl OperatorIdentity {
             .subjects
             .get(&claims.sub)
             .ok_or(FailureCode::Forbidden)?;
-        staff
+        let info = staff
             .verifier
             .verify_userinfo(&staff.profile, token, &claims)
             .await?;
+        if staff
+            .profile
+            .required_userinfo_claim
+            .as_ref()
+            .is_some_and(|home| !home.matches(&info))
+        {
+            return Err(FailureCode::Forbidden.into());
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| FailureCode::Unavailable)?;
@@ -414,6 +488,19 @@ impl OperatorIdentity {
             subject,
         })
     }
+}
+
+fn staff_subjects(subjects: &[String]) -> anyhow::Result<BTreeSet<String>> {
+    anyhow::ensure!(
+        (1..=128).contains(&subjects.len()) && subjects.iter().all(|id| valid_profile_value(id)),
+        "operator identity needs an explicit staff subject allowlist"
+    );
+    let distinct: BTreeSet<_> = subjects.iter().cloned().collect();
+    anyhow::ensure!(
+        distinct.len() == subjects.len(),
+        "duplicate operator subject"
+    );
+    Ok(distinct)
 }
 
 fn valid_profile_value(value: &str) -> bool {
@@ -451,11 +538,10 @@ impl Verifier {
                 && allowed_url(&userinfo)
                 && userinfo.query().is_none()
                 && userinfo.origin() == self.discovery.origin()
-                && profile.required_userinfo_claim.as_ref().is_none_or(
-                    |claim| valid_profile_value(&claim.name)
-                        && valid_profile_value(&claim.value)
-                        && !["sub", "email", "email_verified"].contains(&claim.name.as_str())
-                ),
+                && profile
+                    .required_userinfo_claim
+                    .as_ref()
+                    .is_none_or(UserInfoClaim::is_valid),
             "identity requires a distinct audience, registered client and issuer-local UserInfo URL"
         );
         Ok(())
@@ -488,18 +574,7 @@ impl Verifier {
             _ => return Err(FailureCode::Unavailable.into()),
         }
         let info: UserInfo = read_json(response).await?;
-        if info.sub != claims.sub
-            || !info.email_verified
-            || profile
-                .required_userinfo_claim
-                .as_ref()
-                .is_some_and(|claim| {
-                    info.additional
-                        .get(&claim.name)
-                        .and_then(serde_json::Value::as_str)
-                        != Some(claim.value.as_str())
-                })
-        {
+        if info.sub != claims.sub || !info.email_verified {
             return Err(FailureCode::Forbidden.into());
         }
         Ok(info)

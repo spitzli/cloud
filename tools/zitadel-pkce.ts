@@ -10,6 +10,7 @@ export async function zitadelPkce(settings: {
   login: string;
   password: string;
   subject: string;
+  additionalUser?: { login: string; subject: string };
   loginCredential: string;
   actions: readonly string[];
   includeEmail?: boolean;
@@ -45,7 +46,7 @@ export async function zitadelPkce(settings: {
     const heading = consent.heading;
     const activeBrowser = await chromium.launch();
     browser = activeBrowser;
-    const authorize = async (decision: 'Allow' | 'Deny', extraScope = '') => {
+    const authorize = async (decision: 'Allow' | 'Deny', extraScope = '', loginName = settings.login) => {
       const state = randomBytes(32).toString('base64url');
       const verifier = randomBytes(32).toString('base64url');
       const authorization = new URL(endpoint('authorization_endpoint'));
@@ -75,7 +76,7 @@ export async function zitadelPkce(settings: {
             throw new Error(`Zitadel did not use the MCP consent login (${current.pathname}, ${error ?? 'no OAuth error'})`);
           }
           if ((await submitConsent()).status() !== 403) throw new Error('Consent accepted without a Zitadel user session');
-          await page.getByLabel('Login').fill(settings.login);
+          await page.getByLabel('Login').fill(loginName);
           await page.getByLabel('Password').fill(settings.password);
           const [login] = await Promise.all([
             page.waitForResponse(response => response.url() === `${loginOrigin}/login` && response.request().method() === 'POST'),
@@ -140,12 +141,17 @@ export async function zitadelPkce(settings: {
     if (repeated.status < 400 || repeated.status >= 500 || !['invalid_grant', 'invalid_request'].includes(String(replayError))) {
       throw new Error(`Unexpected Zitadel code replay response (${repeated.status} ${String(replayError)})`);
     }
-    const approved = await authorize('Allow');
-    const issued = await exchange(approved, approved.verifier);
-    if (!issued.ok) throw new Error(`Zitadel PKCE exchange returned HTTP ${issued.status}`);
-    const { access_token: accessToken, id_token: idToken } = asRecord(await issued.json());
-    if (typeof accessToken !== 'string' || typeof idToken !== 'string') throw new Error('Zitadel PKCE exchange omitted its tokens');
-    return { accessToken, idToken, clientId };
+    async function signIn(loginName: string) {
+      const approved = await authorize('Allow', '', loginName);
+      const issued = await exchange(approved, approved.verifier);
+      if (!issued.ok) throw new Error(`Zitadel PKCE exchange returned HTTP ${issued.status}`);
+      const { access_token: accessToken, id_token: idToken } = asRecord(await issued.json());
+      if (typeof accessToken !== 'string' || typeof idToken !== 'string') throw new Error('Zitadel PKCE exchange omitted its tokens');
+      return { accessToken, idToken };
+    }
+    const tokens = await signIn(settings.login);
+    const additional = settings.additionalUser ? await signIn(settings.additionalUser.login) : undefined;
+    return { ...tokens, additionalAccessToken: additional?.accessToken, clientId };
   } finally {
     await Promise.all([browser?.close(), consent?.server.stop(true), listener.stop(true)]);
   }

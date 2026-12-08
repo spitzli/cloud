@@ -138,7 +138,9 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
 
   async function beginAccount(register: boolean): Promise<Response> {
     if (!config.accounts || !accountFlow) return fail(404);
-    const scope = `${config.accounts.scopes} urn:zitadel:iam:org:id:${config.accounts.registrationOrganization}`;
+    const scope = register
+      ? `${config.accounts.scopes} urn:zitadel:iam:org:id:${config.accounts.registrationOrganization}`
+      : config.accounts.scopes;
     const login = await accountFlow.begin(scope, register ? "create" : undefined);
     return go(login.destination, sealCookie(config, ACCOUNT_LOGIN, {
       state: login.state, verifier: login.verifier, register,

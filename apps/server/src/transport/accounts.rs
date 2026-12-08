@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use wire::cloud::FailureCode;
 
 use crate::{
     domain::{Error, Result},
-    identity::Identity,
+    identity::{AccountActor, Identity},
     storage::postgres::{PostgresStore, workspace_roles::RoleAssignment},
 };
 
@@ -57,14 +57,23 @@ impl Cursor {
     }
 }
 
-async fn ensure(
+async fn ensure(State((store, identity)): State<Accounts>, headers: HeaderMap) -> Result<Response> {
+    let account = identity.account(&headers).await?;
+    ensure_workspace(&store, &account).await
+}
+
+async fn register(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse> {
+) -> Result<Response> {
+    let account = identity.registration_account(&headers).await?;
+    ensure_workspace(&store, &account).await
+}
+
+async fn ensure_workspace(store: &PostgresStore, account: &AccountActor) -> Result<Response> {
     let request_id = request_id()?;
-    let account = identity.account(&headers).await?;
     let workspace = store
-        .ensure_personal_workspace(&account, &request_id)
+        .ensure_personal_workspace(account, &request_id)
         .await?;
     Ok((
         [
@@ -72,17 +81,8 @@ async fn ensure(
             ("x-request-id", request_id),
         ],
         Json(workspace),
-    ))
-}
-
-async fn register(
-    State(accounts): State<Accounts>,
-    headers: HeaderMap,
-) -> Result<impl IntoResponse> {
-    if !accounts.1.registration_enabled() {
-        return Err(FailureCode::OfferingUnavailable.into());
-    }
-    ensure(State(accounts), headers).await
+    )
+        .into_response())
 }
 
 pub(super) fn request_id() -> Result<String> {
