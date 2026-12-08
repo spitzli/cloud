@@ -432,7 +432,7 @@ account management capability independently of sign-in.
 | Managed databases | A PostgreSQL product using CloudNativePG or another configured backend. Customer-operated databases are ordinary workloads with their own ownership/support model. | Create, rotate credentials, make an external backup, restore to a fresh resource and connect to verified data. Test failover only for plans advertising it. State measured RPO/RTO separately. |
 | VMs | Capability for VM lifecycle, disk, network and placement. Proxmox and VMware are candidates for separately shipped official providers. A private hypervisor can implement the same typed capability as an external gRPC service without a Core rebuild, fork or upstream pull request. | Add a true VM provider with a typed SDK and no product-specific Core changes. Test import/adoption separately from create and delete. |
 | Managed Kubernetes | Machine provisioner and Rancher/RKE2 cluster product with a dedicated customer API endpoint and access. | Track every machine across partial failures, verify credentials, upgrades, tenant-scoped access and cleanup. Keep customer cluster-admin separate from shared app hosting. |
-| Billing | Free/private mode, optional entitlements and commercial integration. Payment, invoicing and rating can use distinct providers. | Finite quotas work while billing is disabled. Use sandbox webhooks, deduplicate usage and handle out-of-order events. Use currency-aware amounts. Billing failure must obey explicit retention policy. |
+| Billing | Free/private mode, optional entitlements and commercial integration. Stripe is the first billing and payments provider. Lexware Office is the first invoicing and accounting provider. See [the billing backlog](#billing-and-invoicing-todo). | Finite quotas work while billing is disabled. Use sandbox webhooks, deduplicate usage and handle out-of-order events. Use currency-aware amounts. Billing failure must obey explicit retention policy. |
 
 For Spitzli's own deployment, the prior hardware discussion is a reference profile: one Core server, one build server and initially two customer nodes or later three. Candidate per-node resources are 6 vCPU, 24 GB RAM and 300 GB NVMe. Independent RKE2, Cilium, Traefik, Longhorn, Rancher and an S3-compatible backup destination are choices for this profile. No assumed VPS vendor. Reachability via each of three public IPs depends on the ingress and routing configuration. Decide MetalLB from the actual provider network. Core operation does not depend on a particular ingress or CNI.
 
@@ -441,6 +441,25 @@ For Spitzli-operated shared hosting clusters, an optional first-party Rancher pr
 In Spitzli’s hosted profile, deploy Zitadel and Warpgate as infrastructure on the RKE2 Core management cluster. Warpgate authenticates infrastructure operators through Zitadel and controls administrative access to selected targets. Customer Cloud IAM roles confer permissions only on cloud resources. Maintain a tested operator recovery path outside the cluster that works during a cluster or Zitadel outage.
 
 One RKE2 server plus a worker has one control-plane failure point. Three server-role members spread over independent hosts can tolerate one etcd member loss. App replicas, reachable ingress, N–1 capacity and storage are separate conditions. For managed PostgreSQL choose replication intentionally: an HA topology may put independent database replicas on local NVMe. A single database instance on a replicated block volume has restart/reattach semantics. Keep useful recovery points off-cluster and test them. Define isolation for untrusted customer compute and builds separately from trusted managed DBs and control-plane services. Use a validated sandbox or separate nodes/VMs according to the threat model. Decide public workload admission and HA only after these properties have been tested. The API conformance milestones need none of this hardware.
+
+### Billing and invoicing TODO
+
+- [ ] **Define the Core contract.** Keep plan, quota and entitlement decisions
+  in Core. Define typed interfaces for billing and for invoicing and accounting.
+  The current extension contract supports a project-scoped unary read.
+  Checkout, provider events and invoice writes need explicit authorization,
+  durable processing and audit attribution.
+- [ ] **Start billing with Stripe.** Qualify one workspace plan using
+  Stripe Checkout and subscriptions in test mode. Verify signed webhooks,
+  repeated and out-of-order events, and reconciliation after an uncertain
+  result. Carry a request or event ID through logs and audit records.
+  [Stripe subscriptions](https://docs.stripe.com/billing/subscriptions/build-subscriptions)
+- [ ] **Start invoicing and accounting with Lexware Office.** Define the
+  invoice issuer for the pilot before integration. Decide whether Lexware
+  issues the invoice or imports a document issued in the payment flow.
+  Test retries against one durable invoice reference and reconcile payment
+  and cancellation before enabling real billing.
+  [Lexware invoice API](https://developers.lexware.io/docs/#invoices-endpoint)
 
 ### Kubernetes batch admission proposal
 
