@@ -105,6 +105,7 @@ enum DomainRouteState {
   DOMAIN_ROUTE_STATE_PENDING = 1;
   DOMAIN_ROUTE_STATE_ACTIVE = 2;
   DOMAIN_ROUTE_STATE_RETIRED = 3;
+  DOMAIN_ROUTE_STATE_TLS_PENDING = 4;
 }
 
 message DomainRouteObservation {

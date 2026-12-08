@@ -156,10 +156,9 @@ impl Binding<'_> {
 
     async fn publish(&self) -> Result<DomainRouteObservation, Error> {
         let pending = status(DomainRouteState::Pending);
-        let secret = self
-            .settings
-            .tls_secret(self.input)
-            .ok_or(Error::Unavailable)?;
+        let Some(secret) = self.settings.tls_secret(self.input) else {
+            return Ok(status(DomainRouteState::TlsPending));
+        };
         let generation = self
             .target
             .get()

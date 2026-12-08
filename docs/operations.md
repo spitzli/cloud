@@ -197,6 +197,9 @@ The Kubernetes driver uses a namespace-local Ingress and the provider-owned
 ClusterIP Service. Configure a dedicated class, HTTPS entry point, observer
 namespace and TLS Secret names in the provider YAML. Keys in `tls_secrets`
 are exact custom hostnames or managed zone names. Infra supplies certificates.
+Domains without a configured certificate retry once per minute. A missing
+or stale edge observation reports pending even if the last route can still
+serve a request.
 
 ```yaml
 domain_routes:

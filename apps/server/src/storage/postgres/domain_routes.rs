@@ -85,7 +85,8 @@ impl PostgresDomainRoutes {
     pub(crate) async fn pause_unverified(&self, work: &RouteWork) -> Result<()> {
         self.pool.get().await?.execute(
             "UPDATE app_domains SET route_state=CASE WHEN route_state='retiring' THEN 'retiring' ELSE 'pausing' END,
-                route_pause_reason='dns_missing',route_lease=NULL,route_due=clock_timestamp()
+                route_pause_reason=CASE WHEN route_state='retiring' THEN route_pause_reason ELSE 'dns_missing' END,
+                route_lease=NULL,route_due=clock_timestamp()
              WHERE id=$1 AND route_attempts=$2 AND route_lease>clock_timestamp()",
             &[&work.assignment,&work.attempt],
         ).await?;
@@ -133,11 +134,16 @@ impl PostgresDomainRoutes {
                 (changed == 1 && !work.active).then_some("active")
             }
             _ => {
+                let retry_delay = if observed == DomainRouteState::TlsPending {
+                    60
+                } else {
+                    5
+                };
                 tx.execute(
-                    "UPDATE app_domains SET route_lease=NULL,route_due=clock_timestamp()+interval '5 seconds',
+                    "UPDATE app_domains SET route_lease=NULL,route_due=clock_timestamp()+make_interval(secs=>$3::int),
                        route_state=CASE WHEN route_state='active' THEN 'preparing' ELSE route_state END
                      WHERE id=$1 AND route_attempts=$2 AND route_lease>clock_timestamp()",
-                    &[&work.assignment,&work.attempt],
+                    &[&work.assignment,&work.attempt,&retry_delay],
                 ).await?;
                 None
             }
@@ -223,6 +229,22 @@ mod tests {
         }
         tx.commit().await?;
         let store = PostgresDomainRoutes::open(&std::env::var("CLOUD_WORKER_DSN")?).await?;
+        let waiting_tls = store.claim(&instance).await?.unwrap();
+        let request = "c".repeat(32);
+        store
+            .finish(&waiting_tls, DomainRouteState::TlsPending, &request)
+            .await?;
+        assert!(store.claim(&instance).await?.is_none());
+        let backoff: bool = db.query_one(
+            "SELECT route_due>clock_timestamp()+interval '55 seconds' FROM app_domains WHERE id=$1",
+            &[&domain_a],
+        ).await?.get(0);
+        assert!(backoff);
+        db.execute(
+            "UPDATE app_domains SET route_due=clock_timestamp() WHERE id=$1",
+            &[&domain_a],
+        )
+        .await?;
         let delayed = store.claim(&instance).await?.unwrap();
         assert_eq!(delayed.assignment, domain_a);
         let runtime = open_pool(&std::env::var("CLOUD_DSN")?)?;
@@ -248,7 +270,6 @@ mod tests {
         .await?;
         let retiring = store.claim(&instance).await?.unwrap();
         assert!(retiring.intent.withdraw);
-        let request = "c".repeat(32);
         store
             .finish(&delayed, DomainRouteState::Active, &request)
             .await?;
