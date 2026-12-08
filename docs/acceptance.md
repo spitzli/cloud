@@ -360,6 +360,24 @@ metadata while transfer qualification proceeds independently. The demo uses
 a fixture build executable. A real GitHub Actions exchange and public build,
 domain and storage traffic have staging gates.
 
+## Kubernetes domain routing
+
+`just test-domain-routing` runs the known-image path on the dedicated
+Minikube profile. A disposable Traefik instance serves two project
+namespaces through its private loopback forwards. The test publishes a
+local TXT proof, validates TLS with a test certificate and checks the
+backend through the Traefik router state. It writes the activation receipt
+only after these checks. It restarts the domain worker, withdraws one
+Ingress and confirms that the hostname remains reserved until the observer
+acknowledges removal. The other project then takes the hostname. A delayed
+publish for the first assignment is rejected at the provider.
+
+`stale_attempts_cannot_release_domains_and_paused_routes_stay_reserved`
+in `just test-api` verifies the PostgreSQL lease fence, retention during app
+deletion, cross-project name conflict before retirement and reservation
+after a protective pause. A private RKE2 edge, per-replica observations and
+eligible TLS and DNS are staging requirements.
+
 ## Local verification · 6 December 2026
 
 `just check`, `just test-api`, `just test-zitadel`, `just test-dragonfly`,

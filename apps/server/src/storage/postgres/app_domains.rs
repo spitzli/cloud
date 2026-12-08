@@ -54,6 +54,10 @@ enum DomainStatus {
     AwaitingDns,
     ChallengeExpired,
     RoutingPending,
+    Active,
+    Pausing,
+    Paused,
+    Removing,
 }
 
 #[derive(Debug, Serialize)]
@@ -157,7 +161,15 @@ impl AppDomain {
         };
         let verified: bool = row.try_get("verified")?;
         let (status, challenge) = if verified {
-            (DomainStatus::RoutingPending, None)
+            let state = match row.try_get::<_, &str>("route_state")? {
+                "pending" | "preparing" => DomainStatus::RoutingPending,
+                "active" => DomainStatus::Active,
+                "pausing" => DomainStatus::Pausing,
+                "paused" => DomainStatus::Paused,
+                "retiring" => DomainStatus::Removing,
+                _ => return Err(FailureCode::Unavailable.into()),
+            };
+            (state, None)
         } else if row.try_get("expired")? {
             (DomainStatus::ChallengeExpired, None)
         } else {
@@ -233,7 +245,7 @@ impl PostgresStore {
         self.domain_app_access(&tx, actor, project, app, Access::Read)
             .await?;
         tx.query(
-            "SELECT id,hostname,kind,challenge,verified,false AS expired FROM app_domains
+            "SELECT id,hostname,kind,challenge,verified,route_state,false AS expired FROM app_domains
              WHERE project=$1 AND app=$2 AND (verified OR challenge_expires_at>clock_timestamp()) ORDER BY id",
             &[&project.0, &app.0],
         )
@@ -259,7 +271,7 @@ impl PostgresStore {
             .await?;
         let (hostname, kind) = claim.target(&name, allow_site)?;
         if let Some(row) = tx.query_opt(
-            "SELECT id,hostname,kind,challenge,verified,challenge_expires_at<=clock_timestamp() AS expired
+            "SELECT id,hostname,kind,challenge,verified,route_state,challenge_expires_at<=clock_timestamp() AS expired
              FROM app_domains WHERE project=$1 AND app=$2 AND hostname=$3",
             &[&project.0, &app.0, &hostname],
         ).await? {
@@ -297,7 +309,7 @@ impl PostgresStore {
                  VALUES ($1,$2,$3,$4,$5,$6,$6::text IS NULL,
                     CASE WHEN $6::text IS NOT NULL THEN clock_timestamp()+interval '30 minutes' END)
                  ON CONFLICT DO NOTHING
-                 RETURNING id,hostname,kind,challenge,verified,false AS expired",
+                 RETURNING id,hostname,kind,challenge,verified,route_state,false AS expired",
                 &[&id, &project.0, &app.0, &hostname, &kind, &challenge],
             )
             .await?
@@ -406,22 +418,36 @@ impl PostgresStore {
         let (principal, _) = self
             .domain_app_access(&tx, actor, project, app, Access::Write)
             .await?;
-        let deleted = tx
-            .execute(
-                "DELETE FROM app_domains WHERE project=$1 AND app=$2 AND id=$3",
-                &[&project.0, &app.0, &id],
-            )
-            .await?;
-        if deleted != 0 {
-            audit(
-                &tx,
-                principal,
-                project,
-                id,
-                "apps.domains.removed",
-                request_id,
-            )
-            .await?;
+        let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&project.0, &app.0, &id];
+        let existing = tx.query_opt(
+            "SELECT route_state FROM app_domains WHERE project=$1 AND app=$2 AND id=$3 FOR UPDATE",
+            params,
+        ).await?;
+        if let Some(row) = existing {
+            let state: &str = row.try_get(0)?;
+            let action = match state {
+                "pending" | "paused" => {
+                    tx.execute(
+                        "DELETE FROM app_domains WHERE project=$1 AND app=$2 AND id=$3",
+                        params,
+                    )
+                    .await?;
+                    Some("apps.domains.removed")
+                }
+                "preparing" | "active" | "pausing" => {
+                    tx.execute(
+                        "UPDATE app_domains SET route_state='retiring',route_due=clock_timestamp()
+                         WHERE project=$1 AND app=$2 AND id=$3",
+                        params,
+                    )
+                    .await?;
+                    Some("apps.domains.retiring")
+                }
+                _ => None,
+            };
+            if let Some(action) = action {
+                audit(&tx, principal, project, id, action, request_id).await?;
+            }
         }
         tx.commit().await?;
         Ok(())
@@ -434,7 +460,7 @@ async fn domain_for_verification(
     id: i64,
 ) -> Result<AppDomain> {
     let row = tx.query_opt(
-            "SELECT id,hostname,kind,challenge,verified,challenge_expires_at<=clock_timestamp() AS expired
+            "SELECT id,hostname,kind,challenge,verified,route_state,challenge_expires_at<=clock_timestamp() AS expired
              FROM app_domains WHERE project=$1 AND app=$2 AND id=$3",
         &[&project.0, &app.0, &id],
     ).await?.ok_or(FailureCode::NotFound)?;

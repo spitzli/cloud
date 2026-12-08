@@ -94,9 +94,15 @@ test-extension: extension-descriptor
 test-extension-sdk: bundle-extension
     version=$(target/debug/server describe-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin | bun -e 'process.stdout.write((await Bun.stdin.json()).version)'); SPITZLI_EXTENSION_SDK_ARCHIVE="$PWD/target/spitzli-project-status-$version.tar.gz" just test-extension
 
-test-kubernetes:
+kubernetes-sandbox:
     mkdir -p target/spitzli-dev
     KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube start --profile spitzli-dev --driver=docker --container-runtime=containerd --cpus=2 --memory=3072 --keep-context --kubernetes-version=v1.35.1 --insecure-registry=localhost:5000
     KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube addons enable registry --profile spitzli-dev
+
+test-kubernetes: kubernetes-sandbox
     cargo build --locked --workspace
     bun tools/sandbox.ts kubernetes
+
+test-domain-routing: kubernetes-sandbox
+    cargo build --locked --workspace
+    bun tools/sandbox.ts domain-routing

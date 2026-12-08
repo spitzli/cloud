@@ -131,6 +131,7 @@ impl Provider for Fixture {
             Ok(Capabilities {
                 contract: CONTRACT.into(),
                 private_http: false,
+                domain_routes: false,
                 max_replicas: MAX_REPLICAS,
             })
         })

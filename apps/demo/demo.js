@@ -88,6 +88,10 @@ function phase(state) {
     BUILD_STATE_FAILED: 'Build fehlgeschlagen',
     awaiting_dns: 'DNS-Nachweis offen',
     routing_pending: 'Routing und TLS offen',
+    active: 'HTTPS bestätigt',
+    pausing: 'Wird pausiert',
+    paused: 'Pausiert, Hostname bleibt reserviert',
+    removing: 'Route wird entfernt',
     challenge_expired: 'DNS-Nachweis abgelaufen',
     registered: 'Bereich registriert',
   })[state] ?? String(state ?? '');

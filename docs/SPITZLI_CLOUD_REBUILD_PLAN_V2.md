@@ -508,6 +508,9 @@ surface need their own acceptance. [IAM architecture](adr/0001-identity-and-clou
 - [x] Reserve managed names and custom hostnames in Core. Verify custom
   DNS TXT ownership, expire unverified claims and release mappings on app
   deletion. Successful claims expose pending routing state.
+- [x] Reconcile a verified mapping into an opt-in Kubernetes Ingress.
+  Bind activation to recent edge observation and keep the hostname reserved
+  until the previous route's withdrawal is confirmed.
 
 - [ ] Default to `<app-slug>.spitzli.space` for Spitzli-managed app addresses.
   Offer `<app-slug>.spitzli.site` as an optional alternative. Confirm control

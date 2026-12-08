@@ -153,6 +153,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "deploy_permission",
         sql: include_str!("../../../migrations/0031_deploy_permission.sql"),
     },
+    Migration {
+        version: 32,
+        name: "domain_routing",
+        sql: include_str!("../../../migrations/0032_domain_routing.sql"),
+    },
 ];
 
 impl Migration {

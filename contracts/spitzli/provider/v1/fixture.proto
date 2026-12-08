@@ -7,6 +7,7 @@ message Capabilities {
   string contract = 1;
   uint32 max_replicas = 2;
   bool private_http = 3;
+  bool domain_routes = 4;
 }
 message FixtureConfig {
   string instance = 1;
@@ -86,4 +87,32 @@ message RuntimeLogRecord {
 }
 service WorkloadLogs {
   rpc ReadRuntimeLogs(RuntimeLogRequest) returns (stream RuntimeLogRecord);
+}
+
+message DomainRoute {
+  string assignment = 1;
+  string project = 2;
+  string resource = 3;
+  string hostname = 4;
+  uint32 expected_generation = 5;
+  bool custom = 6;
+  bool withdraw = 7;
+  string request_id = 8;
+}
+
+enum DomainRouteState {
+  DOMAIN_ROUTE_STATE_UNSPECIFIED = 0;
+  DOMAIN_ROUTE_STATE_PENDING = 1;
+  DOMAIN_ROUTE_STATE_ACTIVE = 2;
+  DOMAIN_ROUTE_STATE_RETIRED = 3;
+}
+
+message DomainRouteObservation {
+  DomainRouteState state = 1;
+}
+
+service DomainRoutes {
+  // Repeat safely. A RETIRED assignment must reject delayed requests to publish.
+  // ACTIVE and RETIRED require confirmation from the edge, including TLS for ACTIVE.
+  rpc ReconcileDomainRoute(DomainRoute) returns (DomainRouteObservation);
 }

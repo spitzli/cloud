@@ -414,6 +414,7 @@ impl Provider for Docker {
             Ok(Capabilities {
                 contract: provider::CONTRACT.into(),
                 private_http: false,
+                domain_routes: false,
                 max_replicas: MAX_REPLICAS,
             })
         })

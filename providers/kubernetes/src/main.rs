@@ -2,7 +2,10 @@ use std::{net::SocketAddr, path::Path};
 
 use anyhow::Context as _;
 use provider::Grpc;
-use wire::private::{container_server::ContainerServer, workload_logs_server::WorkloadLogsServer};
+use wire::private::{
+    container_server::ContainerServer, domain_routes_server::DomainRoutesServer,
+    workload_logs_server::WorkloadLogsServer,
+};
 
 mod kubernetes;
 
@@ -20,10 +23,12 @@ async fn main() -> anyhow::Result<()> {
     let provider = kubernetes::Kubernetes::open(Path::new(&path)).await?;
     let token = std::env::var("PROVIDER_TOKEN")?;
     let grpc = Grpc::new(provider.clone(), &token)?;
-    let logs = Grpc::new(provider, &token)?;
+    let logs = Grpc::new(provider.clone(), &token)?;
+    let routes = Grpc::new(provider, &token)?;
     tonic::transport::Server::builder()
         .add_service(ContainerServer::new(grpc).max_decoding_message_size(16_384))
         .add_service(WorkloadLogsServer::new(logs).max_decoding_message_size(4096))
+        .add_service(DomainRoutesServer::new(routes).max_decoding_message_size(4096))
         .serve_with_shutdown(address, async {
             let _ = tokio::signal::ctrl_c().await;
         })

@@ -2,7 +2,6 @@ use std::{
     collections::HashSet,
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{
@@ -12,28 +11,21 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use hickory_resolver::{
-    TokioResolver,
-    config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig},
-    net::runtime::TokioRuntimeProvider,
-    proto::rr::{Name, RData, Record},
-};
 use serde::Serialize;
-use tokio::sync::Semaphore;
 use wire::cloud::{AppId, FailureCode, ProjectId};
 
 use crate::{
+    application::domain_proof::DomainProof,
     domain::{App, Error, Project, Result},
     identity::Identity,
     storage::postgres::{
         PostgresStore,
-        app_domains::{AppDomain, DomainChallenge, DomainClaim},
+        app_domains::{AppDomain, DomainClaim},
     },
 };
 
 use super::accounts::request_id;
 
-const DNS_TIMEOUT: Duration = Duration::from_secs(2);
 const DOMAINS_PATH: &str = "/v1/projects/{project}/apps/{app}/domains";
 const DOMAIN_PATH: &str = "/v1/projects/{project}/apps/{app}/domains/{domain}";
 const VERIFY_PATH: &str = "/v1/projects/{project}/apps/{app}/domains/{domain}/verify";
@@ -41,8 +33,7 @@ const VERIFY_PATH: &str = "/v1/projects/{project}/apps/{app}/domains/{domain}/ve
 #[derive(Clone)]
 pub struct AppDomains {
     allow_site: bool,
-    resolver: TokioResolver,
-    probes: Arc<Semaphore>,
+    proof: DomainProof,
     active_projects: Arc<Mutex<HashSet<i64>>>,
 }
 
@@ -61,30 +52,9 @@ impl Drop for ProjectProbe<'_> {
 
 impl AppDomains {
     pub fn new(allow_site: bool, dns_resolver: SocketAddr) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            dns_resolver.port() != 0 && !dns_resolver.ip().is_unspecified(),
-            "domain verification requires a specific trusted DNS resolver address"
-        );
-        let mut connections = vec![ConnectionConfig::udp(), ConnectionConfig::tcp()];
-        for connection in &mut connections {
-            connection.port = dns_resolver.port();
-        }
-        let config = ResolverConfig::from_name_servers(vec![NameServerConfig::new(
-            dns_resolver.ip(),
-            true,
-            connections,
-        )]);
-        let mut resolver =
-            TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
-        let options = resolver.options_mut();
-        options.cache_size = 0;
-        options.attempts = 1;
-        options.use_hosts_file = ResolveHosts::Never;
-        options.timeout = DNS_TIMEOUT;
         Ok(Self {
             allow_site,
-            resolver: resolver.build()?,
-            probes: Arc::new(Semaphore::new(16)),
+            proof: DomainProof::new(dns_resolver)?,
             active_projects: Arc::new(Mutex::new(HashSet::new())),
         })
     }
@@ -102,32 +72,6 @@ impl AppDomains {
             project: project.0,
         })
     }
-
-    async fn matches(&self, challenge: &DomainChallenge) -> Result<bool> {
-        let _permit = self.probes.try_acquire().map_err(|_| FailureCode::Busy)?;
-        let name = Name::from_ascii(format!("{}.", challenge.name))
-            .map_err(|_| FailureCode::Unavailable)?;
-        match tokio::time::timeout(DNS_TIMEOUT, self.resolver.txt_lookup(name.clone())).await {
-            Ok(Ok(reply)) => Ok(contains_proof(reply.answers(), &name, &challenge.value)),
-            Ok(Err(error)) if error.is_no_records_found() || error.is_nx_domain() => Ok(false),
-            _ => Err(FailureCode::Unavailable.into()),
-        }
-    }
-}
-
-fn contains_proof(records: &[Record], name: &Name, value: &str) -> bool {
-    records.iter().any(|record| {
-        if &record.name != name {
-            return false;
-        }
-        let RData::TXT(text) = &record.data else {
-            return false;
-        };
-        text.txt_data
-            .iter()
-            .flat_map(|chunk| chunk.iter().copied())
-            .eq(value.bytes())
-    })
 }
 
 type StateValues = (Arc<PostgresStore>, Identity, AppDomains);
@@ -207,7 +151,10 @@ async fn verify(
         .await?;
     let domain = if let Some(challenge) = &domain.challenge {
         let _project_probe = config.project_probe(target.0)?;
-        let matched = config.matches(challenge).await?;
+        let matched = config
+            .proof
+            .matches(&challenge.name, &challenge.value)
+            .await?;
         let verified = store
             .record_app_domain_verification(&actor, target, id, matched, &request_id)
             .await?;
@@ -249,10 +196,14 @@ async fn remove(
 
 #[cfg(test)]
 mod tests {
+    use crate::{
+        application::domain_proof::contains_proof, storage::postgres::app_domains::DomainChallenge,
+    };
     use hickory_resolver::proto::{
         op::Message,
-        rr::{RecordType, rdata::TXT},
+        rr::{Name, RData, Record, RecordType, rdata::TXT},
     };
+    use std::time::Duration;
     use tokio::net::UdpSocket;
 
     use super::*;
@@ -326,8 +277,20 @@ mod tests {
             }
         };
         let probes = async {
-            assert!(!resolver.matches(&challenge).await.unwrap());
-            assert!(resolver.matches(&challenge).await.unwrap());
+            assert!(
+                !resolver
+                    .proof
+                    .matches(&challenge.name, &challenge.value)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                resolver
+                    .proof
+                    .matches(&challenge.name, &challenge.value)
+                    .await
+                    .unwrap()
+            );
         };
         tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(responder, probes);

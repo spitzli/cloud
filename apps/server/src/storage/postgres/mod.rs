@@ -24,6 +24,7 @@ use super::ControlStore;
 
 mod app_builds;
 mod build_logs;
+pub mod domain_routes;
 mod extensions;
 pub(crate) mod github_console;
 mod github_reports;

@@ -8,10 +8,11 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 use wire::private::{
-    Allocation, Capabilities, ConfigStatus, FixtureConfig, InspectRequest, Observation,
-    ResourceRef, RuntimeLogRecord, RuntimeLogRequest, container_client::ContainerClient,
-    container_server::Container, workload_logs_client::WorkloadLogsClient,
-    workload_logs_server::WorkloadLogs,
+    Allocation, Capabilities, ConfigStatus, DomainRoute, DomainRouteObservation, FixtureConfig,
+    InspectRequest, Observation, ResourceRef, RuntimeLogRecord, RuntimeLogRequest,
+    container_client::ContainerClient, container_server::Container,
+    domain_routes_client::DomainRoutesClient, domain_routes_server::DomainRoutes,
+    workload_logs_client::WorkloadLogsClient, workload_logs_server::WorkloadLogs,
 };
 
 #[cfg(feature = "fixture")]
@@ -48,11 +49,15 @@ pub trait Provider: Send + Sync + 'static {
     fn logs(&self, _input: RuntimeLogRequest) -> Call<'_, LogStream> {
         Box::pin(async { Err(Error::Unavailable) })
     }
+    fn domain_route(&self, _input: DomainRoute) -> Call<'_, DomainRouteObservation> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
 }
 
 pub struct Remote {
     client: ContainerClient<Channel>,
     logs: WorkloadLogsClient<Channel>,
+    routes: DomainRoutesClient<Channel>,
     token: tonic::metadata::MetadataValue<tonic::metadata::Ascii>,
 }
 
@@ -78,7 +83,8 @@ impl Remote {
         token.set_sensitive(true);
         Ok(Self {
             client: ContainerClient::new(channel.clone()).max_decoding_message_size(16_384),
-            logs: WorkloadLogsClient::new(channel).max_decoding_message_size(4096),
+            logs: WorkloadLogsClient::new(channel.clone()).max_decoding_message_size(4096),
+            routes: DomainRoutesClient::new(channel).max_decoding_message_size(4096),
             token,
         })
     }
@@ -127,6 +133,20 @@ impl Provider for Remote {
     remote!(ensure, ensure, Allocation, Observation);
     remote!(observe, observe, ResourceRef, Observation);
     remote!(delete, delete, Allocation, Observation);
+
+    fn domain_route(&self, input: DomainRoute) -> Call<'_, DomainRouteObservation> {
+        Box::pin(async move {
+            self.routes
+                .clone()
+                .reconcile_domain_route(self.request(input))
+                .await
+                .map(Response::into_inner)
+                .map_err(|status| match status.code() {
+                    tonic::Code::InvalidArgument => Error::Invalid,
+                    _ => Error::Unavailable,
+                })
+        })
+    }
 
     fn logs(&self, input: RuntimeLogRequest) -> Call<'_, LogStream> {
         Box::pin(async move {
@@ -257,6 +277,21 @@ impl<P: Provider> WorkloadLogs for Grpc<P> {
         Ok(Response::new(Box::pin(
             stream.map(|item| item.map_err(status)),
         )))
+    }
+}
+
+#[tonic::async_trait]
+impl<P: Provider> DomainRoutes for Grpc<P> {
+    async fn reconcile_domain_route(
+        &self,
+        request: Request<DomainRoute>,
+    ) -> Result<Response<DomainRouteObservation>, Status> {
+        let input = self.authenticated(request).map_err(|status| *status)?;
+        self.provider
+            .domain_route(input)
+            .await
+            .map(Response::new)
+            .map_err(status)
     }
 }
 

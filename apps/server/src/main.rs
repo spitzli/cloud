@@ -237,6 +237,45 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut config = config::Config::load(config_path.as_deref())?;
+    if command.as_deref() == Some("domain-route-worker") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH domain-route-worker"
+        );
+        let domains = config.app_domains.ok_or_else(|| {
+            anyhow::anyhow!("domain-route-worker requires app_domains configuration")
+        })?;
+        let signal = process_shutdown()?;
+        let instance = provider_instance()?;
+        let provider = configured_provider()
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("domain-route-worker requires a configured provider"))?;
+        let caps = provider_capabilities(&*provider).await?;
+        anyhow::ensure!(
+            caps.is_some_and(|caps| caps.domain_routes),
+            "provider has no verified domain route capability"
+        );
+        let store = server::storage::postgres::domain_routes::PostgresDomainRoutes::open(
+            &env::var("CLOUD_WORKER_DSN")?,
+        )
+        .await?;
+        let proof = server::application::domain_proof::DomainProof::new(domains.dns_resolver)?;
+        let (stop, receiver) = watch::channel(());
+        return drain_worker(
+            "domain routes",
+            signal,
+            stop,
+            server::application::domain_routing::run(
+                store,
+                instance,
+                Arc::from(provider),
+                proof,
+                receiver,
+            ),
+            Duration::from_secs(12),
+        )
+        .await;
+    }
     if command.as_deref() == Some("worker") {
         anyhow::ensure!(
             args.next().is_none(),

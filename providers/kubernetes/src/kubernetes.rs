@@ -23,6 +23,7 @@ use wire::private::{
 };
 
 mod logs;
+mod routes;
 mod service;
 
 const PROJECT: &str = "spitzli.cloud/project";
@@ -41,6 +42,7 @@ struct Settings {
     context: String,
     image_repository: String,
     projects: BTreeMap<String, String>,
+    domain_routes: Option<routes::Settings>,
 }
 
 #[derive(Clone)]
@@ -77,6 +79,9 @@ impl Kubernetes {
                 && !settings.projects.is_empty(),
             "invalid Kubernetes provider settings",
         );
+        if let Some(routes) = &settings.domain_routes {
+            routes.validate(&settings.projects)?;
+        }
         let mut namespaces = BTreeSet::new();
         for (project, namespace) in &settings.projects {
             anyhow::ensure!(
@@ -522,6 +527,7 @@ impl Provider for Kubernetes {
                 contract: provider::PROJECT_SCOPED_CONTRACT.into(),
                 max_replicas: provider::MAX_REPLICAS,
                 private_http: true,
+                domain_routes: self.settings.domain_routes.is_some(),
             })
         })
     }
@@ -562,6 +568,13 @@ impl Provider for Kubernetes {
 
     fn logs(&self, input: wire::private::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
         Box::pin(self.runtime_logs(input))
+    }
+
+    fn domain_route(
+        &self,
+        input: wire::private::DomainRoute,
+    ) -> Call<'_, wire::private::DomainRouteObservation> {
+        Box::pin(async move { self.reconcile_route(input).await })
     }
 }
 

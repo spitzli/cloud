@@ -37,7 +37,7 @@ const text = (input: unknown): string => {
 };
 
 // This resolver serves synthetic TXT records only. It never forwards queries.
-async function localDns() {
+export async function localDns() {
   const records = new Map<string, string>();
   const socket = createSocket('udp4');
   socket.on('message', (message, remote) => {

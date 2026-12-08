@@ -12,10 +12,11 @@ import { privateExtensionEvidence } from './extension-private';
 import { privateGitFixture } from './private-git-evidence';
 import { rolloutEvidence } from './rollout-evidence';
 import { startDemoUi } from './demo-ui';
+import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout'].includes(mode)) throw new Error('Unknown sandbox mode');
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -292,7 +293,7 @@ try {
       }
     } else if (mode === 'docker') {
       await dockerEvidence(remote);
-    } else if (mode === 'kubernetes') {
+    } else if (mode === 'kubernetes' || mode === 'domain-routing') {
       await kubernetesEvidence(remote);
     } else if (mode === 'dragonfly' || mode === 'dragonfly-tls') {
       await dragonflyEvidence(http, mode === 'dragonfly-tls');
@@ -719,6 +720,7 @@ try {
       const registryPort = await port();
       const pushRepo = `localhost:${registryPort}/spitzli-${suffix}`;
       let privateGit: ReturnType<typeof privateGitFixture> | undefined;
+      let routing: Awaited<ReturnType<typeof startDomainRoutingEvidence>> | undefined;
       try {
         for (const [ns, id] of [[namespace, project], [neighborNamespace, neighbor]] as const) {
           kubeApply([{ apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns,
@@ -744,6 +746,16 @@ try {
           ]);
         }
         run([...kube, '-n', namespace, 'create', 'serviceaccount', instance]);
+        if (mode === 'domain-routing') {
+          const observerNamespace = `traefik-staging-${suffix}`;
+          kubeApply([{ apiVersion: 'v1', kind: 'Namespace', metadata: { name: observerNamespace,
+            labels: { 'pod-security.kubernetes.io/enforce': 'restricted' } } }]);
+          createdNamespaces.push(observerNamespace);
+          routing = await startDomainRoutingEvidence({
+            dir, namespace, neighborNamespace, observerNamespace, instance, kube,
+            run, apply: kubeApply, launch, port, until, providerPort, providerToken: token,
+          });
+        }
         const tokenForKube = run([...kube, '-n', namespace, 'create', 'token', instance, '--duration=10m']);
         const providerKubeconfig = resolve(dir, 'kube-provider.kubeconfig');
         writeFileSync(providerKubeconfig, JSON.stringify({
@@ -756,6 +768,7 @@ try {
         writeFileSync(config, JSON.stringify({
           instance, kubeconfig: providerKubeconfig, context, image_repository: appRepo,
           projects: { [project]: namespace, [neighbor]: neighborNamespace },
+          ...(routing ? { domain_routes: routing.provider } : {}),
         }));
 
         await launch([...kube, '-n', 'kube-system', 'port-forward', 'service/registry',
@@ -836,6 +849,7 @@ try {
         writeFileSync(gitlabSecretFile, `whsec_${gitlabToken.toString('base64')}`, { mode: 0o600 });
         const remote = { ...privateGit.remote, ca_file: gitCAFile };
         const writeBuildConfig = (app?: string, forge: 'github' | 'gitlab' = 'github') => writeFileSync(buildConfig, JSON.stringify({
+          ...(routing ? { app_domains: { dns_resolver: routing.dns } } : {}),
           builds: { builder, projects: { [project]: { remote, allowed_ref: 'refs/heads/main',
             publish_repository: pushRepo, deploy_repository: appRepo, provider_instance: instance,
             ...(app ? { [`${forge}_webhook`]: { app, repository_id: repositoryId,
@@ -939,6 +953,15 @@ try {
           throw new Error('Expected an internal ClusterIP Service');
         }
         await until('first committed HTTP response through the Service', () => reachesService('v1'));
+        if (routing) {
+          await routing.exercise(api, { path: appPath, project, app },
+            { path: `${neighborApps}/${otherApp}`, project: neighbor, app: otherApp },
+            () => launch([server, '--config', buildConfig, 'domain-route-worker'], {
+              ...providerBinding, CLOUD_WORKER_DSN: base.CLOUD_WORKER_DSN,
+            }));
+          log('HTTPS routing, restart, observed withdrawal and cross-workspace hostname reassignment passed');
+          return;
+        }
         const buildPath = `${appPath}/builds`;
         const deniedBuild = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'private-denied', 1));
         if (deniedBuild.body.state !== 'BUILD_STATE_QUEUED') throw new Error('Expected a durable queued build before the worker starts');
@@ -1249,6 +1272,7 @@ try {
         await succeeded(negativeDelete.location);
         log('independent provisioning worker recovery, private HTTPS Git authentication, token rotation, TLS and redirect denial, signed GitHub and GitLab deliveries, replay and origin rejection, independent build logs, Kubernetes lifecycle and private HTTP passed');
       } finally {
+        routing?.cleanUp();
         await privateGit?.close();
         if (createdNamespaces.length) run([...kube, 'delete', 'namespace', ...createdNamespaces, '--wait=false', '--ignore-not-found']);
       }

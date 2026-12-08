@@ -181,9 +181,57 @@ Create a managed reservation with `{"kind":"managed","slug":"hello"}`.
 Create a custom claim with `{"kind":"custom","hostname":"hello.example.org"}`.
 Publish the exact TXT challenge returned by Core and call
 `POST /v1/projects/{project}/apps/{app}/domains/{domain}/verify` to verify it.
-Claims expire after 30 minutes. Authorize and validate routing and TLS
-separately before opening customer traffic. A verified domain remains
-`routing_pending` at this stage.
+Unverified claims expire after 30 minutes. Keep the TXT proof in place
+while the domain is published. A negative ownership check pauses an
+existing route and keeps the hostname reserved. Disabling app HTTP has the
+same effect. After correcting the condition, explicitly remove and claim a
+paused mapping to obtain a new fenced assignment.
+
+Run the optional `server --config PATH domain-route-worker` with
+`CLOUD_WORKER_DSN`, the same provider instance as the app and that provider's
+authenticated endpoint. The worker claims verified mappings from PostgreSQL,
+rechecks custom TXT proof and waits for the configured provider to confirm
+activation or withdrawal.
+
+The Kubernetes driver uses a namespace-local Ingress and the provider-owned
+ClusterIP Service. Configure a dedicated class, HTTPS entry point, observer
+namespace and TLS Secret names in the provider YAML. Keys in `tls_secrets`
+are exact custom hostnames or managed zone names. Infra supplies certificates.
+
+```yaml
+domain_routes:
+  ingress_class: traefik-staging
+  entrypoint: websecure
+  observer_namespace: routing-observer
+  tls_secrets:
+    routing-smoke.spitzli.test: routing-smoke-tls
+```
+
+In the authorized project namespaces grant the routing identity
+`get/create/update/delete` on Ingresses and `get/create` on routing fence
+ConfigMaps. The app provider uses its existing Namespace marker, Deployment
+and Service reads. Grant the routing identity only `get` in the observer
+ConfigMap namespace. Admission rules should restrict route class, backend
+and fence names. Keep the observer identity and namespace outside tenant
+control. [Traefik Kubernetes Ingress](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress/)
+
+The observer writes a ConfigMap named `spitzli-route-<assignment>` in
+`observer_namespace` after independently confirming the exact route against
+every serving edge replica. Use the data keys `state`, `assignment`,
+`hostname`, `namespace` and `uid`. For `state: active`, use the Ingress
+UID and also supply `resourceVersion` and `observedAt` as Unix seconds.
+Refresh evidence at least every minute. The provider accepts it for up to
+90 seconds. Verify HTTPS with the actual hostname and the expected
+backend. For `state: retired`, use the immutable retirement ConfigMap UID
+after a Kubernetes GET returns 404 for the Ingress and all edge replicas
+confirm the old router is gone. Retain the fence while the namespace exists.
+Core keeps the name reserved until the validated retirement receipt.
+[Kubernetes deletion preconditions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/preconditions-v1-meta/)
+
+For a restore, stop route workers and reconcile the actual edge and retained
+fences against restored assignments before admitting route changes. When
+returning to a pre-routing schema, withdraw any already published routes
+through the current worker and verify their removal before restoring.
 
 ### Registered file areas
 
