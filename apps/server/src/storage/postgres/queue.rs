@@ -54,6 +54,19 @@ impl PostgresJobStore {
             pool: runtime_pool(dsn, "spitzli_worker").await?,
         })
     }
+
+    pub async fn configured_concurrency(&self) -> anyhow::Result<Option<usize>> {
+        let db = self.pool.get().await?;
+        let configured: Option<i32> = db
+            .query_one("SELECT public.installation_worker_concurrency()", &[])
+            .await?
+            .try_get(0)?;
+        match configured {
+            Some(count) if (1..=8).contains(&count) => Ok(Some(count as usize)),
+            Some(_) => anyhow::bail!("stored worker concurrency must be 1–8"),
+            None => Ok(None),
+        }
+    }
 }
 
 fn seconds(value: Duration) -> Result<i32> {

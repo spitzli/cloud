@@ -15,3 +15,7 @@ message GetStatusRequest {
 message GetStatusResponse {
   string status = 1;
 }
+
+message ProjectStatusConfiguration {
+  string status_label = 1;
+}

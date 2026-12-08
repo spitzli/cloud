@@ -1,7 +1,13 @@
 namespace: example.projectstatus.v1
-descriptor_sha256: 9650b5fa77cf48fa78efffc31c754504acf8f9975aaf5e11e454001e65902a38
+descriptor_sha256: 0429e9f8bd89e67b96ae2c7fd077c2f3174584d6de10cd18c464e60ab1769328
 rpc: /example.projectstatus.v1.ProjectStatus/GetStatus
 permission: example.projectstatus.v1.status.read
 rest: /v1/projects/{project_id}/extensions/example.projectstatus.v1/status
 websocket: example.projectstatus.v1.status
 mcp: example_projectstatus_v1_status
+configuration: example.projectstatus.v1.ProjectStatusConfiguration
+ui:
+  - slot: installation_settings
+    title: Project status
+  - slot: project_tools
+    title: Project status

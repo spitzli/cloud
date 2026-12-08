@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { asRecord } from '../tests/client';
+
+type Settings = Record<string, string>;
+type Context = {
+  dir: string;
+  server: string;
+  project: string;
+  neighbor: string;
+  userToken: string;
+  adminDsn: string;
+  base: Settings;
+  run(this: void, command: string[], settings?: Settings): string;
+  launch(this: void, command: string[], settings: Settings): Promise<unknown>;
+  port(this: void): Promise<number>;
+  until(this: void, label: string, predicate: () => boolean | Promise<boolean>): Promise<void>;
+};
+
+export async function testInstallationConfig(ctx: Context) {
+  const { dir, server, base, run, launch, port, until, adminDsn } = ctx;
+  const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
+  const [operatorPort, providerPort, corePort] = await Promise.all([port(), port(), port()]);
+  const operatorOrigin = `http://127.0.0.1:${operatorPort}`;
+  const operatorToken = randomBytes(32).toString('hex');
+  const providerToken = randomBytes(32).toString('hex');
+  const operatorKey = resolve(dir, 'config-operator.token');
+  const providerKey = resolve(dir, 'config-example-provider.token');
+  writeFileSync(operatorKey, operatorToken, { mode: 0o600 });
+  writeFileSync(providerKey, providerToken, { mode: 0o600 });
+  const configDsn = new URL(adminDsn);
+  configDsn.username = 'sandbox_config';
+  configDsn.password = randomBytes(24).toString('hex');
+  sql(`CREATE ROLE sandbox_config LOGIN PASSWORD '${configDsn.password}';
+       GRANT USAGE ON SCHEMA public TO sandbox_config;
+       GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
+       GRANT EXECUTE ON FUNCTION save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
+         bound_file_destinations(),read_extension_configuration(text,text,text),
+         save_extension_configuration(text,text,text,bigint,jsonb,text) TO sandbox_config`);
+  const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
+  const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
+  const file = resolve(dir, 'configuration-seed.yml');
+  const extension = {
+    manifest: resolve('examples/m5-project-status/manifest.yml'),
+    descriptors: resolve('target/m5-project-status.bin'),
+    provider_endpoint: `http://127.0.0.1:${providerPort}`,
+    provider_token_file: providerKey,
+  };
+  const backends = {
+    box: { backend: 'sftp', endpoint: 'box.example.test:23', credentials: { 'area-a': { user: 'area_a', key_file: 'area-a-key' } } },
+    objects: { backend: 's3', endpoint: 'https://objects.example.test', bucket: 'fixture-files', region: 'us-east-1', credentials: {
+      'area-b': { access_key_file: 'area-b-access', secret_key_file: 'area-b-secret' },
+      'area-next': { access_key_file: 'area-next-access', secret_key_file: 'area-next-secret' },
+    } },
+  };
+  const fileStorage = (fallback: string) => ({
+    backends, placement: { customer_files: { default: fallback, workspaces: { [workspaceB]: 'objects' } } },
+  });
+  const write = (concurrency: number, fallback: string) =>
+    writeFileSync(file, JSON.stringify({ extension, worker_concurrency: concurrency,
+      file_storage: fileStorage(fallback) }), { mode: 0o600 });
+  write(1, 'box');
+  run([server, '--config', file, 'extension', 'install'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+  run([server, '--config', file, 'extension', 'enable-provider'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+  run([server, '--config', file, 'extension', 'grant', ctx.project, 'developer-a'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+  await launch([resolve('target/debug/m5-project-status-provider')], {
+    PROVIDER_LISTEN: `127.0.0.1:${providerPort}`, PROVIDER_TOKEN: providerToken,
+  });
+  await launch([server, '--config', file, 'config-serve'], {
+    CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: `127.0.0.1:${operatorPort}`,
+    CLOUD_CONFIG_TOKEN_FILE: operatorKey, CLOUD_CONFIG_STORAGE_HOSTS: 'box.example.test,objects.example.test',
+  });
+  const configPath = '/v1/operator/config';
+  const pluginPath = '/v1/operator/plugin/default';
+  const operator = (path: string, value?: object, revision?: string) =>
+    fetch(operatorOrigin + path, { method: value ? 'PUT' : 'GET', headers: {
+      authorization: `Bearer ${operatorToken}`,
+      ...(value ? { 'content-type': 'application/json' } : {}),
+      ...(revision ? { 'if-match': revision } : {}),
+    }, body: value && JSON.stringify(value) });
+  const snapshot = async () => asRecord(await (await operator(configPath)).json());
+  await until('first configuration import', async () => (await snapshot()).revision === 1);
+  assert.equal((await fetch(operatorOrigin + configPath)).status, 401);
+  const initial = await operator(configPath);
+  assert.equal(initial.headers.get('etag'), '"1"');
+  const initialSettings = asRecord(asRecord(await initial.json()).settings);
+  assert.equal((await operator(configPath, { ...initialSettings, worker_concurrency: 2 })).status, 428);
+  assert.equal((await operator(configPath, { ...initialSettings, worker_concurrency: 2 }, '"1"')).status, 200);
+  assert.equal((await operator(configPath, { ...initialSettings, worker_concurrency: 4 }, '"1"')).status, 412);
+  const workerDsn = base.CLOUD_WORKER_DSN;
+  assert(workerDsn);
+  assert.equal(run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', workerDsn,
+    '-c', 'SELECT public.installation_worker_concurrency()']), '2');
+  const importedAgain = asRecord(JSON.parse(run([server, '--config', file, 'config-import'], {
+    CLOUD_CONFIG_DSN: configDsn.href,
+    CLOUD_CONFIG_STORAGE_HOSTS: 'box.example.test,objects.example.test',
+  })));
+  assert.equal(importedAgain.revision, 2);
+
+  const register = (workspace: string, name: string, reference: string, root = '/managed-files') => asRecord(JSON.parse(run(
+    [server, 'register-file-area-for', workspace, name, 'customer_files', root, reference, '1048576'],
+    { CLOUD_ADMIN_DSN: adminDsn },
+  )));
+  const area = register(workspaceA, 'Team files', 'area-a');
+  assert.equal(area.backend, 'sftp');
+  assert.equal(area.purpose, 'customer_files');
+  assert.equal(register(workspaceB, 'Object files', 'area-b').backend, 's3');
+  write(1, 'objects');
+  await until('file edit merges with API change', async () => (await snapshot()).revision === 3);
+  const merged = asRecord((await snapshot()).settings);
+  assert.equal(merged.worker_concurrency, 2);
+  assert.equal(asRecord(asRecord(asRecord(merged.file_storage).placement).customer_files).default, 'objects');
+  assert.equal(register(workspaceA, 'Team files', 'area-a').id, area.id);
+  assert.equal(register(workspaceA, 'New files', 'area-next', '/new-files').backend, 's3');
+  const changed = { ...fileStorage('objects'), backends: { ...backends, box: { ...backends.box, endpoint: 'objects.example.test:23' } } };
+  assert.equal((await operator(configPath, { ...merged, file_storage: changed }, '"3"')).status, 409);
+  assert.equal((await operator(configPath, { ...merged, file_storage: {
+    ...changed, backends: { ...changed.backends, untrusted: { ...backends.box, endpoint: 'untrusted.example.test:23' } },
+  } }, '"3"')).status, 400);
+  write(3, 'box');
+  // The permanent API write must survive an import which also contains conflicting file edits.
+  await Bun.sleep(2400);
+  const retained = await snapshot();
+  assert.equal(retained.revision, 3);
+  assert.equal(asRecord(retained.settings).worker_concurrency, 2);
+  assert.equal(sql('SELECT count(*) FROM installation_config_audit'), '3');
+
+  await launch([server, '--config', file, 'api'], {
+    ...base, CLOUD_HTTP_LISTEN: `127.0.0.1:${corePort}`, CLOUD_GRPC_DISABLED: '1',
+  });
+  const core = `http://127.0.0.1:${corePort}`;
+  await until('plugin API', async () => (await fetch(core + '/healthz')).ok);
+  const plugin = await operator(pluginPath);
+  assert.equal(plugin.status, 200);
+  const described = asRecord(asRecord(await plugin.json()).contract);
+  assert(Array.isArray(described.ui) && described.ui.length === 2);
+  assert(asRecord(described.configuration).message === 'example.projectstatus.v1.ProjectStatusConfiguration');
+  assert.equal((await operator(pluginPath, { unexpected: 'invalid' }, '"0"')).status, 400);
+  assert.equal((await operator(pluginPath, { statusLabel: 'configured' }, '"0"')).status, 200);
+  assert.equal((await operator(pluginPath, { statusLabel: 'stale' }, '"0"')).status, 412);
+  const extensionPath = `/v1/projects/${ctx.project}/extensions/example.projectstatus.v1/status`;
+  await until('configured plugin receives typed settings', async () =>
+    asRecord(await (await fetch(core + extensionPath, { headers: { authorization: `Bearer ${ctx.userToken}` } })).json()).status === 'configured');
+  assert.equal(sql('SELECT count(*) FROM extension_configuration_audit'), '1');
+}

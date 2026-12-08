@@ -91,6 +91,10 @@ test-extension: extension-descriptor
     bun tools/sandbox.ts extension
     bun tools/sandbox.ts extension-private
 
+test-config: extension-descriptor
+    cargo build --locked -p server -p m5-project-status-provider
+    bun tools/sandbox.ts installation-config
+
 test-extension-sdk: bundle-extension
     version=$(target/debug/server describe-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin | bun -e 'process.stdout.write((await Bun.stdin.json()).version)'); SPITZLI_EXTENSION_SDK_ARCHIVE="$PWD/target/spitzli-project-status-$version.tar.gz" just test-extension
 

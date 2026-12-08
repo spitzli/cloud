@@ -158,6 +158,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "domain_routing",
         sql: include_str!("../../../migrations/0032_domain_routing.sql"),
     },
+    Migration {
+        version: 33,
+        name: "installation_config",
+        sql: include_str!("../../../migrations/0033_installation_config.sql"),
+    },
+    Migration {
+        version: 34,
+        name: "extension_configuration",
+        sql: include_str!("../../../migrations/0034_extension_configuration.sql"),
+    },
 ];
 
 impl Migration {

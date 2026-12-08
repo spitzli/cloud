@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Read as _,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -110,6 +111,35 @@ impl Config {
             }
         }
     }
+}
+
+pub fn read_seed(path: &Path) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(128 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() <= 128 * 1024,
+        "configuration seed exceeds 128 KiB"
+    );
+    Ok(bytes)
+}
+
+pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
+    use server::storage::postgres::installation_config::SECTIONS;
+
+    yaml_serde::from_slice::<Config>(bytes).map_err(|_| anyhow::anyhow!("invalid server YAML"))?;
+    let input: serde_json::Value = yaml_serde::from_slice(bytes)
+        .map_err(|_| anyhow::anyhow!("invalid YAML for configuration import"))?;
+    let settings = SECTIONS
+        .iter()
+        .filter_map(|key| {
+            input
+                .get(*key)
+                .map(|value| ((*key).to_owned(), value.clone()))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    Ok(settings.into())
 }
 
 fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {

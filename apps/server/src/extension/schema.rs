@@ -28,26 +28,7 @@ pub(super) fn mcp_tool(
     let mut pending = Vec::new();
     let success = message_ref(output, &mut pending);
     let failure = message_ref(failure, &mut pending);
-    let mut definitions = JsonObject::new();
-    while let Some(message) = pending.pop() {
-        let name = message.full_name().to_owned();
-        if definitions.contains_key(&name) {
-            continue;
-        }
-        let properties: JsonObject = message
-            .fields()
-            .map(|field| {
-                Ok((
-                    field.json_name().to_owned(),
-                    field_schema(&field, &mut pending)?,
-                ))
-            })
-            .collect::<anyhow::Result<_>>()?;
-        definitions.insert(
-            name,
-            json!({"type":"object", "additionalProperties":false, "properties":properties}),
-        );
-    }
+    let definitions = message_definitions(pending)?;
     let output = json!({
         "type":"object", "$defs":definitions,
         "anyOf":[success, {"required":["error"], "additionalProperties":false, "properties":{"error":failure}}]
@@ -76,6 +57,42 @@ fn message_ref(message: MessageDescriptor, pending: &mut Vec<MessageDescriptor>)
     let name = message.full_name().replace('~', "~0").replace('/', "~1");
     pending.push(message);
     json!({"$ref":format!("#/$defs/{name}")})
+}
+
+pub(super) fn configuration(message: MessageDescriptor) -> anyhow::Result<Value> {
+    let mut pending = Vec::new();
+    let root = message_ref(message, &mut pending);
+    let definitions = message_definitions(pending)?;
+    let output = json!({ "$defs":definitions, "allOf":[root] });
+    jsonschema::validator_for(&output)
+        .map_err(|_| anyhow::anyhow!("invalid extension configuration schema"))?;
+    Ok(output)
+}
+
+fn message_definitions(mut pending: Vec<MessageDescriptor>) -> anyhow::Result<JsonObject> {
+    let mut definitions = JsonObject::new();
+    while let Some(message) = pending.pop() {
+        let name = message.full_name().to_owned();
+        if definitions.contains_key(&name) {
+            continue;
+        }
+        let properties: JsonObject = message
+            .fields()
+            .map(|field| {
+                Ok((
+                    field.json_name().to_owned(),
+                    field_schema(&field, &mut pending)?,
+                ))
+            })
+            .collect::<anyhow::Result<_>>()?;
+        definitions.insert(
+            name,
+            json!({
+                "type":"object", "additionalProperties":false, "properties":properties,
+            }),
+        );
+    }
+    Ok(definitions)
 }
 
 fn field_schema(

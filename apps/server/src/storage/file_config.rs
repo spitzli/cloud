@@ -1,18 +1,28 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileStorageConfig {
     backends: BTreeMap<String, FileBackend>,
+    #[serde(default)]
+    placement: BTreeMap<String, PlacementPolicy>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlacementPolicy {
+    default: Option<String>,
+    #[serde(default)]
+    workspaces: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum FileBackend {
     Sftp {
@@ -28,14 +38,14 @@ pub(crate) enum FileBackend {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SftpCredentials {
     pub(crate) user: String,
     pub(crate) key_file: PathBuf,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct S3Credentials {
     pub(crate) access_key_file: PathBuf,
@@ -107,6 +117,140 @@ impl FileStorageConfig {
                 }
             }
         }
+        for (purpose, policy) in &self.placement {
+            anyhow::ensure!(placement_ref(purpose), "invalid storage placement purpose");
+            anyhow::ensure!(
+                policy.default.is_some() || !policy.workspaces.is_empty(),
+                "storage placement policy has no destinations"
+            );
+            anyhow::ensure!(
+                policy
+                    .workspaces
+                    .keys()
+                    .all(|workspace| wire::id::parse(workspace).is_some()),
+                "invalid workspace in storage placement policy"
+            );
+            anyhow::ensure!(
+                policy
+                    .default
+                    .iter()
+                    .chain(policy.workspaces.values())
+                    .all(|instance| self.backends.contains_key(instance)),
+                "storage placement policy references an unknown backend"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn select(&self, purpose: &str, workspace: i64) -> anyhow::Result<&str> {
+        let policy = self
+            .placement
+            .get(purpose)
+            .ok_or_else(|| anyhow::anyhow!("unknown storage placement purpose"))?;
+        policy
+            .workspaces
+            .get(&workspace.to_string())
+            .or(policy.default.as_ref())
+            .map(String::as_str)
+            .ok_or_else(|| {
+                anyhow::anyhow!("no storage placement configured for this workspace and purpose")
+            })
+    }
+
+    pub(crate) fn validate_for_database(&self) -> anyhow::Result<()> {
+        self.clone().resolve_paths(Path::new("/"))?;
+        let mut destinations = BTreeSet::new();
+        let mut referenced = BTreeSet::new();
+        let mut valid_reference = |path: &Path| {
+            path.components().count() == 1
+                && path.to_str().is_some_and(placement_ref)
+                && referenced.insert(path.to_owned())
+        };
+        for backend in self.backends.values() {
+            let (destination, valid) = match backend {
+                FileBackend::Sftp {
+                    endpoint,
+                    credentials,
+                } => {
+                    let authority = endpoint.strip_prefix("ssh://").unwrap_or(endpoint);
+                    let url = Url::parse(&format!("ssh://{authority}"))?;
+                    (
+                        ("sftp", placement_host(&url), url.port().unwrap_or(22), ""),
+                        credentials
+                            .values()
+                            .all(|entry| valid_reference(&entry.key_file)),
+                    )
+                }
+                FileBackend::S3 {
+                    endpoint,
+                    bucket,
+                    credentials,
+                    ..
+                } => (
+                    (
+                        "s3",
+                        placement_host(endpoint),
+                        endpoint.port_or_known_default().unwrap_or(443),
+                        bucket.as_str(),
+                    ),
+                    credentials.values().all(|entry| {
+                        valid_reference(&entry.access_key_file)
+                            && valid_reference(&entry.secret_key_file)
+                    }),
+                ),
+            };
+            anyhow::ensure!(
+                destinations.insert(destination),
+                "managed file backend has a duplicate destination"
+            );
+            anyhow::ensure!(
+                valid,
+                "managed storage credentials must use unique opaque single-component secret references"
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pinned_destination(
+        &self,
+        instance: &str,
+        reference: &str,
+    ) -> anyhow::Result<serde_json::Value> {
+        let entry = self
+            .backends
+            .get(instance)
+            .ok_or_else(|| anyhow::anyhow!("bound storage backend is missing"))?;
+        let mut value = serde_json::to_value(entry)?;
+        let credential = value["credentials"]
+            .get(reference)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("bound storage credential reference is missing"))?;
+        value["credentials"] = credential;
+        value
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("invalid storage backend record"))?
+            .remove("direct_transfer_ingress_drain_seconds");
+        Ok(value)
+    }
+
+    pub(crate) fn validate_hosts(&self, allowed: &BTreeSet<String>) -> anyhow::Result<()> {
+        for backend in self.backends.values() {
+            let host = match backend {
+                FileBackend::Sftp { endpoint, .. } => {
+                    let authority = endpoint.strip_prefix("ssh://").unwrap_or(endpoint);
+                    Url::parse(&format!("ssh://{authority}"))?
+                        .host_str()
+                        .map(str::to_ascii_lowercase)
+                }
+                FileBackend::S3 { endpoint, .. } => {
+                    endpoint.host_str().map(str::to_ascii_lowercase)
+                }
+            };
+            anyhow::ensure!(
+                host.is_some_and(|host| allowed.contains(&host)),
+                "file backend host is outside the bootstrap allowlist"
+            );
+        }
         Ok(())
     }
 
@@ -146,6 +290,13 @@ impl FileStorageConfig {
         );
         Ok(backend)
     }
+}
+
+fn placement_host(url: &Url) -> String {
+    url.host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
 }
 
 fn file_reference(path: &Path) -> bool {
@@ -254,6 +405,29 @@ mod tests {
         ] {
             assert!(config.placement_kind(instance, root, reference).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn managed_instances_cannot_alias_the_same_namespace() -> anyhow::Result<()> {
+        let config: FileStorageConfig = yaml_serde::from_str(
+            "backends:
+               first:
+                 backend: sftp
+                 endpoint: box.example.test
+                 credentials: { main: { user: main, key_file: first } }
+               alias:
+                 backend: sftp
+                 endpoint: ssh://BOX.EXAMPLE.TEST.:22
+                 credentials: { other: { user: other, key_file: second } }",
+        )?;
+        assert!(
+            config
+                .validate_for_database()
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate destination")
+        );
         Ok(())
     }
 }

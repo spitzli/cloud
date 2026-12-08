@@ -115,7 +115,8 @@ impl PostgresStore {
         project: Project,
         binding: ExtensionBinding<'_>,
         providers: &[ProviderBinding<'_>],
-    ) -> Result<usize> {
+        has_configuration: bool,
+    ) -> Result<(usize, Option<serde_json::Value>)> {
         let mut connection = self.pool.get().await?;
         let tx = connection
             .build_transaction()
@@ -140,8 +141,26 @@ impl PostgresStore {
         let provider = active_provider(&*tx, binding.action, providers)
             .await?
             .ok_or(FailureCode::OfferingUnavailable)?;
+        let configuration = if has_configuration {
+            let instance = providers
+                .get(provider)
+                .ok_or(FailureCode::OfferingUnavailable)?
+                .instance;
+            let stored = super::installation_config::plugin_snapshot(
+                &*tx,
+                binding.action,
+                binding.manifest_sha256,
+                instance,
+            )
+            .await
+            .map_err(|_| FailureCode::Unavailable)?
+            .ok_or(FailureCode::OfferingUnavailable)?;
+            (stored.revision != 0).then_some(stored.configuration)
+        } else {
+            None
+        };
         tx.commit().await?;
-        Ok(provider)
+        Ok((provider, configuration))
     }
 
     /// Operator mutations and their audit entry must commit together.

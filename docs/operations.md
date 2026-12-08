@@ -11,6 +11,10 @@ Core and fixture use separate databases and need PostgreSQL 15 or newer. Use loc
 | `CLOUD_ADMIN_DSN` | Local connection string for the database owner. Required by operator commands such as `migrate`, `bootstrap` and `link-identity`. Secret. |
 | `CLOUD_OPERATOR_DSN` | Local connection string for a named operator login used by `reconcile-operation`. Secret. |
 | `CLOUD_METRICS_DSN` | Local connection string for the read-only queue snapshot login. Secret. |
+| `CLOUD_CONFIG_DSN` | Local connection string for the dedicated installation configuration operator login. Secret. |
+| `CLOUD_CONFIG_LISTEN` | Loopback address for the separate configuration API, default `127.0.0.1:8090`. |
+| `CLOUD_CONFIG_TOKEN_FILE` | Private file owned by the service user containing the configuration API bearer credential. Secret. |
+| `CLOUD_CONFIG_STORAGE_HOSTS` | Comma-separated bootstrap allowlist of exact managed storage endpoint hosts. |
 | `CLOUD_ISSUER` | Exact OIDC issuer. HTTPS or loopback HTTP. Omission enables the health-only profile. |
 | `CLOUD_API_AUDIENCE` and `CLOUD_MCP_AUDIENCE` | Required with issuer. Distinct resource audiences for API and MCP. |
 | `CLOUD_PUBLIC_ORIGIN` | Exact origin for WebSocket browser checks and MCP metadata. Defaults to the HTTP listener origin. |
@@ -250,10 +254,64 @@ The [example YAML](../cloud.example.yml) shows both backend kinds.
 For a different server or bucket, register a new instance and reconcile
 the placement through the storage cutover process.
 
+Use `file_storage.placement` for named purposes such as `customer_files`
+and `uploads`. Each policy can select a default backend and overrides
+keyed by workspace ID. Register through the purpose with
+`server register-file-area-for WORKSPACE NAME PURPOSE ROOT CREDENTIAL_REF QUOTA_BYTES`.
+Policy edits apply to new placements. Replaying a registration returns
+the original area and placement.
+
 The current Workspace Owner can read summary metadata at
 `/v1/account/workspaces/{workspace}/file-areas`. The database retains up to
 32 denied reads per principal per minute in the audit table. The prototype's
 transfer and cleanup tests remain independent of metadata registration.
+
+### Installation configuration
+
+The managed database profile covers `file_storage` and
+`worker_concurrency`. Import these keys from the existing server YAML via
+`server --config PATH config-import`. For automatic file import, start
+`server --config PATH config-serve`. It processes changes to that one local
+seed file. YAML fields outside these managed sections stay with their
+current deployment configuration.
+
+`GET /v1/operator/config` on the separate operator listener returns the
+settings and quoted revision. Use the private operator credential and
+send the intended document to `PUT /v1/operator/config` with that revision
+in `If-Match`. Stale writes return 412. Changed file fields merge against
+the last accepted import. Conflicting file and API edits keep the previous
+database revision. Restart provisioning workers to apply a new lane count.
+The [configuration inventory](adr/0004-installation-config-and-extension-ui.md#configuration-inventory)
+lists remaining deployment-local and managed settings.
+
+Grant the named configuration login only the functions and reads used by
+the private service. Configure the storage host allowlist independently
+from the API. Managed storage credential paths are opaque single-component
+references in a dedicated storage secret store.
+
+```sql
+GRANT USAGE ON SCHEMA public TO cloud_config_login;
+GRANT SELECT ON public.cloud_schema, public.installation_config TO cloud_config_login;
+GRANT EXECUTE ON FUNCTION public.bound_file_destinations(),
+    public.save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
+    public.read_extension_configuration(text,text,text),
+    public.save_extension_configuration(text,text,text,bigint,jsonb,text)
+    TO cloud_config_login;
+```
+
+### Extension configuration and UI slots
+
+An approved extension manifest can declare a Protobuf message with
+`configuration` and declarative `ui` contributions. With the extension's
+deployment file supplied to `config-serve`, the operator API exposes the
+pinned contract at `GET /v1/operator/plugin/{instance}`. Send that
+instance's typed Protobuf JSON to `PUT` on the same route with
+`If-Match`. Config edits are scoped to the approved digest. The provider
+receives the encoded configuration message in
+`spitzli-extension-config-bin` after Core authorizes the invocation.
+Keep secret values in provider deployment credentials. The example
+project-status extension declares both slots and uses the configured
+status label. The future Console can render forms from this metadata.
 
 ### List apps in a project
 

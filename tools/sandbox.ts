@@ -16,7 +16,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config'].includes(mode)) throw new Error('Unknown sandbox mode');
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -257,7 +257,13 @@ try {
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
       tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (mode === 'demo-ui') {
+    if (mode === 'installation-config') {
+      const { testInstallationConfig } = await import('./installation-config-evidence');
+      await testInstallationConfig({
+        dir, server, project, neighbor, base, adminDsn, userToken: test.TEST_TOKEN, port, run, launch, until,
+      });
+      log('configuration import, placement pinning, revision checks and typed provider settings passed');
+    } else if (mode === 'demo-ui') {
       const demo = await startDemoUi({ dir, server, base: { ...base, ...fixture }, adminDsn, issuer, port, run, launch, until });
       stopDemo = demo.stop;
       log(`Spitzli Cloud test console at ${demo.origin}. Stop with Ctrl+C.`);

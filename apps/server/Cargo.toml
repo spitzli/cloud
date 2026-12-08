@@ -46,7 +46,7 @@ yaml_serde.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["process", "io-util", "fs"] }
-tokio-postgres.workspace = true
+tokio-postgres = { workspace = true, features = ["with-serde_json-1"] }
 tokio-stream.workspace = true
 tonic.workspace = true
 tower.workspace = true

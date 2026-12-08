@@ -23,6 +23,16 @@ worker_concurrency: 1
 #         area-object-key:
 #           access_key_file: /run/secrets/area-object-access
 #           secret_key_file: /run/secrets/area-object-secret
+#   placement:
+#     customer_files:
+#       default: box-eu
+#     uploads:
+#       default: objects-eu
+#       workspaces:
+#         "123456789": box-eu
+# For managed PostgreSQL settings, import with config-import or start
+# config-serve with --config. Use single-component secret references such
+# as area-box-ssh-key in managed file_storage fields.
 cache:
   backend: dragonfly
   url: redis://127.0.0.1:6379/0

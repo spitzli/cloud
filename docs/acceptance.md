@@ -360,6 +360,17 @@ metadata while transfer qualification proceeds independently. The demo uses
 a fixture build executable. A real GitHub Actions exchange and public build,
 domain and storage traffic have staging gates.
 
+## Installation settings and plugin configuration
+
+`just test-config` uses disposable PostgreSQL, the private operator API
+and an approved example extension. It checks YAML import and automatic
+file changes, idempotent imports, conflicting API edits, stale revisions,
+worker settings and storage placement. A workspace override selects its
+own destination. API retargeting of an in-use backend is denied, while a
+change to a default affects new areas. The example verifies schema-derived
+settings and UI metadata, rejects unknown fields, and reads the configured
+status label from the running extension provider.
+
 ## Kubernetes domain routing
 
 `just test-domain-routing` runs the known-image path on the dedicated

@@ -7,9 +7,9 @@ use std::{
 
 use anyhow::{Context, ensure};
 use prost::Message;
-use prost_reflect::{DescriptorPool, Kind, MessageDescriptor, MethodDescriptor};
+use prost_reflect::{DescriptorPool, DynamicMessage, Kind, MessageDescriptor, MethodDescriptor};
 use prost_types::FileDescriptorSet;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024;
@@ -52,12 +52,30 @@ pub(crate) struct ReadExtension {
     rest: String,
     websocket: String,
     mcp: String,
+    configuration: Option<String>,
+    #[serde(default)]
+    ui: Vec<UiContribution>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UiContribution {
+    slot: UiSlot,
+    title: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum UiSlot {
+    InstallationSettings,
+    ProjectTools,
 }
 
 pub struct ExtensionContract {
     declaration: ReadExtension,
     manifest_sha256: String,
     method: MethodDescriptor,
+    configuration: Option<MessageDescriptor>,
 }
 
 impl ExtensionContract {
@@ -66,6 +84,34 @@ impl ExtensionContract {
     }
     pub fn permission(&self) -> &str {
         &self.declaration.permission
+    }
+
+    pub fn configuration_message(
+        &self,
+        value: &serde_json::Value,
+    ) -> anyhow::Result<DynamicMessage> {
+        let descriptor = self
+            .configuration
+            .as_ref()
+            .context("extension has no configuration descriptor")?;
+        ensure!(
+            value.is_object(),
+            "extension configuration must be an object"
+        );
+        let raw = serde_json::to_vec(value)?;
+        ensure!(raw.len() <= 4096, "extension configuration exceeds 4 KiB");
+        let mut decoder = serde_json::Deserializer::from_slice(&raw);
+        let message = DynamicMessage::deserialize(descriptor.clone(), &mut decoder)?;
+        decoder.end()?;
+        ensure!(
+            message.encoded_len() <= 4096,
+            "extension configuration exceeds 4 KiB"
+        );
+        Ok(message)
+    }
+
+    pub fn has_configuration(&self) -> bool {
+        self.configuration.is_some()
     }
 
     pub fn compatible_successor_of(&self, previous: &Self) -> anyhow::Result<()> {
@@ -79,7 +125,9 @@ impl ExtensionContract {
                 && next.websocket == old.websocket
                 && next.mcp == old.mcp
                 && next.descriptor_sha256 == old.descriptor_sha256
-                && next.private == old.private,
+                && next.private == old.private
+                && next.configuration == old.configuration
+                && next.ui == old.ui,
             "this upgrade requires the same descriptor, bindings and permission"
         );
         ensure!(
@@ -94,7 +142,7 @@ impl ExtensionContract {
     }
 
     pub fn reference(&self) -> anyhow::Result<serde_json::Value> {
-        Ok(serde_json::json!({
+        let mut reference = serde_json::json!({
             "version": self.declaration.version()?.to_string(),
             "namespace": self.declaration.namespace,
             "manifestSha256": self.manifest_sha256,
@@ -105,7 +153,17 @@ impl ExtensionContract {
             "rest": { "method": "GET", "path": self.declaration.rest },
             "websocket": self.declaration.websocket,
             "mcp": self.tool()?,
-        }))
+        });
+        if let Some(configuration) = &self.configuration {
+            reference["configuration"] = serde_json::json!({
+                "message": configuration.full_name(),
+                "schema": schema::configuration(configuration.clone())?,
+            });
+        }
+        if !self.declaration.ui.is_empty() {
+            reference["ui"] = serde_json::to_value(&self.declaration.ui)?;
+        }
+        Ok(reference)
     }
 
     fn tool(&self) -> anyhow::Result<rmcp::model::Tool> {
@@ -146,10 +204,40 @@ pub fn validate(manifest: &Path, descriptors: &Path) -> anyhow::Result<Extension
     let mut pool = core;
     pool.add_file_descriptor_set(files)?;
     let method = extension.validate_method(&pool)?;
+    let configuration = extension
+        .configuration
+        .as_ref()
+        .map(|name| -> anyhow::Result<_> {
+            let message = pool
+                .get_message_by_name(name)
+                .context("missing extension configuration descriptor")?;
+            ensure!(
+                message.parent_file().package_name() == extension.namespace,
+                "configuration must belong to the extension namespace"
+            );
+            extension.validate_message_types([message.clone()])?;
+            schema::configuration(message.clone())?;
+            Ok(message)
+        })
+        .transpose()?;
+    let mut slots = BTreeSet::new();
+    for contribution in &extension.ui {
+        ensure!(
+            slots.insert(contribution.slot)
+                && (1..=80).contains(&contribution.title.chars().count())
+                && !contribution.title.chars().any(char::is_control),
+            "invalid or duplicate extension UI slot"
+        );
+        ensure!(
+            contribution.slot != UiSlot::InstallationSettings || configuration.is_some(),
+            "installation settings UI requires a configuration descriptor"
+        );
+    }
     Ok(ExtensionContract {
         declaration: extension,
         manifest_sha256: format!("{:x}", Sha256::digest(manifest)),
         method,
+        configuration,
     })
 }
 
@@ -273,7 +361,10 @@ impl ReadExtension {
         Ok(method)
     }
 
-    fn validate_message_types(&self, roots: [MessageDescriptor; 2]) -> anyhow::Result<()> {
+    fn validate_message_types<const N: usize>(
+        &self,
+        roots: [MessageDescriptor; N],
+    ) -> anyhow::Result<()> {
         let mut pending = Vec::from(roots);
         let mut visited = BTreeSet::new();
         while let Some(message) = pending.pop() {

@@ -5,6 +5,7 @@ pub mod file_areas;
 pub mod github_console;
 pub mod grpc;
 pub mod http;
+pub mod installation_config;
 pub mod mcp;
 pub mod mcp_delegations;
 pub mod socket;

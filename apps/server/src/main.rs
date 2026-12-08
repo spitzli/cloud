@@ -92,66 +92,118 @@ async fn main() -> anyhow::Result<()> {
         print!("{snapshot}");
         return Ok(());
     }
-    if command.as_deref() == Some("register-file-area") {
-        use server::storage::postgres::file_areas::{FileAreaRegistration, register_area};
+    if matches!(command.as_deref(), Some("config-import" | "config-serve")) {
+        use server::storage::postgres::installation_config::InstallationConfig;
+
+        anyhow::ensure!(
+            args.next().is_none(),
+            "installation configuration commands take no positional arguments"
+        );
+        let allowed_hosts = env::var("CLOUD_CONFIG_STORAGE_HOSTS").unwrap_or_default();
+        let settings =
+            InstallationConfig::open(&env::var("CLOUD_CONFIG_DSN")?, &allowed_hosts).await?;
+        if command.as_deref() == Some("config-import") {
+            let path = config_path
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("config-import requires --config PATH"))?;
+            let fields = config::managed_seed(&config::read_seed(path)?)?;
+            let mut correlation = [0; 16];
+            getrandom::fill(&mut correlation)
+                .map_err(|_| anyhow::anyhow!("configuration audit ID unavailable"))?;
+            let updated = settings.import(fields, &hex::encode(correlation)).await?;
+            println!("{}", serde_json::to_string(&updated)?);
+        } else {
+            let bind = local_address("CLOUD_CONFIG_LISTEN", "127.0.0.1:8090")?;
+            let token = env::var("CLOUD_CONFIG_TOKEN_FILE")?;
+            let plugin = config::Config::load(config_path.as_deref())?
+                .extension
+                .map(|files| extension::validate(&files.manifest, &files.descriptors))
+                .transpose()?;
+            let api = server::transport::installation_config::operator_router(
+                settings.clone(),
+                std::path::Path::new(&token),
+                plugin,
+            )?;
+            let shutdown = process_shutdown()?;
+            let listener = tokio::net::TcpListener::bind(bind).await?;
+            let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
+            let outcome = axum::serve(listener, api)
+                .with_graceful_shutdown(async {
+                    let _ = shutdown.await;
+                })
+                .await;
+            if let Some(sync) = sync {
+                sync.abort();
+            }
+            outcome?;
+        }
+        return Ok(());
+    }
+    if matches!(
+        command.as_deref(),
+        Some("register-file-area" | "register-file-area-for")
+    ) {
+        use server::storage::postgres::file_areas::{
+            FileAreaRegistration, FileAreaTarget, register_area,
+        };
 
         let input: Vec<_> = args.collect();
-        let (workspace, name, declared_kind, instance, root, credential_ref, quota_bytes) =
-            match input.as_slice() {
-                [workspace, name, instance, root, credential_ref, quota_bytes] => (
-                    workspace,
-                    name,
-                    None,
-                    instance,
-                    root,
-                    credential_ref,
-                    quota_bytes,
-                ),
-                [
-                    workspace,
-                    name,
-                    backend,
-                    instance,
-                    root,
-                    credential_ref,
-                    quota_bytes,
-                ] => (
-                    workspace,
-                    name,
-                    Some(backend.as_str()),
-                    instance,
-                    root,
-                    credential_ref,
-                    quota_bytes,
-                ),
-                _ => anyhow::bail!(
-                    "usage: server --config PATH register-file-area WORKSPACE NAME INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES"
-                ),
-            };
-        let config = config::Config::load(config_path.as_deref())?;
-        let backend = if let Some(registry) = &config.file_storage {
-            let configured = registry.placement_kind(instance, root, credential_ref)?;
-            anyhow::ensure!(
-                declared_kind.is_none_or(|kind| kind == configured),
-                "file backend kind does not match the configured instance"
-            );
-            configured
-        } else {
-            declared_kind.ok_or_else(|| {
-                anyhow::anyhow!("configure file_storage or supply the legacy backend argument")
-            })?
+        let for_purpose = command.as_deref() == Some("register-file-area-for");
+        let (workspace, name, target, root, credential_ref, quota_bytes) = match input.as_slice() {
+            [workspace, name, instance, root, credential_ref, quota_bytes] => (
+                workspace,
+                name,
+                if for_purpose {
+                    FileAreaTarget::Purpose(instance)
+                } else {
+                    FileAreaTarget::Instance {
+                        name: instance,
+                        backend: None,
+                    }
+                },
+                root,
+                credential_ref,
+                quota_bytes,
+            ),
+            [
+                workspace,
+                name,
+                backend,
+                instance,
+                root,
+                credential_ref,
+                quota_bytes,
+            ] if !for_purpose => (
+                workspace,
+                name,
+                FileAreaTarget::Instance {
+                    name: instance,
+                    backend: Some(backend),
+                },
+                root,
+                credential_ref,
+                quota_bytes,
+            ),
+            _ => anyhow::bail!(
+                "usage: server register-file-area WORKSPACE NAME INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES (use register-file-area-for with PURPOSE instead of INSTANCE)"
+            ),
         };
+        let config = config::Config::load(config_path.as_deref())?;
         let registration = FileAreaRegistration {
             workspace: wire::id::parse(workspace)
                 .ok_or_else(|| anyhow::anyhow!("invalid workspace ID"))?,
             name,
-            backend,
-            instance,
+            target,
             root,
             credential_ref,
             quota_bytes: quota_bytes.parse()?,
         };
-        let area = register_area(&env::var("CLOUD_ADMIN_DSN")?, registration).await?;
+        let area = register_area(
+            &env::var("CLOUD_ADMIN_DSN")?,
+            registration,
+            config.file_storage.as_ref(),
+        )
+        .await?;
         println!("{}", serde_json::to_string(&area)?);
         return Ok(());
     }
@@ -312,7 +364,6 @@ async fn main() -> anyhow::Result<()> {
             args.next().is_none(),
             "usage: server [--config PATH] worker"
         );
-        let concurrency = config.worker_concurrency()?;
         let instance = provider_instance()?;
         let shutdown = process_shutdown()?;
         let provider = configured_provider()
@@ -320,6 +371,10 @@ async fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("worker requires a configured provider"))?;
         provider_capabilities(&*provider).await?;
         let jobs = PostgresJobStore::open(&env::var("CLOUD_WORKER_DSN")?).await?;
+        let concurrency = jobs
+            .configured_concurrency()
+            .await?
+            .map_or_else(|| config.worker_concurrency(), Ok)?;
         return worker::run(
             Arc::new(jobs),
             instance,
@@ -532,8 +587,11 @@ async fn main() -> anyhow::Result<()> {
         .as_ref()
         .map(|provider| WorkloadLogs::new(store.clone(), instance.clone(), provider.clone()));
     let mut embedded_worker = if let Some(provider) = provider.filter(|_| !api_only) {
-        let concurrency = config.worker_concurrency()?;
         let jobs = PostgresJobStore::open(&env::var("CLOUD_WORKER_DSN")?).await?;
+        let concurrency = jobs
+            .configured_concurrency()
+            .await?
+            .map_or_else(|| config.worker_concurrency(), Ok)?;
         let worker_stop = receiver.clone();
         Some(tokio::spawn(async move {
             worker::run(Arc::new(jobs), instance, provider, concurrency, async {
@@ -792,6 +850,47 @@ fn provider_instance() -> anyhow::Result<String> {
         "invalid provider instance identifier"
     );
     Ok(instance)
+}
+
+async fn sync_config_file(
+    settings: server::storage::postgres::installation_config::InstallationConfig,
+    path: PathBuf,
+) {
+    use server::storage::postgres::installation_config::SaveError;
+
+    let mut timer = tokio::time::interval(Duration::from_secs(2));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_seen = None;
+    loop {
+        timer.tick().await;
+        let Ok(bytes) = config::read_seed(&path) else {
+            continue;
+        };
+        if last_seen.as_ref() == Some(&bytes) {
+            continue;
+        }
+        let Ok(fields) = config::managed_seed(&bytes) else {
+            tracing::warn!("managed configuration seed is invalid");
+            last_seen = Some(bytes);
+            continue;
+        };
+        let mut correlation = [0; 16];
+        if getrandom::fill(&mut correlation).is_err() {
+            continue;
+        }
+        let request_id = hex::encode(correlation);
+        match settings.import(fields, &request_id).await {
+            Ok(_) => {}
+            Err(SaveError::Storage(_)) => {
+                tracing::warn!(%request_id, "configuration import temporarily unavailable");
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!(%request_id, %error, "configuration seed rejected, keeping database settings")
+            }
+        }
+        last_seen = Some(bytes);
+    }
 }
 
 async fn wait_for_shutdown(mut stop: watch::Receiver<()>) {

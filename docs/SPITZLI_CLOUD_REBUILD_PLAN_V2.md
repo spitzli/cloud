@@ -70,6 +70,9 @@ Record each applicable experiment with workload, baseline, change, instrumentati
 
 ## 4. Architecture and repository layout
 
+Installation-wide settings, storage placement policies and extension UI
+follow [the installation configuration ADR](adr/0004-installation-config-and-extension-ui.md).
+
 The execution path for a command is transport → decoder and authenticated principal → typed application command → authorization and durable transaction → worker → assigned provider. Reads go through the same tenant and policy checks and can return current state directly. A local native provider is a direct Rust call. A remote call goes through a provider client with its own service identity. A public gRPC call to the Core and an outbound gRPC call to a provider occupy different trust boundaries.
 
 | Owner | Data or behavior owned |

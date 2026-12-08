@@ -2,11 +2,11 @@ use serde::Serialize;
 use tokio_postgres::{IsolationLevel, Row};
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, migrations, open_pool, snowflake};
+use super::{PostgresStore, installation_config, migrations, open_pool, snowflake};
 use crate::{
     domain::Result,
     identity::AccountActor,
-    storage::file_config::{canonical_root, placement_ref},
+    storage::file_config::{FileStorageConfig, canonical_root, placement_ref},
 };
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
@@ -43,6 +43,8 @@ pub struct FileAreaSummary {
     name: String,
     backend: Backend,
     quota_bytes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<String>,
     status: &'static str,
 }
 
@@ -54,6 +56,7 @@ impl FileAreaSummary {
             name: row.try_get("name")?,
             backend: Backend::parse(backend).ok_or(FailureCode::Unavailable)?,
             quota_bytes: row.try_get::<_, i64>("quota_bytes")?.to_string(),
+            purpose: row.try_get("purpose")?,
             status: "registered",
         })
     }
@@ -127,7 +130,7 @@ impl PostgresStore {
             .try_get(0)?;
         let items = if allowed {
             tx.query(
-                "SELECT id,name,backend,quota_bytes FROM file_areas
+                "SELECT id,name,backend,quota_bytes,purpose FROM file_areas
                  WHERE workspace=$1 AND ($2::bigint IS NULL OR id=$2) AND id>$3 ORDER BY id LIMIT $4",
                 &[&workspace, &area, &after, &((PAGE_LIMIT + 1) as i64)],
             ).await?.iter().map(FileAreaSummary::from_row).collect::<Result<Vec<_>>>()?
@@ -156,28 +159,38 @@ impl PostgresStore {
 pub struct FileAreaRegistration<'a> {
     pub workspace: i64,
     pub name: &'a str,
-    pub backend: &'a str,
-    pub instance: &'a str,
+    pub target: FileAreaTarget<'a>,
     pub root: &'a str,
     pub credential_ref: &'a str,
     pub quota_bytes: i64,
 }
 
+#[derive(Clone, Copy)]
+pub enum FileAreaTarget<'a> {
+    Instance {
+        name: &'a str,
+        backend: Option<&'a str>,
+    },
+    Purpose(&'a str),
+}
+
 pub async fn register_area(
     dsn: &str,
     registration: FileAreaRegistration<'_>,
+    file_registry: Option<&FileStorageConfig>,
 ) -> anyhow::Result<FileAreaSummary> {
     let FileAreaRegistration {
         workspace,
         name,
-        backend,
-        instance,
+        target,
         root,
         credential_ref,
         quota_bytes,
     } = registration;
-    let backend =
-        Backend::parse(backend).ok_or_else(|| anyhow::anyhow!("backend must be sftp or s3"))?;
+    let purpose = match target {
+        FileAreaTarget::Instance { .. } => None,
+        FileAreaTarget::Purpose(name) => Some(name),
+    };
     let name = name.trim();
     anyhow::ensure!(
         (1..=96).contains(&name.chars().count()) && !name.chars().any(char::is_control),
@@ -188,7 +201,7 @@ pub async fn register_area(
         "workspace and quota must be positive"
     );
     anyhow::ensure!(
-        placement_ref(instance) && placement_ref(credential_ref) && canonical_root(root),
+        purpose.is_none_or(placement_ref) && placement_ref(credential_ref) && canonical_root(root),
         "invalid placement reference"
     );
     let mut random = [0; 16];
@@ -198,6 +211,7 @@ pub async fn register_area(
     let mut db = pool.get().await?;
     migrations::verify(&**db).await?;
     let tx = db.transaction().await?;
+    installation_config::lock(&*tx).await?;
     anyhow::ensure!(
         tx.query_opt(
             "SELECT id FROM organizations WHERE id=$1 FOR UPDATE",
@@ -209,15 +223,22 @@ pub async fn register_area(
     );
     if let Some(row) = tx
         .query_opt(
-            "SELECT id,name,backend,backend_instance,assigned_root,credential_ref,quota_bytes
+            "SELECT id,name,backend,backend_instance,assigned_root,credential_ref,quota_bytes,purpose
          FROM file_areas WHERE workspace=$1 AND name=$2",
             &[&workspace, &name],
         )
         .await?
     {
+        let matches_target = match target {
+            FileAreaTarget::Instance { name, backend } => {
+                let existing: &str = row.try_get("backend")?;
+                row.try_get::<_, &str>("backend_instance")? == name
+                    && backend.is_none_or(|kind| existing == kind)
+            }
+            FileAreaTarget::Purpose(_) => true,
+        };
         anyhow::ensure!(
-            row.try_get::<_, &str>("backend")? == backend.as_str()
-                && row.try_get::<_, &str>("backend_instance")? == instance
+            matches_target && row.try_get::<_, Option<&str>>("purpose")? == purpose
                 && row.try_get::<_, &str>("assigned_root")? == root
                 && row.try_get::<_, &str>("credential_ref")? == credential_ref
                 && row.try_get::<_, i64>("quota_bytes")? == quota_bytes,
@@ -225,6 +246,39 @@ pub async fn register_area(
         );
         return Ok(FileAreaSummary::from_row(&row)?);
     }
+    let active = installation_config::read(&*tx).await?;
+    let managed = active.typed()?;
+    let registry = if active.revision == 0 {
+        file_registry
+    } else {
+        Some(managed.file_storage.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("file_storage is disabled in installation configuration")
+        })?)
+    };
+    let (instance, declared_kind) = match target {
+        FileAreaTarget::Instance { name, backend } => (name, backend),
+        FileAreaTarget::Purpose(purpose) => (
+            registry
+                .ok_or_else(|| anyhow::anyhow!("storage placement requires a configured registry"))?
+                .select(purpose, workspace)?,
+            None,
+        ),
+    };
+    anyhow::ensure!(placement_ref(instance), "invalid storage backend instance");
+    let kind = if let Some(registry) = registry {
+        let configured = registry.placement_kind(instance, root, credential_ref)?;
+        anyhow::ensure!(
+            declared_kind.is_none_or(|kind| kind == configured),
+            "file backend kind does not match the configured instance"
+        );
+        configured
+    } else {
+        declared_kind.ok_or_else(|| {
+            anyhow::anyhow!("configure file_storage or supply the legacy backend argument")
+        })?
+    };
+    let backend =
+        Backend::parse(kind).ok_or_else(|| anyhow::anyhow!("backend must be sftp or s3"))?;
     // Different workspaces must serialize checks for roots on the same backend namespace.
     tx.query_one(
         "SELECT pg_advisory_xact_lock(39405055, hashtext($1 || ':' || $2))",
@@ -247,9 +301,9 @@ pub async fn register_area(
     );
     let id = snowflake::next(&tx).await?;
     let inserted = tx.query_one(
-        "INSERT INTO file_areas (workspace,id,name,backend,backend_instance,assigned_root,credential_ref,quota_bytes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,backend,quota_bytes",
-        &[&workspace, &id, &name, &backend.as_str(), &instance, &root, &credential_ref, &quota_bytes],
+        "INSERT INTO file_areas (workspace,id,name,backend,backend_instance,assigned_root,credential_ref,quota_bytes,purpose)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,name,backend,quota_bytes,purpose",
+        &[&workspace, &id, &name, &backend.as_str(), &instance, &root, &credential_ref, &quota_bytes, &purpose],
     ).await?;
     tx.execute(
         "INSERT INTO file_area_audit (workspace,area,request_id,operator,action,allowed)
@@ -328,21 +382,27 @@ mod tests {
         let primary = || FileAreaRegistration {
             workspace: *first_workspace,
             name: "Primary files",
-            backend: "sftp",
-            instance: &instance,
+            target: FileAreaTarget::Instance {
+                name: &instance,
+                backend: Some("sftp"),
+            },
             root: "/assigned/area",
             credential_ref: &instance,
             quota_bytes: 4096,
         };
-        let original = register_area(&admin_dsn, primary()).await?;
-        assert_eq!(register_area(&admin_dsn, primary()).await?.id, original.id);
+        let original = register_area(&admin_dsn, primary(), None).await?;
+        assert_eq!(
+            register_area(&admin_dsn, primary(), None).await?.id,
+            original.id
+        );
         assert!(
             register_area(
                 &admin_dsn,
                 FileAreaRegistration {
                     quota_bytes: 8192,
                     ..primary()
-                }
+                },
+                None,
             )
             .await
             .is_err()
@@ -355,7 +415,8 @@ mod tests {
                     root: "/assigned/area/nested",
                     credential_ref: "test-nested-credential",
                     ..primary()
-                }
+                },
+                None,
             )
             .await
             .is_err()
@@ -397,7 +458,7 @@ mod tests {
             assert!(!denied);
             let rows = tx
                 .query(
-                    "SELECT id,name,backend,quota_bytes FROM file_areas ORDER BY id",
+                    "SELECT id,name,backend,quota_bytes,purpose FROM file_areas ORDER BY id",
                     &[],
                 )
                 .await?;
@@ -469,7 +530,8 @@ mod tests {
                     root: "/new/claim",
                     credential_ref: "test-race-first",
                     ..primary()
-                }
+                },
+                None,
             ),
             register_area(
                 &admin_dsn,
@@ -479,7 +541,8 @@ mod tests {
                     root: "/new/claim/nested",
                     credential_ref: "test-race-second",
                     ..primary()
-                }
+                },
+                None,
             ),
         );
         assert_ne!(left.is_ok(), right.is_ok());

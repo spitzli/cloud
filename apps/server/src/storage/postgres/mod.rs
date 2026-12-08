@@ -29,6 +29,7 @@ mod extensions;
 pub(crate) mod github_console;
 mod github_reports;
 mod identity_links;
+pub mod installation_config;
 mod migrations;
 mod queue;
 pub mod queue_metrics;

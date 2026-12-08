@@ -356,13 +356,14 @@ impl Dispatcher {
         request_id: &str,
     ) -> Result<DynamicMessage> {
         tracing::Span::current().record("project", tracing::field::display(project.wire().value));
-        let index = self
+        let (index, configuration) = self
             .store
             .authorize_extension(
                 actor,
                 project,
                 self.extension.binding(),
                 &self.provider_bindings(),
+                self.extension.contract.has_configuration(),
             )
             .await?;
         let provider = self.providers.get(index).ok_or(FailureCode::Unavailable)?;
@@ -393,6 +394,18 @@ impl Dispatcher {
             "x-request-id",
             request_id.parse().map_err(|_| FailureCode::Unavailable)?,
         );
+        if let Some(configuration) = configuration {
+            let bytes = self
+                .extension
+                .contract
+                .configuration_message(&configuration)
+                .map_err(|_| FailureCode::Unavailable)?
+                .encode_to_vec();
+            request.metadata_mut().insert_bin(
+                "spitzli-extension-config-bin",
+                MetadataValue::from_bytes(&bytes),
+            );
+        }
         let mut client = Grpc::new(provider.channel.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES);

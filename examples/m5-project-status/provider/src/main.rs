@@ -1,9 +1,10 @@
 use std::{net::SocketAddr, time::Duration};
 
 use m5_project_status_provider::contract::{
-    GetStatusRequest, GetStatusResponse,
+    GetStatusRequest, GetStatusResponse, ProjectStatusConfiguration,
     project_status_server::{ProjectStatus, ProjectStatusServer},
 };
+use prost::Message as _;
 use subtle::ConstantTimeEq;
 use tonic::{Request, Response, Status};
 
@@ -38,6 +39,16 @@ impl ProjectStatus for StatusProvider {
             })
             .ok_or_else(|| Status::invalid_argument("invalid request ID"))?
             .to_owned();
+        let settings = metadata
+            .get_bin("spitzli-extension-config-bin")
+            .map(|encoded| {
+                let bytes = encoded
+                    .to_bytes()
+                    .map_err(|_| Status::invalid_argument("invalid configuration encoding"))?;
+                ProjectStatusConfiguration::decode(bytes)
+                    .map_err(|_| Status::invalid_argument("invalid configuration"))
+            })
+            .transpose()?;
         let project = request
             .into_inner()
             .project
@@ -46,7 +57,10 @@ impl ProjectStatus for StatusProvider {
         tracing::info!(request_id, project, outcome = "ok", "project status read");
         tokio::time::sleep(self.delay).await;
         Ok(Response::new(GetStatusResponse {
-            status: self.status.clone(),
+            status: settings
+                .map(|settings| settings.status_label)
+                .filter(|status| !status.is_empty())
+                .unwrap_or_else(|| self.status.clone()),
         }))
     }
 }
