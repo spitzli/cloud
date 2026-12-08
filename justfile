@@ -95,6 +95,11 @@ test-config: extension-descriptor
     cargo build --locked -p server -p m5-project-status-provider
     bun tools/sandbox.ts installation-config
 
+# Validate, install, configure and call a plugin from a separate checkout, such as spitzli/cloud-plugin-template.
+test-plugin dir provider:
+    cargo build --locked -p server
+    bun tools/sandbox.ts plugin {{quote(dir)}} {{quote(provider)}}
+
 test-extension-sdk: bundle-extension
     version=$(target/debug/server describe-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin | bun -e 'process.stdout.write((await Bun.stdin.json()).version)'); SPITZLI_EXTENSION_SDK_ARCHIVE="$PWD/target/spitzli-project-status-$version.tar.gz" just test-extension
 

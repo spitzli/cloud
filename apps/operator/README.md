@@ -6,6 +6,15 @@ storage backend as the default for an existing purpose. Workspace overrides
 stay in the configuration. Revision checks reject stale saves. Changes to
 worker concurrency take effect on worker restart.
 
+When Core's config service has an approved extension with an
+`installation_settings` contribution, the setup page links to
+`/plugins/default`. Other provider instances use `/plugins/{instance}`.
+The form is generated from the Protobuf-derived configuration schema of the
+approved revision. Scalar fields are editable. Nested messages, lists and
+maps are shown read-only and kept on save. Saves use the same CSRF,
+revision and audit path as the wizard. Keep credentials out of plugin
+settings.
+
 Run the panel behind an HTTPS reverse proxy on its own origin. Keep the
 panel and the configuration API bound to loopback. Configure the Staff
 OIDC profile in [Core](../../docs/operations.md#installation-configuration).

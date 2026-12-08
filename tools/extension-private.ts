@@ -35,6 +35,19 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
   const rpcRoot = '/example.projectstatus.v1.ProjectStatus';
   const wsName = 'example.projectstatus.v1.status';
   const toolName = 'example_projectstatus_v1_status';
+  const projectTools = async (project: string, token: string) => {
+    const response = await fetch(`${ctx.origin}/v1/projects/${project}/extensions`, {
+      tls: { ca: ctx.ca }, headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 200);
+    return await response.text();
+  };
+  const unlisted = async () => {
+    const empty = await projectTools(ctx.project, ctx.token);
+    assert.equal(empty, '{"items":[]}');
+    assert.equal(empty, await projectTools('9223372036854775807', ctx.token));
+    assert.equal(empty, await projectTools(ctx.project, ctx.otherToken));
+  };
   const rest = (suffix: string, token?: string) => fetch(restRoot + suffix, {
     tls: { ca: ctx.ca }, headers: token ? { authorization: `Bearer ${token}` } : {},
   });
@@ -89,7 +102,10 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
   const { socket } = await openExtensionSocket(ctx);
   try {
     await compareUnknown(socket, ctx.token, ctx.extensionMcpToken);
+    await unlisted();
     admin('grant', ctx.project, 'developer-a');
+    assert.match(await projectTools(ctx.project, ctx.token), /"namespace":"example\.projectstatus\.v1","title":"Project status"/);
+    assert.equal(await projectTools(ctx.neighbor, ctx.token), '{"items":[]}');
     const discover = await mcp('', ctx.extensionMcpToken, 'tools/list');
     assert(discover.body.includes(toolName));
     const ws = await wsCall(socket, wsName);
@@ -99,9 +115,11 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
     assert.deepEqual(asRecord(await received.json()), { status: 'ready' });
     admin('disable-provider');
     assert.equal((await rest('/status', ctx.token)).status, 503);
+    await unlisted();
     assert(!(await mcp('', ctx.extensionMcpToken, 'tools/list')).body.includes(toolName));
     admin('revoke', ctx.project, 'developer-a');
     await compareUnknown(socket, ctx.token, ctx.extensionMcpToken);
+    await unlisted();
   } finally {
     socket.close();
     core.kill('SIGTERM');

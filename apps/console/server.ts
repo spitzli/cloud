@@ -11,7 +11,11 @@ const PUBLIC_DOCS = "https://docs.spitzli.cloud/api-reference";
 const PUBLIC_OPENAPI = "https://raw.githubusercontent.com/spitzli/docs/main/openapi/core.json";
 const APP_PATH = /^\/projects\/([1-9][0-9]{0,18})\/apps\/([1-9][0-9]{0,18})(?:\/(github|github\/connect|github\/disconnect|builds\/([1-9][0-9]{0,18})))?$/;
 
+const TOOLS_PATH = /^\/projects\/([1-9][0-9]{0,18})\/tools(?:\/([a-z][a-z0-9_]{0,63}(?:\.[a-z][a-z0-9_]{0,63}){0,8}\.v[1-9][0-9]{0,8}))?$/;
+
 type Target = { project: string; app: string; action?: string; build?: string };
+type Tools = { project: string; namespace?: string };
+type Tool = { namespace: string; title: string; path: string };
 type Session = { id: string; accessToken: string; expires: number };
 type Login = { state: string; verifier: string; next: string; expires: number };
 type GithubLink = { state: string; session: string; project: string; app: string; expires: number };
@@ -36,9 +40,15 @@ function coreAppPath(target: Target): string {
   return `/v1${appPath(target)}`;
 }
 
+function toolsOf(path: string): Tools | undefined {
+  const match = TOOLS_PATH.exec(path);
+  if (!match || !id(match[1])) return;
+  return { project: match[1], namespace: match[2] };
+}
+
 function displayPath(path: string): boolean {
   const target = targetOf(path);
-  return Boolean(target && (!target.action || target.action === "github" || target.build));
+  return Boolean(target && (!target.action || target.action === "github" || target.build)) || Boolean(toolsOf(path));
 }
 
 function go(location: string, ...cookies: string[]): Response {
@@ -65,7 +75,20 @@ function fail(status: number): Response {
 }
 
 function appView(name: string, target: Target): Response {
-  return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><form method="post" action="/logout"><button type="submit">Abmelden</button></form></nav></section>`);
+  return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><a href="/projects/${target.project}/tools">Projekt-Tools</a><form method="post" action="/logout"><button type="submit">Abmelden</button></form></nav></section>`);
+}
+
+function toolsView(project: string, tools: Tool[]): Response {
+  const list = tools.length === 0
+    ? "<p>Für dieses Projekt sind keine Tools für dein Konto freigegeben.</p>"
+    : `<ul>${tools.map(tool => `<li><a href="/projects/${project}/tools/${e(tool.namespace)}">${e(tool.title)}</a></li>`).join("")}</ul>`;
+  return page("Projekt-Tools", `<section><dl><dt>Projekt</dt><dd><code>${e(project)}</code></dd></dl>${list}</section>`);
+}
+
+function toolView(project: string, tool: Tool, result?: Record<string, unknown>): Response {
+  const rows = result ? `<dl>${Object.entries(result).map(([key, value]) =>
+    `<dt>${e(key)}</dt><dd><code>${e(typeof value === "string" ? value : JSON.stringify(value))}</code></dd>`).join("")}</dl>` : "";
+  return page(tool.title, `<a href="/projects/${project}/tools">Zu den Projekt-Tools</a><section><dl><dt>Projekt</dt><dd><code>${e(project)}</code></dd><dt>Erweiterung</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="/projects/${project}/tools/${e(tool.namespace)}"><button type="submit">${result ? "Erneut abfragen" : "Abfragen"}</button></form></section>`);
 }
 
 function githubView(target: Target, link: { linked: boolean; repositoryId: string }): Response {
@@ -114,6 +137,28 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     });
   }
 
+  // Core reauthorizes the grant, provider and approved revision on every listing.
+  async function listTools(session: Session, project: string): Promise<Tool[] | number> {
+    const response = await core(session, `/v1/projects/${project}/extensions`);
+    if (!response.ok) return response.status;
+    const data = await response.json() as { items?: Partial<Tool>[] };
+    return (data.items ?? []).filter((tool): tool is Tool =>
+      typeof tool.namespace === "string" && typeof tool.title === "string" && typeof tool.path === "string" &&
+      tool.path.startsWith(`/v1/projects/${project}/extensions/${tool.namespace}/`));
+  }
+
+  async function tools(request: Request, session: Session, path: string, target: Tools): Promise<Response> {
+    const listed = await listTools(session, target.project);
+    if (typeof listed === "number") return listed === 401 ? signIn(path) : fail(listed);
+    if (!target.namespace) return request.method === "GET" ? toolsView(target.project, listed) : fail(405);
+    const tool = listed.find(item => item.namespace === target.namespace);
+    if (!tool) return fail(404);
+    if (request.method === "GET") return toolView(target.project, tool);
+    const response = await core(session, tool.path);
+    if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
+    return toolView(target.project, tool, await response.json() as Record<string, unknown>);
+  }
+
   async function beginLogin(url: URL): Promise<Response> {
     const next = url.searchParams.get("next") ?? "";
     if (!displayPath(next)) return fail(400);
@@ -127,11 +172,12 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     const state = url.searchParams.get("state") ?? "";
     if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return fail(400);
     const target = targetOf(login.next);
-    if (!target || !displayPath(login.next)) return fail(400);
+    const toolTarget = toolsOf(login.next);
+    if ((!target && !toolTarget) || !displayPath(login.next)) return fail(400);
     const token = await productFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
     const session = { id: random(), ...token };
-    const allowed = await core(session, coreAppPath(target));
+    const allowed = await core(session, target ? coreAppPath(target) : `/v1/projects/${toolTarget?.project}/extensions`);
     if (!allowed.ok) return fail(allowed.status);
     return go(login.next, clearCookie(LOGIN), clearCookie(GITHUB_LINK), sealCookie(config, SESSION, session, session.expires));
   }
@@ -238,6 +284,13 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (path === "/api/account/callback") return await finishAccount(request, url);
         if (path === "/account") return await accountOverview(request);
         if (path === "/api/github/callback") return await finishGithub(request, url, session);
+      }
+      const toolTarget = toolsOf(path);
+      if (toolTarget) {
+        if (request.method !== "GET" && request.method !== "POST") return fail(405);
+        if (request.method === "POST" && request.headers.get("origin") !== config.origin) return fail(403);
+        if (!session) return signIn(request.method === "GET" ? path : `/projects/${toolTarget.project}/tools`);
+        return await tools(request, session, path, toolTarget);
       }
       const target = targetOf(path);
       if (!target) return fail(404);

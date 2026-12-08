@@ -41,4 +41,6 @@ Follow the `Location` response header with the same bearer token. Retry a lost c
 - [Configuration and recovery](docs/operations.md)
 - [Acceptance evidence](docs/acceptance.md)
 
+Plugin authors start from [spitzli/cloud-plugin-template](https://github.com/spitzli/cloud-plugin-template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
+
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.

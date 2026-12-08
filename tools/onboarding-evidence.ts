@@ -123,6 +123,31 @@ export async function testOnboarding(ctx: Context) {
     body: new URLSearchParams({ action: 'placement', csrf, revision: currentRevision, purpose: 'customer_files', backend: 'box' }),
   }));
   assert.equal(placement.status, 303);
+  const setup = await (await staffPage('/setup')).text();
+  assert(setup.includes('href="/plugins/default">Project status</a>'));
+  const pluginPage = await staffPage('/plugins/default');
+  assert.equal(pluginPage.status, 200);
+  const pluginHtml = await pluginPage.text();
+  assert(pluginHtml.includes('name="field.statusLabel"') && pluginHtml.includes('value="configured"'));
+  assert(!pluginHtml.includes(ctx.operatorToken));
+  const pluginRevision = /name="revision" value="([^"]+)"/.exec(pluginHtml)?.[1];
+  assert.equal(pluginRevision, '1');
+  const savePlugin = (origin: string, expected: string, label: string, proof = csrf) => operator(new Request(staff.origin + '/plugins/default', {
+    method: 'POST', headers: { origin, cookie: session },
+    body: new URLSearchParams({ csrf: proof, revision: expected, 'field.statusLabel': label }),
+  }));
+  assert.equal((await savePlugin('https://outside.fixture.test', '1', 'outside')).status, 403);
+  assert.equal((await savePlugin(staff.origin, '1', 'forged', 'wrong-proof')).status, 403);
+  assert.equal((await savePlugin(staff.origin, '0', 'stale')).status, 412);
+  assert.equal((await savePlugin(staff.origin, '1', 'x'.repeat(1025))).status, 400);
+  const savedPlugin = await savePlugin(staff.origin, '1', 'operator-panel');
+  assert.equal(savedPlugin.status, 303);
+  assert.equal(savedPlugin.headers.get('location'), '/plugins/default');
+  assert.equal((await savePlugin(staff.origin, '1', 'lost-update')).status, 412);
+  assert.match(await (await staffPage('/plugins/default')).text(), /value="operator-panel"/);
+  assert.equal((await staffPage('/plugins/missing')).status, 404);
+  assert.equal((await staffPage('/plugins/Invalid')).status, 404);
+  assert.equal((await operator(new Request(staff.origin + '/plugins/default'))).status, 303);
 
   const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core,
     clientId: 'fixture-product-client', scopes: 'openid',
@@ -161,6 +186,7 @@ export async function testOnboarding(ctx: Context) {
   assert(overview.includes('Persönlicher Workspace'));
   assert(!overview.includes(ctx.customer));
   assert.equal((await operator(new Request(staff.origin + '/setup', { headers: { cookie: accountCookie } }))).status, 303);
+  assert.equal((await operator(new Request(staff.origin + '/plugins/default', { headers: { cookie: accountCookie } }))).status, 303);
   assert.equal((await operator(new Request(staff.origin + '/docs/openapi.json', { headers: { cookie: accountCookie } }))).status, 401);
   assert.equal((await accountLogin(ctx.customer, true)).headers.get('location'), '/account');
   assert.equal((await accountLogin(ctx.customer, false)).headers.get('location'), '/account');
@@ -172,4 +198,56 @@ export async function testOnboarding(ctx: Context) {
   assert.match(await staffCustomer.text(), /Persönlicher Workspace/);
   assert.equal((await operator(new Request(staff.origin + '/docs/openapi.json', { headers: { cookie: staffCustomerCookie } }))).status, 401);
   return staffPage;
+}
+
+type ToolsContext = {
+  issuer: string;
+  core: string;
+  project: string;
+  neighbor: string;
+  member: string;
+  outsider: string;
+  grant(this: void, enabled: boolean): void;
+};
+
+export async function testProjectTools(ctx: ToolsContext) {
+  const console = { issuer: ctx.issuer, key: randomBytes(32), bind: '127.0.0.1', port: 3000,
+    origin: 'https://console.fixture.test', coreOrigin: ctx.core, clientId: 'fixture-product-client', scopes: 'openid' };
+  const flow = mockOAuth(console, console.clientId, '/api/auth/callback', ctx.member);
+  const customer = createConsole(console, flow.fetcher);
+  const tools = `/projects/${ctx.project}/tools`;
+  const tool = `${tools}/example.projectstatus.v1`;
+  async function signIn(token: string, next: string) {
+    flow.token(token);
+    const anonymous = await customer(new Request(console.origin + next));
+    assert.equal(anonymous.status, 303);
+    const kickoff = await customer(new Request(console.origin + (anonymous.headers.get('location') ?? '')));
+    const request = flow.seenAuthorize(kickoff.headers.get('location'));
+    const signedIn = await callback(customer, console.origin, '/api/auth/callback', request.searchParams.get('state'), cookie(kickoff, '__Host-spitzli-login='));
+    assert.equal(signedIn.headers.get('location'), next);
+    const session = cookie(signedIn, '__Host-spitzli-session=');
+    return (path: string, method = 'GET', origin = console.origin) =>
+      customer(new Request(console.origin + path, { method, headers: { cookie: session, ...(method === 'POST' ? { origin } : {}) } }));
+  }
+  const member = await signIn(ctx.member, tools);
+  const listing = await member(tools);
+  assert.equal(listing.status, 200);
+  assert.match(await listing.text(), /href="\/projects\/[0-9]+\/tools\/example\.projectstatus\.v1">Project status<\/a>/);
+  assert.match(await (await member(tool)).text(), /<button type="submit">Abfragen<\/button>/);
+  assert.equal((await member(tool, 'POST', 'https://outside.fixture.test')).status, 403);
+  const invoked = await member(tool, 'POST');
+  assert.equal(invoked.status, 200);
+  assert.match(await invoked.text(), /<dt>status<\/dt><dd><code>operator-panel<\/code><\/dd>/);
+  assert.match(await (await member(`/projects/${ctx.neighbor}/tools`)).text(), /keine Tools/);
+  assert.equal((await member(`/projects/${ctx.neighbor}/tools/example.projectstatus.v1`)).status, 404);
+  assert.equal((await member(`/projects/${ctx.neighbor}/tools/example.projectstatus.v1`, 'POST')).status, 404);
+  assert.equal((await member(`${tools}/example.unknown.v1`)).status, 404);
+  const outsider = await signIn(ctx.outsider, tools);
+  assert.match(await (await outsider(tools)).text(), /keine Tools/);
+  assert.equal((await outsider(tool, 'POST')).status, 404);
+  ctx.grant(false);
+  assert.match(await (await member(tools)).text(), /keine Tools/);
+  assert.equal((await member(tool, 'POST')).status, 404);
+  ctx.grant(true);
+  assert.equal((await member(tool, 'POST')).status, 200);
 }

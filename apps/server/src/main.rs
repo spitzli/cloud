@@ -681,6 +681,10 @@ async fn main() -> anyhow::Result<()> {
             if let Some(extension) = &extension {
                 router = router.merge(extension.clone().rest_router(identity.clone()));
             }
+            router = router.merge(extension::project_tools_router(
+                extension.clone(),
+                identity.clone(),
+            ));
         }
         router = router
             .merge(socket::router(

@@ -4,7 +4,8 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, apiAudience, type startIssuer } from '../tests/issuer';
-import { testOnboarding } from './onboarding-evidence';
+import { testOnboarding, testProjectTools } from './onboarding-evidence';
+import { pluginBrowserEvidence } from './plugin-ui-browser';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -231,7 +232,23 @@ export async function testInstallationConfig(ctx: Context) {
   assert.equal(saved.worker_concurrency, 5);
   assert.equal(placement.default, 'box');
   assert.equal(asRecord(placement.workspaces)[workspaceB], 'objects');
-  assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'1');
+  assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'2');
+  const outsider = issuer.token('developer-b', apiAudience);
+  const extensionGrant = (enabled: boolean) => run([server, '--config', file, 'extension', enabled ? 'grant' : 'revoke', ctx.project, 'developer-a'],
+    { ...base, CLOUD_ADMIN_DSN: adminDsn });
+  const toolsOf = async (project: string, token: string) => asRecord(await (await fetch(`${core}/v1/projects/${project}/extensions`,
+    { headers: { authorization: `Bearer ${token}` } })).json()).items;
+  assert.deepEqual(await toolsOf(ctx.project, ctx.userToken), [{ namespace: 'example.projectstatus.v1', title: 'Project status', path: extensionPath }]);
+  assert.deepEqual(await toolsOf(ctx.neighbor, ctx.userToken), []);
+  assert.deepEqual(await toolsOf(ctx.project, outsider), []);
+  assert.equal((await fetch(`${core}/v1/projects/${ctx.project}/extensions`)).status, 401);
+  assert.equal((await fetch(`${core}/v1/projects/${ctx.neighbor}/extensions/example.projectstatus.v1/status`,
+    { headers: { authorization: `Bearer ${ctx.userToken}` } })).status, 403);
+  await testProjectTools({ issuer: issuer.origin, core, project: ctx.project, neighbor: ctx.neighbor,
+    member: ctx.userToken, outsider, grant: extensionGrant });
+  await pluginBrowserEvidence({ issuer: issuer.origin, core, operatorOrigin, project: ctx.project, neighbor: ctx.neighbor,
+    staff: staffToken, staffClient, staffAudience, member: ctx.userToken, outsider, product: productToken });
+  assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'3');
   issuer.revokeUserInfo(staffToken);
   assert.equal((await asStaff(staffToken)).status,401);
   assert.equal((await staffPage('/docs/openapi.json')).status, 401);

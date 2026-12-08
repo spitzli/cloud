@@ -247,6 +247,46 @@ async fn rest(
     Ok(response)
 }
 
+#[derive(Clone)]
+struct ProjectTools {
+    identity: Identity,
+    extension: Option<Arc<Dispatcher>>,
+}
+
+/// Mounted with or without an installed extension, so its presence reveals nothing.
+pub fn project_tools_router(extension: Option<Arc<Dispatcher>>, identity: Identity) -> Router {
+    Router::new()
+        .route("/v1/projects/{project_id}/extensions", get(project_tools))
+        .with_state(ProjectTools {
+            identity,
+            extension,
+        })
+}
+
+async fn project_tools(
+    State(tools): State<ProjectTools>,
+    Path(project): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let actor = tools.identity.header(&headers, false).await?;
+    if uri.query().is_some() {
+        return Err(Error::invalid("query"));
+    }
+    let project = Project::parse(Some(ProjectId { value: project }))?;
+    let mut items = Vec::new();
+    if let Some(extension) = &tools.extension
+        && let Some(item) = extension.project_tool(&actor, project).await?
+    {
+        items.push(item);
+    }
+    let mut response = Json(serde_json::json!({ "items": items })).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
 pub struct Dispatcher {
     extension: ConfiguredExtension,
     store: Arc<PostgresStore>,
@@ -338,6 +378,51 @@ impl Dispatcher {
                 .map_or_else(|error| error.code.as_str_name(), |_| "ok"),
         );
         Ok((invocation.request_id, result))
+    }
+
+    /// Lists this extension as a project tool only when the same Core checks as an invocation pass.
+    async fn project_tool(&self, actor: &Actor, project: Project) -> Result<Option<Value>> {
+        let contract = &self.extension.contract;
+        let Some(title) = contract.project_tools_title() else {
+            return Ok(None);
+        };
+        let invocation = Invocation::new()?;
+        let result = self
+            .store
+            .authorize_extension(
+                actor,
+                project,
+                self.extension.binding(),
+                &self.provider_bindings(),
+                contract.has_configuration(),
+            )
+            .instrument(invocation.span.clone())
+            .await;
+        let listed = match result {
+            Ok(_) => true,
+            Err(error)
+                if matches!(
+                    error.code,
+                    FailureCode::Forbidden
+                        | FailureCode::NotFound
+                        | FailureCode::OfferingUnavailable
+                ) =>
+            {
+                false
+            }
+            Err(error) => {
+                invocation.log(self, "discovery", error.code.as_str_name());
+                return Err(error);
+            }
+        };
+        invocation.log(self, "discovery", if listed { "ok" } else { "hidden" });
+        Ok(listed.then(|| {
+            serde_json::json!({
+                "namespace": contract.declaration.namespace,
+                "title": title,
+                "path": contract.declaration.rest.replace("{project_id}", &project.wire().value),
+            })
+        }))
     }
 
     pub fn rest_router(self: Arc<Self>, identity: Identity) -> Router {

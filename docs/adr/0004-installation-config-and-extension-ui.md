@@ -75,10 +75,22 @@ deployment configuration. Compatibility checks pin configuration and UI to
 the extension's contract. Changes that need a schema migration go through
 an explicit upgrade path.
 
-The first UI contract is declarative. The Console shell can render a
-versioned settings form from the approved descriptor and conditionally
-show project tools under the live extension permission. The current
-Console still needs the host views that consume these slots.
+The first UI contract is declarative. The operator panel renders the
+`installation_settings` form at `/plugins/{instance}` from the derived
+schema of the approved revision. It edits scalar fields and keeps nested
+messages, lists and maps unchanged. It uses the Staff session, CSRF proof
+and `If-Match` revision. Core records the staff identity in the audit
+entry. The customer Console lists `project_tools` at
+`/projects/{project}/tools` through `GET /v1/projects/{project_id}/extensions`.
+Core lists a tool only when the checks for an invocation pass for that
+caller and project: identity, workspace membership, project grant,
+approved revision, active provider and stored configuration. The route
+exists without an installed extension and answers an empty list otherwise,
+so private extensions stay concealed. Every page view, listing and
+invocation repeats these checks in Core. Neither surface runs plugin code.
+[spitzli/cloud-plugin-template](https://github.com/spitzli/cloud-plugin-template)
+is the public starting point for authors. `just test-plugin DIR PROVIDER`
+validates, installs, configures and calls a plugin from a separate checkout.
 
 Independently deployed plugin pages can later use microfrontends with an
 approved, digest-pinned bundle on a distinct origin. Embed a sandboxed
