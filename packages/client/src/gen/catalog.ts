@@ -24,6 +24,18 @@ export const methods = {
     "input": "GetAppRequest",
     "output": "App"
   },
+  "ListApps": {
+    "method": "Apps.ListApps",
+    "action": "apps.read",
+    "http": "GET",
+    "path": "/v1/projects/{project}/apps",
+    "socket": "apps.v1.list",
+    "tool": "apps_v1_list",
+    "key": false,
+    "description": "List non-deleted apps in an authorized project with an ascending ID cursor.",
+    "input": "ListAppsRequest",
+    "output": "AppPage"
+  },
   "UpdateApp": {
     "method": "Apps.UpdateApp",
     "action": "apps.update",
@@ -47,6 +59,30 @@ export const methods = {
     "description": "Delete an app at its expected generation.",
     "input": "DeleteAppRequest",
     "output": "OperationReceipt"
+  },
+  "QueueAppBuild": {
+    "method": "Apps.QueueAppBuild",
+    "action": "apps.deploy",
+    "http": "POST",
+    "path": "/v1/projects/{project}/apps/{app}/builds",
+    "socket": "apps.v1.queue-build",
+    "tool": "apps_v1_queue_build",
+    "key": true,
+    "description": "Build an exact Git commit and queue a conditional app deployment.",
+    "input": "QueueAppBuildRequest",
+    "output": "AppBuild"
+  },
+  "GetAppBuild": {
+    "method": "Apps.GetAppBuild",
+    "action": "apps.read",
+    "http": "GET",
+    "path": "/v1/projects/{project}/apps/{app}/builds/{build}",
+    "socket": "apps.v1.get-build",
+    "tool": "apps_v1_get_build",
+    "key": false,
+    "description": "Read a build and any deployment queued for its output.",
+    "input": "GetAppBuildRequest",
+    "output": "AppBuild"
   },
   "GetOperation": {
     "method": "Operations.GetOperation",
@@ -119,6 +155,26 @@ export const schemas = {
       "value"
     ]
   },
+  "AppHttp": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "readinessPath": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$"
+      }
+    },
+    "required": [
+      "port",
+      "readinessPath"
+    ]
+  },
   "CreateAppRequest": {
     "type": "object",
     "additionalProperties": false,
@@ -151,6 +207,26 @@ export const schemas = {
         "type": "integer",
         "minimum": 1,
         "maximum": 10
+      },
+      "http": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "readinessPath": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$"
+          }
+        },
+        "required": [
+          "port",
+          "readinessPath"
+        ]
       }
     },
     "required": [
@@ -326,6 +402,26 @@ export const schemas = {
           "RESOURCE_STATE_FAILED",
           "RESOURCE_STATE_OUTCOME_UNKNOWN"
         ]
+      },
+      "http": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "readinessPath": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$"
+          }
+        },
+        "required": [
+          "port",
+          "readinessPath"
+        ]
       }
     },
     "required": [
@@ -336,6 +432,150 @@ export const schemas = {
       "replicas",
       "generation",
       "state"
+    ]
+  },
+  "ListAppsRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "after": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "pageSize": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20,
+        "default": 16
+      }
+    },
+    "required": [
+      "project"
+    ]
+  },
+  "AppPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "apps": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "description": "Positive signed 64-bit decimal ID.",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                }
+              },
+              "required": [
+                "value"
+              ]
+            },
+            "project": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "description": "Positive signed 64-bit decimal ID.",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                }
+              },
+              "required": [
+                "value"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "image": {
+              "type": "string"
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "observedGeneration": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "RESOURCE_STATE_UNSPECIFIED",
+                "RESOURCE_STATE_PENDING",
+                "RESOURCE_STATE_READY",
+                "RESOURCE_STATE_DELETED",
+                "RESOURCE_STATE_FAILED",
+                "RESOURCE_STATE_OUTCOME_UNKNOWN"
+              ]
+            },
+            "http": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "readinessPath": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$"
+                }
+              },
+              "required": [
+                "port",
+                "readinessPath"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "project",
+            "name",
+            "image",
+            "replicas",
+            "generation",
+            "state"
+          ]
+        }
+      },
+      "nextCursor": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "apps"
     ]
   },
   "UpdateAppRequest": {
@@ -384,6 +624,26 @@ export const schemas = {
         "type": "integer",
         "minimum": 1,
         "maximum": 10
+      },
+      "http": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "readinessPath": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$"
+          }
+        },
+        "required": [
+          "port",
+          "readinessPath"
+        ]
       }
     },
     "required": [
@@ -436,6 +696,250 @@ export const schemas = {
       "project",
       "app",
       "expectedGeneration"
+    ]
+  },
+  "QueueAppBuildRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "app": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "expectedGeneration": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4294967295
+      },
+      "commit": {
+        "type": "string",
+        "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+      }
+    },
+    "required": [
+      "project",
+      "app",
+      "expectedGeneration",
+      "commit"
+    ]
+  },
+  "BuildId": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "value": {
+        "type": "string",
+        "description": "Positive signed 64-bit decimal ID.",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "value"
+    ]
+  },
+  "AppBuild": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "app": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "expectedGeneration": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "commit": {
+        "type": "string",
+        "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "BUILD_STATE_UNSPECIFIED",
+          "BUILD_STATE_QUEUED",
+          "BUILD_STATE_RUNNING",
+          "BUILD_STATE_DEPLOYMENT_QUEUED",
+          "BUILD_STATE_FAILED"
+        ]
+      },
+      "attempts": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "image": {
+        "type": "string"
+      },
+      "operation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "failure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "FAILURE_CODE_UNSPECIFIED",
+              "FAILURE_CODE_UNAUTHENTICATED",
+              "FAILURE_CODE_FORBIDDEN",
+              "FAILURE_CODE_INVALID_INPUT",
+              "FAILURE_CODE_NOT_FOUND",
+              "FAILURE_CODE_QUOTA_EXHAUSTED",
+              "FAILURE_CODE_IDEMPOTENCY_CONFLICT",
+              "FAILURE_CODE_STALE_GENERATION",
+              "FAILURE_CODE_BUSY",
+              "FAILURE_CODE_UNAVAILABLE",
+              "FAILURE_CODE_PROVIDER_FAILED",
+              "FAILURE_CODE_OUTCOME_UNKNOWN",
+              "FAILURE_CODE_CURSOR_INVALID",
+              "FAILURE_CODE_OFFERING_UNAVAILABLE"
+            ]
+          },
+          "field": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "project",
+      "app",
+      "expectedGeneration",
+      "commit",
+      "state"
+    ]
+  },
+  "GetAppBuildRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "app": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "build": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Positive signed 64-bit decimal ID.",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "app",
+      "build"
     ]
   },
   "GetOperationRequest": {

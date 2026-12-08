@@ -22,7 +22,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
-use wire::{BINDINGS, MCP_VERSION, VERSION, cloud};
+use wire::{BINDINGS, MCP_VERSION, Method, VERSION, cloud};
 
 use crate::{
     application::api::Api,
@@ -112,6 +112,9 @@ async fn metadata(State(state): State<Mcp>) -> Json<Value> {
     let mut scopes: Vec<_> = BINDINGS.iter().map(|binding| binding.action).collect();
     scopes.sort_unstable();
     scopes.dedup();
+    if state.identity.mcp_delegated() {
+        scopes.retain(|scope| *scope == "apps.read");
+    }
     Json(json!({
         "resource": format!("{}/mcp", state.origin),
         "authorization_servers": [state.identity.issuer()],
@@ -137,6 +140,7 @@ async fn http(State(state): State<Mcp>, request: Request<Body>) -> Result<Respon
         }
         Err(error) => return Err(error),
     };
+    state.api.validate_mcp_actor(&actor).await?;
     let handler = Handler {
         api: state.api,
         extension: state.extension,
@@ -171,6 +175,7 @@ pub async fn stdio_session(
     let actor = identity
         .bearer(Some(&format!("Bearer {token}")), true)
         .await?;
+    api.validate_mcp_actor(&actor).await?;
     let handler = Handler {
         api,
         extension,
@@ -208,6 +213,11 @@ impl ServerHandler for Handler {
             let Some(binding) = BINDINGS.iter().find(|binding| binding.tool == tool.name) else {
                 continue;
             };
+            if matches!(binding.method, Method::QueueAppBuild | Method::GetAppBuild)
+                && !self.api.builds_enabled()
+            {
+                continue;
+            }
             if self
                 .api
                 .discover(&self.actor, binding.action)

@@ -5,7 +5,7 @@ use serde_json::Value;
 use wire::{Method, cloud as w};
 
 use crate::{
-    domain::{self, App, Change, Error, Key, Operation, Project, Result},
+    domain::{self, App, Build, Change, Error, Key, Operation, Project, Result},
     identity::Actor,
     storage::ControlStore,
 };
@@ -18,8 +18,45 @@ impl Api {
         Self(store)
     }
 
+    pub async fn validate_mcp_actor(&self, actor: &Actor) -> Result<()> {
+        self.0.validate_mcp_actor(actor).await
+    }
+
     pub async fn discover(&self, actor: &Actor, action: &str) -> Result<bool> {
         self.0.discover(actor, action).await
+    }
+
+    pub fn builds_enabled(&self) -> bool {
+        self.0.builds_enabled()
+    }
+
+    pub async fn queue_build(
+        &self,
+        actor: &Actor,
+        key: Option<&str>,
+        input: w::QueueAppBuildRequest,
+    ) -> Result<w::AppBuild> {
+        self.0
+            .queue_build(
+                actor,
+                Project::parse(input.project)?,
+                App::parse(input.app)?,
+                input.expected_generation,
+                &input.commit,
+                Key::parse(key)?,
+            )
+            .await
+    }
+
+    pub async fn build(&self, actor: &Actor, input: w::GetAppBuildRequest) -> Result<w::AppBuild> {
+        self.0
+            .build(
+                actor,
+                Project::parse(input.project)?,
+                App::parse(input.app)?,
+                Build::parse(input.build)?,
+            )
+            .await
     }
 
     pub async fn create(
@@ -33,7 +70,7 @@ impl Api {
                 actor,
                 Project::parse(input.project)?,
                 Key::parse(key)?,
-                Change::create(input.name, input.image, input.replicas)?,
+                Change::create(input.name, input.image, input.replicas, input.http)?,
             )
             .await
     }
@@ -54,6 +91,7 @@ impl Api {
                     input.expected_generation,
                     input.image,
                     input.replicas,
+                    input.http,
                 )?,
             )
             .await
@@ -83,6 +121,18 @@ impl Api {
                 App::parse(input.app)?,
             )
             .await
+    }
+
+    pub async fn list(&self, actor: &Actor, input: w::ListAppsRequest) -> Result<w::AppPage> {
+        let project = Project::parse(input.project)?;
+        let after = input.after.as_deref().map_or(Ok(0), |value| {
+            wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
+        })?;
+        let size = input.page_size.unwrap_or(16);
+        if !(1..=20).contains(&size) {
+            return Err(Error::invalid("pageSize"));
+        }
+        self.0.apps(actor, project, after, size).await
     }
 
     pub async fn operation(
@@ -119,7 +169,12 @@ impl Api {
         async_stream::try_stream! {
             loop {
                 let page = api.events(&actor, input.clone()).await?;
-                for event in page.events { yield event; }
+                for event in page.events {
+                    api.operation(&actor, w::GetOperationRequest {
+                        project: input.project.clone(), operation: input.operation.clone(),
+                    }).await?;
+                    yield event;
+                }
                 if page.terminal { break; }
                 input.after = page.cursor;
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -137,7 +192,17 @@ impl Api {
         match method {
             Method::CreateApp => encode(self.create(actor, key, decode(payload)?).await?),
             Method::GetApp => encode(self.get(actor, decode(payload)?).await?),
+            Method::ListApps => {
+                let page = self.list(actor, decode(payload)?).await?;
+                let mut output = serde_json::json!({ "apps": page.apps });
+                if let Some(cursor) = page.next_cursor {
+                    output["nextCursor"] = Value::String(cursor);
+                }
+                Ok(output)
+            }
             Method::UpdateApp => encode(self.update(actor, key, decode(payload)?).await?),
+            Method::QueueAppBuild => encode(self.queue_build(actor, key, decode(payload)?).await?),
+            Method::GetAppBuild => encode(self.build(actor, decode(payload)?).await?),
             Method::DeleteApp => encode(self.delete(actor, key, decode(payload)?).await?),
             Method::GetOperation => encode(self.operation(actor, decode(payload)?).await?),
             Method::ListEvents => encode(self.events(actor, decode(payload)?).await?),

@@ -30,7 +30,7 @@ test.skipIf(!hasSandbox)('REST-origin receipt replays through gRPC and MCP, then
     expect(created.state).toBe(OperationState.SUCCEEDED);
     expect(created.attempts).toBe(1);
     const catalog = await result(await mcp('tools/list', {}));
-    expect(Array.isArray(catalog.tools) ? catalog.tools.length : undefined).toBe(6);
+    expect(Array.isArray(catalog.tools) ? catalog.tools.length : undefined).toBe(7);
     const original = await tool('apps_v1_create', {
       project: { value: project().value }, ...createBody(1), idempotencyKey: `${testMode()}-rest`,
     });
@@ -90,7 +90,25 @@ test.skipIf(!hasSandbox)('gRPC and MCP independently initiate mutations and enfo
     }, setting('TEST_OTHER_MCP_TOKEN'));
     expect(otherRead.isError).toBe(true);
     const limitedTools = await result(await mcp('tools/list', {}, setting('TEST_LIMITED_TOKEN')));
-    expect(Array.isArray(limitedTools.tools) ? limitedTools.tools.length : undefined).toBe(3);
+    expect(Array.isArray(limitedTools.tools) ? limitedTools.tools.length : undefined).toBe(4);
+    const listedApp = asRecord(receipt.app).value;
+    if (typeof listedApp !== 'string') throw new Error('missing MCP app ID');
+    const listInput = { project: project(), after: created.app.value, pageSize: 1 };
+    const page = await cloud.apps.list(listInput);
+    expect(page.apps.map(app => app.id?.value)).toEqual([listedApp]);
+    const restList = await request(`${prefix()}/apps?after=${created.app.value}&pageSize=1`, { headers: apiHeaders() });
+    expect(restList.status).toBe(200);
+    const restApps = asRecord(await restList.json()).apps;
+    expect(asRecord(asRecord(Array.isArray(restApps) ? restApps[0] : {}).id).value).toBe(listedApp);
+    const toolPage = await tool('apps_v1_list', { project: { value: project().value }, after: created.app.value, pageSize: 1 });
+    const toolApps = asRecord(toolPage.structuredContent).apps;
+    expect(asRecord(asRecord(Array.isArray(toolApps) ? toolApps[0] : {}).id).value).toBe(listedApp);
+    const empty = await request(`${prefix()}/apps?after=9223372036854775807`, { headers: apiHeaders() });
+    expect(asRecord(await empty.json()).apps).toEqual([]);
+    for (const invalid of ['after=not-an-id', 'pageSize=21', 'pageSize=0']) {
+      expect((await request(`${prefix()}/apps?${invalid}`, { headers: apiHeaders() })).status).toBe(400);
+    }
+    expect((await request(`${prefix()}/apps?after=${created.app.value}`, { headers: apiHeaders(setting('TEST_OTHER_TOKEN')) })).status).toBe(403);
     expect(await neighbor.cloud.apps.get(project(), created.app).catch((error: unknown) => error)).toBeInstanceOf(CloudError);
     const foreign = await request(`${prefix()}/apps/${created.app.value}`, { headers: apiHeaders(setting('TEST_OTHER_TOKEN')) });
     expect(foreign.status).toBe(403);
@@ -135,7 +153,7 @@ test.skipIf(!hasSandbox)('local MCP stdio uses protocol-only stdout', async () =
     const answer = await reader.read();
     reader.releaseLock();
     const response = asRecord(JSON.parse(new TextDecoder().decode(answer.value)));
-    expect(asRecord(response.result).tools).toHaveLength(6);
+    expect(asRecord(response.result).tools).toHaveLength(7);
   } finally {
     await subprocess.stdin.end();
     subprocess.kill();

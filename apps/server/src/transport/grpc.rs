@@ -15,6 +15,7 @@ use crate::{
 pub struct Grpc {
     pub api: Api,
     pub identity: Identity,
+    pub stop: tokio::sync::watch::Receiver<()>,
 }
 
 impl Grpc {
@@ -52,6 +53,31 @@ pub fn status(error: Error) -> Status {
 
 #[tonic::async_trait]
 impl Apps for Grpc {
+    async fn queue_app_build(
+        &self,
+        request: Request<w::QueueAppBuildRequest>,
+    ) -> Result<Response<w::AppBuild>, Status> {
+        let actor = self.actor(&request).await.map_err(status)?;
+        let key = key(&request);
+        self.api
+            .queue_build(&actor, key.as_deref(), request.into_inner())
+            .await
+            .map(Response::new)
+            .map_err(status)
+    }
+
+    async fn get_app_build(
+        &self,
+        request: Request<w::GetAppBuildRequest>,
+    ) -> Result<Response<w::AppBuild>, Status> {
+        let actor = self.actor(&request).await.map_err(status)?;
+        self.api
+            .build(&actor, request.into_inner())
+            .await
+            .map(Response::new)
+            .map_err(status)
+    }
+
     async fn create_app(
         &self,
         request: Request<w::CreateAppRequest>,
@@ -102,6 +128,18 @@ impl Apps for Grpc {
             .map(Response::new)
             .map_err(status)
     }
+
+    async fn list_apps(
+        &self,
+        request: Request<w::ListAppsRequest>,
+    ) -> Result<Response<w::AppPage>, Status> {
+        let actor = self.actor(&request).await.map_err(status)?;
+        self.api
+            .list(&actor, request.into_inner())
+            .await
+            .map(Response::new)
+            .map_err(status)
+    }
 }
 
 #[tonic::async_trait]
@@ -137,10 +175,24 @@ impl Operations for Grpc {
         request: Request<w::ListEventsRequest>,
     ) -> Result<Response<Self::WatchEventsStream>, Status> {
         let actor = self.actor(&request).await.map_err(status)?;
-        let stream = self
-            .api
-            .watch(actor, request.into_inner())
-            .map(|result| result.map_err(status));
+        let api = self.api.clone();
+        let mut stop = self.stop.clone();
+        let input = request.into_inner();
+        let stream = async_stream::try_stream! {
+            let events = api.watch(actor, input);
+            tokio::pin!(events);
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    _ = stop.changed() => Err(Status::unavailable("service restart")),
+                    event = events.next() => Ok(event),
+                }?;
+                match event {
+                    Some(event) => yield event.map_err(status)?,
+                    None => break,
+                }
+            }
+        };
         Ok(Response::new(Box::pin(stream)))
     }
 }

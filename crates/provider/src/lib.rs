@@ -2,21 +2,31 @@
 
 use std::{future::Future, pin::Pin, time::Duration};
 
+use futures_util::StreamExt;
 use tonic::{
     Request, Response, Status,
     transport::{Channel, Endpoint},
 };
 use wire::private::{
     Allocation, Capabilities, ConfigStatus, FixtureConfig, InspectRequest, Observation,
-    ResourceRef, container_client::ContainerClient, container_server::Container,
+    ResourceRef, RuntimeLogRecord, RuntimeLogRequest, container_client::ContainerClient,
+    container_server::Container, workload_logs_client::WorkloadLogsClient,
+    workload_logs_server::WorkloadLogs,
 };
 
 #[cfg(feature = "fixture")]
 pub mod fixture;
 
 pub const CONTRACT: &str = "spitzli.provider.v1.Container";
+pub const PROJECT_SCOPED_CONTRACT: &str = "spitzli.provider.v1.Container/project-scoped";
 pub const MAX_REPLICAS: u32 = 10;
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(6);
+pub const LOG_FOLLOW_TIMEOUT: Duration = Duration::from_secs(300);
+pub const LOG_TAIL_LIMIT: u32 = 100;
+pub const LOG_MESSAGE_LIMIT: usize = 2048;
+
+pub type LogStream =
+    Pin<Box<dyn futures_util::Stream<Item = Result<RuntimeLogRecord, Error>> + Send>>;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -35,10 +45,14 @@ pub trait Provider: Send + Sync + 'static {
     fn ensure(&self, input: Allocation) -> Call<'_, Observation>;
     fn observe(&self, input: ResourceRef) -> Call<'_, Observation>;
     fn delete(&self, input: Allocation) -> Call<'_, Observation>;
+    fn logs(&self, _input: RuntimeLogRequest) -> Call<'_, LogStream> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
 }
 
 pub struct Remote {
     client: ContainerClient<Channel>,
+    logs: WorkloadLogsClient<Channel>,
     token: tonic::metadata::MetadataValue<tonic::metadata::Ascii>,
 }
 
@@ -59,9 +73,13 @@ impl Remote {
             token.len() >= 32,
             "provider token needs at least 32 characters"
         );
+        let channel = endpoint.connect_lazy();
+        let mut token: tonic::metadata::MetadataValue<_> = format!("Bearer {token}").parse()?;
+        token.set_sensitive(true);
         Ok(Self {
-            client: ContainerClient::new(endpoint.connect_lazy()).max_decoding_message_size(16_384),
-            token: format!("Bearer {token}").parse()?,
+            client: ContainerClient::new(channel.clone()).max_decoding_message_size(16_384),
+            logs: WorkloadLogsClient::new(channel).max_decoding_message_size(4096),
+            token,
         })
     }
 
@@ -109,6 +127,24 @@ impl Provider for Remote {
     remote!(ensure, ensure, Allocation, Observation);
     remote!(observe, observe, ResourceRef, Observation);
     remote!(delete, delete, Allocation, Observation);
+
+    fn logs(&self, input: RuntimeLogRequest) -> Call<'_, LogStream> {
+        Box::pin(async move {
+            let follow = input.follow;
+            let mut request = self.request(input);
+            if follow {
+                request.set_timeout(LOG_FOLLOW_TIMEOUT);
+            }
+            let stream = self
+                .logs
+                .clone()
+                .read_runtime_logs(request)
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .into_inner();
+            Ok(Box::pin(stream.map(|record| record.map_err(|_| Error::Unavailable))) as LogStream)
+        })
+    }
 }
 
 pub struct Grpc<P> {
@@ -205,6 +241,40 @@ impl<P: Provider> Container for Grpc<P> {
             .map(Response::new)
             .map_err(status)
     }
+}
+
+#[tonic::async_trait]
+impl<P: Provider> WorkloadLogs for Grpc<P> {
+    type ReadRuntimeLogsStream =
+        Pin<Box<dyn futures_util::Stream<Item = Result<RuntimeLogRecord, Status>> + Send>>;
+
+    async fn read_runtime_logs(
+        &self,
+        request: Request<RuntimeLogRequest>,
+    ) -> Result<Response<Self::ReadRuntimeLogsStream>, Status> {
+        let input = self.authenticated(request).map_err(|status| *status)?;
+        let stream = self.provider.logs(input).await.map_err(status)?;
+        Ok(Response::new(Box::pin(
+            stream.map(|item| item.map_err(status)),
+        )))
+    }
+}
+
+pub fn validate_http(port: u32, readiness_path: &str) -> bool {
+    (1..=65_535).contains(&port)
+        && readiness_path.len() <= 128
+        && readiness_path.starts_with('/')
+        && !readiness_path.contains("//")
+        && readiness_path.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'~' | b'-')
+        })
+}
+
+pub fn validate_commit(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 pub fn validate_image(image: &str) -> bool {

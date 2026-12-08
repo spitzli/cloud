@@ -55,6 +55,9 @@ impl Fixture {
     }
 
     async fn apply(&self, input: Allocation, delete: bool) -> Result<Observation, Error> {
+        if input.http.is_some() {
+            return Err(Error::Invalid);
+        }
         let id = wire::id::parse(&input.resource).ok_or(Error::Invalid)?;
         let operation = wire::id::parse(&input.operation).ok_or(Error::Invalid)?;
         if input.generation == 0
@@ -118,6 +121,7 @@ fn observe_row(id: i64, row: &tokio_postgres::Row) -> Result<Observation, Error>
         .into(),
         generation: generation.try_into().map_err(|_| Error::Unavailable)?,
         external_ref: Some(id.to_string()),
+        operation: None,
     })
 }
 
@@ -126,6 +130,7 @@ impl Provider for Fixture {
         Box::pin(async {
             Ok(Capabilities {
                 contract: CONTRACT.into(),
+                private_http: false,
                 max_replicas: MAX_REPLICAS,
             })
         })
@@ -162,6 +167,7 @@ impl Provider for Fixture {
                     state: AllocationState::Absent.into(),
                     generation: 0,
                     external_ref: None,
+                    operation: None,
                 }),
             }
         })

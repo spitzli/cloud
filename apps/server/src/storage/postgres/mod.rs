@@ -5,22 +5,45 @@ use iam::{Evaluator, Role};
 use tokio_postgres::{GenericClient, NoTls, Row};
 use wire::cloud as w;
 
+pub(crate) mod app_domains;
+pub mod file_areas;
+pub(crate) mod mcp_delegations;
+pub(crate) mod workload_exchange;
+pub(crate) mod workload_identity;
+pub(crate) mod workspace_members;
+pub(crate) mod workspace_roles;
+pub(crate) mod workspaces;
+
 use crate::{
-    domain::{self, App, Change, Error, Key, Operation, Project, Result},
+    application::builds::BuildSources,
+    domain::{self, App, Build, Change, Error, Key, Operation, Project, Result},
     identity::Actor,
 };
 
 use super::ControlStore;
 
+mod app_builds;
+mod build_logs;
 mod extensions;
+pub(crate) mod github_console;
+mod github_reports;
 mod identity_links;
 mod migrations;
 mod queue;
+pub mod queue_metrics;
+mod socket_sessions;
+pub(crate) use socket_sessions::StreamSlot;
 #[cfg(test)]
 mod rls_tests;
 mod snowflake;
+mod workload_logs;
+pub use workload_logs::LogTarget;
 
+pub use app_builds::PostgresBuildQueue;
+pub(crate) use app_builds::WebhookDelivery;
 pub use extensions::{ExtensionBinding, ExtensionChange, ProviderBinding, ProviderState};
+pub use github_reports::PostgresGithubReports;
+pub(crate) use github_reports::{ReportJob, ReportKind};
 pub use queue::PostgresJobStore;
 
 impl From<tokio_postgres::Error> for Error {
@@ -45,6 +68,8 @@ pub struct PostgresStore {
     iam: Arc<Evaluator>,
     offering: Option<String>,
     max_replicas: u32,
+    private_http_provider: Option<String>,
+    build_sources: Option<Arc<BuildSources>>,
 }
 
 pub(super) fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
@@ -71,19 +96,29 @@ pub async fn migrate(dsn: &str) -> anyhow::Result<()> {
     migrations::run(&open_pool(dsn)?).await
 }
 
-async fn runtime_pool(dsn: &str, required: &str, excluded: &str) -> anyhow::Result<Pool> {
+async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
     let pool = open_pool(dsn)?;
     let db = pool.get().await?;
     let valid: bool = db.query_one(
         "SELECT current_user = session_user AND NOT (rolsuper OR rolbypassrls OR rolcreaterole)
           AND pg_has_role(current_user, $1::name, 'USAGE')
-          AND NOT pg_has_role(current_user, $2::name, 'MEMBER')
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_roles runtime
+              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter')
+                AND runtime.rolname <> $1::name
+                AND pg_has_role(current_user, runtime.oid, 'MEMBER')
+          )
           AND NOT pg_has_role(current_user, (SELECT datdba FROM pg_database WHERE datname=current_database()), 'MEMBER')
           AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
              WHERE n.nspname='public' AND c.relrowsecurity AND pg_has_role(current_user,c.relowner,'MEMBER'))
-          AND row_security_active(to_regclass('public.apps'))
+          AND (CASE WHEN $1::name = 'spitzli_builder'
+            THEN row_security_active(to_regclass('public.app_builds'))
+            WHEN $1::name = 'spitzli_reporter'
+            THEN row_security_active(to_regclass('public.github_build_reports'))
+            ELSE row_security_active(to_regclass('public.apps'))
+          END)
          FROM pg_roles WHERE rolname=current_user",
-        &[&required, &excluded],
+        &[&required],
     ).await?.try_get(0)?;
     anyhow::ensure!(
         valid,
@@ -96,10 +131,7 @@ async fn runtime_pool(dsn: &str, required: &str, excluded: &str) -> anyhow::Resu
 
 impl PostgresStore {
     pub async fn open(dsn: &str, offering: Option<String>) -> anyhow::Result<Self> {
-        Self::new(
-            runtime_pool(dsn, "spitzli_api", "spitzli_worker").await?,
-            offering,
-        )
+        Self::new(runtime_pool(dsn, "spitzli_api").await?, offering)
     }
 
     pub async fn open_admin(dsn: &str) -> anyhow::Result<Self> {
@@ -114,11 +146,23 @@ impl PostgresStore {
             iam: Arc::new(Evaluator::new()?),
             offering,
             max_replicas: provider::MAX_REPLICAS,
+            private_http_provider: None,
+            build_sources: None,
         })
     }
 
     pub fn with_replica_limit(mut self, max_replicas: u32) -> Self {
         self.max_replicas = max_replicas;
+        self
+    }
+
+    pub fn with_private_http(mut self, instance: Option<String>) -> Self {
+        self.private_http_provider = instance;
+        self
+    }
+
+    pub fn with_build_sources(mut self, sources: Option<Arc<BuildSources>>) -> Self {
+        self.build_sources = sources;
         self
     }
 
@@ -128,7 +172,7 @@ impl PostgresStore {
     }
 
     #[cfg(test)]
-    pub(crate) async fn allocate_test_id(tx: &tokio_postgres::Transaction<'_>) -> Result<i64> {
+    pub(crate) async fn allocate_test_id(tx: &deadpool_postgres::Transaction<'_>) -> Result<i64> {
         snowflake::next(tx).await
     }
 
@@ -138,7 +182,7 @@ impl PostgresStore {
     }
 
     async fn bind_actor(
-        db: &tokio_postgres::Transaction<'_>,
+        db: &deadpool_postgres::Transaction<'_>,
         actor: &Actor,
         action: &str,
         project: Option<&Project>,
@@ -148,50 +192,95 @@ impl PostgresStore {
             return Err(w::FailureCode::Forbidden.into());
         }
         db.query_one(
-            "SELECT set_config('cloud.issuer',$1,true), set_config('cloud.subject',$2,true),
+            &db.prepare_cached(
+                "SELECT set_config('cloud.issuer',$1,true), set_config('cloud.subject',$2,true),
                     set_config('cloud.project',$3,true)",
+            )
+            .await?,
             &[&actor.issuer, &actor.subject, &project_setting(project)],
         )
         .await?;
-        db.query_opt(
-            "SELECT principal, set_config('cloud.principal', principal::text, true)
-                 FROM identities WHERE issuer=$1 AND subject=$2",
-            &[&actor.issuer, &actor.subject],
-        )
-        .await?
-        .map(|row| row.try_get(0).map_err(Error::from))
-        .transpose()
+        let row = db
+            .query_opt(
+                &db.prepare_cached(
+                    "SELECT principal, set_config('cloud.principal', principal::text, true),
+                        COALESCE(public.workspace_project_membership($3,principal),false)
+                     FROM identities WHERE issuer=$1 AND subject=$2",
+                )
+                .await?,
+                &[
+                    &actor.issuer,
+                    &actor.subject,
+                    &project.map(|project| project.0),
+                ],
+            )
+            .await?;
+        let Some(row) = row else { return Ok(None) };
+        if row.try_get::<_, bool>(2)? {
+            return Err(w::FailureCode::Forbidden.into());
+        }
+        mcp_delegations::check_delegation(db, actor, action, project).await?;
+        Ok(Some(row.try_get(0)?))
     }
 
     async fn authorize(
         &self,
-        db: &impl GenericClient,
+        db: &deadpool_postgres::Transaction<'_>,
         principal: i64,
         project: &Project,
         action: &str,
     ) -> Result<()> {
         let rows = db
             .query(
-                "SELECT r.role FROM project_roles r JOIN projects p ON p.id=r.project
+                &db.prepare_cached(
+                    "SELECT r.role,false AS custom_granted FROM project_roles r JOIN projects p ON p.id=r.project
              WHERE r.project=$1 AND (r.principal=$2 OR EXISTS (
                  SELECT 1 FROM teams t JOIN members m ON m.team=t.id
                  WHERE t.id=r.team AND t.organization=p.organization AND m.principal=$2
-             ))",
-                &[&project.0, &principal],
+             ))
+             UNION ALL
+             SELECT m.role, CASE WHEN m.custom_role IS NOT NULL
+                 THEN COALESCE(public.workspace_custom_role_allows(p.id,$2,$3),false) ELSE false END
+             FROM workspace_memberships m JOIN projects p ON p.organization=m.workspace
+             WHERE p.id=$1 AND m.principal=$2 AND m.revoked_at IS NULL",
+                )
+                .await?,
+                &[&project.0, &principal, &action],
             )
             .await?;
-        let roles = rows
-            .iter()
-            .map(|row| {
-                let role: &str = row.try_get(0)?;
-                Role::from_database(role).ok_or_else(|| Error::from(w::FailureCode::Forbidden))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        if self.iam.allows(principal, action, project.0, &roles) {
+        let mut roles = Vec::new();
+        let mut custom_granted = false;
+        for row in rows {
+            if let Some(role) = row.try_get::<_, Option<&str>>(0)? {
+                roles.push(Role::from_database(role).ok_or(w::FailureCode::Forbidden)?);
+            }
+            custom_granted |= row.try_get::<_, bool>(1)?;
+        }
+        if self
+            .iam
+            .allows_workspace(principal, action, project.0, &roles, custom_granted)
+        {
             Ok(())
         } else {
             Err(w::FailureCode::Forbidden.into())
         }
+    }
+
+    async fn authorize_app_read(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+        actor: &Actor,
+        project: &Project,
+    ) -> Result<()> {
+        let principal = Self::bind_actor(tx, actor, "apps.read", Some(project))
+            .await?
+            .ok_or(w::FailureCode::Forbidden)?;
+        tx.query_opt(
+            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+            &[&project.0],
+        )
+        .await?;
+        self.authorize(tx, principal, project, "apps.read").await
     }
 }
 
@@ -215,6 +304,44 @@ async fn bind_project(
 
 #[async_trait::async_trait]
 impl ControlStore for PostgresStore {
+    async fn validate_mcp_actor(&self, actor: &Actor) -> Result<()> {
+        if actor.mcp_token_hash.is_none() {
+            return Ok(());
+        }
+        let mut connection = self.pool.get().await?;
+        let tx = connection.transaction().await?;
+        Self::bind_actor(&tx, actor, mcp_delegations::READ, None)
+            .await?
+            .ok_or(w::FailureCode::Unauthenticated)?;
+        Ok(())
+    }
+    fn builds_enabled(&self) -> bool {
+        self.build_sources.is_some()
+    }
+
+    async fn queue_build(
+        &self,
+        actor: &Actor,
+        project: Project,
+        app: App,
+        generation: u32,
+        commit: &str,
+        key: Key<'_>,
+    ) -> Result<w::AppBuild> {
+        self.enqueue_build(actor, project, app, generation, commit, key)
+            .await
+    }
+
+    async fn build(
+        &self,
+        actor: &Actor,
+        project: Project,
+        app: App,
+        build: Build,
+    ) -> Result<w::AppBuild> {
+        self.app_build(actor, project, app, build).await
+    }
+
     async fn discover(&self, actor: &Actor, action: &str) -> Result<bool> {
         actor.require_active()?;
         if !actor.permits(action) || (action == "apps.create" && self.offering.is_none()) {
@@ -225,21 +352,26 @@ impl ControlStore for PostgresStore {
         let Some(principal) = Self::bind_actor(&tx, actor, action, None).await? else {
             return Ok(false);
         };
+        tx.query_one("SELECT set_config('cloud.account_listing','1',true)", &[])
+            .await?;
         let mut after = 0_i64;
         loop {
             let projects = tx
                 .query(
-                    "SELECT DISTINCT r.project FROM project_roles r
-                 LEFT JOIN members m ON m.team=r.team AND m.principal=$1
-                 WHERE (r.principal=$1 OR m.principal IS NOT NULL) AND r.project>$2
-                 ORDER BY r.project LIMIT 32",
-                    &[&principal, &after],
+                    "SELECT projects.id FROM projects
+                 WHERE projects.id>$1
+                   AND ($2::bytea IS NULL OR EXISTS (
+                       SELECT 1 FROM mcp_delegations d JOIN mcp_delegation_permissions p ON p.delegation=d.id
+                       WHERE d.token_hash=$2 AND p.project=projects.id AND p.action=$3 AND p.revoked_at IS NULL
+                         AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()))
+                 ORDER BY projects.id LIMIT 32",
+                    &[&after, &actor.mcp_token_hash.as_ref().map(|hash| &hash[..]), &action],
                 )
                 .await?;
             for row in &projects {
                 let project = Project(row.try_get(0)?);
                 bind_project(&tx, Some(&project)).await?;
-                match self.authorize(&*tx, principal, &project, action).await {
+                match self.authorize(&tx, principal, &project, action).await {
                     Ok(()) => return Ok(true),
                     Err(error) if error.code == w::FailureCode::Forbidden => {}
                     Err(error) => return Err(error),
@@ -269,17 +401,21 @@ impl ControlStore for PostgresStore {
             .await?
             .ok_or(w::FailureCode::Forbidden)?;
         tx.query_opt(
-            "SELECT id FROM projects WHERE id=$1 FOR UPDATE",
+            &tx.prepare_cached("SELECT id FROM projects WHERE id=$1 FOR UPDATE")
+                .await?,
             &[&project.0],
         )
         .await?
         .ok_or(w::FailureCode::Forbidden)?;
-        self.authorize(&*tx, principal, &project, action).await?;
+        self.authorize(&tx, principal, &project, action).await?;
         if let Some(row) = tx
             .query_opt(
-                "SELECT k.intent, k.operation, o.app FROM idempotency k
+                &tx.prepare_cached(
+                    "SELECT k.intent, k.operation, o.app FROM idempotency k
              JOIN operations o ON (o.project, o.id)=(k.project, k.operation)
              WHERE k.project=$1 AND k.actor=$2 AND k.action=$3 AND k.key=$4",
+                )
+                .await?,
                 &[&project.0, &principal, &action, &key.value()],
             )
             .await?
@@ -294,13 +430,16 @@ impl ControlStore for PostgresStore {
             ));
         }
 
-        if let Change::Create { spec, .. } | Change::Update { spec, .. } = &change
-            && u32::try_from(spec.replicas).is_ok_and(|replicas| replicas > self.max_replicas)
-        {
-            return Err(Error::invalid("replicas"));
+        if let Change::Create { spec, .. } | Change::Update { spec, .. } = &change {
+            if u32::try_from(spec.replicas).is_ok_and(|replicas| replicas > self.max_replicas) {
+                return Err(Error::invalid("replicas"));
+            }
+            if spec.http.is_some() && self.private_http_provider.is_none() {
+                return Err(w::FailureCode::OfferingUnavailable.into());
+            }
         }
 
-        let (app, generation) = match change {
+        let (app, generation, ids) = match change {
             Change::Create { name, spec } => {
                 let provider = self
                     .offering
@@ -308,7 +447,7 @@ impl ControlStore for PostgresStore {
                     .ok_or(w::FailureCode::OfferingUnavailable)?;
                 if tx
                     .execute(
-                        "UPDATE projects SET reserved=reserved+1 WHERE id=$1 AND reserved<quota",
+                        &tx.prepare_cached("UPDATE projects SET reserved=reserved+1 WHERE id=$1 AND reserved<quota").await?,
                         &[&project.0],
                     )
                     .await?
@@ -316,12 +455,14 @@ impl ControlStore for PostgresStore {
                 {
                     return Err(w::FailureCode::QuotaExhausted.into());
                 }
-                let app = snowflake::next(&tx).await?;
+                let [app, operation, event] = snowflake::reserve(&tx).await?;
                 tx.execute(
-                    "INSERT INTO apps (project,id,name,image,replicas,generation,state,provider) VALUES ($1,$2,$3,$4,$5,1,1,$6)",
-                    &[&project.0, &app, &name, &spec.image, &spec.replicas, &provider],
+                    &tx.prepare_cached("INSERT INTO apps (project,id,name,image,replicas,generation,state,provider,http_port,readiness_path)
+                     VALUES ($1,$2,$3,$4,$5,1,1,$6,$7,$8)").await?,
+                    &[&project.0, &app, &name, &spec.image, &spec.replicas, &provider,
+                      &spec.http.as_ref().map(|http| http.port), &spec.http.as_ref().map(|http| http.readiness_path.as_str())],
                 ).await?;
-                (app, 1)
+                (app, 1, [operation, event])
             }
             Change::Update {
                 app,
@@ -329,11 +470,28 @@ impl ControlStore for PostgresStore {
                 spec,
             } => {
                 let generation = next_generation(&*tx, &project, app, expected).await?;
-                tx.execute(
-                    "UPDATE apps SET generation=$3, image=$4, replicas=$5, state=1 WHERE project=$1 AND id=$2",
-                    &[&project.0, &app, &generation, &spec.image, &spec.replicas],
-                ).await?;
-                (app, generation)
+                if tx
+                    .execute(
+                        "UPDATE apps SET generation=$3, image=$4, replicas=$5, state=1,
+                        http_port=COALESCE($6::integer,http_port), readiness_path=COALESCE($7,readiness_path)
+                     WHERE project=$1 AND id=$2 AND ($6::integer IS NULL OR provider=$8)",
+                        &[
+                            &project.0,
+                            &app,
+                            &generation,
+                            &spec.image,
+                            &spec.replicas,
+                            &spec.http.as_ref().map(|http| http.port),
+                            &spec.http.as_ref().map(|http| http.readiness_path.as_str()),
+                            &self.private_http_provider,
+                        ],
+                    )
+                    .await?
+                    == 0
+                {
+                    return Err(w::FailureCode::OfferingUnavailable.into());
+                }
+                (app, generation, snowflake::reserve(&tx).await?)
             }
             Change::Delete { app, expected } => {
                 let generation = next_generation(&*tx, &project, app, expected).await?;
@@ -342,14 +500,19 @@ impl ControlStore for PostgresStore {
                     &[&project.0, &app, &generation],
                 )
                 .await?;
-                (app, generation)
+                (app, generation, snowflake::reserve(&tx).await?)
             }
         };
-        let operation = snowflake::next(&tx).await?;
-        tx.execute("INSERT INTO operations (project,id,app,actor,action,generation) VALUES ($1,$2,$3,$4,$5,$6)",
-            &[&project.0, &operation, &app, &principal, &action, &generation]).await?;
+        let operation =
+            insert_operation(&tx, project.0, app, principal, action, generation, ids).await?;
         tx.execute(
-            "INSERT INTO idempotency VALUES ($1,$2,$3,$4,$5,$6)",
+            &tx.prepare_cached(
+                "WITH receipt AS (
+                    INSERT INTO idempotency VALUES ($1,$2,$3,$4,$5,$6)
+                 )
+                 INSERT INTO audit (project,actor,action,operation) VALUES ($1,$2,$3,$6)",
+            )
+            .await?,
             &[
                 &project.0,
                 &principal,
@@ -360,12 +523,6 @@ impl ControlStore for PostgresStore {
             ],
         )
         .await?;
-        tx.execute(
-            "INSERT INTO audit (project,actor,action,operation) VALUES ($1,$2,$3,$4)",
-            &[&project.0, &principal, &action, &operation],
-        )
-        .await?;
-        append_event(&tx, project.0, operation).await?;
         tx.commit().await?;
         Ok(domain::receipt(app, operation))
     }
@@ -373,16 +530,7 @@ impl ControlStore for PostgresStore {
     async fn app(&self, actor: &Actor, project: Project, app: App) -> Result<w::App> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        let principal = Self::bind_actor(&tx, actor, "apps.read", Some(&project))
-            .await?
-            .ok_or(w::FailureCode::Forbidden)?;
-        tx.query_opt(
-            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
-            &[&project.0],
-        )
-        .await?;
-        self.authorize(&*tx, principal, &project, "apps.read")
-            .await?;
+        self.authorize_app_read(&tx, actor, &project).await?;
         let row = tx
             .query_opt(
                 "SELECT * FROM apps WHERE project=$1 AND id=$2",
@@ -390,16 +538,37 @@ impl ControlStore for PostgresStore {
             )
             .await?
             .ok_or(w::FailureCode::NotFound)?;
-        Ok(w::App {
-            id: Some(app.wire()),
-            project: Some(project.wire()),
-            name: row.try_get("name")?,
-            image: row.try_get("image")?,
-            replicas: nonnegative(row.try_get::<_, i32>("replicas")?)?,
-            generation: nonnegative(row.try_get::<_, i64>("generation")?)?,
-            observed_generation: nonnegative(row.try_get::<_, i64>("observed_generation")?)?,
-            state: row.try_get("state")?,
-        })
+        app_from_row(project, &row)
+    }
+
+    async fn apps(
+        &self,
+        actor: &Actor,
+        project: Project,
+        after: i64,
+        size: u32,
+    ) -> Result<w::AppPage> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        self.authorize_app_read(&tx, actor, &project).await?;
+        let rows = tx.query(
+            &tx.prepare_cached("SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT $4").await?,
+            &[&project.0, &after, &i32::from(w::ResourceState::Deleted), &(i64::from(size) + 1)],
+        ).await?;
+        let limit = size as usize;
+        let apps = rows
+            .iter()
+            .take(limit)
+            .map(|row| app_from_row(project, row))
+            .collect::<Result<Vec<_>>>()?;
+        let next_cursor = if rows.len() > limit {
+            apps.last()
+                .and_then(|app| app.id.as_ref())
+                .map(|id| id.value.clone())
+        } else {
+            None
+        };
+        Ok(w::AppPage { apps, next_cursor })
     }
 
     async fn operation(
@@ -418,7 +587,7 @@ impl ControlStore for PostgresStore {
             &[&project.0],
         )
         .await?;
-        self.authorize(&*tx, principal, &project, "apps.read")
+        self.authorize(&tx, principal, &project, "apps.read")
             .await?;
         let row = tx
             .query_opt(
@@ -439,14 +608,12 @@ impl ControlStore for PostgresStore {
     ) -> Result<w::EventPage> {
         let mut db = self.pool.get().await?;
         let mut builder = db.build_transaction();
-        builder = builder
-            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-            .read_only(true);
+        builder = builder.isolation_level(tokio_postgres::IsolationLevel::RepeatableRead);
         let tx = builder.start().await?;
         let principal = Self::bind_actor(&tx, actor, "apps.read", Some(&project))
             .await?
             .ok_or(w::FailureCode::Forbidden)?;
-        self.authorize(&*tx, principal, &project, "apps.read")
+        self.authorize(&tx, principal, &project, "apps.read")
             .await?;
         let info = tx.query_opt(
             "SELECT o.app, o.state, (SELECT max(cursor) FROM outbox e WHERE e.project=o.project AND e.operation=o.id) AS latest
@@ -481,6 +648,52 @@ impl ControlStore for PostgresStore {
     }
 }
 
+async fn create_operation(
+    tx: &deadpool_postgres::Transaction<'_>,
+    project: i64,
+    app: i64,
+    actor: i64,
+    action: &str,
+    generation: i64,
+) -> Result<i64> {
+    let ids = snowflake::reserve(tx).await?;
+    insert_operation(tx, project, app, actor, action, generation, ids).await
+}
+
+async fn insert_operation(
+    tx: &deadpool_postgres::Transaction<'_>,
+    project: i64,
+    app: i64,
+    actor: i64,
+    action: &str,
+    generation: i64,
+    [operation, event]: [i64; 2],
+) -> Result<i64> {
+    tx.execute(
+        &tx.prepare_cached(
+            "WITH accepted AS (
+                 INSERT INTO operations (project,id,app,actor,action,generation)
+                 VALUES ($1,$2,$3,$4,$5,$6)
+                 RETURNING project,id,state,attempts,failure
+             )
+             INSERT INTO outbox (project,operation,cursor,event_id,state,attempts,failure)
+             SELECT project,id,1,$7,state,attempts,failure FROM accepted",
+        )
+        .await?,
+        &[
+            &project,
+            &operation,
+            &app,
+            &actor,
+            &action,
+            &generation,
+            &event,
+        ],
+    )
+    .await?;
+    Ok(operation)
+}
+
 async fn append_event(
     db: &deadpool_postgres::Transaction<'_>,
     project: i64,
@@ -488,9 +701,9 @@ async fn append_event(
 ) -> Result<()> {
     let event = snowflake::next(db).await?;
     db.execute(
-        "INSERT INTO outbox (project,operation,cursor,event_id,state,attempts,failure)
+        &db.prepare_cached("INSERT INTO outbox (project,operation,cursor,event_id,state,attempts,failure)
          SELECT o.project,o.id,COALESCE((SELECT max(cursor) FROM outbox WHERE project=$1 AND operation=$2),0)+1,
-             $3,o.state,o.attempts,o.failure FROM operations o WHERE o.project=$1 AND o.id=$2",
+             $3,o.state,o.attempts,o.failure FROM operations o WHERE o.project=$1 AND o.id=$2").await?,
         &[&project, &operation, &event],
     ).await?;
     Ok(())
@@ -529,6 +742,19 @@ async fn next_generation(
     Ok(generation + 1)
 }
 
+fn app_http(row: &Row) -> Result<Option<(u32, String)>> {
+    match (
+        row.try_get::<_, Option<i32>>("http_port")?,
+        row.try_get::<_, Option<String>>("readiness_path")?,
+    ) {
+        (None, None) => Ok(None),
+        (Some(port), Some(path)) if provider::validate_http(port.cast_unsigned(), &path) => {
+            Ok(Some((port.cast_unsigned(), path)))
+        }
+        _ => Err(w::FailureCode::Unavailable.into()),
+    }
+}
+
 fn nonnegative(value: impl TryInto<u32>) -> Result<u32> {
     value
         .try_into()
@@ -547,6 +773,35 @@ fn operation_view(row: &Row, app: i64, operation: i64) -> Result<w::Operation> {
 }
 
 impl PostgresStore {
+    pub async fn set_project_display(
+        &self,
+        project: Project,
+        name: &str,
+        icon: &str,
+    ) -> anyhow::Result<()> {
+        let name = name.trim();
+        anyhow::ensure!(
+            (1..=80).contains(&name.chars().count()) && !name.chars().any(char::is_control),
+            "project name must contain 1–80 printable characters"
+        );
+        anyhow::ensure!(
+            matches!(
+                icon,
+                "grid" | "cube" | "globe" | "rocket" | "database" | "lab"
+            ),
+            "project icon must be grid, cube, globe, rocket, database or lab"
+        );
+        let db = self.pool.get().await?;
+        let changed = db
+            .execute(
+                "UPDATE projects SET name=$2, icon=$3 WHERE id=$1",
+                &[&project.0, &name, &icon],
+            )
+            .await?;
+        anyhow::ensure!(changed == 1, "project not found");
+        Ok(())
+    }
+
     pub async fn bootstrap_project(
         &self,
         issuer: &str,
@@ -560,8 +815,7 @@ impl PostgresStore {
         anyhow::ensure!((1..=10_000).contains(&quota), "invalid project or quota");
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        tx.batch_execute("SELECT pg_advisory_xact_lock(3940505264)")
-            .await?;
+        lock_identity_writes(&tx).await?;
         let organization = snowflake::next(&tx).await?;
         let project = snowflake::next(&tx).await?;
         tx.execute("INSERT INTO organizations VALUES ($1)", &[&organization])
@@ -606,4 +860,27 @@ impl PostgresStore {
         tx.commit().await?;
         Ok(project)
     }
+}
+
+async fn lock_identity_writes(tx: &tokio_postgres::Transaction<'_>) -> Result<()> {
+    tx.batch_execute("SELECT pg_advisory_xact_lock(3940505264)")
+        .await?;
+    Ok(())
+}
+
+fn app_from_row(project: Project, row: &tokio_postgres::Row) -> Result<w::App> {
+    Ok(w::App {
+        id: Some(App(row.try_get("id")?).wire()),
+        project: Some(project.wire()),
+        name: row.try_get("name")?,
+        image: row.try_get("image")?,
+        replicas: nonnegative(row.try_get::<_, i32>("replicas")?)?,
+        http: app_http(row)?.map(|(port, readiness_path)| w::AppHttp {
+            port,
+            readiness_path,
+        }),
+        generation: nonnegative(row.try_get::<_, i64>("generation")?)?,
+        observed_generation: nonnegative(row.try_get::<_, i64>("observed_generation")?)?,
+        state: row.try_get("state")?,
+    })
 }

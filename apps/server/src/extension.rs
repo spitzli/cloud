@@ -205,7 +205,12 @@ impl ReadExtension {
         );
         ensure!(
             self.websocket != wire::WATCH_SOCKET
-                && self.websocket != "operations.v1.cancel"
+                && !matches!(
+                    self.websocket.as_str(),
+                    "operations.v1.cancel"
+                        | crate::application::workload_logs::FOLLOW
+                        | crate::application::workload_logs::CANCEL
+                )
                 && wire::BINDINGS.iter().all(|binding| {
                     self.websocket != binding.socket
                         && self.mcp != binding.tool

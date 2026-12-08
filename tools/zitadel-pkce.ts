@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chromium, type Browser } from 'playwright';
 import { asRecord } from '../tests/client';
-import { startZitadelConsent, zitadelRoleScope } from './zitadel-consent';
+import { sandboxLoginScopes, startZitadelConsent } from './zitadel-consent';
 
 export async function zitadelPkce(settings: {
   issuer: string;
@@ -12,6 +12,8 @@ export async function zitadelPkce(settings: {
   subject: string;
   loginCredential: string;
   actions: readonly string[];
+  includeEmail?: boolean;
+  consentScreenshot?: string;
 }) {
   const discovery = await fetch(`${settings.issuer}/.well-known/openid-configuration`);
   if (!discovery.ok) throw new Error('Zitadel OIDC discovery failed');
@@ -39,6 +41,7 @@ export async function zitadelPkce(settings: {
     const loginOrigin = consent.server.url.origin;
     const clientId = await settings.register(redirectUri, loginOrigin);
     consent.bind(clientId);
+    const heading = consent.heading;
     const activeBrowser = await chromium.launch();
     browser = activeBrowser;
     const authorize = async (decision: 'Allow' | 'Deny', extraScope = '') => {
@@ -49,7 +52,7 @@ export async function zitadelPkce(settings: {
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: ['openid', ...settings.actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${settings.audience}:aud`, extraScope]
+        scope: [...sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail), extraScope]
           .filter(Boolean).join(' '),
         prompt: 'consent',
         state,
@@ -78,8 +81,11 @@ export async function zitadelPkce(settings: {
             page.getByRole('button', { name: 'Sign in' }).click(),
           ]);
           if (!login.ok()) throw new Error(`Zitadel consent sign-in returned HTTP ${login.status()}`);
-          await page.getByRole('heading', { name: 'Allow Sandbox MCP to use these permissions?' }).waitFor();
+          await page.getByRole('heading', { name: heading }).waitFor();
           for (const action of settings.actions) await page.getByText(action, { exact: true }).waitFor();
+          if (decision === 'Deny' && settings.consentScreenshot) {
+            await page.screenshot({ path: settings.consentScreenshot, clip: { x: 0, y: 0, width: 728, height: 190 } });
+          }
           await page.getByRole('button', { name: decision, exact: true }).click();
         }
         try {
@@ -136,9 +142,9 @@ export async function zitadelPkce(settings: {
     const approved = await authorize('Allow');
     const issued = await exchange(approved, approved.verifier);
     if (!issued.ok) throw new Error(`Zitadel PKCE exchange returned HTTP ${issued.status}`);
-    const token = asRecord(await issued.json()).access_token;
-    if (typeof token !== 'string') throw new Error('Zitadel PKCE exchange omitted its access token');
-    return token;
+    const { access_token: accessToken, id_token: idToken } = asRecord(await issued.json());
+    if (typeof accessToken !== 'string' || typeof idToken !== 'string') throw new Error('Zitadel PKCE exchange omitted its tokens');
+    return { accessToken, idToken, clientId };
   } finally {
     await Promise.all([browser?.close(), consent?.server.stop(true), listener.stop(true)]);
   }

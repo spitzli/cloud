@@ -63,15 +63,36 @@ macro_rules! id {
 id!(Project, ProjectId, "project");
 id!(App, AppId, "app");
 id!(Operation, OperationId, "operation");
+id!(Build, BuildId, "build");
 
 #[derive(serde::Serialize)]
 pub struct Spec {
     pub image: String,
     pub replicas: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http: Option<AppHttp>,
+}
+
+#[derive(serde::Serialize)]
+pub struct AppHttp {
+    pub port: i32,
+    pub readiness_path: String,
+}
+
+impl AppHttp {
+    fn parse(http: w::AppHttp) -> Result<Self> {
+        if !provider::validate_http(http.port, &http.readiness_path) {
+            return Err(Error::invalid("http"));
+        }
+        Ok(Self {
+            port: i32::try_from(http.port).map_err(|_| Error::invalid("http"))?,
+            readiness_path: http.readiness_path,
+        })
+    }
 }
 
 impl Spec {
-    pub fn parse(image: String, replicas: u32) -> Result<Self> {
+    pub fn parse(image: String, replicas: u32, http: Option<w::AppHttp>) -> Result<Self> {
         if !provider::validate_image(&image) {
             return Err(Error::invalid("image"));
         }
@@ -79,7 +100,11 @@ impl Spec {
             .ok()
             .filter(|value| (1..=10).contains(value))
             .ok_or_else(|| Error::invalid("replicas"))?;
-        Ok(Self { image, replicas })
+        Ok(Self {
+            image,
+            replicas,
+            http: http.map(AppHttp::parse).transpose()?,
+        })
     }
 }
 
@@ -91,7 +116,12 @@ pub enum Change {
 }
 
 impl Change {
-    pub fn create(name: String, image: String, replicas: Option<u32>) -> Result<Self> {
+    pub fn create(
+        name: String,
+        image: String,
+        replicas: Option<u32>,
+        http: Option<w::AppHttp>,
+    ) -> Result<Self> {
         if !(1..=63).contains(&name.len())
             || !name
                 .as_bytes()
@@ -109,15 +139,21 @@ impl Change {
         }
         Ok(Self::Create {
             name,
-            spec: Spec::parse(image, replicas.unwrap_or(1))?,
+            spec: Spec::parse(image, replicas.unwrap_or(1), http)?,
         })
     }
 
-    pub fn update(app: App, generation: u32, image: String, replicas: u32) -> Result<Self> {
+    pub fn update(
+        app: App,
+        generation: u32,
+        image: String,
+        replicas: u32,
+        http: Option<w::AppHttp>,
+    ) -> Result<Self> {
         Ok(Self::Update {
             app: app.0,
             expected: expected(generation)?,
-            spec: Spec::parse(image, replicas)?,
+            spec: Spec::parse(image, replicas, http)?,
         })
     }
 
@@ -183,14 +219,14 @@ mod tests {
     #[test]
     fn checks_input_and_canonicalizes_the_create_default() {
         let image = format!("registry.example/app@sha256:{}", "a".repeat(64));
-        let omitted = Change::create("demo".into(), image.clone(), None).unwrap();
-        let explicit = Change::create("demo".into(), image.clone(), Some(1)).unwrap();
+        let omitted = Change::create("demo".into(), image.clone(), None, None).unwrap();
+        let explicit = Change::create("demo".into(), image.clone(), Some(1), None).unwrap();
         assert_eq!(
             serde_json::to_vec(&omitted).unwrap(),
             serde_json::to_vec(&explicit).unwrap()
         );
         assert_eq!(
-            Change::create("demo".into(), image, Some(0))
+            Change::create("demo".into(), image, Some(0), None)
                 .err()
                 .unwrap()
                 .field,

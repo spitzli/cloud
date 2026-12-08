@@ -4,15 +4,21 @@ use axum::{
     Json, Router,
     body::{Body, to_bytes},
     extract::{Path, Query, State},
-    http::{HeaderValue, Method as HttpMethod, Request, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method as HttpMethod, Request, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{MethodFilter, on},
+    routing::{MethodFilter, get, on},
 };
 use serde_json::{Value, json};
-use wire::{BINDINGS, Binding, Method, cloud::FailureCode};
+use wire::{
+    BINDINGS, Binding, Method,
+    cloud::{AppId, FailureCode, ProjectId},
+};
 
 use crate::{
-    application::api::Api,
+    application::{
+        api::Api,
+        workload_logs::{LogInput, WorkloadLogs},
+    },
     domain::{Error, Result},
     identity::Identity,
 };
@@ -38,6 +44,42 @@ pub fn router(api: Api, identity: Identity) -> anyhow::Result<Router> {
     Ok(router.with_state(Rest { api, identity }))
 }
 
+pub fn workload_logs_router(logs: WorkloadLogs, identity: Identity) -> Router {
+    Router::new()
+        .route(
+            "/v1/projects/{project}/apps/{app}/logs",
+            get(workload_log_history),
+        )
+        .with_state((logs, identity))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct LogQuery {
+    tail_lines: Option<u32>,
+}
+
+async fn workload_log_history(
+    State((logs, identity)): State<(WorkloadLogs, Identity)>,
+    Path((project, app)): Path<(String, String)>,
+    headers: HeaderMap,
+    query: std::result::Result<Query<LogQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse> {
+    let actor = identity.header(&headers, false).await?;
+    let Query(query) = query.map_err(|_| Error::invalid("query"))?;
+    let result = logs
+        .history(
+            &actor,
+            LogInput {
+                project: ProjectId { value: project },
+                app: AppId { value: app },
+                tail_lines: query.tail_lines,
+            },
+        )
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
+}
+
 async fn invoke(
     rest: Rest,
     binding: &'static Binding,
@@ -51,7 +93,10 @@ async fn invoke(
         .headers
         .get("idempotency-key")
         .and_then(|key| key.to_str().ok());
-    let mut input = if matches!(binding.method, Method::CreateApp | Method::UpdateApp) {
+    let mut input = if matches!(
+        binding.method,
+        Method::CreateApp | Method::UpdateApp | Method::QueueAppBuild
+    ) {
         let media = parts
             .headers
             .get(header::CONTENT_TYPE)
@@ -77,7 +122,10 @@ async fn invoke(
             return Err(Error::invalid("pathIdentity"));
         }
     }
-    if matches!(binding.method, Method::UpdateApp | Method::DeleteApp) {
+    if matches!(
+        binding.method,
+        Method::UpdateApp | Method::DeleteApp | Method::QueueAppBuild
+    ) {
         let value = parts
             .headers
             .get(header::IF_MATCH)
@@ -95,24 +143,44 @@ async fn invoke(
         }
     }
     for (field, value) in query {
-        if binding.method != Method::ListEvents || field != "after" {
-            return Err(Error::invalid("query"));
-        }
-        let after = value.parse::<u32>().map_err(|_| Error::invalid("after"))?;
-        input.insert(field, json!(after));
+        let value = match (binding.method, field.as_str()) {
+            (Method::ListEvents, "after") => {
+                json!(value.parse::<u32>().map_err(|_| Error::invalid("after"))?)
+            }
+            (Method::ListApps, "after") => Value::String(value),
+            (Method::ListApps, "pageSize") => json!(
+                value
+                    .parse::<u32>()
+                    .map_err(|_| Error::invalid("pageSize"))?
+            ),
+            _ => return Err(Error::invalid("query")),
+        };
+        input.insert(field, value);
     }
     let output = rest
         .api
         .json(&actor, binding.method, key, Value::Object(input))
         .await?;
     let mut response = if binding.key {
-        let operation = output
-            .pointer("/operation/value")
-            .and_then(Value::as_str)
-            .ok_or(FailureCode::Unavailable)?;
-        let location =
-            HeaderValue::from_str(&format!("/v1/projects/{project}/operations/{operation}"))
-                .map_err(|_| FailureCode::Unavailable)?;
+        let id = |pointer| {
+            output
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .ok_or(FailureCode::Unavailable)
+        };
+        let location = if binding.method == Method::QueueAppBuild {
+            format!(
+                "/v1/projects/{project}/apps/{}/builds/{}",
+                id("/app/value")?,
+                id("/id/value")?
+            )
+        } else {
+            format!(
+                "/v1/projects/{project}/operations/{}",
+                id("/operation/value")?
+            )
+        };
+        let location = HeaderValue::from_str(&location).map_err(|_| FailureCode::Unavailable)?;
         let mut response = (StatusCode::ACCEPTED, Json(output)).into_response();
         response.headers_mut().insert(header::LOCATION, location);
         response

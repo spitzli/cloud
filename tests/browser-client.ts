@@ -23,6 +23,8 @@ export async function provisionInBrowser(base: string, token: string, projectVal
     const cloud = client(second);
     const final = await cloud.operations.wait(project, receipt.operation);
     const app = await cloud.apps.get(project, receipt.app);
+    const page = await cloud.apps.list({ project, after: (BigInt(receipt.app.value) - 1n).toString(), pageSize: 1 });
+    if (page.apps[0]?.id?.value !== receipt.app.value) throw new Error('Socket app list did not include the new app');
     const stale = await cloud.operations.events({ project, operation: receipt.operation, after: 500 })
       .catch((error: unknown) => error);
     if (!(stale instanceof CloudError) || stale.failure.code !== FailureCode.CURSOR_INVALID) {

@@ -1,0 +1,13 @@
+# Spitzli Cloud project notes
+
+- Choose review models by the size of the task. For smaller questions, use one
+  of GPT-6.2 Astra, Claude Opus 5.5 or Claude Fable when a second opinion helps.
+  For especially important decisions, ask all three independently, especially
+  for IAM, tenant isolation and release acceptance. Report a preferred model
+  that is unavailable. Keep routine edits and test reruns in the main thread.
+- For Gemini reviews, use only Gemini 4 Neon. Choose Low for a short
+  second opinion and Medium when the task needs more depth. Use it selectively
+  within the user's $20 plan.
+- Include structured logs, request correlation and audit evidence when planning
+  new Core or provider flows. Track workload logs as a separately authorized
+  customer feature. See `docs/acceptance.md` for the M5 checks.

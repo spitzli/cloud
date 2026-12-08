@@ -48,6 +48,111 @@ const MIGRATIONS: &[Migration] = &[
         name: "extension_revision_retirement",
         sql: include_str!("../../../migrations/0010_extension_revision_retirement.sql"),
     },
+    Migration {
+        version: 11,
+        name: "workload_logs",
+        sql: include_str!("../../../migrations/0011_workload_logs.sql"),
+    },
+    Migration {
+        version: 12,
+        name: "private_app_http",
+        sql: include_str!("../../../migrations/0012_private_app_http.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "app_builds",
+        sql: include_str!("../../../migrations/0013_app_builds.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "build_webhooks_and_logs",
+        sql: include_str!("../../../migrations/0014_build_webhooks_and_logs.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "forge_webhook_integrations",
+        sql: include_str!("../../../migrations/0015_forge_webhook_integrations.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "github_build_reports",
+        sql: include_str!("../../../migrations/0016_github_build_reports.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "github_console_connections",
+        sql: include_str!("../../../migrations/0017_github_console_connections.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "personal_workspaces",
+        sql: include_str!("../../../migrations/0018_personal_workspaces.sql"),
+    },
+    Migration {
+        version: 19,
+        name: "mcp_delegations",
+        sql: include_str!("../../../migrations/0019_mcp_delegations.sql"),
+    },
+    Migration {
+        version: 20,
+        name: "project_display",
+        sql: include_str!("../../../migrations/0020_project_display.sql"),
+    },
+    Migration {
+        version: 21,
+        name: "workspace_memberships",
+        sql: include_str!("../../../migrations/0021_workspace_memberships.sql"),
+    },
+    Migration {
+        version: 22,
+        name: "workspace_roles",
+        sql: include_str!("../../../migrations/0022_workspace_roles.sql"),
+    },
+    Migration {
+        version: 23,
+        name: "workspace_owners",
+        sql: include_str!("../../../migrations/0023_workspace_owners.sql"),
+    },
+    Migration {
+        version: 24,
+        name: "socket_admission",
+        sql: include_str!("../../../migrations/0024_socket_admission.sql"),
+    },
+    Migration {
+        version: 25,
+        name: "reconciliation_audit",
+        sql: include_str!("../../../migrations/0025_reconciliation_audit.sql"),
+    },
+    Migration {
+        version: 26,
+        name: "app_domains",
+        sql: include_str!("../../../migrations/0026_app_domains.sql"),
+    },
+    Migration {
+        version: 27,
+        name: "workload_identity",
+        sql: include_str!("../../../migrations/0027_workload_identity.sql"),
+    },
+    Migration {
+        version: 28,
+        name: "file_areas",
+        sql: include_str!("../../../migrations/0028_file_areas.sql"),
+    },
+    Migration {
+        version: 29,
+        name: "queue_metrics",
+        sql: include_str!("../../../migrations/0029_queue_metrics.sql"),
+    },
+    Migration {
+        version: 30,
+        name: "workload_exchange",
+        sql: include_str!("../../../migrations/0030_workload_exchange.sql"),
+    },
+    Migration {
+        version: 31,
+        name: "deploy_permission",
+        sql: include_str!("../../../migrations/0031_deploy_permission.sql"),
+    },
 ];
 
 impl Migration {
@@ -196,6 +301,66 @@ async fn run_plan(pool: &Pool, plan: &[Migration]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL sandbox"]
+    async fn upgrades_personal_workspace_authority_to_owner_membership() -> anyhow::Result<()> {
+        use crate::{
+            domain::{Change, Key, Project},
+            identity::Actor,
+            storage::ControlStore,
+        };
+        let pool = open_pool(&std::env::var("CLOUD_OWNER_MIGRATIONS_DSN")?)?;
+        let legacy = MIGRATIONS.partition_point(|migration| migration.version < 23);
+        run_plan(&pool, &MIGRATIONS[..legacy]).await?;
+        let mut connection = pool.get().await?;
+        let tx = connection.transaction().await?;
+        tx.batch_execute(
+            "SELECT set_config('cloud.issuer','https://owners.example',true),
+                    set_config('cloud.subject','founder',true);
+             SELECT * FROM ensure_personal_workspace(2001,2002,2003,'00000000000000000000000000000001');
+             INSERT INTO project_roles (project,principal,role) VALUES (2003,2001,'viewer');",
+        )
+        .await?;
+        tx.commit().await?;
+        run(&pool).await?;
+        let member = connection.query_one("SELECT role,email FROM workspace_memberships WHERE workspace=2002 AND principal=2001", &[]).await?;
+        assert_eq!(member.try_get::<_, String>(0)?, "owner");
+        assert!(member.try_get::<_, Option<String>>(1)?.is_none());
+        let role = connection
+            .query_one(
+                "SELECT role FROM project_roles WHERE project=2003 AND principal=2001",
+                &[],
+            )
+            .await?;
+        assert_eq!(role.try_get::<_, String>(0)?, "viewer");
+        let api = super::super::PostgresStore::open(
+            &std::env::var("CLOUD_OWNER_MIGRATIONS_API_DSN")?,
+            Some("owner-migration-fixture".into()),
+        )
+        .await?;
+        let actor = Actor {
+            issuer: "https://owners.example".into(),
+            subject: "founder".into(),
+            expiry: u64::MAX,
+            scopes: None,
+            mcp_token_hash: None,
+        };
+        let change = Change::create(
+            "migrated-owner".into(),
+            format!("registry.example/app@sha256:{}", "a".repeat(64)),
+            None,
+            None,
+        )?;
+        api.accept(
+            &actor,
+            Project(2003),
+            Key::parse(Some("migrated-owner"))?,
+            change,
+        )
+        .await?;
+        Ok(())
+    }
     use crate::storage::postgres::open_pool;
 
     #[tokio::test]
@@ -244,6 +409,95 @@ mod tests {
             .query_one("SELECT event FROM extension_audit", &[])
             .await?;
         assert_eq!(audit.get::<_, &str>(0), "installed");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL sandbox"]
+    async fn upgrades_legacy_github_builds_without_changing_their_delivery_identity()
+    -> anyhow::Result<()> {
+        use crate::{
+            application::builds::BuildConfig, domain::Project,
+            storage::postgres::PostgresBuildQueue,
+        };
+        let legacy_fingerprint = "9bda993909779d2a95576c30432826a77145f217a0d33d63da34feeb4fa0d6eb";
+        let sources = serde_json::from_value::<BuildConfig>(serde_json::json!({
+            "builder": "/synthetic/builder",
+            "projects": { "12": {
+                "remote": { "url": "https://git.example.test/team/app.git", "username": "reader",
+                    "token_file": "/synthetic/token" },
+                "allowed_ref": "refs/heads/main", "publish_repository": "localhost:7001/fixture",
+                "deploy_repository": "localhost:5000/fixture", "provider_instance": "local-kubernetes",
+                "github_webhook": { "app": "14", "repository_id": 38191, "secret_file": "/synthetic/hook" },
+            }}
+        }))?.validate()?;
+        assert_eq!(
+            sources
+                .source(Project(12))
+                .unwrap()
+                .fingerprint(Some("github")),
+            Some(legacy_fingerprint)
+        );
+        let pool = open_pool(&std::env::var("CLOUD_FORGE_MIGRATIONS_DSN")?)?;
+        let legacy = MIGRATIONS.partition_point(|migration| migration.version <= 14);
+        run_plan(&pool, &MIGRATIONS[..legacy]).await?;
+        let db = pool.get().await?;
+        db.batch_execute(
+            "INSERT INTO organizations VALUES (11);
+             INSERT INTO projects (id,organization,quota) VALUES (12,11,2);
+             INSERT INTO principals VALUES (13,'service');
+             INSERT INTO apps (project,id,name,image,replicas,generation,state,provider) VALUES
+                (12,14,'hook-app','localhost:5000/fixture@sha256:' || repeat('a',64),1,1,2,'local-kubernetes'),
+                (12,15,'manual-app','localhost:5000/fixture@sha256:' || repeat('a',64),1,1,2,'local-kubernetes');
+             INSERT INTO app_builds (project,id,app,actor,key,expected_generation,commit_hash,source_sha256,github_delivery,github_payload_sha256) VALUES
+                (12,16,14,13,'github:01234567-89ab-cdef-0123-456789abcdef',1,repeat('b',40),'9bda993909779d2a95576c30432826a77145f217a0d33d63da34feeb4fa0d6eb','01234567-89ab-cdef-0123-456789abcdef',repeat('d',64)),
+                (12,17,15,13,'manual',1,repeat('b',40),repeat('e',64),NULL,NULL);",
+        ).await?;
+
+        run(&pool).await?;
+        let deliveries = db.query(
+            "SELECT key, source_sha256, webhook_integration, webhook_delivery, webhook_payload_sha256, state
+             FROM app_builds WHERE project=12 ORDER BY id", &[],
+        ).await?;
+        let old = &deliveries[0];
+        assert_eq!(
+            old.get::<_, &str>("key"),
+            "github:01234567-89ab-cdef-0123-456789abcdef"
+        );
+        assert_eq!(old.get::<_, &str>("source_sha256"), legacy_fingerprint);
+        assert_eq!(old.get::<_, &str>("webhook_integration"), "github");
+        assert_eq!(
+            old.get::<_, &str>("webhook_delivery"),
+            "01234567-89ab-cdef-0123-456789abcdef"
+        );
+        assert_eq!(old.get::<_, &str>("webhook_payload_sha256"), "d".repeat(64));
+        assert_eq!(old.get::<_, i32>("state"), 1);
+        assert!(
+            deliveries[1]
+                .get::<_, Option<&str>>("webhook_integration")
+                .is_none()
+        );
+        assert_eq!(
+            deliveries[1].get::<_, &str>("source_sha256"),
+            "e".repeat(64)
+        );
+        let invalid = db
+            .execute(
+                "UPDATE app_builds SET webhook_delivery='incomplete' WHERE project=12 AND id=17",
+                &[],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            invalid.code(),
+            Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+        );
+
+        let queue = PostgresBuildQueue::open(&std::env::var("CLOUD_FORGE_BUILDER_DSN")?).await?;
+        let claimed = queue.claim_build(&[12]).await?.unwrap();
+        assert_eq!(claimed.id.0, 16);
+        assert_eq!(claimed.webhook_integration.as_deref(), Some("github"));
+        assert_eq!(claimed.fingerprint, legacy_fingerprint);
         Ok(())
     }
 

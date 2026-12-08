@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spitzli Cloud · Testkonsole</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" type="module"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="nav-panel">
+      <a class="brand" href="#apps"><span class="brand-mark" aria-hidden="true">S</span><span>Spitzli Cloud</span></a>
+      <p class="environment"><span aria-hidden="true"></span> Lokale Testumgebung</p>
+      <nav aria-label="Testbereiche">
+        <a href="#apps" data-section="apps">Apps &amp; Builds</a>
+        <a href="#domains" data-section="domains">Domains</a>
+        <a href="#identity" data-section="identity">Workload-IAM</a>
+        <a href="#storage" data-section="storage">Dateibereiche</a>
+        <a href="#operations" data-section="operations">Betrieb</a>
+      </nav>
+    </aside>
+    <main>
+      <header class="toolbar">
+        <label for="workspace">Workspace</label>
+        <select id="workspace" disabled><option>Lädt …</option></select>
+        <button id="isolation" type="button" class="secondary" disabled>Mandantentrennung prüfen</button>
+      </header>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <div class="layout">
+        <div class="workbench">
+          <section id="apps" data-page aria-labelledby="apps-title">
+            <header><h1 id="apps-title">Apps &amp; Builds</h1><p>Apps im ausgewählten Workspace anlegen und den Build-Ablauf mit einer lokalen Fixture prüfen.</p></header>
+            <form data-action="apps.create" class="form-row">
+              <label>App-Name <input name="name" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" placeholder="mein-test" autocomplete="off"></label>
+              <button type="submit">App erstellen</button>
+            </form>
+            <div class="surface" id="app-list"></div>
+            <form data-action="builds.start" class="form-row inset">
+              <label>App <select name="app" data-app-select required></select></label>
+              <button type="submit" class="secondary">Testbuild starten</button>
+            </form>
+            <div id="builds-list"></div>
+          </section>
+          <section id="domains" data-page aria-labelledby="domains-title" hidden>
+            <header><h1 id="domains-title">Domains</h1><p>Subdomains reservieren und den Besitz eigener Domains mit einem lokalen DNS-Eintrag prüfen.</p></header>
+            <label class="standalone">App für Domains <select id="domain-app" data-app-select required></select></label>
+            <div class="pair">
+              <form data-action="domains.managed" class="surface form-block">
+                <h2>Spitzli-Subdomain</h2>
+                <label>Name <input name="slug" required maxlength="63" placeholder="mein-test" autocomplete="off"></label>
+                <label>Suffix <select name="zone"><option value="space">spitzli.space</option><option value="site">spitzli.site</option></select></label>
+                <button type="submit">Reservieren</button>
+              </form>
+              <form data-action="domains.custom" class="surface form-block">
+                <h2>Eigene Domain</h2>
+                <label>Hostname <input name="hostname" required maxlength="253" placeholder="app.example.test" autocomplete="off"></label>
+                <button type="submit" class="secondary">DNS-Prüfung vorbereiten</button>
+              </form>
+            </div>
+            <div id="domain-list"></div>
+          </section>
+          <section id="identity" data-page aria-labelledby="identity-title" hidden>
+            <header><h1 id="identity-title">Workload-IAM</h1><p>Dienstkonten, GitHub-Trust und Bindings im Workspace verwalten. Diese Testumgebung stellt keine Federation-Tokens aus.</p></header>
+            <div class="pair">
+              <form data-action="identity.account" class="surface form-block">
+                <h2>Dienstkonto</h2><label>Name <input name="name" required maxlength="64" placeholder="ci-deployer"></label>
+                <button type="submit">Anlegen</button>
+              </form>
+              <form data-action="identity.provider" class="surface form-block">
+                <h2>GitHub Actions</h2><label>Name <input name="name" required maxlength="64" placeholder="github-ci"></label>
+                <button type="submit" class="secondary">Trust anlegen</button>
+              </form>
+            </div>
+            <form data-action="identity.binding" class="surface form-block">
+              <h2>Impersonation-Binding</h2>
+              <div class="pair fields">
+                <label>Dienstkonto <select id="service-account" name="serviceAccount" required></select></label>
+                <label>Trust Provider <select id="trust-provider" name="provider" required></select></label>
+                <label>Numerische GitHub-Owner-ID <input name="repositoryOwnerId" required inputmode="numeric" pattern="[1-9][0-9]*" value="101"></label>
+                <label>Numerische GitHub-Repository-ID <input name="repositoryId" required inputmode="numeric" pattern="[1-9][0-9]*" value="202"></label>
+              </div>
+              <label>OIDC-Subject <input name="subject" required value="repo:spitzli-fixtures/demo:ref:refs/heads/main"></label>
+              <button type="submit">Binding erstellen</button>
+            </form>
+            <div id="identity-list"></div>
+          </section>
+          <section id="storage" data-page aria-labelledby="storage-title" hidden>
+            <header><h1 id="storage-title">Dateibereiche</h1><p>Registrierte SFTP- und S3-Bereiche des ausgewählten Workspaces ansehen.</p></header>
+            <div class="surface" id="storage-list"></div>
+          </section>
+          <section id="operations" data-page aria-labelledby="operations-title" hidden>
+            <header><h1 id="operations-title">Betrieb</h1><p>Queue-Metriken aus der lokalen Core-Datenbank abrufen.</p></header>
+            <button type="button" id="metrics-refresh">Metriken aktualisieren</button>
+            <div class="surface" id="metrics-list"></div>
+          </section>
+        </div>
+        <aside class="inspector" aria-labelledby="inspector-title">
+          <h2 id="inspector-title">Letzter API-Aufruf</h2>
+          <div class="reply"><output id="reply-status">Bereit</output><span id="reply-path"></span></div>
+          <pre id="reply-body" tabindex="0">Hier erscheint die Antwort deiner nächsten Aktion.</pre>
+        </aside>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

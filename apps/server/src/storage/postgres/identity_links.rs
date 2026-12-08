@@ -16,6 +16,7 @@ impl PostgresStore {
 
         let mut connection = self.pool.get().await?;
         let tx = connection.transaction().await?;
+        super::lock_identity_writes(&tx).await?;
         let principal: i64 = tx
             .query_opt(
                 "SELECT principal FROM identities WHERE issuer=$1 AND subject=$2 FOR KEY SHARE",

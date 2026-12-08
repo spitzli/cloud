@@ -27,6 +27,10 @@ test-api:
     cargo build --locked --workspace
     bun tools/sandbox.ts test
 
+test-rollout previous="":
+    cargo build --locked -p server
+    bun tools/sandbox.ts rollout {{quote(previous)}}
+
 test-zitadel: extension-descriptor
     cargo build --locked -p server
     cargo build --locked -p m5-project-status-provider
@@ -35,6 +39,14 @@ test-zitadel: extension-descriptor
 demo:
     cargo build --locked -p server
     bun tools/sandbox.ts serve
+
+demo-ui:
+    cargo build --locked -p server
+    bun tools/sandbox.ts demo-ui
+
+test-demo-ui:
+    cargo build --locked -p server
+    bun tools/sandbox.ts demo-ui --test
 
 baseline:
     cargo build --locked -p server --no-default-features --target-dir target/minimal
@@ -56,6 +68,14 @@ bench-postgres:
     cargo build --locked -p server
     bun tools/sandbox.ts postgres-load
 
+bench-workers:
+    cargo build --locked --release -p server
+    bun tools/sandbox.ts postgres-workers
+
+bench-sustained lanes="1":
+    cargo build --locked --release -p server
+    bun tools/sandbox.ts postgres-sustained {{lanes}}
+
 extension-descriptor:
     mkdir -p target
     node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts"},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
@@ -73,3 +93,10 @@ test-extension: extension-descriptor
 
 test-extension-sdk: bundle-extension
     version=$(target/debug/server describe-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin | bun -e 'process.stdout.write((await Bun.stdin.json()).version)'); SPITZLI_EXTENSION_SDK_ARCHIVE="$PWD/target/spitzli-project-status-$version.tar.gz" just test-extension
+
+test-kubernetes:
+    mkdir -p target/spitzli-dev
+    KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube start --profile spitzli-dev --driver=docker --container-runtime=containerd --cpus=2 --memory=3072 --keep-context --kubernetes-version=v1.35.1 --insecure-registry=localhost:5000
+    KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube addons enable registry --profile spitzli-dev
+    cargo build --locked --workspace
+    bun tools/sandbox.ts kubernetes

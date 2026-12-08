@@ -18,6 +18,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "apps/console/**/*.ts",
     "packages/client/**/*.ts",
     "tests/**/*.ts",
     "tools/sandbox.ts"

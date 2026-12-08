@@ -9,7 +9,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file spitzli/cloud/v1/cloud.proto.
  */
 export const file_spitzli_cloud_v1_cloud: GenFile = /*@__PURE__*/
-  fileDesc("ChxzcGl0emxpL2Nsb3VkL3YxL2Nsb3VkLnByb3RvEhBzcGl0emxpLmNsb3VkLnYxIhoKCVByb2plY3RJZBINCgV2YWx1ZRgBIAEoCSIWCgVBcHBJZBINCgV2YWx1ZRgBIAEoCSIcCgtPcGVyYXRpb25JZBINCgV2YWx1ZRgBIAEoCSKBAQoQQ3JlYXRlQXBwUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSDAoEbmFtZRgCIAEoCRINCgVpbWFnZRgDIAEoCRIVCghyZXBsaWNhcxgEIAEoDUgAiAEBQgsKCV9yZXBsaWNhcyJjCg1HZXRBcHBSZXF1ZXN0EiwKB3Byb2plY3QYASABKAsyGy5zcGl0emxpLmNsb3VkLnYxLlByb2plY3RJZBIkCgNhcHAYAiABKAsyFy5zcGl0emxpLmNsb3VkLnYxLkFwcElkIqQBChBVcGRhdGVBcHBSZXF1ZXN0EiwKB3Byb2plY3QYASABKAsyGy5zcGl0emxpLmNsb3VkLnYxLlByb2plY3RJZBIkCgNhcHAYAiABKAsyFy5zcGl0emxpLmNsb3VkLnYxLkFwcElkEhsKE2V4cGVjdGVkX2dlbmVyYXRpb24YAyABKA0SDQoFaW1hZ2UYBCABKAkSEAoIcmVwbGljYXMYBSABKA0igwEKEERlbGV0ZUFwcFJlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEiQKA2FwcBgCIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSGwoTZXhwZWN0ZWRfZ2VuZXJhdGlvbhgDIAEoDSJ1ChNHZXRPcGVyYXRpb25SZXF1ZXN0EiwKB3Byb2plY3QYASABKAsyGy5zcGl0emxpLmNsb3VkLnYxLlByb2plY3RJZBIwCglvcGVyYXRpb24YAiABKAsyHS5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvbklkIugBCgNBcHASIwoCaWQYASABKAsyFy5zcGl0emxpLmNsb3VkLnYxLkFwcElkEiwKB3Byb2plY3QYAiABKAsyGy5zcGl0emxpLmNsb3VkLnYxLlByb2plY3RJZBIMCgRuYW1lGAMgASgJEg0KBWltYWdlGAQgASgJEhAKCHJlcGxpY2FzGAUgASgNEhIKCmdlbmVyYXRpb24YBiABKA0SGwoTb2JzZXJ2ZWRfZ2VuZXJhdGlvbhgHIAEoDRIuCgVzdGF0ZRgIIAEoDjIfLnNwaXR6bGkuY2xvdWQudjEuUmVzb3VyY2VTdGF0ZSJqChBPcGVyYXRpb25SZWNlaXB0EiQKA2FwcBgBIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSMAoJb3BlcmF0aW9uGAIgASgLMh0uc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb25JZCJUCgdGYWlsdXJlEisKBGNvZGUYASABKA4yHS5zcGl0emxpLmNsb3VkLnYxLkZhaWx1cmVDb2RlEhIKBWZpZWxkGAIgASgJSACIAQFCCAoGX2ZpZWxkIsABCglPcGVyYXRpb24SMwoHcmVjZWlwdBgBIAEoCzIiLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uUmVjZWlwdBIvCgVzdGF0ZRgCIAEoDjIgLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uU3RhdGUSEAoIYXR0ZW1wdHMYAyABKA0SLwoHZmFpbHVyZRgEIAEoCzIZLnNwaXR6bGkuY2xvdWQudjEuRmFpbHVyZUgAiAEBQgoKCF9mYWlsdXJlIoIBChFMaXN0RXZlbnRzUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSMAoJb3BlcmF0aW9uGAIgASgLMh0uc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb25JZBINCgVhZnRlchgDIAEoDSJiCg5PcGVyYXRpb25FdmVudBIQCghldmVudF9pZBgBIAEoCRIOCgZjdXJzb3IYAiABKA0SLgoJb3BlcmF0aW9uGAMgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb24iXwoJRXZlbnRQYWdlEjAKBmV2ZW50cxgBIAMoCzIgLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uRXZlbnQSDgoGY3Vyc29yGAIgASgNEhAKCHRlcm1pbmFsGAMgASgIKsABCg1SZXNvdXJjZVN0YXRlEh4KGlJFU09VUkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWUkVTT1VSQ0VfU1RBVEVfUEVORElORxABEhgKFFJFU09VUkNFX1NUQVRFX1JFQURZEAISGgoWUkVTT1VSQ0VfU1RBVEVfREVMRVRFRBADEhkKFVJFU09VUkNFX1NUQVRFX0ZBSUxFRBAEEiIKHlJFU09VUkNFX1NUQVRFX09VVENPTUVfVU5LTk9XThAFKssBCg5PcGVyYXRpb25TdGF0ZRIfChtPUEVSQVRJT05fU1RBVEVfVU5TUEVDSUZJRUQQABIbChdPUEVSQVRJT05fU1RBVEVfUEVORElORxABEhsKF09QRVJBVElPTl9TVEFURV9SVU5OSU5HEAISHQoZT1BFUkFUSU9OX1NUQVRFX1NVQ0NFRURFRBADEhoKFk9QRVJBVElPTl9TVEFURV9GQUlMRUQQBBIjCh9PUEVSQVRJT05fU1RBVEVfT1VUQ09NRV9VTktOT1dOEAUq0gMKC0ZhaWx1cmVDb2RlEhwKGEZBSUxVUkVfQ09ERV9VTlNQRUNJRklFRBAAEiAKHEZBSUxVUkVfQ09ERV9VTkFVVEhFTlRJQ0FURUQQARIaChZGQUlMVVJFX0NPREVfRk9SQklEREVOEAISHgoaRkFJTFVSRV9DT0RFX0lOVkFMSURfSU5QVVQQAxIaChZGQUlMVVJFX0NPREVfTk9UX0ZPVU5EEAQSIAocRkFJTFVSRV9DT0RFX1FVT1RBX0VYSEFVU1RFRBAFEiUKIUZBSUxVUkVfQ09ERV9JREVNUE9URU5DWV9DT05GTElDVBAGEiEKHUZBSUxVUkVfQ09ERV9TVEFMRV9HRU5FUkFUSU9OEAcSFQoRRkFJTFVSRV9DT0RFX0JVU1kQCBIcChhGQUlMVVJFX0NPREVfVU5BVkFJTEFCTEUQCRIgChxGQUlMVVJFX0NPREVfUFJPVklERVJfRkFJTEVEEAoSIAocRkFJTFVSRV9DT0RFX09VVENPTUVfVU5LTk9XThALEh8KG0ZBSUxVUkVfQ09ERV9DVVJTT1JfSU5WQUxJRBAMEiUKIUZBSUxVUkVfQ09ERV9PRkZFUklOR19VTkFWQUlMQUJMRRANMscCCgRBcHBzElMKCUNyZWF0ZUFwcBIiLnNwaXR6bGkuY2xvdWQudjEuQ3JlYXRlQXBwUmVxdWVzdBoiLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uUmVjZWlwdBJACgZHZXRBcHASHy5zcGl0emxpLmNsb3VkLnYxLkdldEFwcFJlcXVlc3QaFS5zcGl0emxpLmNsb3VkLnYxLkFwcBJTCglVcGRhdGVBcHASIi5zcGl0emxpLmNsb3VkLnYxLlVwZGF0ZUFwcFJlcXVlc3QaIi5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvblJlY2VpcHQSUwoJRGVsZXRlQXBwEiIuc3BpdHpsaS5jbG91ZC52MS5EZWxldGVBcHBSZXF1ZXN0GiIuc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb25SZWNlaXB0MogCCgpPcGVyYXRpb25zElIKDEdldE9wZXJhdGlvbhIlLnNwaXR6bGkuY2xvdWQudjEuR2V0T3BlcmF0aW9uUmVxdWVzdBobLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uEk4KCkxpc3RFdmVudHMSIy5zcGl0emxpLmNsb3VkLnYxLkxpc3RFdmVudHNSZXF1ZXN0Ghsuc3BpdHpsaS5jbG91ZC52MS5FdmVudFBhZ2USVgoLV2F0Y2hFdmVudHMSIy5zcGl0emxpLmNsb3VkLnYxLkxpc3RFdmVudHNSZXF1ZXN0GiAuc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb25FdmVudDABYgZwcm90bzM");
+  fileDesc("ChxzcGl0emxpL2Nsb3VkL3YxL2Nsb3VkLnByb3RvEhBzcGl0emxpLmNsb3VkLnYxIhoKCVByb2plY3RJZBINCgV2YWx1ZRgBIAEoCSIWCgVBcHBJZBINCgV2YWx1ZRgBIAEoCSIcCgtPcGVyYXRpb25JZBINCgV2YWx1ZRgBIAEoCSIYCgdCdWlsZElkEg0KBXZhbHVlGAEgASgJIi8KB0FwcEh0dHASDAoEcG9ydBgBIAEoDRIWCg5yZWFkaW5lc3NfcGF0aBgCIAEoCSKqAQoQQ3JlYXRlQXBwUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSDAoEbmFtZRgCIAEoCRINCgVpbWFnZRgDIAEoCRIVCghyZXBsaWNhcxgEIAEoDUgAiAEBEicKBGh0dHAYBSABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkFwcEh0dHBCCwoJX3JlcGxpY2FzImMKDUdldEFwcFJlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEiQKA2FwcBgCIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQigwEKD0xpc3RBcHBzUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSEgoFYWZ0ZXIYAiABKAlIAIgBARIWCglwYWdlX3NpemUYAyABKA1IAYgBAUIICgZfYWZ0ZXJCDAoKX3BhZ2Vfc2l6ZSLNAQoQVXBkYXRlQXBwUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSJAoDYXBwGAIgASgLMhcuc3BpdHpsaS5jbG91ZC52MS5BcHBJZBIbChNleHBlY3RlZF9nZW5lcmF0aW9uGAMgASgNEg0KBWltYWdlGAQgASgJEhAKCHJlcGxpY2FzGAUgASgNEicKBGh0dHAYBiABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkFwcEh0dHAigwEKEERlbGV0ZUFwcFJlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEiQKA2FwcBgCIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSGwoTZXhwZWN0ZWRfZ2VuZXJhdGlvbhgDIAEoDSKXAQoUUXVldWVBcHBCdWlsZFJlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEiQKA2FwcBgCIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSGwoTZXhwZWN0ZWRfZ2VuZXJhdGlvbhgDIAEoDRIOCgZjb21taXQYBCABKAkikgEKEkdldEFwcEJ1aWxkUmVxdWVzdBIsCgdwcm9qZWN0GAEgASgLMhsuc3BpdHpsaS5jbG91ZC52MS5Qcm9qZWN0SWQSJAoDYXBwGAIgASgLMhcuc3BpdHpsaS5jbG91ZC52MS5BcHBJZBIoCgVidWlsZBgDIAEoCzIZLnNwaXR6bGkuY2xvdWQudjEuQnVpbGRJZCLtAgoIQXBwQnVpbGQSJQoCaWQYASABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkJ1aWxkSWQSLAoHcHJvamVjdBgCIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEiQKA2FwcBgDIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSGwoTZXhwZWN0ZWRfZ2VuZXJhdGlvbhgEIAEoDRIOCgZjb21taXQYBSABKAkSKwoFc3RhdGUYBiABKA4yHC5zcGl0emxpLmNsb3VkLnYxLkJ1aWxkU3RhdGUSEAoIYXR0ZW1wdHMYByABKA0SEgoFaW1hZ2UYCCABKAlIAIgBARIwCglvcGVyYXRpb24YCSABKAsyHS5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvbklkEioKB2ZhaWx1cmUYCiABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkZhaWx1cmVCCAoGX2ltYWdlInUKE0dldE9wZXJhdGlvblJlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEjAKCW9wZXJhdGlvbhgCIAEoCzIdLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uSWQikQIKA0FwcBIjCgJpZBgBIAEoCzIXLnNwaXR6bGkuY2xvdWQudjEuQXBwSWQSLAoHcHJvamVjdBgCIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEgwKBG5hbWUYAyABKAkSDQoFaW1hZ2UYBCABKAkSEAoIcmVwbGljYXMYBSABKA0SEgoKZ2VuZXJhdGlvbhgGIAEoDRIbChNvYnNlcnZlZF9nZW5lcmF0aW9uGAcgASgNEi4KBXN0YXRlGAggASgOMh8uc3BpdHpsaS5jbG91ZC52MS5SZXNvdXJjZVN0YXRlEicKBGh0dHAYCSABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkFwcEh0dHAiWAoHQXBwUGFnZRIjCgRhcHBzGAEgAygLMhUuc3BpdHpsaS5jbG91ZC52MS5BcHASGAoLbmV4dF9jdXJzb3IYAiABKAlIAIgBAUIOCgxfbmV4dF9jdXJzb3IiagoQT3BlcmF0aW9uUmVjZWlwdBIkCgNhcHAYASABKAsyFy5zcGl0emxpLmNsb3VkLnYxLkFwcElkEjAKCW9wZXJhdGlvbhgCIAEoCzIdLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uSWQiVAoHRmFpbHVyZRIrCgRjb2RlGAEgASgOMh0uc3BpdHpsaS5jbG91ZC52MS5GYWlsdXJlQ29kZRISCgVmaWVsZBgCIAEoCUgAiAEBQggKBl9maWVsZCLAAQoJT3BlcmF0aW9uEjMKB3JlY2VpcHQYASABKAsyIi5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvblJlY2VpcHQSLwoFc3RhdGUYAiABKA4yIC5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvblN0YXRlEhAKCGF0dGVtcHRzGAMgASgNEi8KB2ZhaWx1cmUYBCABKAsyGS5zcGl0emxpLmNsb3VkLnYxLkZhaWx1cmVIAIgBAUIKCghfZmFpbHVyZSKCAQoRTGlzdEV2ZW50c1JlcXVlc3QSLAoHcHJvamVjdBgBIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuUHJvamVjdElkEjAKCW9wZXJhdGlvbhgCIAEoCzIdLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uSWQSDQoFYWZ0ZXIYAyABKA0iYgoOT3BlcmF0aW9uRXZlbnQSEAoIZXZlbnRfaWQYASABKAkSDgoGY3Vyc29yGAIgASgNEi4KCW9wZXJhdGlvbhgDIAEoCzIbLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uIl8KCUV2ZW50UGFnZRIwCgZldmVudHMYASADKAsyIC5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvbkV2ZW50Eg4KBmN1cnNvchgCIAEoDRIQCgh0ZXJtaW5hbBgDIAEoCCqVAQoKQnVpbGRTdGF0ZRIbChdCVUlMRF9TVEFURV9VTlNQRUNJRklFRBAAEhYKEkJVSUxEX1NUQVRFX1FVRVVFRBABEhcKE0JVSUxEX1NUQVRFX1JVTk5JTkcQAhIhCh1CVUlMRF9TVEFURV9ERVBMT1lNRU5UX1FVRVVFRBADEhYKEkJVSUxEX1NUQVRFX0ZBSUxFRBAEKsABCg1SZXNvdXJjZVN0YXRlEh4KGlJFU09VUkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWUkVTT1VSQ0VfU1RBVEVfUEVORElORxABEhgKFFJFU09VUkNFX1NUQVRFX1JFQURZEAISGgoWUkVTT1VSQ0VfU1RBVEVfREVMRVRFRBADEhkKFVJFU09VUkNFX1NUQVRFX0ZBSUxFRBAEEiIKHlJFU09VUkNFX1NUQVRFX09VVENPTUVfVU5LTk9XThAFKssBCg5PcGVyYXRpb25TdGF0ZRIfChtPUEVSQVRJT05fU1RBVEVfVU5TUEVDSUZJRUQQABIbChdPUEVSQVRJT05fU1RBVEVfUEVORElORxABEhsKF09QRVJBVElPTl9TVEFURV9SVU5OSU5HEAISHQoZT1BFUkFUSU9OX1NUQVRFX1NVQ0NFRURFRBADEhoKFk9QRVJBVElPTl9TVEFURV9GQUlMRUQQBBIjCh9PUEVSQVRJT05fU1RBVEVfT1VUQ09NRV9VTktOT1dOEAUq0gMKC0ZhaWx1cmVDb2RlEhwKGEZBSUxVUkVfQ09ERV9VTlNQRUNJRklFRBAAEiAKHEZBSUxVUkVfQ09ERV9VTkFVVEhFTlRJQ0FURUQQARIaChZGQUlMVVJFX0NPREVfRk9SQklEREVOEAISHgoaRkFJTFVSRV9DT0RFX0lOVkFMSURfSU5QVVQQAxIaChZGQUlMVVJFX0NPREVfTk9UX0ZPVU5EEAQSIAocRkFJTFVSRV9DT0RFX1FVT1RBX0VYSEFVU1RFRBAFEiUKIUZBSUxVUkVfQ09ERV9JREVNUE9URU5DWV9DT05GTElDVBAGEiEKHUZBSUxVUkVfQ09ERV9TVEFMRV9HRU5FUkFUSU9OEAcSFQoRRkFJTFVSRV9DT0RFX0JVU1kQCBIcChhGQUlMVVJFX0NPREVfVU5BVkFJTEFCTEUQCRIgChxGQUlMVVJFX0NPREVfUFJPVklERVJfRkFJTEVEEAoSIAocRkFJTFVSRV9DT0RFX09VVENPTUVfVU5LTk9XThALEh8KG0ZBSUxVUkVfQ09ERV9DVVJTT1JfSU5WQUxJRBAMEiUKIUZBSUxVUkVfQ09ERV9PRkZFUklOR19VTkFWQUlMQUJMRRANMrcECgRBcHBzElMKCUNyZWF0ZUFwcBIiLnNwaXR6bGkuY2xvdWQudjEuQ3JlYXRlQXBwUmVxdWVzdBoiLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uUmVjZWlwdBJACgZHZXRBcHASHy5zcGl0emxpLmNsb3VkLnYxLkdldEFwcFJlcXVlc3QaFS5zcGl0emxpLmNsb3VkLnYxLkFwcBJICghMaXN0QXBwcxIhLnNwaXR6bGkuY2xvdWQudjEuTGlzdEFwcHNSZXF1ZXN0Ghkuc3BpdHpsaS5jbG91ZC52MS5BcHBQYWdlElMKCVVwZGF0ZUFwcBIiLnNwaXR6bGkuY2xvdWQudjEuVXBkYXRlQXBwUmVxdWVzdBoiLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uUmVjZWlwdBJTCglEZWxldGVBcHASIi5zcGl0emxpLmNsb3VkLnYxLkRlbGV0ZUFwcFJlcXVlc3QaIi5zcGl0emxpLmNsb3VkLnYxLk9wZXJhdGlvblJlY2VpcHQSUwoNUXVldWVBcHBCdWlsZBImLnNwaXR6bGkuY2xvdWQudjEuUXVldWVBcHBCdWlsZFJlcXVlc3QaGi5zcGl0emxpLmNsb3VkLnYxLkFwcEJ1aWxkEk8KC0dldEFwcEJ1aWxkEiQuc3BpdHpsaS5jbG91ZC52MS5HZXRBcHBCdWlsZFJlcXVlc3QaGi5zcGl0emxpLmNsb3VkLnYxLkFwcEJ1aWxkMogCCgpPcGVyYXRpb25zElIKDEdldE9wZXJhdGlvbhIlLnNwaXR6bGkuY2xvdWQudjEuR2V0T3BlcmF0aW9uUmVxdWVzdBobLnNwaXR6bGkuY2xvdWQudjEuT3BlcmF0aW9uEk4KCkxpc3RFdmVudHMSIy5zcGl0emxpLmNsb3VkLnYxLkxpc3RFdmVudHNSZXF1ZXN0Ghsuc3BpdHpsaS5jbG91ZC52MS5FdmVudFBhZ2USVgoLV2F0Y2hFdmVudHMSIy5zcGl0emxpLmNsb3VkLnYxLkxpc3RFdmVudHNSZXF1ZXN0GiAuc3BpdHpsaS5jbG91ZC52MS5PcGVyYXRpb25FdmVudDABYgZwcm90bzM");
 
 /**
  * Project, app and operation IDs use positive signed 64-bit decimal strings.
@@ -65,6 +65,47 @@ export const OperationIdSchema: GenMessage<OperationId> = /*@__PURE__*/
   messageDesc(file_spitzli_cloud_v1_cloud, 2);
 
 /**
+ * @generated from message spitzli.cloud.v1.BuildId
+ */
+export type BuildId = Message<"spitzli.cloud.v1.BuildId"> & {
+  /**
+   * @generated from field: string value = 1;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.BuildId.
+ * Use `create(BuildIdSchema)` to create a new message.
+ */
+export const BuildIdSchema: GenMessage<BuildId> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 3);
+
+/**
+ * An optional private HTTP endpoint. The container listens on port and serves the readiness path.
+ *
+ * @generated from message spitzli.cloud.v1.AppHttp
+ */
+export type AppHttp = Message<"spitzli.cloud.v1.AppHttp"> & {
+  /**
+   * @generated from field: uint32 port = 1;
+   */
+  port: number;
+
+  /**
+   * @generated from field: string readiness_path = 2;
+   */
+  readinessPath: string;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.AppHttp.
+ * Use `create(AppHttpSchema)` to create a new message.
+ */
+export const AppHttpSchema: GenMessage<AppHttp> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 4);
+
+/**
  * @generated from message spitzli.cloud.v1.CreateAppRequest
  */
 export type CreateAppRequest = Message<"spitzli.cloud.v1.CreateAppRequest"> & {
@@ -87,6 +128,11 @@ export type CreateAppRequest = Message<"spitzli.cloud.v1.CreateAppRequest"> & {
    * @generated from field: optional uint32 replicas = 4;
    */
   replicas?: number | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.AppHttp http = 5;
+   */
+  http?: AppHttp | undefined;
 };
 
 /**
@@ -94,7 +140,7 @@ export type CreateAppRequest = Message<"spitzli.cloud.v1.CreateAppRequest"> & {
  * Use `create(CreateAppRequestSchema)` to create a new message.
  */
 export const CreateAppRequestSchema: GenMessage<CreateAppRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 3);
+  messageDesc(file_spitzli_cloud_v1_cloud, 5);
 
 /**
  * @generated from message spitzli.cloud.v1.GetAppRequest
@@ -116,7 +162,38 @@ export type GetAppRequest = Message<"spitzli.cloud.v1.GetAppRequest"> & {
  * Use `create(GetAppRequestSchema)` to create a new message.
  */
 export const GetAppRequestSchema: GenMessage<GetAppRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 4);
+  messageDesc(file_spitzli_cloud_v1_cloud, 6);
+
+/**
+ * @generated from message spitzli.cloud.v1.ListAppsRequest
+ */
+export type ListAppsRequest = Message<"spitzli.cloud.v1.ListAppsRequest"> & {
+  /**
+   * @generated from field: spitzli.cloud.v1.ProjectId project = 1;
+   */
+  project?: ProjectId | undefined;
+
+  /**
+   * Continue strictly after this decimal app ID. Omit for the first page.
+   *
+   * @generated from field: optional string after = 2;
+   */
+  after?: string | undefined;
+
+  /**
+   * The default is 16. The allowed range is 1 through 20.
+   *
+   * @generated from field: optional uint32 page_size = 3;
+   */
+  pageSize?: number | undefined;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.ListAppsRequest.
+ * Use `create(ListAppsRequestSchema)` to create a new message.
+ */
+export const ListAppsRequestSchema: GenMessage<ListAppsRequest> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 7);
 
 /**
  * @generated from message spitzli.cloud.v1.UpdateAppRequest
@@ -146,6 +223,13 @@ export type UpdateAppRequest = Message<"spitzli.cloud.v1.UpdateAppRequest"> & {
    * @generated from field: uint32 replicas = 5;
    */
   replicas: number;
+
+  /**
+   * Omit to keep the current HTTP configuration.
+   *
+   * @generated from field: spitzli.cloud.v1.AppHttp http = 6;
+   */
+  http?: AppHttp | undefined;
 };
 
 /**
@@ -153,7 +237,7 @@ export type UpdateAppRequest = Message<"spitzli.cloud.v1.UpdateAppRequest"> & {
  * Use `create(UpdateAppRequestSchema)` to create a new message.
  */
 export const UpdateAppRequestSchema: GenMessage<UpdateAppRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 5);
+  messageDesc(file_spitzli_cloud_v1_cloud, 8);
 
 /**
  * @generated from message spitzli.cloud.v1.DeleteAppRequest
@@ -180,7 +264,128 @@ export type DeleteAppRequest = Message<"spitzli.cloud.v1.DeleteAppRequest"> & {
  * Use `create(DeleteAppRequestSchema)` to create a new message.
  */
 export const DeleteAppRequestSchema: GenMessage<DeleteAppRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 6);
+  messageDesc(file_spitzli_cloud_v1_cloud, 9);
+
+/**
+ * @generated from message spitzli.cloud.v1.QueueAppBuildRequest
+ */
+export type QueueAppBuildRequest = Message<"spitzli.cloud.v1.QueueAppBuildRequest"> & {
+  /**
+   * @generated from field: spitzli.cloud.v1.ProjectId project = 1;
+   */
+  project?: ProjectId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.AppId app = 2;
+   */
+  app?: AppId | undefined;
+
+  /**
+   * @generated from field: uint32 expected_generation = 3;
+   */
+  expectedGeneration: number;
+
+  /**
+   * @generated from field: string commit = 4;
+   */
+  commit: string;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.QueueAppBuildRequest.
+ * Use `create(QueueAppBuildRequestSchema)` to create a new message.
+ */
+export const QueueAppBuildRequestSchema: GenMessage<QueueAppBuildRequest> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 10);
+
+/**
+ * @generated from message spitzli.cloud.v1.GetAppBuildRequest
+ */
+export type GetAppBuildRequest = Message<"spitzli.cloud.v1.GetAppBuildRequest"> & {
+  /**
+   * @generated from field: spitzli.cloud.v1.ProjectId project = 1;
+   */
+  project?: ProjectId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.AppId app = 2;
+   */
+  app?: AppId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.BuildId build = 3;
+   */
+  build?: BuildId | undefined;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.GetAppBuildRequest.
+ * Use `create(GetAppBuildRequestSchema)` to create a new message.
+ */
+export const GetAppBuildRequestSchema: GenMessage<GetAppBuildRequest> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 11);
+
+/**
+ * @generated from message spitzli.cloud.v1.AppBuild
+ */
+export type AppBuild = Message<"spitzli.cloud.v1.AppBuild"> & {
+  /**
+   * @generated from field: spitzli.cloud.v1.BuildId id = 1;
+   */
+  id?: BuildId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.ProjectId project = 2;
+   */
+  project?: ProjectId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.AppId app = 3;
+   */
+  app?: AppId | undefined;
+
+  /**
+   * @generated from field: uint32 expected_generation = 4;
+   */
+  expectedGeneration: number;
+
+  /**
+   * @generated from field: string commit = 5;
+   */
+  commit: string;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.BuildState state = 6;
+   */
+  state: BuildState;
+
+  /**
+   * @generated from field: uint32 attempts = 7;
+   */
+  attempts: number;
+
+  /**
+   * @generated from field: optional string image = 8;
+   */
+  image?: string | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.OperationId operation = 9;
+   */
+  operation?: OperationId | undefined;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.Failure failure = 10;
+   */
+  failure?: Failure | undefined;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.AppBuild.
+ * Use `create(AppBuildSchema)` to create a new message.
+ */
+export const AppBuildSchema: GenMessage<AppBuild> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 12);
 
 /**
  * @generated from message spitzli.cloud.v1.GetOperationRequest
@@ -202,7 +407,7 @@ export type GetOperationRequest = Message<"spitzli.cloud.v1.GetOperationRequest"
  * Use `create(GetOperationRequestSchema)` to create a new message.
  */
 export const GetOperationRequestSchema: GenMessage<GetOperationRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 7);
+  messageDesc(file_spitzli_cloud_v1_cloud, 13);
 
 /**
  * @generated from message spitzli.cloud.v1.App
@@ -247,6 +452,11 @@ export type App = Message<"spitzli.cloud.v1.App"> & {
    * @generated from field: spitzli.cloud.v1.ResourceState state = 8;
    */
   state: ResourceState;
+
+  /**
+   * @generated from field: spitzli.cloud.v1.AppHttp http = 9;
+   */
+  http?: AppHttp | undefined;
 };
 
 /**
@@ -254,7 +464,31 @@ export type App = Message<"spitzli.cloud.v1.App"> & {
  * Use `create(AppSchema)` to create a new message.
  */
 export const AppSchema: GenMessage<App> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 8);
+  messageDesc(file_spitzli_cloud_v1_cloud, 14);
+
+/**
+ * @generated from message spitzli.cloud.v1.AppPage
+ */
+export type AppPage = Message<"spitzli.cloud.v1.AppPage"> & {
+  /**
+   * @generated from field: repeated spitzli.cloud.v1.App apps = 1;
+   */
+  apps: App[];
+
+  /**
+   * Omitted when this is the last page.
+   *
+   * @generated from field: optional string next_cursor = 2;
+   */
+  nextCursor?: string | undefined;
+};
+
+/**
+ * Describes the message spitzli.cloud.v1.AppPage.
+ * Use `create(AppPageSchema)` to create a new message.
+ */
+export const AppPageSchema: GenMessage<AppPage> = /*@__PURE__*/
+  messageDesc(file_spitzli_cloud_v1_cloud, 15);
 
 /**
  * @generated from message spitzli.cloud.v1.OperationReceipt
@@ -276,7 +510,7 @@ export type OperationReceipt = Message<"spitzli.cloud.v1.OperationReceipt"> & {
  * Use `create(OperationReceiptSchema)` to create a new message.
  */
 export const OperationReceiptSchema: GenMessage<OperationReceipt> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 9);
+  messageDesc(file_spitzli_cloud_v1_cloud, 16);
 
 /**
  * @generated from message spitzli.cloud.v1.Failure
@@ -298,7 +532,7 @@ export type Failure = Message<"spitzli.cloud.v1.Failure"> & {
  * Use `create(FailureSchema)` to create a new message.
  */
 export const FailureSchema: GenMessage<Failure> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 10);
+  messageDesc(file_spitzli_cloud_v1_cloud, 17);
 
 /**
  * @generated from message spitzli.cloud.v1.Operation
@@ -330,7 +564,7 @@ export type Operation = Message<"spitzli.cloud.v1.Operation"> & {
  * Use `create(OperationSchema)` to create a new message.
  */
 export const OperationSchema: GenMessage<Operation> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 11);
+  messageDesc(file_spitzli_cloud_v1_cloud, 18);
 
 /**
  * @generated from message spitzli.cloud.v1.ListEventsRequest
@@ -357,7 +591,7 @@ export type ListEventsRequest = Message<"spitzli.cloud.v1.ListEventsRequest"> & 
  * Use `create(ListEventsRequestSchema)` to create a new message.
  */
 export const ListEventsRequestSchema: GenMessage<ListEventsRequest> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 12);
+  messageDesc(file_spitzli_cloud_v1_cloud, 19);
 
 /**
  * @generated from message spitzli.cloud.v1.OperationEvent
@@ -384,7 +618,7 @@ export type OperationEvent = Message<"spitzli.cloud.v1.OperationEvent"> & {
  * Use `create(OperationEventSchema)` to create a new message.
  */
 export const OperationEventSchema: GenMessage<OperationEvent> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 13);
+  messageDesc(file_spitzli_cloud_v1_cloud, 20);
 
 /**
  * @generated from message spitzli.cloud.v1.EventPage
@@ -411,7 +645,43 @@ export type EventPage = Message<"spitzli.cloud.v1.EventPage"> & {
  * Use `create(EventPageSchema)` to create a new message.
  */
 export const EventPageSchema: GenMessage<EventPage> = /*@__PURE__*/
-  messageDesc(file_spitzli_cloud_v1_cloud, 14);
+  messageDesc(file_spitzli_cloud_v1_cloud, 21);
+
+/**
+ * @generated from enum spitzli.cloud.v1.BuildState
+ */
+export enum BuildState {
+  /**
+   * @generated from enum value: BUILD_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: BUILD_STATE_QUEUED = 1;
+   */
+  QUEUED = 1,
+
+  /**
+   * @generated from enum value: BUILD_STATE_RUNNING = 2;
+   */
+  RUNNING = 2,
+
+  /**
+   * @generated from enum value: BUILD_STATE_DEPLOYMENT_QUEUED = 3;
+   */
+  DEPLOYMENT_QUEUED = 3,
+
+  /**
+   * @generated from enum value: BUILD_STATE_FAILED = 4;
+   */
+  FAILED = 4,
+}
+
+/**
+ * Describes the enum spitzli.cloud.v1.BuildState.
+ */
+export const BuildStateSchema: GenEnum<BuildState> = /*@__PURE__*/
+  enumDesc(file_spitzli_cloud_v1_cloud, 0);
 
 /**
  * @generated from enum spitzli.cloud.v1.ResourceState
@@ -452,7 +722,7 @@ export enum ResourceState {
  * Describes the enum spitzli.cloud.v1.ResourceState.
  */
 export const ResourceStateSchema: GenEnum<ResourceState> = /*@__PURE__*/
-  enumDesc(file_spitzli_cloud_v1_cloud, 0);
+  enumDesc(file_spitzli_cloud_v1_cloud, 1);
 
 /**
  * @generated from enum spitzli.cloud.v1.OperationState
@@ -493,7 +763,7 @@ export enum OperationState {
  * Describes the enum spitzli.cloud.v1.OperationState.
  */
 export const OperationStateSchema: GenEnum<OperationState> = /*@__PURE__*/
-  enumDesc(file_spitzli_cloud_v1_cloud, 1);
+  enumDesc(file_spitzli_cloud_v1_cloud, 2);
 
 /**
  * @generated from enum spitzli.cloud.v1.FailureCode
@@ -574,7 +844,7 @@ export enum FailureCode {
  * Describes the enum spitzli.cloud.v1.FailureCode.
  */
 export const FailureCodeSchema: GenEnum<FailureCode> = /*@__PURE__*/
-  enumDesc(file_spitzli_cloud_v1_cloud, 2);
+  enumDesc(file_spitzli_cloud_v1_cloud, 3);
 
 /**
  * @generated from service spitzli.cloud.v1.Apps
@@ -601,6 +871,16 @@ export const Apps: GenService<{
     output: typeof AppSchema;
   },
   /**
+   * List non-deleted apps in ascending ID order in an authorized project.
+   *
+   * @generated from rpc spitzli.cloud.v1.Apps.ListApps
+   */
+  listApps: {
+    methodKind: "unary";
+    input: typeof ListAppsRequestSchema;
+    output: typeof AppPageSchema;
+  },
+  /**
    * Replace the app image and replica count conditional on its desired generation.
    *
    * @generated from rpc spitzli.cloud.v1.Apps.UpdateApp
@@ -619,6 +899,24 @@ export const Apps: GenService<{
     methodKind: "unary";
     input: typeof DeleteAppRequestSchema;
     output: typeof OperationReceiptSchema;
+  },
+  /**
+   * Record a build for an exact commit. A successful build queues a conditional image update.
+   *
+   * @generated from rpc spitzli.cloud.v1.Apps.QueueAppBuild
+   */
+  queueAppBuild: {
+    methodKind: "unary";
+    input: typeof QueueAppBuildRequestSchema;
+    output: typeof AppBuildSchema;
+  },
+  /**
+   * @generated from rpc spitzli.cloud.v1.Apps.GetAppBuild
+   */
+  getAppBuild: {
+    methodKind: "unary";
+    input: typeof GetAppBuildRequestSchema;
+    output: typeof AppBuildSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_spitzli_cloud_v1_cloud, 0);

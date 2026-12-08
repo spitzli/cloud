@@ -6,20 +6,34 @@ message InspectRequest {}
 message Capabilities {
   string contract = 1;
   uint32 max_replicas = 2;
+  bool private_http = 3;
 }
 message FixtureConfig {
   string instance = 1;
   string database_secret_ref = 2;
 }
 message ConfigStatus { bool valid = 1; }
+message AppHttp {
+  uint32 port = 1;
+  string readiness_path = 2;
+}
 message Allocation {
   string resource = 1;
   string operation = 2;
   uint32 generation = 3;
   string image = 4;
   uint32 replicas = 5;
+  // Canonical Cloud project ID from the durable operation. Namespace-scoped providers require it.
+  string project = 6;
+  AppHttp http = 7;
 }
-message ResourceRef { string resource = 1; }
+message ResourceRef {
+  string resource = 1;
+  // The same owning Cloud project used for Ensure and Delete.
+  string project = 2;
+  // Reports about an older generation are only used to decide whether to retry.
+  optional uint32 expected_generation = 3;
+}
 enum AllocationState {
   ALLOCATION_STATE_UNSPECIFIED = 0;
   ALLOCATION_STATE_READY = 1;
@@ -33,6 +47,8 @@ message Observation {
   AllocationState state = 1;
   uint32 generation = 2;
   optional string external_ref = 3;
+  // Project-scoped providers report the durable operation that wrote the generation.
+  optional string operation = 4;
 }
 service Container {
   rpc InspectCapabilities(InspectRequest) returns (Capabilities);
@@ -44,4 +60,30 @@ service Container {
   rpc Observe(ResourceRef) returns (Observation);
   // Keep the generation and external reference available to Observe after deletion.
   rpc Delete(Allocation) returns (Observation);
+}
+
+message RuntimeLogRequest {
+  string resource = 1;
+  uint32 generation = 2;
+  uint32 tail_lines = 3;
+  bool follow = 4;
+  string request_id = 5;
+  // The owning Cloud project checked by the app log grant in Core.
+  string project = 6;
+}
+enum LogChannel {
+  LOG_CHANNEL_UNSPECIFIED = 0;
+  LOG_CHANNEL_STDOUT = 1;
+  LOG_CHANNEL_STDERR = 2;
+  LOG_CHANNEL_COMBINED = 3;
+}
+message RuntimeLogRecord {
+  string source = 1;
+  optional string timestamp = 2;
+  LogChannel channel = 3;
+  string message = 4;
+  bool truncated = 5;
+}
+service WorkloadLogs {
+  rpc ReadRuntimeLogs(RuntimeLogRequest) returns (stream RuntimeLogRecord);
 }

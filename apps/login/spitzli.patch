@@ -1,0 +1,1564 @@
+diff --git a/apps/login/locales/de.json b/apps/login/locales/de.json
+index 7848d87..bfb0cf1 100644
+--- a/apps/login/locales/de.json
++++ b/apps/login/locales/de.json
+@@ -1,4 +1,48 @@
+ {
++  "spitzli": {
++    "mcpConsent": {
++      "title": "{client} verbinden?",
++      "account": "Angemeldet als {login}",
++      "readTitle": "Apps und Deployments lesen",
++      "readSummary": "Der Client kann App-Details, Vorgänge, Ereignisse und den Build-Status der ausgewählten Projekte lesen.",
++      "returnsTo": "Nach deiner Entscheidung geht es weiter zu {host}.",
++      "deny": "Ablehnen",
++      "allow": "Zugriff erlauben",
++      "expiredTitle": "Diese Anfrage ist nicht mehr verfügbar",
++      "expiredBody": "Starte die Verbindung in deinem MCP-Client erneut.",
++      "projects": "Projekte freigeben",
++      "nextProjects": "Weitere Projekte anzeigen",
++      "noProjects": "Du hast kein Projekt, das du freigeben kannst.",
++      "projectsUnavailable": "Deine Projekte konnten nicht geladen werden. Starte die Verbindung im MCP-Client erneut.",
++      "projectsHint": "Wähle die Projekte, die der Client lesen darf.",
++      "personalProject": "Persönliches Projekt",
++      "unnamedProject": "Unbenanntes Projekt"
++    },
++    "title": "Bei Spitzli Cloud anmelden",
++    "tagline": "Eine zentrale Oberfläche.",
++    "taglineAccent": "Deine Cloud.",
++    "description": "Verwalte Apps, Datenbanken und Domains an einem Ort. Open Source, damit du alles auch selbst hosten kannst.",
++    "language": "Sprache: {language}",
++    "newHere": "Neu bei Spitzli Cloud?",
++    "resetTitle": "Passwort zurücksetzen",
++    "resetDescription": "Wir schicken dir einen Link, mit dem du ein neues Passwort festlegen kannst.",
++    "account": "Konto",
++    "sendReset": "Link anfordern",
++    "resetSentTitle": "Schau in deinen Posteingang",
++    "resetSentDescription": "Wenn ein Konto für {loginName} existiert, ist der Link unterwegs. Öffne ihn, um ein neues Passwort festzulegen.",
++    "backToSignIn": "Zurück zur Anmeldung",
++    "signInTitle": "Anmelden",
++    "signInDescription": "Willkommen zurück. Mach dort weiter, wo du aufgehört hast.",
++    "signInAction": "Anmelden",
++    "forgotPassword": "Passwort vergessen?",
++    "registerAction": "Konto erstellen",
++    "registerTitle": "Erstelle dein Konto",
++    "registerDescription": "Starte dein erstes Projekt in wenigen Minuten.",
++    "theme": "Erscheinungsbild",
++    "themeLight": "Hellen Modus verwenden",
++    "themeSystem": "Systemeinstellung verwenden",
++    "themeDark": "Dunklen Modus verwenden"
++  },
+   "common": {
+     "back": "Zurück",
+     "title": "Anmelden mit Zitadel"
+diff --git a/apps/login/locales/en.json b/apps/login/locales/en.json
+index 4179162..f754ef6 100644
+--- a/apps/login/locales/en.json
++++ b/apps/login/locales/en.json
+@@ -1,4 +1,48 @@
+ {
++  "spitzli": {
++    "mcpConsent": {
++      "title": "Connect {client}?",
++      "account": "Signed in as {login}",
++      "readTitle": "Read apps and deployments",
++      "readSummary": "The client can read app details, operations, events and build status in the projects you select.",
++      "returnsTo": "Continue to {host} after your decision.",
++      "deny": "Deny",
++      "allow": "Allow access",
++      "expiredTitle": "This request is no longer available",
++      "expiredBody": "Start the connection again in your MCP client.",
++      "projects": "Projects to share",
++      "nextProjects": "Show more projects",
++      "noProjects": "You do not have a project you can share.",
++      "projectsUnavailable": "Projects could not be loaded. Start the connection again in your MCP client.",
++      "projectsHint": "Select the projects this client may read.",
++      "personalProject": "Personal project",
++      "unnamedProject": "Unnamed project"
++    },
++    "title": "Spitzli Cloud sign in",
++    "tagline": "One control plane.",
++    "taglineAccent": "Your cloud.",
++    "description": "Host your apps, databases and domains from one place. Open source, so you can also run it yourself.",
++    "language": "Language: {language}",
++    "newHere": "New to Spitzli Cloud?",
++    "resetTitle": "Reset your password",
++    "resetDescription": "We will send you a link to choose a new password.",
++    "account": "Account",
++    "sendReset": "Send reset link",
++    "resetSentTitle": "Check your email",
++    "resetSentDescription": "If an account exists for {loginName}, a reset link is on its way. Open the link to choose a new password.",
++    "backToSignIn": "Back to sign in",
++    "signInTitle": "Sign in",
++    "signInDescription": "Welcome back. Pick up where you left off.",
++    "signInAction": "Sign in",
++    "forgotPassword": "Forgot password?",
++    "registerAction": "Create an account",
++    "registerTitle": "Create your account",
++    "registerDescription": "Host your first project in a few minutes.",
++    "theme": "Appearance",
++    "themeLight": "Switch to light mode",
++    "themeSystem": "Use system appearance",
++    "themeDark": "Switch to dark mode"
++  },
+   "common": {
+     "back": "Back",
+     "title": "Login with Zitadel"
+diff --git a/apps/login/next.config.mjs b/apps/login/next.config.mjs
+index c90bc9c..420d463 100755
+--- a/apps/login/next.config.mjs
++++ b/apps/login/next.config.mjs
+@@ -69,6 +69,13 @@ const nextConfig = {
+   // },
+   // Better error handling for production builds
+   poweredByHeader: false,
++  async redirects() {
++    // Serve the transparent assets to recovery screens opened before the SVG rollout.
++    return [
++      { source: "/spitzli/reset-password.png", destination: "/spitzli/reset-password.svg", permanent: false },
++      { source: "/spitzli/check-email.png", destination: "/spitzli/check-email.svg", permanent: false },
++    ];
++  },
+   async headers() {
+     return [
+       {
+diff --git a/apps/login/package.json b/apps/login/package.json
+index 32fd276..6086adf 100644
+--- a/apps/login/package.json
++++ b/apps/login/package.json
+@@ -44,6 +44,7 @@
+     "@opentelemetry/sdk-node": "^0.223.2",
+     "@opentelemetry/winston-transport": "^0.34.0",
+     "@radix-ui/react-tooltip": "^1.2.8",
++    "@redis/client": "6.4.0",
+     "@tailwindcss/forms": "^0.5.11",
+     "clsx": "^2.1.1",
+     "copy-to-clipboard": "^3.3.3",
+diff --git a/apps/login/src/app/(login)/layout.tsx b/apps/login/src/app/(login)/layout.tsx
+index 99317af..d14b59c 100644
+--- a/apps/login/src/app/(login)/layout.tsx
++++ b/apps/login/src/app/(login)/layout.tsx
+@@ -1,6 +1,6 @@
+ import "@/styles/globals.scss";
++import "@/styles/spitzli.css";
+ 
+-import { BackgroundWrapper } from "@/components/background-wrapper";
+ import { LanguageProvider } from "@/components/language-provider";
+ import { LanguageSwitcher } from "@/components/language-switcher";
+ import { Skeleton } from "@/components/skeleton";
+@@ -11,73 +11,135 @@ import { getServiceConfig } from "@/lib/server/service-url";
+ import { getAllowedLanguages } from "@/lib/server/zitadel";
+ import * as Tooltip from "@radix-ui/react-tooltip";
+ import type { Metadata } from "next";
+-import { getTranslations } from "next-intl/server";
+-import { Lato } from "next/font/google";
++import { getLocale, getTranslations } from "next-intl/server";
++import localFont from "next/font/local";
+ import { headers } from "next/headers";
+-import React, { Suspense } from "react";
++import { ReactNode, Suspense } from "react";
+ 
+-const lato = Lato({
+-  weight: ["400", "700", "900"],
+-  subsets: ["latin"],
++const text = localFont({
++  src: "../../styles/fonts/stack-sans-text.woff2",
++  weight: "400 600",
++  fallback: ["system-ui", "sans-serif"],
++});
++
++const headline = localFont({
++  src: "../../styles/fonts/stack-sans-headline.woff2",
++  weight: "600",
++  variable: "--spitzli-headline",
+ });
+ 
+ export async function generateMetadata(): Promise<Metadata> {
+-  const t = await getTranslations("common");
+-  return { title: t("title") };
+-}
++  const t = await getTranslations("spitzli");
++  const title = "Spitzli Cloud Login";
++  const description = "Sign in to manage your apps, databases, and domains.";
++  const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
++  const origin = "https://auth.spitzli.cloud";
++  const image = `${origin}${basePath}/spitzli/login-preview.png`;
+ 
+-export default async function RootLayout({ children }: { children: React.ReactNode }) {
+-  const _headers = await headers();
+-  const { serviceConfig } = getServiceConfig(_headers);
++  return {
++    title: t("title"),
++    description,
++    robots: { index: false, follow: false },
++    icons: {
++      icon: [
++        { url: `${basePath}/favicon.ico`, sizes: "any" },
++        { url: `${basePath}/spitzli/favicon.svg`, type: "image/svg+xml" },
++      ],
++    },
++    openGraph: {
++      type: "website",
++      siteName: "Spitzli Cloud",
++      locale: "en_US",
++      url: `${origin}${basePath}/loginname`,
++      title,
++      description,
++      images: [{ url: image, width: 1200, height: 630, alt: "Spitzli Cloud" }],
++    },
++    twitter: { card: "summary_large_image", title, description, images: [image] },
++  };
++}
+ 
++async function LoginContent({ children }: { children: ReactNode }) {
++  const { serviceConfig } = getServiceConfig(await headers());
+   let languages = LANGS;
+   try {
+     const settings = await getAllowedLanguages({ serviceConfig });
+-    if (settings.allowedLanguages?.length) {
+-      languages = settings.allowedLanguages
+-        .filter((code) => LANGS.find((l) => l.code === code))
+-        .map((code) => getLanguage(code));
++    const allowed = settings.allowedLanguages?.filter((code) => LANGS.some((language) => language.code === code));
++    if (allowed?.length) {
++      languages = allowed.map(getLanguage);
+     }
+-  } catch (e) {
+-    console.error("Failed to load supported languages", e);
++  } catch (error) {
++    console.error("Failed to load supported languages", error);
+   }
+ 
+   return (
+-    <html className={`${lato.className}`} suppressHydrationWarning>
+-      <head />
++    <LanguageProvider>
++      <div className="spitzli-controls">
++        <ThemeSwitch />
++        <div className="spitzli-language">
++          <LanguageSwitcher languages={languages} />
++        </div>
++      </div>
++      {children}
++    </LanguageProvider>
++  );
++}
++
++export default async function RootLayout({ children }: { children: ReactNode }) {
++  const [locale, t] = await Promise.all([getLocale(), getTranslations("spitzli")]);
++  const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
++
++  return (
++    <html
++      lang={locale}
++      dir={locale.startsWith("ar") ? "rtl" : "ltr"}
++      className={`${text.className} ${headline.variable}`}
++      suppressHydrationWarning
++    >
+       <body>
+         <ThemeProvider>
+           <Tooltip.Provider>
+-            <Suspense
+-              fallback={
+-                <BackgroundWrapper
+-                  className={`bg-background-light-600 dark:bg-background-dark-600 relative flex min-h-screen flex-col justify-center`}
+-                >
+-                  <div className="relative mx-auto w-full max-w-[440px] py-8">
+-                    <Skeleton>
+-                      <div className="h-40"></div>
+-                    </Skeleton>
+-                    <div className="flex flex-row items-center justify-end space-x-4 py-4">
+-                      <ThemeSwitch />
+-                    </div>
+-                  </div>
+-                </BackgroundWrapper>
+-              }
+-            >
+-              <LanguageProvider>
+-                <BackgroundWrapper
+-                  className={`bg-background-light-600 dark:bg-background-dark-600 relative flex min-h-screen flex-col justify-center`}
+-                >
+-                  <div className="relative mx-auto w-full max-w-[1100px] py-8">
+-                    <div>{children}</div>
+-                    <div className="mx-auto flex max-w-[440px] flex-row items-center justify-end space-x-4 px-4 py-4 md:max-w-full md:px-8">
+-                      <LanguageSwitcher languages={languages} />
+-                      <ThemeSwitch />
+-                    </div>
+-                  </div>
+-                </BackgroundWrapper>
+-              </LanguageProvider>
+-            </Suspense>
++            <div className="spitzli-shell">
++              <aside className="spitzli-brand">
++                <a className="spitzli-brand__home" href="https://spitzli.cloud/">
++                  {/* eslint-disable-next-line @next/next/no-img-element */}
++                  <img
++                    className="spitzli-brand__logo"
++                    width={150}
++                    height={25}
++                    src={`${basePath}/spitzli/logo.svg`}
++                    alt="Spitzli Cloud"
++                  />
++                </a>
++                {/* eslint-disable-next-line @next/next/no-img-element */}
++                <img
++                  className="spitzli-brand__graphic"
++                  src={`${basePath}/spitzli/hub-animated.svg`}
++                  width={560}
++                  height={493}
++                  alt=""
++                />
++                <div className="spitzli-brand__copy">
++                  <p className="spitzli-brand__tagline">
++                    {t("tagline")} <span>{t("taglineAccent")}</span>
++                  </p>
++                  <p className="spitzli-brand__description">{t("description")}</p>
++                </div>
++              </aside>
++              <main className="spitzli-main">
++                <div className="spitzli-form">
++                  <Suspense
++                    fallback={
++                      <Skeleton>
++                        <div className="h-40" />
++                      </Skeleton>
++                    }
++                  >
++                    <LoginContent>{children}</LoginContent>
++                  </Suspense>
++                </div>
++              </main>
++            </div>
+           </Tooltip.Provider>
+         </ThemeProvider>
+       </body>
+diff --git a/apps/login/src/app/(login)/loginname/page.tsx b/apps/login/src/app/(login)/loginname/page.tsx
+index 72fff97..cf2df5d 100644
+--- a/apps/login/src/app/(login)/loginname/page.tsx
++++ b/apps/login/src/app/(login)/loginname/page.tsx
+@@ -10,8 +10,8 @@ import { getTranslations } from "next-intl/server";
+ import { headers } from "next/headers";
+ 
+ export async function generateMetadata(): Promise<Metadata> {
+-  const t = await getTranslations("loginname");
+-  return { title: t("title") };
++  const t = await getTranslations("spitzli");
++  return { title: t("signInTitle") };
+ }
+ 
+ export default async function Page(props: { searchParams: Promise<Record<string | number | symbol, string | undefined>> }) {
+@@ -54,10 +54,10 @@ export default async function Page(props: { searchParams: Promise<Record<string
+     <DynamicTheme branding={branding}>
+       <div className="flex flex-col space-y-4">
+         <h1>
+-          <Translated i18nKey="title" namespace="loginname" />
++          <Translated i18nKey="signInTitle" namespace="spitzli" />
+         </h1>
+         <p className="ztdl-p">
+-          <Translated i18nKey="description" namespace="loginname" />
++          <Translated i18nKey="signInDescription" namespace="spitzli" />
+         </p>
+       </div>
+ 
+diff --git a/apps/login/src/app/(login)/password/page.tsx b/apps/login/src/app/(login)/password/page.tsx
+index f6c1e71..39b93a6 100644
+--- a/apps/login/src/app/(login)/password/page.tsx
++++ b/apps/login/src/app/(login)/password/page.tsx
+@@ -50,29 +50,31 @@ export default async function Page(props: { searchParams: Promise<Record<string
+     organization: organization ?? sessionFactors?.factors?.user?.organizationId ?? defaultOrganization,
+   });
+ 
+-  return (
+-    <DynamicTheme branding={branding}>
+-      <div className="flex flex-col space-y-4">
+-        <h1>
+-          <Translated i18nKey="verify.title" namespace="password" />
+-        </h1>
+-        <p className="ztdl-p">
+-          <Translated i18nKey="verify.description" namespace="password" />
+-        </p>
++  const heading = (
++    <div className="flex flex-col space-y-4">
++      <h1>
++        <Translated i18nKey="verify.title" namespace="password" />
++      </h1>
++      <p className="ztdl-p">
++        <Translated i18nKey="verify.description" namespace="password" />
++      </p>
+ 
+-        {sessionFactors ? (
+-          <UserAvatar
+-            loginName={loginName ?? sessionFactors.factors?.user?.loginName}
+-            displayName={sessionFactors.factors?.user?.displayName}
+-            showDropdown
+-            searchParams={searchParams}
+-          ></UserAvatar>
+-        ) : loginName ? (
+-          <UserAvatar loginName={loginName} displayName={loginName} showDropdown searchParams={searchParams}></UserAvatar>
+-        ) : null}
+-      </div>
++      {sessionFactors ? (
++        <UserAvatar
++          loginName={loginName ?? sessionFactors.factors?.user?.loginName}
++          displayName={sessionFactors.factors?.user?.displayName}
++          showDropdown
++          searchParams={searchParams}
++        ></UserAvatar>
++      ) : loginName ? (
++        <UserAvatar loginName={loginName} displayName={loginName} showDropdown searchParams={searchParams}></UserAvatar>
++      ) : null}
++    </div>
++  );
+ 
+-      <div className="w-full">
++  return (
++    <DynamicTheme branding={branding}>
++      <div className="spitzli-flow">
+         {/* Only warn when there is no loginName to continue with (e.g. a direct visit
+             without searchParams). A failed session lookup alone is not an error: the
+             form still works via the user-search fallback in sendPassword, and under
+@@ -85,14 +87,18 @@ export default async function Page(props: { searchParams: Promise<Record<string
+           </div>
+         )}
+ 
+-        {loginName && (
++        {loginName ? (
+           <PasswordForm
+             loginName={loginName}
+             requestId={requestId}
+             organization={organization} // stick to "organization" as we still want to do user discovery based on the searchParams not the default organization, later the organization is determined by the found user
+             defaultOrganization={defaultOrganization}
+             loginSettings={loginSettings}
+-          />
++          >
++            {heading}
++          </PasswordForm>
++        ) : (
++          heading
+         )}
+       </div>
+     </DynamicTheme>
+diff --git a/apps/login/src/app/(login)/register/page.tsx b/apps/login/src/app/(login)/register/page.tsx
+index 2b3b538..11a1d76 100644
+--- a/apps/login/src/app/(login)/register/page.tsx
++++ b/apps/login/src/app/(login)/register/page.tsx
+@@ -18,8 +18,8 @@ import { getTranslations } from "next-intl/server";
+ import { headers } from "next/headers";
+ 
+ export async function generateMetadata(): Promise<Metadata> {
+-  const t = await getTranslations("register");
+-  return { title: t("title") };
++  const t = await getTranslations("spitzli");
++  return { title: t("registerTitle") };
+ }
+ 
+ export default async function Page(props: { searchParams: Promise<Record<string | number | symbol, string | undefined>> }) {
+@@ -55,7 +55,7 @@ export default async function Page(props: { searchParams: Promise<Record<string
+       <DynamicTheme branding={branding}>
+         <div className="flex flex-col space-y-4">
+           <h1>
+-            <Translated i18nKey="title" namespace="register" />
++            <Translated i18nKey="registerTitle" namespace="spitzli" />
+           </h1>
+           <Alert>
+             <Translated i18nKey="unknownContext" namespace="error" />
+@@ -86,10 +86,10 @@ export default async function Page(props: { searchParams: Promise<Record<string
+     <DynamicTheme branding={branding}>
+       <div className="flex flex-col space-y-4">
+         <h1>
+-          <Translated i18nKey="title" namespace="register" />
++          <Translated i18nKey="registerTitle" namespace="spitzli" />
+         </h1>
+         <p className="ztdl-p">
+-          <Translated i18nKey="description" namespace="register" />
++          <Translated i18nKey="registerDescription" namespace="spitzli" />
+         </p>
+       </div>
+ 
+diff --git a/apps/login/src/app/ready/route.ts b/apps/login/src/app/ready/route.ts
+index b228744..2ec55c4 100644
+--- a/apps/login/src/app/ready/route.ts
++++ b/apps/login/src/app/ready/route.ts
+@@ -1,5 +1,6 @@
+ import { applyCustomHeaders } from "@/lib/server/custom-headers";
+ import { createLogger } from "@/lib/server/logger";
++import { checkMcpConsentStore } from "@/lib/server/mcp-consent-store";
+ import { getSessionCookieSecretConfigError, hasSessionCookieSecret } from "@/lib/server/session-cookie-signature";
+ import { NextResponse } from "next/server";
+ 
+@@ -36,6 +37,7 @@ export async function GET() {
+   }
+ 
+   try {
++    await checkMcpConsentStore().catch(() => { throw new Error("MCP decision store is unavailable"); });
+     const headers = new Headers();
+     applyCustomHeaders({
+       set: (key, value) => headers.set(key, value),
+diff --git a/apps/login/src/components/branding-context.tsx b/apps/login/src/components/branding-context.tsx
+index 898a9aa..256ab6f 100644
+--- a/apps/login/src/components/branding-context.tsx
++++ b/apps/login/src/components/branding-context.tsx
+@@ -4,8 +4,7 @@ import { useSyncExternalStore } from "react";
+ 
+ /**
+  * Module-level store for themeMode from branding settings.
+- * This is used instead of React Context because ThemeSwitch in the layout
+- * is a sibling of (not a descendant of) the ThemeWrapper/DynamicTheme tree.
++ * The root theme provider and switch need the policy from the nested login page.
+  */
+ let currentThemeMode = 0; // Default to UNSPECIFIED
+ const listeners = new Set<() => void>();
+@@ -37,5 +36,5 @@ function getSnapshot() {
+  * Ensures ThemeSwitch always sees a consistent snapshot during concurrent renders.
+  */
+ export function useThemeMode(): number {
+-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
++  return useSyncExternalStore(subscribe, getSnapshot, () => 0);
+ }
+diff --git a/apps/login/src/components/button.tsx b/apps/login/src/components/button.tsx
+index 925d721..a344a95 100644
+--- a/apps/login/src/components/button.tsx
++++ b/apps/login/src/components/button.tsx
+@@ -86,7 +86,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+       <button
+         type="button"
+         ref={ref}
+-        className={`${getButtonClasses(size, variant, color, actualRoundness, actualAppearance)} ${className}`}
++        className={clsx(
++          getButtonClasses(size, variant, color, actualRoundness, actualAppearance),
++          variant === ButtonVariants.Primary && color !== ButtonColors.Warn && "spitzli-primary",
++          className,
++        )}
+         {...props}
+       >
+         {children}
+diff --git a/apps/login/src/components/dynamic-theme.tsx b/apps/login/src/components/dynamic-theme.tsx
+index 701d9c2..afee8db 100644
+--- a/apps/login/src/components/dynamic-theme.tsx
++++ b/apps/login/src/components/dynamic-theme.tsx
+@@ -1,134 +1,13 @@
+ "use client";
+ 
+-import { Logo } from "@/components/logo";
+-import { useResponsiveLayout } from "@/lib/theme-hooks";
+ import { BrandingSettings } from "@zitadel/proto/zitadel/settings/v2/branding_settings_pb";
+-import React, { Children, ReactNode } from "react";
+-import { Card } from "./card";
++import { ReactNode } from "react";
+ import { ThemeWrapper } from "./theme-wrapper";
+ 
+-/**
+- * DynamicTheme component handles layout switching between traditional top-to-bottom
+- * and modern side-by-side layouts based on NEXT_PUBLIC_THEME_LAYOUT.
+- *
+- * For side-by-side layout:
+- * - First child: Goes to left side (title, description, etc.)
+- * - Second child: Goes to right side (forms, buttons, etc.)
+- * - Single child: Falls back to right side for backward compatibility
+- *
+- * For top-to-bottom layout:
+- * - All children rendered in traditional centered layout
+- */
+-export function DynamicTheme({
+-  branding,
+-  children,
+-}: {
+-  children: ReactNode | ((isSideBySide: boolean) => ReactNode);
+-  branding?: BrandingSettings;
+-}) {
+-  const { isSideBySide } = useResponsiveLayout();
+-
+-  // Resolve children immediately to avoid passing functions through React
+-  const actualChildren: ReactNode = React.useMemo(() => {
+-    if (typeof children === "function") {
+-      return (children as (isSideBySide: boolean) => ReactNode)(isSideBySide);
+-    }
+-    return children;
+-  }, [children, isSideBySide]);
+-
++export function DynamicTheme({ branding, children }: { branding?: BrandingSettings; children: ReactNode }) {
+   return (
+     <ThemeWrapper branding={branding}>
+-      {isSideBySide
+-        ? // Side-by-side layout: first child goes left, second child goes right
+-          (() => {
+-            const childArray = Children.toArray(actualChildren);
+-            const leftContent = childArray[0] || null;
+-            const rightContent = childArray[1] || null;
+-
+-            // If there's only one child, it's likely the old format - keep it on the right side
+-            const hasLeftRightStructure = childArray.length === 2;
+-
+-            return (
+-              <div className="relative mx-auto w-full max-w-[1100px] px-8 py-4">
+-                <Card>
+-                  <div className="flex min-h-[400px]">
+-                    {/* Left side: First child + branding */}
+-                    <div className="from-primary-50 to-primary-100 dark:from-primary-900/20 dark:to-primary-800/20 flex w-1/2 flex-col justify-center bg-gradient-to-br p-4 lg:p-8">
+-                      <div className="mx-auto max-w-[440px] space-y-8">
+-                        {/* Logo and branding */}
+-                        {branding && (
+-                          <Logo
+-                            lightSrc={branding.lightTheme?.logoUrl}
+-                            darkSrc={branding.darkTheme?.logoUrl}
+-                            height={150}
+-                            width={150}
+-                          />
+-                        )}
+-
+-                        {/* First child content (title, description) - only if we have left/right structure */}
+-                        {hasLeftRightStructure && (
+-                          <div className="flex flex-col items-start space-y-4 text-left">
+-                            {/* Apply larger styling to the content */}
+-                            <div className="space-y-6 [&_h1]:text-left [&_h1]:text-4xl [&_h1]:leading-tight [&_h1]:text-gray-900 [&_h1]:lg:text-4xl [&_h1]:dark:text-white [&_p]:text-left [&_p]:leading-relaxed [&_p]:text-gray-700 [&_p]:dark:text-gray-300">
+-                              {leftContent}
+-                            </div>
+-                          </div>
+-                        )}
+-                      </div>
+-                    </div>
+-
+-                    {/* Right side: Second child (form) or single child if old format */}
+-                    <div className="flex w-1/2 items-center justify-center p-4 lg:p-8">
+-                      <div className="w-full max-w-[440px]">
+-                        <div className="space-y-6">{hasLeftRightStructure ? rightContent : leftContent}</div>
+-                      </div>
+-                    </div>
+-                  </div>
+-                </Card>
+-              </div>
+-            );
+-          })()
+-        : // Traditional top-to-bottom layout - center title/description, left-align forms
+-          (() => {
+-            const childArray = Children.toArray(actualChildren);
+-            const titleContent = childArray[0] || null;
+-            const formContent = childArray[1] || null;
+-            const hasMultipleChildren = childArray.length > 1;
+-
+-            return (
+-              <div className="relative mx-auto w-full max-w-[440px] px-4 py-4">
+-                <Card>
+-                  <div className="mx-auto flex flex-col items-center space-y-8">
+-                    <div className="relative flex flex-row items-center justify-center">
+-                      {branding && (
+-                        <Logo
+-                          lightSrc={branding.lightTheme?.logoUrl}
+-                          darkSrc={branding.darkTheme?.logoUrl}
+-                          height={150}
+-                          width={150}
+-                        />
+-                      )}
+-                    </div>
+-
+-                    {hasMultipleChildren ? (
+-                      <>
+-                        {/* Title and description - center aligned */}
+-                        <div className="mb-4 flex w-full flex-col items-center text-center">{titleContent}</div>
+-
+-                        {/* Form content - left aligned */}
+-                        <div className="w-full">{formContent}</div>
+-                      </>
+-                    ) : (
+-                      // Single child - use original behavior
+-                      <div className="w-full">{actualChildren}</div>
+-                    )}
+-
+-                    <div className="flex flex-row justify-between"></div>
+-                  </div>
+-                </Card>
+-              </div>
+-            );
+-          })()}
++      <div className="spitzli-flow">{children}</div>
+     </ThemeWrapper>
+   );
+ }
+diff --git a/apps/login/src/components/input.tsx b/apps/login/src/components/input.tsx
+index bbc30d0..426b4d7 100644
+--- a/apps/login/src/components/input.tsx
++++ b/apps/login/src/components/input.tsx
+@@ -66,7 +66,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(
+         <input
+           suppressHydrationWarning
+           ref={ref}
+-          className={styles(!!error, !!disabled, actualRoundness)}
++          className={clsx("spitzli-field", styles(!!error, !!disabled, actualRoundness))}
++          aria-invalid={error ? true : undefined}
+           defaultValue={defaultValue}
+           required={required}
+           disabled={disabled}
+diff --git a/apps/login/src/components/language-switcher.tsx b/apps/login/src/components/language-switcher.tsx
+index 4e15375..73029ae 100644
+--- a/apps/login/src/components/language-switcher.tsx
++++ b/apps/login/src/components/language-switcher.tsx
+@@ -2,11 +2,11 @@
+ 
+ import { setLanguageCookie } from "@/lib/actions/language";
+ import { Lang } from "@/lib/i18n";
+-import { APPEARANCE_STYLES, getComponentRoundness, getThemeConfig } from "@/lib/theme";
++import { getComponentRoundness } from "@/lib/theme";
+ import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from "@headlessui/react";
+-import { CheckIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
++import { CheckIcon, GlobeAltIcon } from "@heroicons/react/24/outline";
+ import clsx from "clsx";
+-import { useLocale } from "next-intl";
++import { useLocale, useTranslations } from "next-intl";
+ import { useRouter } from "next/navigation";
+ import { useState } from "react";
+ 
+@@ -15,17 +15,10 @@ function getLanguageSwitcherRoundness(): string {
+   return getComponentRoundness("button");
+ }
+ 
+-// Helper function to get card appearance styles for the language switcher
+-function getLanguageSwitcherCardAppearance(): string {
+-  const themeConfig = getThemeConfig();
+-  const appearance = APPEARANCE_STYLES[themeConfig.appearance];
+-  return appearance?.card || "bg-black/5 dark:bg-white/5"; // Fallback to current styling
+-}
+-
+ export function LanguageSwitcher({ languages }: { languages: Lang[] }) {
+   const currentLocale = useLocale();
++  const t = useTranslations("spitzli");
+   const switcherRoundness = getLanguageSwitcherRoundness();
+-  const cardAppearance = getLanguageSwitcherCardAppearance();
+ 
+   const [selected, setSelected] = useState(languages.find((l) => l.code === currentLocale) || languages[0]);
+ 
+@@ -41,23 +34,17 @@ export function LanguageSwitcher({ languages }: { languages: Lang[] }) {
+   };
+ 
+   return (
+-    <div className="w-32">
++    <div>
+       <Listbox value={selected} onChange={handleChange}>
+-        <ListboxButton
+-          className={clsx(
+-            `relative block w-full py-1.5 pr-8 pl-3 text-left text-sm/6 text-black dark:text-white ${switcherRoundness}`,
+-            cardAppearance,
+-            "focus:outline-none data-[focus]:outline-2 data-[focus]:-outline-offset-2 data-[focus]:outline-white/25",
+-          )}
+-        >
+-          {selected.name}
+-          <ChevronDownIcon className="group pointer-events-none absolute top-2.5 right-2.5 size-4" aria-hidden="true" />
++        <ListboxButton aria-label={t("language", { language: selected.name })}>
++          <GlobeAltIcon className="size-4" aria-hidden="true" />
++          <span>{selected.code.toUpperCase()}</span>
+         </ListboxButton>
+         <ListboxOptions
+-          anchor="bottom"
++          anchor="bottom end"
+           transition
+           className={clsx(
+-            `bg-background-light-500 dark:bg-background-dark-500 w-[var(--button-width)] rounded-md border border-black/5 p-1 [--anchor-gap:var(--spacing-1)] focus:outline-none dark:border-white/5`,
++            `bg-background-light-500 dark:bg-background-dark-500 w-40 rounded-md border border-black/5 p-1 [--anchor-gap:var(--spacing-1)] focus:outline-none dark:border-white/5`,
+             "transition duration-100 ease-in data-[leave]:data-[closed]:opacity-0",
+           )}
+         >
+diff --git a/apps/login/src/components/password-form.test.tsx b/apps/login/src/components/password-form.test.tsx
+index 68b2842..b16cd1f 100644
+--- a/apps/login/src/components/password-form.test.tsx
++++ b/apps/login/src/components/password-form.test.tsx
+@@ -1,6 +1,6 @@
+-import { sendPassword } from "@/lib/actions/password";
++import { resetPassword, sendPassword } from "@/lib/actions/password";
+ import { handleServerActionResponse } from "@/lib/client-utils";
+-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+ import { afterEach, describe, expect, test, vi } from "vitest";
+ import { PasswordForm } from "./password-form";
+ 
+@@ -22,7 +22,10 @@ vi.mock("@/lib/client-utils", () => ({
+ }));
+ 
+ describe("PasswordForm", () => {
+-  afterEach(cleanup);
++  afterEach(() => {
++    cleanup();
++    vi.clearAllMocks();
++  });
+ 
+   test("should autofocus the password input on mount", () => {
+     const { getByTestId } = render(<PasswordForm loginSettings={undefined} loginName="test@example.com" />);
+@@ -48,4 +51,38 @@ describe("PasswordForm", () => {
+       expect.objectContaining({ loginName: "test@example.com", requestId: "oidc_123" }),
+     );
+   });
++
++  test("opens recovery before sending and preserves the authorization request", async () => {
++    vi.mocked(resetPassword).mockResolvedValueOnce({});
++    render(
++      <PasswordForm
++        loginSettings={undefined}
++        loginName="test@example.com"
++        organization="organization"
++        requestId="request"
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId("reset-button"));
++    expect(screen.getByRole("heading", { name: "resetTitle" })).toBeVisible();
++    expect(resetPassword).not.toHaveBeenCalled();
++
++    fireEvent.click(screen.getByRole("button", { name: "sendReset" }));
++    expect(await screen.findByRole("heading", { name: "resetSentTitle" })).toBeVisible();
++    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "backToSignIn" })]);
++    expect(resetPassword).toHaveBeenCalledWith(
++      expect.objectContaining({ loginName: "test@example.com", organization: "organization", requestId: "request" }),
++    );
++  });
++
++  test("keeps the recovery form usable when sending fails", async () => {
++    vi.mocked(resetPassword).mockRejectedValueOnce(new Error("network error"));
++    render(<PasswordForm loginSettings={undefined} loginName="test@example.com" />);
++
++    fireEvent.click(screen.getByTestId("reset-button"));
++    fireEvent.click(screen.getByRole("button", { name: "sendReset" }));
++
++    expect(await screen.findByText("errors.couldNotSendResetLink")).toBeVisible();
++    expect(screen.getByRole("button", { name: "sendReset" })).toBeEnabled();
++  });
+ });
+diff --git a/apps/login/src/components/password-form.tsx b/apps/login/src/components/password-form.tsx
+index 8f4c45a..eb1724f 100644
+--- a/apps/login/src/components/password-form.tsx
++++ b/apps/login/src/components/password-form.tsx
+@@ -8,9 +8,9 @@ import { ChecksSchema } from "@zitadel/proto/zitadel/session/v2/session_service_
+ import { LoginSettings } from "@zitadel/proto/zitadel/settings/v2/login_settings_pb";
+ import { useTranslations } from "next-intl";
+ import { useRouter } from "next/navigation";
+-import { useState } from "react";
++import { ReactNode, useState } from "react";
+ import { useForm } from "react-hook-form";
+-import { Alert, AlertType } from "./alert";
++import { Alert } from "./alert";
+ import { BackButton } from "./back-button";
+ import { Button, ButtonVariants } from "./button";
+ import { TextInput } from "./input";
+@@ -28,16 +28,17 @@ type Props = {
+   organization?: string;
+   defaultOrganization?: string;
+   requestId?: string;
++  children?: ReactNode;
+ };
+ 
+-export function PasswordForm({ loginSettings, loginName, organization, defaultOrganization, requestId }: Props) {
++export function PasswordForm({ loginSettings, loginName, organization, defaultOrganization, requestId, children }: Props) {
+   const { register, handleSubmit, formState } = useForm<Inputs>({
+     mode: "onChange",
+   });
+ 
+   const t = useTranslations("password");
+-
+-  const [info, setInfo] = useState<string>("");
++  const brand = useTranslations("spitzli");
++  const [view, setView] = useState<"signIn" | "recover" | "sent">("signIn");
+   const [error, setError] = useState<string>("");
+ 
+   const [loading, setLoading] = useState<boolean>(false);
+@@ -70,95 +71,136 @@ export function PasswordForm({ loginSettings, loginName, organization, defaultOr
+     }
+   }
+ 
+-  async function resetPasswordAndContinue() {
++  async function sendResetLink() {
+     setError("");
+-    setInfo("");
+     setLoading(true);
+-
+-    const response = await resetPassword({
+-      loginName,
+-      organization,
+-      defaultOrganization,
+-      requestId,
+-    })
+-      .catch(() => {
+-        setError(t("errors.couldNotSendResetLink"));
++    try {
++      const response = await runAction(() => resetPassword({ loginName, organization, defaultOrganization, requestId }));
++      if (response && "error" in response) {
++        setError(response.error as string);
+         return;
+-      })
+-      .finally(() => {
+-        setLoading(false);
+-      });
+-
+-    if (response && "error" in response) {
+-      setError(response.error as string);
+-      return;
+-    }
+-
+-    setInfo(t("verify.info.passwordResetSent"));
+-
+-    const params = new URLSearchParams({
+-      loginName: loginName,
+-    });
+-
+-    if (organization) {
+-      params.append("organization", organization);
++      }
++      setView("sent");
++    } catch {
++      setError(t("errors.couldNotSendResetLink"));
++    } finally {
++      setLoading(false);
+     }
++  }
+ 
+-    if (requestId) {
+-      params.append("requestId", requestId);
+-    }
++  if (view === "recover" && !loginSettings?.hidePasswordReset) {
++    return (
++      <div className="spitzli-flow">
++        <RecoveryIllustration file="reset-password.svg" />
++        <div>
++          <h1>{brand("resetTitle")}</h1>
++          <p className="ztdl-p">{brand("resetDescription")}</p>
++        </div>
++        <form
++          onSubmit={(event) => {
++            event.preventDefault();
++            void sendResetLink();
++          }}
++        >
++          <TextInput label={brand("account")} value={loginName} autoComplete="username" readOnly />
++          {error && <Alert>{error}</Alert>}
++          <div className="spitzli-actions">
++            <Button type="submit" disabled={loading}>
++              {loading && <Spinner className="mr-2 h-5 w-5" />}
++              {brand("sendReset")}
++            </Button>
++          </div>
++        </form>
++        <button
++          type="button"
++          className="spitzli-inline-action justify-self-start"
++          disabled={loading}
++          onClick={() => {
++            setError("");
++            setView("signIn");
++          }}
++        >
++          {brand("backToSignIn")}
++        </button>
++      </div>
++    );
++  }
+ 
+-    return router.push("/password/set?" + params);
++  if (view === "sent") {
++    const params = new URLSearchParams();
++    if (organization) params.set("organization", organization);
++    if (requestId) params.set("requestId", requestId);
++    const signIn = params.size ? `/loginname?${params}` : "/loginname";
++    return (
++      <div className="spitzli-flow">
++        <RecoveryIllustration file="check-email.svg" />
++        <div role="status">
++          <h1>{brand("resetSentTitle")}</h1>
++          <p className="ztdl-p">{brand("resetSentDescription", { loginName })}</p>
++        </div>
++        <Button onClick={() => router.replace(signIn)}>{brand("backToSignIn")}</Button>
++      </div>
++    );
+   }
+ 
+   return (
+-    <>
++    <div className="spitzli-flow">
++      {children}
+       <form className="w-full">
+         <div className={`${error && "animate-shake transform-gpu"}`}>
+           <TextInput
+             type="password"
+-            autoComplete="password"
++            autoComplete="current-password"
+             autoFocus
+             {...register("password", { required: t("verify.required.password") })}
+             label={t("verify.labels.password")}
+             data-testid="password-text-input"
+           />
+           {!loginSettings?.hidePasswordReset && (
+-            <TextButton onClick={() => resetPasswordAndContinue()} disabled={loading} data-testid="reset-button">
+-              <Translated i18nKey="verify.resetPassword" namespace="password" />
++            <TextButton
++              className="spitzli-inline-action spitzli-reset-link"
++              onClick={() => {
++                setError("");
++                setView("recover");
++              }}
++              type="button"
++              disabled={loading}
++              data-testid="reset-button"
++            >
++              <Translated i18nKey="forgotPassword" namespace="spitzli" />
+             </TextButton>
+           )}
+ 
+           {loginName && <input type="hidden" name="loginName" autoComplete="username" value={loginName} />}
+         </div>
+ 
+-        {info && (
+-          <div className="py-4">
+-            <Alert type={AlertType.INFO}>{info}</Alert>
+-          </div>
+-        )}
+-
+         {error && (
+           <div className="py-4" data-testid="error">
+             <Alert>{error}</Alert>
+           </div>
+         )}
+ 
+-        <div className="mt-8 flex w-full flex-row items-center">
+-          <BackButton data-testid="back-button" />
+-          <span className="flex-grow"></span>
++        <div className="spitzli-actions">
+           <Button
+             type="submit"
+-            className="self-end"
+             variant={ButtonVariants.Primary}
+             disabled={loading || !formState.isValid}
+             onClick={handleSubmit(submitPassword)}
+             data-testid="submit-button"
+           >
+-            {loading && <Spinner className="mr-2 h-5 w-5" />} <Translated i18nKey="verify.submit" namespace="password" />
++            {loading && <Spinner className="mr-2 h-5 w-5" />} <Translated i18nKey="signInAction" namespace="spitzli" />
+           </Button>
++          <BackButton data-testid="back-button" />
+         </div>
+       </form>
+-    </>
++    </div>
++  );
++}
++
++function RecoveryIllustration({ file }: { file: "reset-password.svg" | "check-email.svg" }) {
++  const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
++  return (
++    // eslint-disable-next-line @next/next/no-img-element
++    <img className="spitzli-recovery-illustration" src={`${basePath}/spitzli/${file}`} alt="" />
+   );
+ }
+diff --git a/apps/login/src/components/register-form.tsx b/apps/login/src/components/register-form.tsx
+index 7c818a7..a76cef5 100644
+--- a/apps/login/src/components/register-form.tsx
++++ b/apps/login/src/components/register-form.tsx
+@@ -185,8 +185,7 @@ export function RegisterForm({
+           </div>
+         )}
+ 
+-        <div className="mt-8 flex w-full flex-row items-center justify-between">
+-          <BackButton data-testid="back-button" />
++        <div className="spitzli-actions">
+           <Button
+             type="submit"
+             variant={ButtonVariants.Primary}
+@@ -204,6 +203,7 @@ export function RegisterForm({
+             {loading && <Spinner className="mr-2 h-5 w-5" />}
+             <Translated i18nKey="submit" namespace="register" />
+           </Button>
++          <BackButton data-testid="back-button" />
+         </div>
+       </form>
+     </>
+diff --git a/apps/login/src/components/set-password-form.tsx b/apps/login/src/components/set-password-form.tsx
+index 4cf9028..08822ca 100644
+--- a/apps/login/src/components/set-password-form.tsx
++++ b/apps/login/src/components/set-password-form.tsx
+@@ -261,8 +261,7 @@ export function SetPasswordForm({
+ 
+         {error && <Alert>{error}</Alert>}
+ 
+-        <div className="mt-8 flex w-full flex-row items-center justify-between">
+-          <BackButton data-testid="back-button" />
++        <div className="spitzli-actions">
+           <Button
+             type="submit"
+             variant={ButtonVariants.Primary}
+@@ -272,6 +271,7 @@ export function SetPasswordForm({
+           >
+             {loading && <Spinner className="mr-2 h-5 w-5" />} <Translated i18nKey="set.submit" namespace="password" />
+           </Button>
++          <BackButton data-testid="back-button" />
+         </div>
+       </form>
+     </>
+diff --git a/apps/login/src/components/theme-provider.tsx b/apps/login/src/components/theme-provider.tsx
+index 9ae817f..184a16a 100644
+--- a/apps/login/src/components/theme-provider.tsx
++++ b/apps/login/src/components/theme-provider.tsx
+@@ -1,11 +1,17 @@
+ "use client";
+-import { ThemeProvider as ThemeP } from "next-themes";
++
++import { ThemeMode } from "@zitadel/proto/zitadel/settings/v2/branding_settings_pb";
++import { ThemeProvider as NextThemeProvider } from "next-themes";
+ import { ReactNode } from "react";
++import { useThemeMode } from "./branding-context";
+ 
+ export function ThemeProvider({ children }: { children: ReactNode }) {
++  const mode = useThemeMode();
++  const forcedTheme = mode === ThemeMode.LIGHT ? "light" : mode === ThemeMode.DARK ? "dark" : undefined;
++
+   return (
+-    <ThemeP attribute="class" defaultTheme="system" storageKey="cp-theme" value={{ dark: "dark" }}>
++    <NextThemeProvider attribute="class" defaultTheme="system" storageKey="cp-theme" forcedTheme={forcedTheme}>
+       {children}
+-    </ThemeP>
++    </NextThemeProvider>
+   );
+ }
+diff --git a/apps/login/src/components/theme-switch.tsx b/apps/login/src/components/theme-switch.tsx
+index dd9e9e1..3413de0 100644
+--- a/apps/login/src/components/theme-switch.tsx
++++ b/apps/login/src/components/theme-switch.tsx
+@@ -1,84 +1,43 @@
+ "use client";
+ 
+-import { APPEARANCE_STYLES, getComponentRoundness, getThemeConfig } from "@/lib/theme";
+ import { ComputerDesktopIcon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
+ import { ThemeMode } from "@zitadel/proto/zitadel/settings/v2/branding_settings_pb";
++import { useTranslations } from "next-intl";
+ import { useTheme } from "next-themes";
+ import { useEffect, useState } from "react";
+ import { useThemeMode } from "./branding-context";
+-function getThemeToggleRoundness() {
+-  return getComponentRoundness("themeSwitch");
+-}
+-
+-// Helper function to get card appearance styles for the theme switch wrapper
+-function getThemeSwitchCardAppearance(): string {
+-  const themeConfig = getThemeConfig();
+-  const appearance = APPEARANCE_STYLES[themeConfig.appearance];
+-  return appearance?.card || "bg-black/5 dark:bg-white/5"; // Fallback to current styling
+-}
+ 
+-// Helper function to get selected button styling for clear visibility
+-function getSelectedButtonStyle(isSelected: boolean): string {
+-  const themeConfig = getThemeConfig();
+-
+-  if (!isSelected) {
+-    return "text-gray-400 hover:text-gray-300 dark:text-gray-500 dark:hover:text-gray-400";
+-  }
+-
+-  // Selected state styling based on appearance theme
+-  switch (themeConfig.appearance) {
+-    case "glass":
+-      return "bg-white/30 dark:bg-black/30 text-gray-900 dark:text-white shadow-lg backdrop-blur-sm border border-white/40 dark:border-white/20";
+-    case "material":
+-      return "bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-md";
+-    case "flat":
+-    default:
+-      return "bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700";
+-  }
+-}
++const options = [
++  { value: "light", label: "themeLight", Icon: SunIcon },
++  { value: "system", label: "themeSystem", Icon: ComputerDesktopIcon },
++  { value: "dark", label: "themeDark", Icon: MoonIcon },
++] as const;
+ 
+ export default function ThemeSwitch() {
+-  const [mounted, setMounted] = useState(false);
++  const t = useTranslations("spitzli");
+   const { theme, setTheme } = useTheme();
+-  const themeMode = useThemeMode();
+-  const toggleRoundness = getThemeToggleRoundness();
+-  const cardAppearance = getThemeSwitchCardAppearance();
+-
+-  useEffect(() => {
+-    setMounted(true);
+-  }, []);
++  const mode = useThemeMode();
++  const [mounted, setMounted] = useState(false);
+ 
+-  if (!mounted) return null;
++  useEffect(() => setMounted(true), []);
+ 
+-  // Hide toggle when theme is forced to light or dark only
+-  if (themeMode === ThemeMode.LIGHT || themeMode === ThemeMode.DARK) {
+-    return null;
+-  }
++  if (mode === ThemeMode.LIGHT || mode === ThemeMode.DARK) return null;
+ 
+-  // themeMode is AUTO (1) or UNSPECIFIED (0): show light, system, dark options
+   return (
+-    <div className={`flex space-x-1 p-1 ${toggleRoundness} ${cardAppearance}`}>
+-      <button
+-        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "light")}`}
+-        onClick={() => setTheme("light")}
+-        aria-label="Switch to light mode"
+-      >
+-        <SunIcon className="h-5 w-5" />
+-      </button>
+-      <button
+-        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "system")}`}
+-        onClick={() => setTheme("system")}
+-        aria-label="Switch to system mode"
+-      >
+-        <ComputerDesktopIcon className="h-4 w-4" />
+-      </button>
+-      <button
+-        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "dark")}`}
+-        onClick={() => setTheme("dark")}
+-        aria-label="Switch to dark mode"
+-      >
+-        <MoonIcon className="h-4 w-4" />
+-      </button>
++    <div className="spitzli-theme-switch" role="group" aria-label={t("theme")}>
++      {options.map(({ value, label, Icon }) => (
++        <button
++          key={value}
++          type="button"
++          title={t(label)}
++          aria-label={t(label)}
++          aria-pressed={mounted ? theme === value : undefined}
++          disabled={!mounted}
++          onClick={() => setTheme(value)}
++        >
++          <Icon className="size-4" aria-hidden="true" />
++        </button>
++      ))}
+     </div>
+   );
+ }
+diff --git a/apps/login/src/components/theme-wrapper.tsx b/apps/login/src/components/theme-wrapper.tsx
+index e601cae..c789ec0 100644
+--- a/apps/login/src/components/theme-wrapper.tsx
++++ b/apps/login/src/components/theme-wrapper.tsx
+@@ -2,7 +2,6 @@
+ 
+ import { setTheme } from "@/helpers/colors";
+ import { BrandingSettings, ThemeMode } from "@zitadel/proto/zitadel/settings/v2/branding_settings_pb";
+-import { useTheme } from "next-themes";
+ import { ReactNode, useEffect, useLayoutEffect } from "react";
+ import { setThemeMode } from "./branding-context";
+ 
+@@ -12,8 +11,6 @@ type Props = {
+ };
+ 
+ export const ThemeWrapper = ({ children, branding }: Props) => {
+-  const { setTheme: setNextTheme } = useTheme();
+-
+   useEffect(() => {
+     setTheme(document, branding);
+   }, [branding]);
+@@ -78,43 +75,9 @@ export const ThemeWrapper = ({ children, branding }: Props) => {
+     };
+   }, [branding?.fontUrl]);
+ 
+-  // Publish themeMode to the module-level store so ThemeSwitch can read it
+-  useEffect(() => {
+-    setThemeMode(branding?.themeMode ?? ThemeMode.UNSPECIFIED);
+-  }, [branding?.themeMode]);
+-
+-  // Handle branding themeMode to force specific theme.
+-  // Uses useLayoutEffect to apply before paint and writes the forced value
+-  // to localStorage so next-themes doesn't fall back to system default.
+   useLayoutEffect(() => {
+-    if (branding?.themeMode !== undefined) {
+-      switch (branding.themeMode) {
+-        case ThemeMode.LIGHT:
+-          document.documentElement.classList.remove("dark");
+-          try {
+-            localStorage.setItem("cp-theme", "light");
+-          } catch {
+-            /* localStorage unavailable (e.g. private mode) */
+-          }
+-          setNextTheme("light");
+-          break;
+-        case ThemeMode.DARK:
+-          document.documentElement.classList.add("dark");
+-          try {
+-            localStorage.setItem("cp-theme", "dark");
+-          } catch {
+-            /* localStorage unavailable (e.g. private mode) */
+-          }
+-          setNextTheme("dark");
+-          break;
+-        case ThemeMode.AUTO:
+-        case ThemeMode.UNSPECIFIED:
+-        default:
+-          setNextTheme("system");
+-          break;
+-      }
+-    }
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
++    setThemeMode(branding?.themeMode ?? ThemeMode.UNSPECIFIED);
++    return () => setThemeMode(ThemeMode.UNSPECIFIED);
+   }, [branding?.themeMode]);
+ 
+   return <div>{children}</div>;
+diff --git a/apps/login/src/components/username-form.tsx b/apps/login/src/components/username-form.tsx
+index 33ded05..498ad94 100644
+--- a/apps/login/src/components/username-form.tsx
++++ b/apps/login/src/components/username-form.tsx
+@@ -9,7 +9,6 @@ import { useRouter } from "next/navigation";
+ import { useCallback, useEffect, useState } from "react";
+ import { useForm } from "react-hook-form";
+ import { Alert } from "./alert";
+-import { BackButton } from "./back-button";
+ import { Button, ButtonVariants } from "./button";
+ import { TextInput } from "./input";
+ import { Spinner } from "./spinner";
+@@ -116,25 +115,6 @@ export function UsernameForm({
+             data-testid="username-text-input"
+             suffix={hideSuffix ? undefined : suffix}
+           />
+-          {allowRegister && (
+-            <TextButton
+-              onClick={() => {
+-                const registerParams = new URLSearchParams();
+-                if (organization) {
+-                  registerParams.append("organization", organization);
+-                }
+-                if (requestId) {
+-                  registerParams.append("requestId", requestId);
+-                }
+-
+-                router.push("/register?" + registerParams);
+-              }}
+-              disabled={loading}
+-              data-testid="register-button"
+-            >
+-              <Translated i18nKey="register" namespace="loginname" />
+-            </TextButton>
+-          )}
+         </div>
+ 
+         {error && (
+@@ -142,13 +122,10 @@ export function UsernameForm({
+             <Alert>{error}</Alert>
+           </div>
+         )}
+-        <div className="mt-4 flex w-full flex-row items-center">
+-          <BackButton data-testid="back-button" />
+-          <span className="flex-grow"></span>
++        <div className="spitzli-actions">
+           <Button
+             data-testid="submit-button"
+             type="submit"
+-            className="self-end"
+             variant={ButtonVariants.Primary}
+             disabled={loading || !formState.isValid}
+             onClick={handleSubmit((e) => submitLoginName(e, organization))}
+@@ -157,6 +134,30 @@ export function UsernameForm({
+             <Translated i18nKey="submit" namespace="loginname" />
+           </Button>
+         </div>
++        {allowRegister && (
++          <div className="spitzli-register-link">
++            <Translated i18nKey="newHere" namespace="spitzli" />
++            <TextButton
++              inline
++              className="spitzli-inline-action"
++              onClick={() => {
++                const registerParams = new URLSearchParams();
++                if (organization) {
++                  registerParams.append("organization", organization);
++                }
++                if (requestId) {
++                  registerParams.append("requestId", requestId);
++                }
++
++                router.push("/register?" + registerParams);
++              }}
++              disabled={loading}
++              data-testid="register-button"
++            >
++              <Translated i18nKey="registerAction" namespace="spitzli" />
++            </TextButton>
++          </div>
++        )}
+       </form>
+     </>
+   );
+diff --git a/apps/login/src/lib/server/flow-initiation.ts b/apps/login/src/lib/server/flow-initiation.ts
+index 35239dc..0f7611d 100644
+--- a/apps/login/src/lib/server/flow-initiation.ts
++++ b/apps/login/src/lib/server/flow-initiation.ts
+@@ -10,6 +10,7 @@ import { sendLoginname } from "@/lib/actions/loginname";
+ import { shouldUILocalesOverrideCookie } from "@/lib/i18n";
+ import { idpTypeToSlug } from "@/lib/idp";
+ import { buildCSP } from "@/lib/server/csp";
++import { callbackMatches, classifyMcpRequest, mcpProfile } from "@/lib/server/mcp-consent-policy";
+ import { createLogger } from "@/lib/server/logger";
+ import { constructUrl } from "@/lib/server/service-url";
+ import { findValidSession } from "@/lib/server/session";
+@@ -251,7 +252,28 @@ export interface FlowInitiationParams {
+ export async function handleOIDCFlowInitiation(params: FlowInitiationParams): Promise<NextResponse> {
+   const { serviceConfig, requestId, sessions, sessionCookies, request } = params;
+ 
+-  const { authRequest } = await getAuthRequest({ serviceConfig, authRequestId: requestId.replace("oidc_", "") });
++  const authRequestId = requestId.replace("oidc_", "");
++  const { authRequest } = await getAuthRequest({ serviceConfig, authRequestId });
++  const profile = mcpProfile();
++  if (profile && authRequest) {
++    const policy = classifyMcpRequest(profile, authRequest);
++    if (typeof policy === "number") {
++      const { callbackUrl } = await createCallback({
++        serviceConfig,
++        req: create(CreateCallbackRequestSchema, {
++          authRequestId,
++          callbackKind: { case: "error", value: { error: policy } },
++        }),
++      });
++      if (!callbackMatches(authRequest.redirectUri, callbackUrl)) {
++        return NextResponse.json({ error: "Unexpected MCP callback destination" }, { status: 400 });
++      }
++      return NextResponse.redirect(callbackUrl, {
++        status: 303,
++        headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
++      });
++    }
++  }
+ 
+   const locale = getValidLocaleFromUILocales(authRequest?.uiLocales);
+   if (locale) {
+diff --git a/apps/login/src/lib/server/signed-proof.ts b/apps/login/src/lib/server/signed-proof.ts
+index 3aea214..fe970e0 100644
+--- a/apps/login/src/lib/server/signed-proof.ts
++++ b/apps/login/src/lib/server/signed-proof.ts
+@@ -14,7 +14,7 @@ const VERSION = "v1";
+  * Purposes a signed proof can be issued for. Each purpose gets its own HKDF-derived key, so a proof
+  * issued for one purpose can never be replayed as a proof for another one.
+  */
+-export type SignedProofPurpose = "verification-check" | "idp-flow" | "device-code";
++export type SignedProofPurpose = "verification-check" | "idp-flow" | "device-code" | "mcp-consent";
+ 
+ function computeSignature(secret: string, purpose: SignedProofPurpose, fields: string[], expiresAt: number): string {
+   // JSON array encoding keeps the fields unambiguous (no delimiter injection through any field)
+diff --git a/apps/login/src/lib/server/zitadel.ts b/apps/login/src/lib/server/zitadel.ts
+index aa9043a..55d911d 100644
+--- a/apps/login/src/lib/server/zitadel.ts
++++ b/apps/login/src/lib/server/zitadel.ts
+@@ -5,7 +5,8 @@ import { Client, create, Duration } from "@zitadel/client";
+ import { makeReqCtx } from "@zitadel/client/v2";
+ import { IdentityProviderService } from "@zitadel/proto/zitadel/idp/v2/idp_service_pb";
+ import { OrganizationSchema, TextQueryMethod } from "@zitadel/proto/zitadel/object/v2/object_pb";
+-import { CreateCallbackRequest, OIDCService } from "@zitadel/proto/zitadel/oidc/v2/oidc_service_pb";
++import { CreateCallbackRequest, CreateCallbackResponseSchema, OIDCService } from "@zitadel/proto/zitadel/oidc/v2/oidc_service_pb";
++import { callbackMatches, classifyMcpRequest, consentLink, mcpProfile, validConsentProof } from "./mcp-consent-policy";
+ import { Organization } from "@zitadel/proto/zitadel/org/v2/org_pb";
+ import { OrganizationService } from "@zitadel/proto/zitadel/org/v2/org_service_pb";
+ import { CreateResponseRequest, SAMLService } from "@zitadel/proto/zitadel/saml/v2/saml_service_pb";
+@@ -1095,10 +1096,37 @@ export async function authorizeOrDenyDeviceAuthorization({
+   });
+ }
+ 
+-export async function createCallback({ serviceConfig, req }: WithServiceConfig<{ req: CreateCallbackRequest }>) {
++export async function createCallback({
++  serviceConfig,
++  req,
++  mcpConsentProof,
++}: WithServiceConfig<{ req: CreateCallbackRequest; mcpConsentProof?: string }>) {
+   const oidcService = await createServiceForHost(OIDCService, serviceConfig);
++  const profile = mcpProfile();
++  if (!profile || req.callbackKind.case !== "session") return oidcService.createCallback(req);
++
++  const { authRequest } = await oidcService.getAuthRequest({ authRequestId: req.authRequestId });
++  if (!authRequest) throw new Error("Missing OIDC authorization request");
++  const policy = classifyMcpRequest(profile, authRequest);
++  if (policy === "unrelated") return oidcService.createCallback(req);
+ 
+-  return oidcService.createCallback(req);
++  if (policy === "consent" && !mcpConsentProof) {
++    return create(CreateCallbackResponseSchema, {
++      callbackUrl: consentLink(profile, serviceConfig, authRequest, req.authRequestId, req.callbackKind.value),
++    });
++  }
++  if (policy === "consent" && !validConsentProof(
++    profile, serviceConfig, authRequest, req.authRequestId, req.callbackKind.value, mcpConsentProof ?? "", "allow",
++  )) throw new Error("Invalid MCP consent proof");
++
++  const response = await oidcService.createCallback(policy === "consent" ? req : {
++    authRequestId: req.authRequestId,
++    callbackKind: { case: "error", value: { error: policy } },
++  });
++  if (!callbackMatches(authRequest.redirectUri, response.callbackUrl)) {
++    throw new Error("Unexpected MCP callback destination");
++  }
++  return response;
+ }
+ 
+ export async function getSAMLRequest({
+diff --git a/apps/login/src/proxy.ts b/apps/login/src/proxy.ts
+index d3366f0..bd6dddf 100644
+--- a/apps/login/src/proxy.ts
++++ b/apps/login/src/proxy.ts
+@@ -36,6 +36,19 @@ export async function proxy(request: NextRequest) {
+   // ZITADEL API (no self-loopback through the load balancer).
+   const responseHeaders = new Headers();
+ 
++  const pathname = request.nextUrl.pathname;
++  if (pathname === "/mcp-consent" || pathname.startsWith("/mcp-consent/")) {
++    return NextResponse.next({
++      request: { headers: requestHeaders },
++      headers: {
++        "Content-Security-Policy": buildCSP({ serviceUrl: baseUrl }) + "; base-uri 'none'",
++        "X-Frame-Options": "DENY",
++        "Referrer-Policy": "same-origin",
++        "Cache-Control": "no-store",
++      },
++    });
++  }
++
+   const cspFetchEnabled = process.env.CSP_FETCH_ENABLED !== "false";
+ 
+   if (cspFetchEnabled) {
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index caaa5e4..c656c26 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -228,6 +228,9 @@ importers:
+       '@radix-ui/react-tooltip':
+         specifier: ^1.2.8
+         version: 1.2.16(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
++      '@redis/client':
++        specifier: 6.4.0
++        version: 6.4.0(@opentelemetry/api@1.9.1)
+       '@tailwindcss/forms':
+         specifier: ^0.5.11
+         version: 0.5.11(tailwindcss@4.3.3)
+@@ -4243,6 +4246,18 @@ packages:
+     peerDependencies:
+       react: ^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1
+ 
++  '@redis/client@6.4.0':
++    resolution: {integrity: sha512-XEFSX0W1BUVFwtWC41vk5P/U5CqvacBWypFbmYHdF1gJeIYWWmEzsM2R5mPb+65SdODFQk7xuuMPFP6s1t9nhw==}
++    engines: {node: '>= 20.0.0'}
++    peerDependencies:
++      '@node-rs/xxhash': ^1.1.0
++      '@opentelemetry/api': '>=1 <2'
++    peerDependenciesMeta:
++      '@node-rs/xxhash':
++        optional: true
++      '@opentelemetry/api':
++        optional: true
++
+   '@rolldown/binding-android-arm64@1.0.0-rc.4':
+     resolution: {integrity: sha512-vRq9f4NzvbdZavhQbjkJBx7rRebDKYR9zHfO/Wg486+I7bSecdUapzCm5cyXoK+LHokTxgSq7A5baAXUZkIz0w==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+@@ -4901,6 +4916,7 @@ packages:
+ 
+   '@tanstack/angular-query-experimental@5.101.4':
+     resolution: {integrity: sha512-6JznduBS7eTKRLGl2RoI+Y0nBLayJrbGQPyn8DLsJrNimYPLlUyIZV9GZLsq3aYoyjuaxwbDRWz2eZEWhtSk3Q==}
++    deprecated: 'Moved to @tanstack/angular-query (devtools in @tanstack/angular-query-devtools). Migration guide: https://tanstack.com/query/latest/docs/framework/angular/guides/migrating-from-experimental'
+     peerDependencies:
+       '@angular/common': '>=16.0.0'
+       '@angular/core': '>=16.0.0'
+@@ -14890,6 +14906,10 @@ snapshots:
+     dependencies:
+       react: 19.3.1
+ 
++  '@redis/client@6.4.0(@opentelemetry/api@1.9.1)':
++    optionalDependencies:
++      '@opentelemetry/api': 1.9.1
++
+   '@rolldown/binding-android-arm64@1.0.0-rc.4':
+     optional: true
+ 

@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
-use provider::Error;
+use provider::{Error, LOG_FOLLOW_TIMEOUT, LOG_MESSAGE_LIMIT, LogStream};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde::Deserialize;
+use wire::private::{LogChannel, RuntimeLogRecord};
 
 const BASE: &str = "http://docker/v1.44";
 const OWNER: &str = "io.spitzli.provider";
@@ -28,6 +29,7 @@ struct Inspection {
 #[serde(rename_all = "PascalCase")]
 struct Config {
     labels: Option<BTreeMap<String, String>>,
+    tty: bool,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +48,7 @@ struct Health {
 
 pub struct Container {
     id: String,
+    tty: bool,
     pub generation: u32,
     pub operation: i64,
     pub ready: bool,
@@ -116,6 +119,7 @@ impl Engine {
                 .is_none_or(|health| health.status == "healthy");
         Ok(Some(Container {
             id: info.id,
+            tty: info.config.tty,
             generation,
             operation,
             ready,
@@ -216,6 +220,24 @@ impl Engine {
         accepted(reply)
     }
 
+    pub fn logs(&self, container: &Container, tail: u32, follow: bool) -> Result<LogStream, Error> {
+        if container.tty {
+            return Err(Error::Unavailable);
+        }
+        let url = format!(
+            "{BASE}/containers/{}/logs?stdout=true&stderr=true&timestamps=true&follow={follow}&tail={tail}",
+            container.id
+        );
+        let timeout = if follow {
+            LOG_FOLLOW_TIMEOUT
+        } else {
+            Duration::from_secs(5)
+        };
+        // Docker can hold the HTTP headers until a quiet container writes its first log.
+        let request = self.client.get(url).timeout(timeout);
+        Ok(Box::pin(log_records(request)))
+    }
+
     async fn request(&self, verb: Method, path: &str) -> Result<Response, Error> {
         self.client
             .request(verb, format!("{BASE}{path}"))
@@ -230,5 +252,126 @@ fn accepted(reply: Response) -> Result<(), Error> {
         Ok(())
     } else {
         Err(Error::Unavailable)
+    }
+}
+
+// Docker's non-TTY output uses an eight-byte header and a big-endian payload length.
+fn log_records(
+    request: reqwest::RequestBuilder,
+) -> impl futures_util::Stream<Item = Result<RuntimeLogRecord, Error>> {
+    async_stream::try_stream! {
+        let mut response = request.send().await.and_then(Response::error_for_status)
+            .map_err(|_| Error::Unavailable)?;
+        let mut frame = LogFrame::default();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unavailable)? {
+            let mut input = chunk.as_ref();
+            while !input.is_empty() {
+                if let Some(record) = frame.read(&mut input)? {
+                    yield record;
+                }
+            }
+        }
+        if frame.header_len != 0 {
+            Err(Error::Unavailable)?;
+        }
+    }
+}
+
+#[derive(Default)]
+struct LogFrame {
+    header: [u8; 8],
+    header_len: usize,
+    remaining: usize,
+    truncated: bool,
+    payload: Vec<u8>,
+}
+
+impl LogFrame {
+    fn read(&mut self, input: &mut &[u8]) -> Result<Option<RuntimeLogRecord>, Error> {
+        if self.header_len < self.header.len() {
+            let count = (self.header.len() - self.header_len).min(input.len());
+            self.header[self.header_len..self.header_len + count].copy_from_slice(&input[..count]);
+            self.header_len += count;
+            *input = &input[count..];
+            if self.header_len < self.header.len() {
+                return Ok(None);
+            }
+            if !matches!(self.header[0], 1 | 2) || self.header[1..4] != [0; 3] {
+                return Err(Error::Unavailable);
+            }
+            self.remaining =
+                u32::from_be_bytes(self.header[4..8].try_into().expect("fixed frame header"))
+                    as usize;
+            if self.remaining > 256 * 1024 {
+                return Err(Error::Unavailable);
+            }
+            self.truncated = self.remaining > LOG_MESSAGE_LIMIT + 40;
+        }
+        let count = self.remaining.min(input.len());
+        let keep = count.min(LOG_MESSAGE_LIMIT + 40 - self.payload.len());
+        self.payload.extend_from_slice(&input[..keep]);
+        *input = &input[count..];
+        self.remaining -= count;
+        if self.remaining != 0 {
+            return Ok(None);
+        }
+
+        self.header_len = 0;
+        let payload = String::from_utf8_lossy(&self.payload);
+        // The timestamp precedes the payload and is set by the Docker daemon.
+        let (timestamp, message) = payload
+            .split_once(' ')
+            .filter(|(timestamp, _)| {
+                timestamp.len() <= 40
+                    && timestamp.ends_with('Z')
+                    && timestamp
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'-' | b':' | b'T' | b'Z' | b'.'))
+            })
+            .ok_or(Error::Unavailable)?;
+        let message = message.strip_suffix('\n').unwrap_or(message);
+        let record = RuntimeLogRecord {
+            source: "app".into(),
+            timestamp: Some(timestamp.to_owned()),
+            channel: if self.header[0] == 1 {
+                LogChannel::Stdout
+            } else {
+                LogChannel::Stderr
+            } as i32,
+            message: message[..message.floor_char_boundary(LOG_MESSAGE_LIMIT)].to_owned(),
+            truncated: self.truncated || message.len() > LOG_MESSAGE_LIMIT,
+        };
+        self.payload.clear();
+        Ok(Some(record))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_frames_can_span_chunks_and_bound_lossy_output() {
+        let header = [2, 0, 0, 0];
+        let mut payload = b"2026-12-06T08:54:01.123456789Z ".to_vec();
+        payload.extend(std::iter::repeat_n(0xff, LOG_MESSAGE_LIMIT + 50));
+
+        let mut wire = header.to_vec();
+        wire.extend(u32::try_from(payload.len()).unwrap().to_be_bytes());
+        wire.extend(payload);
+
+        let mut frame = LogFrame::default();
+        for chunk in wire[..wire.len() - 1].chunks(7) {
+            assert!(frame.read(&mut &*chunk).unwrap().is_none());
+        }
+        let record = frame.read(&mut &wire[wire.len() - 1..]).unwrap().unwrap();
+        assert_eq!(record.channel, LogChannel::Stderr as i32);
+        assert_eq!(
+            record.timestamp.as_deref(),
+            Some("2026-12-06T08:54:01.123456789Z")
+        );
+        assert!(record.truncated);
+        assert!(record.message.len() <= LOG_MESSAGE_LIMIT);
+        assert!(record.message.chars().all(|value| value == '\u{fffd}'));
     }
 }

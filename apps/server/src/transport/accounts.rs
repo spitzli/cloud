@@ -1,0 +1,207 @@
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
+    routing::{delete, get, post},
+};
+use serde::Deserialize;
+use wire::cloud::FailureCode;
+
+use crate::{
+    domain::{Error, Result},
+    identity::Identity,
+    storage::postgres::{PostgresStore, workspace_roles::RoleAssignment},
+};
+
+pub(super) type Accounts = (Arc<PostgresStore>, Identity);
+
+pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
+    Router::new()
+        .route("/v1/account/personal-workspace", post(ensure))
+        .route("/v1/account/workspaces", get(list))
+        .route("/v1/account/workspaces/{workspace}/projects", get(projects))
+        .route(
+            "/v1/account/workspaces/{workspace}/invitations",
+            post(invite),
+        )
+        .route(
+            "/v1/account/workspace-invitations/accept",
+            post(accept_invitation),
+        )
+        .route("/v1/account/workspaces/{workspace}/members", get(members))
+        .route(
+            "/v1/account/workspaces/{workspace}/members/{principal}",
+            delete(revoke_member),
+        )
+        .merge(super::workspace_roles::router())
+        .merge(super::workload_identity::router())
+        .layer(DefaultBodyLimit::max(4096))
+        .with_state((store, identity))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cursor {
+    after: Option<String>,
+}
+
+impl Cursor {
+    fn after(&self) -> Result<i64> {
+        self.after.as_deref().map_or(Ok(0), |value| {
+            wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
+        })
+    }
+}
+
+async fn ensure(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse> {
+    let request_id = request_id()?;
+    let account = identity.account(&headers).await?;
+    let workspace = store
+        .ensure_personal_workspace(&account, &request_id)
+        .await?;
+    Ok((
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request_id),
+        ],
+        Json(workspace),
+    ))
+}
+
+pub(super) fn request_id() -> Result<String> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|_| FailureCode::Unavailable)?;
+    Ok(hex::encode(random))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Invite {
+    email: String,
+    role: String,
+    role_revision: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Redeem {
+    token: String,
+}
+
+pub(super) fn workspace_id(value: &str) -> Result<i64> {
+    wire::id::parse(value).ok_or_else(|| Error::invalid("workspace"))
+}
+
+async fn invite(
+    State((store, identity)): State<Accounts>,
+    Path(workspace): Path<String>,
+    headers: HeaderMap,
+    Json(invite): Json<Invite>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let request = request_id()?;
+    let invitation = store
+        .invite_workspace_member(
+            &account,
+            workspace_id(&workspace)?,
+            &invite.email,
+            RoleAssignment::parse(&invite.role, invite.role_revision)?,
+            &request,
+        )
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request),
+        ],
+        Json(invitation),
+    ))
+}
+
+async fn accept_invitation(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Json(redeem): Json<Redeem>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let request = request_id()?;
+    let joined = store
+        .accept_workspace_invitation(&account, &redeem.token, &request)
+        .await?;
+    Ok((
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request),
+        ],
+        Json(joined),
+    ))
+}
+
+async fn members(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(workspace): Path<String>,
+    query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let Query(query) = query.map_err(|_| Error::invalid("query"))?;
+    let page = store
+        .list_workspace_members(&account, workspace_id(&workspace)?, query.after()?)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
+}
+
+async fn revoke_member(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path((workspace, principal)): Path<(String, String)>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let request = request_id()?;
+    let principal = wire::id::parse(&principal).ok_or_else(|| Error::invalid("principal"))?;
+    store
+        .revoke_workspace_member(&account, workspace_id(&workspace)?, principal, &request)
+        .await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request),
+        ],
+    ))
+}
+
+async fn list(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let Query(query) = query.map_err(|_| Error::invalid("query"))?;
+    let page = store
+        .list_account_workspaces(&account, query.after()?)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
+}
+
+async fn projects(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(workspace): Path<String>,
+    query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let workspace = wire::id::parse(&workspace).ok_or_else(|| Error::invalid("workspace"))?;
+    let Query(query) = query.map_err(|_| Error::invalid("query"))?;
+    let page = store
+        .list_workspace_projects(&account, workspace, query.after()?)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
+}

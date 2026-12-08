@@ -13,7 +13,7 @@ export function socketEvent<K extends keyof WebSocketEventMap>(socket: WebSocket
   });
 }
 
-export async function openExtensionSocket(ctx: ExtensionContext) {
+export async function openExtensionSocket(ctx: Pick<ExtensionContext, 'origin' | 'ca' | 'token'>) {
   const ticket = await fetch(`${ctx.origin}/v1/socket-ticket`, { method: 'POST', tls: { ca: ctx.ca },
     headers: { origin: ctx.origin, authorization: `Bearer ${ctx.token}` } });
   assert(ticket.ok);

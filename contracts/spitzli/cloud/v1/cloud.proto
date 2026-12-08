@@ -6,16 +6,31 @@ package spitzli.cloud.v1;
 message ProjectId { string value = 1; }
 message AppId { string value = 1; }
 message OperationId { string value = 1; }
+message BuildId { string value = 1; }
+
+// An optional private HTTP endpoint. The container listens on port and serves the readiness path.
+message AppHttp {
+  uint32 port = 1;
+  string readiness_path = 2;
+}
 
 message CreateAppRequest {
   ProjectId project = 1;
   string name = 2;
   string image = 3;
   optional uint32 replicas = 4;
+  AppHttp http = 5;
 }
 message GetAppRequest {
   ProjectId project = 1;
   AppId app = 2;
+}
+message ListAppsRequest {
+  ProjectId project = 1;
+  // Continue strictly after this decimal app ID. Omit for the first page.
+  optional string after = 2;
+  // The default is 16. The allowed range is 1 through 20.
+  optional uint32 page_size = 3;
 }
 message UpdateAppRequest {
   ProjectId project = 1;
@@ -23,11 +38,43 @@ message UpdateAppRequest {
   uint32 expected_generation = 3;
   string image = 4;
   uint32 replicas = 5;
+  // Omit to keep the current HTTP configuration.
+  AppHttp http = 6;
 }
 message DeleteAppRequest {
   ProjectId project = 1;
   AppId app = 2;
   uint32 expected_generation = 3;
+}
+message QueueAppBuildRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+  string commit = 4;
+}
+message GetAppBuildRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  BuildId build = 3;
+}
+enum BuildState {
+  BUILD_STATE_UNSPECIFIED = 0;
+  BUILD_STATE_QUEUED = 1;
+  BUILD_STATE_RUNNING = 2;
+  BUILD_STATE_DEPLOYMENT_QUEUED = 3;
+  BUILD_STATE_FAILED = 4;
+}
+message AppBuild {
+  BuildId id = 1;
+  ProjectId project = 2;
+  AppId app = 3;
+  uint32 expected_generation = 4;
+  string commit = 5;
+  BuildState state = 6;
+  uint32 attempts = 7;
+  optional string image = 8;
+  OperationId operation = 9;
+  Failure failure = 10;
 }
 message GetOperationRequest {
   ProjectId project = 1;
@@ -50,6 +97,12 @@ message App {
   uint32 generation = 6;
   uint32 observed_generation = 7;
   ResourceState state = 8;
+  AppHttp http = 9;
+}
+message AppPage {
+  repeated App apps = 1;
+  // Omitted when this is the last page.
+  optional string next_cursor = 2;
 }
 message OperationReceipt {
   AppId app = 1;
@@ -109,10 +162,15 @@ service Apps {
   rpc CreateApp(CreateAppRequest) returns (OperationReceipt);
   // Read the desired and last observed state of an app in the caller's project.
   rpc GetApp(GetAppRequest) returns (App);
+  // List non-deleted apps in ascending ID order in an authorized project.
+  rpc ListApps(ListAppsRequest) returns (AppPage);
   // Replace the app image and replica count conditional on its desired generation.
   rpc UpdateApp(UpdateAppRequest) returns (OperationReceipt);
   // Request deletion conditional on generation. Quota returns after confirmed deletion.
   rpc DeleteApp(DeleteAppRequest) returns (OperationReceipt);
+  // Record a build for an exact commit. A successful build queues a conditional image update.
+  rpc QueueAppBuild(QueueAppBuildRequest) returns (AppBuild);
+  rpc GetAppBuild(GetAppBuildRequest) returns (AppBuild);
 }
 service Operations {
   // Read progress or the durable terminal result of a previously accepted operation.

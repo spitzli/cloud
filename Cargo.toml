@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/server", "providers/docker", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
+members = ["apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
 
 [workspace.package]
 version = "0.1.0"

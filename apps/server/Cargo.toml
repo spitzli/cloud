@@ -11,6 +11,7 @@ workspace = true
 [features]
 default = ["fixture"]
 fixture = ["provider/fixture"]
+file-prototype = ["dep:opendal", "dep:opendal-http-transport-reqwest", "dep:reqsign-aws-v4", "dep:reqsign-core"]
 
 [dependencies]
 anyhow.workspace = true
@@ -21,7 +22,11 @@ deadpool-postgres.workspace = true
 futures-util.workspace = true
 iam.workspace = true
 maylily.workspace = true
-jsonwebtoken.workspace = true
+opendal = { version = "=0.58.2", default-features = false, features = ["services-s3", "services-sftp"], optional = true }
+opendal-http-transport-reqwest = { version = "=0.58.2", default-features = false, optional = true }
+reqsign-aws-v4 = { version = "3.2", default-features = false, optional = true }
+reqsign-core = { version = "3.3", default-features = false, optional = true }
+jsonwebtoken = { workspace = true, features = ["use_pem"] }
 jsonschema.workspace = true
 prost.workspace = true
 prost-reflect.workspace = true
@@ -30,14 +35,17 @@ provider.workspace = true
 reqwest.workspace = true
 redis.workspace = true
 rustls.workspace = true
+rustix = { version = "1", features = ["process"] }
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 semver = "1"
 sha2.workspace = true
+subtle.workspace = true
 yaml_serde.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["process", "io-util", "fs"] }
 tokio-postgres.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
@@ -46,5 +54,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 base64.workspace = true
 getrandom.workspace = true
+hex = "0.4"
+hmac = "0.12"
+hickory-resolver = { version = "0.26.3", default-features = false, features = ["tokio"] }
 url.workspace = true
 wire.workspace = true

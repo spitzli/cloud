@@ -48,13 +48,23 @@ try {
       field.label === 3 ? { type: 'array', items: fieldSchema(field) } : fieldSchema(field),
     ]));
     const required = type.name.endsWith('Id') ? ['value']
-      : type.name.endsWith('Request') ? Object.keys(fields).filter(key => key !== 'after' && (key !== 'replicas' || type.name !== 'CreateAppRequest'))
-      : { OperationReceipt: ['app','operation'], App: ['id','project','name','image','replicas','generation','state'], Operation: ['receipt','state'], OperationEvent: ['eventId','cursor','operation'], Failure: ['code'] }[type.name] ?? [];
+      : type.name.endsWith('Request') ? Object.keys(fields).filter(key => !['after', 'pageSize', 'http'].includes(key) && (key !== 'replicas' || type.name !== 'CreateAppRequest'))
+      : { AppPage: ['apps'], AppBuild: ['id','project','app','expectedGeneration','commit','state'], AppHttp: ['port','readinessPath'], OperationReceipt: ['app','operation'], App: ['id','project','name','image','replicas','generation','state'], Operation: ['receipt','state'], OperationEvent: ['eventId','cursor','operation'], Failure: ['code'] }[type.name] ?? [];
     if (type.name.endsWith('Id')) fields.value = {
       type: 'string',
       description: 'Positive signed 64-bit decimal ID.',
       pattern: '^[1-9][0-9]{0,18}$',
     };
+    if (type.name === 'AppHttp') {
+      fields.port = { type: 'integer', minimum: 1, maximum: 65535 };
+      fields.readinessPath = { type: 'string', maxLength: 128, pattern: '^/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*$' };
+    }
+    if (fields.commit) fields.commit = { type: 'string', pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' };
+    if (type.name === 'ListAppsRequest') {
+      fields.after = { ...fields.after, pattern: '^[1-9][0-9]{0,18}$' };
+      fields.pageSize = { type: 'integer', minimum: 1, maximum: 20, default: 16 };
+    }
+    if (type.name === 'AppPage') fields.nextCursor = { ...fields.nextCursor, pattern: '^[1-9][0-9]{0,18}$' };
     if (type.name.endsWith('Request')) {
       if (fields.image) fields.image = { type: 'string', maxLength: 327, pattern: '^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$' };
       if (fields.name) fields.name = { type: 'string', maxLength: 63, pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$' };
@@ -100,7 +110,9 @@ try {
     if (binding.key) parameters.push({ name: 'Idempotency-Key', in: 'header', required: true, schema: idempotency });
     const conditional = 'expectedGeneration' in input.properties;
     if (conditional) parameters.push({ name: 'If-Match', in: 'header', required: true, schema: { type: 'string', pattern: '^"[0-9]+"$' } });
-    if ('after' in input.properties) parameters.push({ name: 'after', in: 'query', schema: input.properties.after });
+    for (const field of ['after', 'pageSize']) {
+      if (field in input.properties) parameters.push({ name: field, in: 'query', schema: input.properties[field] });
+    }
     const success = binding.key ? '202' : '200';
     const route = {
       operationId: binding.method, summary: binding.description, 'x-permission': binding.action, parameters,

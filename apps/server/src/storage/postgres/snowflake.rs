@@ -1,4 +1,4 @@
-use tokio_postgres::Transaction;
+use deadpool_postgres::Transaction;
 use wire::cloud::FailureCode;
 
 use crate::domain::{Error, Result};
@@ -7,24 +7,42 @@ const EPOCH: u64 = 1_767_225_600_000; // 2026-01-01 UTC
 const TIMESTAMP_BITS: u32 = 41;
 
 pub async fn next(tx: &Transaction<'_>) -> Result<i64> {
-    // All Core replicas share this clock and commit IDs with their owning records.
-    let row = tx
-        .query_opt(
+    let [id] = reserve(tx).await?;
+    Ok(id)
+}
+
+pub async fn reserve<const N: usize>(tx: &Transaction<'_>) -> Result<[i64; N]> {
+    // Reserve adjacent IDs with one clock write in the owning transaction.
+    let count = i32::try_from(N)
+        .ok()
+        .filter(|count| (1..=4096).contains(count))
+        .ok_or(FailureCode::Unavailable)?;
+    let update = tx
+        .prepare_cached(
             "WITH wall AS (SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS ms)
              UPDATE cloud_id_clock SET
                last_ms = CASE WHEN wall.ms > last_ms THEN wall.ms ELSE last_ms END,
-               sequence = CASE WHEN wall.ms > last_ms THEN 0 ELSE sequence + 1 END
-             FROM wall WHERE slot AND (wall.ms > last_ms OR sequence < 4095)
+               sequence = CASE WHEN wall.ms > last_ms THEN $1::integer - 1 ELSE sequence + $1 END
+             FROM wall WHERE slot AND (wall.ms > last_ms OR sequence <= 4095 - $1)
              RETURNING last_ms, sequence",
-            &[],
         )
+        .await?;
+    let row = tx
+        .query_opt(&update, &[&count])
         .await?
         .ok_or(FailureCode::Unavailable)?;
     let timestamp =
         u64::try_from(row.try_get::<_, i64>("last_ms")?).map_err(|_| FailureCode::Unavailable)?;
-    let sequence =
+    let last =
         u64::try_from(row.try_get::<_, i32>("sequence")?).map_err(|_| FailureCode::Unavailable)?;
-    pack(timestamp, sequence)
+    let first = last
+        .checked_sub((count - 1) as u64)
+        .ok_or(FailureCode::Unavailable)?;
+    let mut ids = [0; N];
+    for (offset, id) in ids.iter_mut().enumerate() {
+        *id = pack(timestamp, first + offset as u64)?;
+    }
+    Ok(ids)
 }
 
 fn pack(timestamp: u64, sequence: u64) -> Result<i64> {
@@ -80,7 +98,7 @@ mod database_tests {
             .batch_execute(
                 "UPDATE cloud_id_clock
              SET last_ms = floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint + 60000,
-                 sequence = 4093",
+                 sequence = 4090",
             )
             .await?;
 
@@ -96,6 +114,14 @@ mod database_tests {
         assert_eq!(one.abs_diff(two), 1);
         let restarted = PostgresStore::open_admin(&dsn).await?;
         let mut connection = restarted.pool.get().await?;
+        let tx = connection.transaction().await?;
+        assert_eq!(
+            reserve::<4>(&tx).await.unwrap_err().code,
+            FailureCode::Unavailable
+        );
+        let last = one.max(two);
+        assert_eq!(reserve::<3>(&tx).await?, [last + 1, last + 2, last + 3]);
+        tx.commit().await?;
         let tx = connection.transaction().await?;
         assert_eq!(next(&tx).await.unwrap_err().code, FailureCode::Unavailable);
         tx.rollback().await?;

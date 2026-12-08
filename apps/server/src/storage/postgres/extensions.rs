@@ -89,7 +89,8 @@ impl PostgresStore {
         // The current extension policy allows any matching project grant.
         let grant = tx.query_opt(
             "SELECT g.project FROM project_action_grants g JOIN extension_revisions r ON r.action=g.action
-             WHERE g.principal=$1 AND r.action=$2 AND r.manifest_sha256=$3 AND r.approved ORDER BY g.project LIMIT 1",
+             WHERE g.principal=$1 AND r.action=$2 AND r.manifest_sha256=$3 AND r.approved
+               AND NOT public.workspace_project_blocked(g.project) ORDER BY g.project LIMIT 1",
             &[&principal, &binding.action, &binding.manifest_sha256],
         ).await?;
         let Some(grant) = grant else {
@@ -118,7 +119,6 @@ impl PostgresStore {
         let mut connection = self.pool.get().await?;
         let tx = connection
             .build_transaction()
-            .read_only(true)
             .isolation_level(IsolationLevel::RepeatableRead)
             .start()
             .await?;

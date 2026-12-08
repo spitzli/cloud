@@ -26,6 +26,12 @@ These rules apply to every first-party crate, plugin, SDK and test. The same che
 - **Rust standards.** Pin the supported toolchain, use idiomatic Rust naming and explicit public types, and inherit workspace lint settings in each first-party crate. Use safe Rust throughout the Core and IAM. Return typed errors for malformed input, denied requests and dependency failures. Production request and worker paths must handle those cases without `unwrap()`, `expect()` or `panic!()`. Keep panic-on-failure assertions in tests readable.
 - **Test the promised behavior.** Every new or changed behavior needs an automated test that fails if it regresses. Every bug fix includes a regression case. Cover success, rejection, invalid input and boundary cases as applicable. Test pure decisions at the unit level, storage and provider contracts at their actual boundaries, and public workflows through real clients. Exercise retries, concurrency and recovery where an operation can have side effects. Review coverage for missed paths and record the tests that cover each milestone’s acceptance criteria.
 
+**Release and runtime defaults.** Use the pinned toolchain and lockfile, workspace lints, `just check` and an advisory and license check. Bound request bodies, connection waits and worker queues. Keep authorization reads on authoritative storage. Commit audit evidence and the outbox with accepted commands as in section 8. Use in-memory batching or loss only for telemetry that can tolerate it.
+
+**Network and execution boundaries.** Accept forwarded client addresses only from explicitly trusted proxies that overwrite client-supplied forwarding headers. For user-controlled URLs, bind connections to the validated destination address, preserve hostname verification and repeat validation for each permitted redirect. Enforce egress restrictions for subprocesses as well. Run untrusted builds within a qualified isolation boundary, with syscall filtering as an additional control. Budget header reads, idle keepalive and request execution separately.
+
+**Performance choices.** Measure allocator changes, LTO, thread-per-core, database pool changes and CPU tuning against representative p95/p99 latency, throughput and resource use. Build release artifacts for a verified fleet CPU baseline. Track native build dependencies explicitly, including the TLS crypto backend.
+
 ## 2. What may carry over
 
 | Item | Instruction to the coding agent |
@@ -69,8 +75,8 @@ The execution path for a command is transport → decoder and authenticated prin
 | Owner | Data or behavior owned |
 |---|---|
 | Core | Canonical principals, organizations/workspaces and projects, memberships, authorization, resources and generations, ownership, offerings and quotas, operation IDs, placement, audit, outbox and secret references. |
-| Zitadel (infrastructure) | Owns login, MFA, identity-provider sessions and token issuance for the Spitzli deployment. Self-hosters can configure a compatible external issuer through the same standards-based interface. |
-| Identity integration (Rust Core) | Validates access tokens for the intended API and maps a trusted issuer and subject to a stable internal principal. Every public transport uses that identity. |
+| Authentication provider | Owns login, MFA, identity-provider sessions and token issuance. Zitadel is the first deployment of this role. Section 8.3 defines how the Core can trust additional provider instances. |
+| Identity integration (Rust Core) | Owns the trusted issuer registry, validates access tokens for the intended API and maps a verified issuer and subject to a stable internal principal. Every public transport uses that identity. |
 | IAM (Rust Core, crate `iam`) | Owns resource permissions, role bindings, policies and their enforcement. All builds include this module. Cedar is the planned in-process evaluator, subject to the proof of concept in section 8.1. |
 | Provider instance | Credentials for one target, advertised contract versions and operator grants, idempotent execution, observations and provider-specific external identifiers. Multiple instances of one implementation can serve different clusters, accounts or regions. |
 | Product module | Typed public commands, results and events, provisioning requirements, documented failure semantics. A product may call several providers. A payment processor, a VM provider and a database operator each have distinct capabilities. |
@@ -106,6 +112,14 @@ tests/                          # integration, transport, extension and failure 
 ```
 
 Vendor dependencies terminate at adapters. Keep database rows, public wire messages and validated domain objects distinct. Use newtypes for identities and normalized values and explicit fallible conversions at boundaries. A minimal build must start with compute and billing disabled. Test its dependency tree for absent vendor SDKs and its runtime for no sockets/tasks from disabled providers. PostgreSQL persists platform state independently of any managed-database product.
+
+### 4.1 Module and service boundaries
+
+Start with a modular monolith. Keep resource commands, workspace membership, IAM, and operation state together in the Core transaction boundary. Give identity provisioning, Git integrations, builds and reporting, workload providers, domain provisioning, and billing explicit application interfaces. Each module owns its data access and writes through its own repository. Modules can share a PostgreSQL deployment and call each other in-process through typed interfaces. Keep the existing separate worker entry points where they isolate credentials or execution.
+
+Use the durable job queue and outbox for work that crosses that transaction boundary. Persist intent, operation state and the outbox entry together before dispatch. Consumers handle retries and duplicate delivery with stable IDs, bounded attempts and reconciliation. Propagate project, actor and operation IDs for authorization, correlation and audit. When an interface becomes a private network contract, authenticate the calling service and scope its credentials to the resources and actions it needs.
+
+Extract a service when it needs independent scaling, stronger credential isolation, an independent release cycle, or a smaller failure domain. Run untrusted builds in a separate isolation boundary from the start. Give an extracted service ownership of its writes and migrate data deliberately. Keep Core IAM at the point that accepts resource commands, preserve the public API and SDK, and qualify the new transport with the same conformance and failure tests.
 
 ## 5. The typed plugin contract
 
@@ -250,7 +264,7 @@ Implement the transaction boundaries below using the persistence choice recorded
 
 ### 8.1 Identity, Cloud IAM and Cedar
 
-**Identity binding.** The operator configures the trusted issuer and expected audience for each API. In the reference deployment Zitadel handles authentication. For a JWT access token, the Rust adapter verifies its signature against the issuer’s trusted keys and checks issuer, audience and validity period. Map the verified issuer and subject to a Core principal. Bootstrap the first operator with an explicit, one-time binding to that principal and audit the grant. Keep customer, operator, worker and provider credentials scoped to their own audiences and functions.
+**Identity binding.** The operator configures the trusted issuer profiles and expected audiences for each API under section 8.3. In the reference deployment Zitadel handles authentication. For a JWT access token, the Rust adapter verifies its signature against the selected issuer’s trusted keys and checks the exact issuer, token purpose, audience and validity period. Map the verified issuer and subject to a Core principal. Bootstrap the first operator with an explicit, one-time binding to that principal and audit the grant. Keep customer, operator, worker and provider credentials scoped to their own audiences and functions.
 
 **Authorization on a concrete resource.** Spitzli IAM manages organizations, projects, teams, user and service-account principals, system roles and their scoped bindings in PostgreSQL. A resource belongs to a project and the project belongs to an organization. Before a use case reads protected data or issues a command, IAM loads the relevant bindings, resource ownership and policy revision. It calls the embedded Rust crate `cedar-policy` with the principal, action, resource and trusted context. The Core enforces the decision for REST, public gRPC, WebSocket and MCP, including lists, subscriptions, replays, discovery and provider dispatch. Keep the policy evaluator within the Core trust boundary. Record grant changes and audit privileged operations with the actor, scope and decision.
 
@@ -260,12 +274,151 @@ For example, a team with the deployment role in project A can invoke `apps.creat
 
 **Provider and transport security.** Validate network destinations, artifact identity, redirects and TLS trust when registering providers. Encrypt secrets at rest with recoverable separately protected keys. Exercise rotation and redaction tests. Protect browser cookies and state-changing requests. Write defensive access-control tests using synthetic tenants and predetermined disallowed operations. Native modules run with Core process privileges. Operators explicitly choose the trusted code included in their build.
 
+### 8.2 TODO · Hosted identity provisioning and account management
+
+Keep Zitadel's `Admin` organization as the instance default for operators.
+Keep the shared product project and its OIDC clients under operator control.
+Use `Cloud` as the common home organization for self-service accounts. Each
+Zitadel account has one home organization. A Core organization is a workspace
+and owns its projects and membership roles. A user can join multiple Core
+workspaces. Address provider organizations by their immutable IDs.
+
+- [ ] **Register customers and create their personal workspace.** The Spitzli
+  signup flow explicitly provisions ordinary accounts in `Cloud`. Grant the
+  shared product project to `Cloud` and assign its minimal `user` product role
+  before the first product login. After verified signup, ensure one personal
+  default workspace per Core principal and grant that principal ownership.
+  Reconcile repeated or interrupted signup without duplicating the account or
+  workspace.
+  The first Core slice creates the personal workspace and default project
+  under a dedicated account credential and lists workspaces and projects
+  from live Cloud grants. The hosted Console still needs to call this
+  flow after sign-in.
+- [x] **Manage invitations and membership for personal workspaces in Core.**
+  The owner can invite a verified account, list active members and remove
+  members. Invitations bind a role and confirmed email to a workspace and
+  are consumed atomically. Existing users retain their own workspace.
+  Removal blocks access in the affected workspace and invalidates earlier
+  invitations. The permissions of unrelated workspaces remain available.
+  The pilot supports `viewer` and `deployer` membership roles.
+- [ ] **Qualify invitations for managed identity organizations.** Apply the
+  workspace's managed login policy when accepting an invitation and when
+  using the membership.
+- [ ] **Provision managed identity organizations.** Use the Zitadel v2 API
+  through the first-party identity adapter with a dedicated credential for
+  customers who need their own SSO, policies or account administration. Store
+  the optional Core workspace mapping to the provider instance and immutable
+  organization ID. Several workspaces can use the same managed organization.
+  Enforce the workspace's required login context when accepting invitations
+  and authorizing access. Make provisioning and offboarding idempotent and
+  auditable. [Zitadel organization API](https://zitadel.com/docs/reference/api/org/zitadel.org.v2.OrganizationService.AddOrganization)
+- [ ] **Build account management into `console.spitzli.cloud`.** Provide
+  Spitzli screens for onboarding and invitations, account and email settings,
+  security settings such as MFA and passkeys, and active sessions.
+  Show organization members and invitations under Spitzli's own IAM checks.
+  Route identity changes through the supported provider flows, with privileged
+  provider credentials held server-side.
+- [ ] **Build a first-party Spitzli Login UI at `auth.spitzli.cloud`.** Serve
+  the public OIDC issuer on the same origin. Route the login, consent and
+  recovery pages to the Spitzli UI and keep Zitadel as the public OIDC
+  issuer. For scoped MCP delegation, route the existing token endpoint
+  through the Spitzli token bridge before it forwards to Zitadel.
+  Complete authentication through Zitadel's session and authorization-request
+  APIs server-side. The Console starts the authorization code flow with PKCE
+  and receives the result on its registered callback. Keep Zitadel's built-in
+  self-service and management console off the public customer path and
+  restrict the management API to the services and operators that need it.
+  Check direct URLs, redirects and links as part of acceptance so the proxy
+  preserves supported OIDC flows, including MCP consent.
+  [Zitadel custom login with OIDC](https://zitadel.com/docs/guides/integrate/login-ui/oidc-standard)
+- [ ] **Verify the full customer flow.** Exercise self-service signup, managed
+  login, repeated or interrupted provisioning, and account management. Test
+  an existing user and a new user accepting invitations, wrong-email and
+  replay rejection, and revocation from one of several workspaces.
+  Verify that customers cannot land in Zitadel self-service or access its
+  management routes from the public origin. Record actor, organization,
+  request ID and outcome for privileged changes, with credentials and recovery
+  codes excluded from logs and audit records.
+
+### 8.3 Auth provider registry and migration
+
+Separate the browser login screens, the provider that issues credentials, and
+the Core principal and its IAM grants. The Spitzli Login UI can use Zitadel
+sessions and OIDC today. A Spitzli-operated issuer can later implement the
+same external trust contract as a dedicated service. It needs its own
+credential store, session handling, key rotation, recovery and security
+qualification. Keep password and passkey handling at that issuer boundary.
+Keep each issuer tied to a stable subject namespace. If a new user store
+uses different subjects, register a distinct issuer and link those
+identities through the audited migration path.
+
+| Provider | Planned integration |
+|---|---|
+| Zitadel | First qualified issuer. Implement account and organization operations through its management adapter. A workspace can use a federated identity routed through Zitadel when its login policy allows it. |
+| Keycloak | Register a realm as its own OIDC issuer. Add an Admin REST adapter only for account operations Spitzli needs to manage. |
+| WorkOS | Qualify Connect user tokens with explicit API and MCP resource audiences. AuthKit session tokens omit `aud` by default and need a separate, qualified login profile. Qualify organization and directory operations through a WorkOS adapter. |
+| Other issuers | Add instances through the standard verification profile when their token and endpoint behavior meets the Core contract. Add management capabilities through a trusted adapter as needed. |
+| Future Spitzli issuer | Register its production issuer with the same verification, audience, session and revocation tests as any other provider. |
+
+[Zitadel APIs](https://zitadel.com/docs/apis/introduction) ·
+[Keycloak endpoint discovery](https://www.keycloak.org/securing-apps/oidc-layers) ·
+[WorkOS access token profiles](https://workos.com/docs/authkit/connect/token-claims)
+
+**Trust registry.** An operator registers an instance with a stable Core ID,
+adapter kind, exact issuer, allowed endpoint origins, token profiles,
+resource audiences, credential references, capabilities and status. Bind a
+login transaction to the selected instance and callback using state and PKCE,
+and verify the expected issuer on return. Use a nonce when the login flow
+consumes an ID token. For JWT access tokens, use the unverified issuer only to
+look up an existing trust profile. Validate the signed token against that
+profile and the target API or MCP audience before resolving a principal.
+Require an approved asymmetric signing algorithm for the profile and a
+bounded token lifetime. Reject ambiguous profiles and tokens with missing
+or mismatched resource audiences. Discovery and JWKS requests use approved
+HTTPS endpoints, with explicit pins for qualified cross-origin endpoints.
+Ignore key URLs supplied by tokens. Cache keys by issuer and trust revision,
+and rate-limit refreshes for unknown key IDs. For opaque tokens, qualify
+an explicitly routed introspection profile whose provider can prove the
+required token purpose, audience and active status.
+
+**Account and workspace policy.** Keep account operations separate from
+credential verification. Advertise supported operations such as signup,
+recovery, organization provisioning and session revocation explicitly. The
+Console offers the operations qualified for that adapter and instance. Store
+the verified `(issuer, subject)` link to the Core principal. A managed workspace
+can require an approved provider instance and immutable external organization
+ID for the current login. Provider organization and role claims can constrain
+entry under that policy. Core IAM remains the source of workspace membership
+and resource permissions. Link a replacement account through proven control
+of both identities or an audited operator recovery flow. Preserve the Core
+principal and its memberships across that migration.
+
+**Activation and removal.** Bootstrap the first profile from the existing
+Zitadel configuration. Validate operator changes before publishing a
+versioned registry revision. Support several active issuers in the same
+Core and a separate default for starting new logins. Activate a validated
+standard profile at runtime through configuration. Qualify adapter
+code before deploying new vendor capabilities. Audit activation, key changes
+and disablement. Keep a valid serving revision after an invalid update.
+Ensure that replicas and open streams respect explicit disablement within
+the revocation bounds in ADR 0001. Drain callbacks and sessions deliberately
+when retiring an issuer.
+
+**Qualification order.** Preserve the existing single-Zitadel flow first.
+Test a second synthetic issuer with the same subject and key ID, using
+different signing keys. Exercise path-based issuers in the Console, API and
+MCP audience separation, disabled profiles across replicas, callback binding,
+explicit identity linking and cross-workspace denial. Verify that unknown
+issuers trigger zero discovery requests. Then qualify a real Keycloak realm
+and WorkOS environment individually before advertising support. Test each
+account management capability independently of sign-in.
+
 ## 9. Hosted deployment and product boundaries
 
 | Product or deployment | Implemented by | Acceptance before offering it |
 |---|---|---|
 | Core on a Linux host | Rust server, worker, PostgreSQL and a configured external OIDC issuer for login. Provide a binary and Compose profile. Add Helm as an optional deployment. | Starts with no Kubernetes, billing or infrastructure SDKs. Two tenants can authenticate and see only their authorized objects. DB, key and configuration recovery tested. |
-| Container hosting | Possible adapters include an isolated Docker daemon for a standalone installation and RKE2/Kubernetes for Spitzli hosting. | Deploy an OCI image by digest, reconcile update and health, enforce constraints, delete safely. Kubernetes provider talks directly to the standard API. Deduplicate provider effects after restart. |
+| Container hosting | Possible adapters include an isolated Docker daemon for a standalone installation and RKE2/Kubernetes for Spitzli hosting. Consider an optional first-party Rancher provider for Spitzli-operated clusters. | Deploy an OCI image by digest, reconcile update and health, enforce constraints, delete safely. Workload operations use the standard Kubernetes API. Deduplicate provider effects after restart. |
 | Git deployments | Independent build provider, isolated build environment, registry and compute provider. | Pin exact input commit and output digest, separate build completion from deployment health, bound resources, clean up credentials. Build artifacts use data-plane storage. |
 | Managed databases | A PostgreSQL product using CloudNativePG or another configured backend. Customer-operated databases are ordinary workloads with their own ownership/support model. | Create, rotate credentials, make an external backup, restore to a fresh resource and connect to verified data. Test failover only for plans advertising it. State measured RPO/RTO separately. |
 | VMs | Capability for VM lifecycle, disk, network and placement. Proxmox and VMware are candidates for separately shipped official providers. A private hypervisor can implement the same typed capability as an external gRPC service without a Core rebuild, fork or upstream pull request. | Add a true VM provider with a typed SDK and no product-specific Core changes. Test import/adoption separately from create and delete. |
@@ -274,9 +427,100 @@ For example, a team with the deployment role in project A can invoke `apps.creat
 
 For Spitzli's own deployment, the prior hardware discussion is a reference profile: one Core server, one build server and initially two customer nodes or later three. Candidate per-node resources are 6 vCPU, 24 GB RAM and 300 GB NVMe. Independent RKE2, Cilium, Traefik, Longhorn, Rancher and an S3-compatible backup destination are choices for this profile. No assumed VPS vendor. Reachability via each of three public IPs depends on the ingress and routing configuration. Decide MetalLB from the actual provider network. Core operation does not depend on a particular ingress or CNI.
 
+For Spitzli-operated shared hosting clusters, an optional first-party Rancher provider can use the typed provider contract. Rancher handles supported cluster lifecycle tasks such as registration, health monitoring and upgrades. The provider can use the Rancher management API for cluster operations and the downstream Kubernetes API for app deployment and observation, directly or through Rancher's proxy. Kubernetes handles pod scheduling and workload reconciliation. Spitzli Core owns customer permissions, quotas, orders and their status. Shared hosting and dedicated customer clusters remain separate product scopes. Consider this integration when planning hosted container operations. The initial milestones retain their existing scope, and M4 still proves real provisioning without Kubernetes.
+
 In Spitzli’s hosted profile, deploy Zitadel and Warpgate as infrastructure on the RKE2 Core management cluster. Warpgate authenticates infrastructure operators through Zitadel and controls administrative access to selected targets. Customer Cloud IAM roles confer permissions only on cloud resources. Maintain a tested operator recovery path outside the cluster that works during a cluster or Zitadel outage.
 
 One RKE2 server plus a worker has one control-plane failure point. Three server-role members spread over independent hosts can tolerate one etcd member loss. App replicas, reachable ingress, N–1 capacity and storage are separate conditions. For managed PostgreSQL choose replication intentionally: an HA topology may put independent database replicas on local NVMe. A single database instance on a replicated block volume has restart/reattach semantics. Keep useful recovery points off-cluster and test them. Define isolation for untrusted customer compute and builds separately from trusted managed DBs and control-plane services. Use a validated sandbox or separate nodes/VMs according to the threat model. Decide public workload admission and HA only after these properties have been tested. The API conformance milestones need none of this hardware.
+
+### Kubernetes batch admission proposal
+
+Kueue is an optional infrastructure candidate. Production adoption is
+deferred until a native batch workload and a measured admission requirement
+exist. Evaluate native Kubernetes Jobs with ResourceQuota as the baseline.
+The Kubernetes provider can own Job and admission integration while Core
+keeps IAM, entitlements, durable intent, cancellation and usage. Evaluate a
+second build backend that runs BuildKit in isolated Jobs on dedicated nodes.
+Qualify it against the existing KVM build path before using it as a candidate
+for measuring Kueue admission under contention.
+[Evaluation and proposed ADR](adr/0002-kueue-batch-admission.md)
+
+### Customer support TODO
+
+Chatwoot is the first opt-in support provider. Select its adapter through
+server configuration. Keep the typed support contract and authorization in
+Core and the integration in `providers/chatwoot`. Start authenticated
+personal chat from the Console after Infra qualifies the pinned private
+instance and the account session path is available. Core authorizes the
+launch for its canonical principal. The adapter signs the widget identity
+and Chatwoot owns the conversation and agent workflow. Workspace
+conversation access and a native support portal are separate phases.
+[Customer support ADR](adr/0003-customer-support-provider.md)
+
+### Managed customer files
+
+Customers sign in to the Spitzli Console through Zitadel and use the Core file
+API. Core authorizes every operation against the workspace and storage area.
+Its audit records the acting principal, workspace, area, operation, outcome
+and request ID. Core resolves placement from its own records and transfers
+files with bounded concurrency, memory and time.
+
+The provisioning worker reconciles one isolated technical account and root per
+Storage Box area, or scoped credentials and a prefix for an S3 area. Persist the
+workspace, immutable area ID, backend ID, assigned root or prefix, quota and a
+credential reference. Worker credentials manage accounts and keys. Runtime
+credentials grant file access within one area. Verify SFTP host keys and
+server-enforced account isolation, including symlinks. Count pending uploads
+against Core quota and reconcile failed or interrupted writes through the worker.
+
+| Medium | Proposed use |
+|---|---|
+| Storage Boxes | Direct Core SFTP through Apache OpenDAL. Each area stays on its assigned box. A change of box requires a separately approved and verified migration. |
+| S3-compatible primary buckets | Apache OpenDAL for Core file transfers. An explicitly qualified endpoint can also accept short-lived signed GET and single-object PUT requests. |
+| Existing Backblaze B2 recovery buckets | Infrastructure recovery with separate credentials and lifecycle. |
+| Node-local NVMe | Database replicas, bounded upload staging and disposable cache. Core acknowledges a file after its assigned backend commits it. |
+
+For a qualified S3 area, Core allocates the opaque object key and reserves bytes
+before issuing a PUT that signs the length and requires atomic creation.
+Completion checks ownership and the expected object on the assigned backend.
+The worker cleans abandoned objects after expiry and the measured ingress
+drain. Qualify browser CORS, retry behavior, version cleanup and late arrivals.
+Scope any future B2 primary area independently from infrastructure recovery.
+Storage Box file contents stay on their box.
+
+Before opening customer routes, exercise the Core and worker with synthetic
+data on the intended backends. Verify workspace and area isolation,
+cross-account key denial, quota, safe provisioning retries, credential
+rotation and revocation, interrupted writes, and restore of placement and
+audit metadata. See [the prototype and cutover contract](file-storage-prototype.md).
+
+### Workload Identity Federation TODO
+
+Workspace Owners can manage service accounts, GitHub Actions trust
+providers and exact impersonation bindings. The opt-in first exchange
+targets one explicit project grant for app listing. Qualify assertion
+delivery from an actual GitHub workflow in staging. Service account
+grants for build or deployment, additional issuers and a wider credential
+surface need their own acceptance. [IAM architecture](adr/0001-identity-and-cloud-authorization.md#workload-identity-federation)
+
+### Application domains TODO
+
+- [x] Reserve managed names and custom hostnames in Core. Verify custom
+  DNS TXT ownership, expire unverified claims and release mappings on app
+  deletion. Successful claims expose pending routing state.
+
+- [ ] Default to `<app-slug>.spitzli.space` for Spitzli-managed app addresses.
+  Offer `<app-slug>.spitzli.site` as an optional alternative. Confirm control
+  of each zone and set up its wildcard DNS and TLS with the infrastructure
+  team before making it available. Keep the platform issuer and Console on
+  `spitzli.cloud`.
+- [ ] Let customers map their own hostnames in the Console. Require DNS
+  ownership verification before activating the route or issuing a
+  certificate. Show the DNS records to configure, verification and TLS
+  status, and removal. Bind each normalized hostname to one app and
+  project, and clean up its route and certificate on removal. Test
+  competing claims and reassignment with two projects.
+  [ACME challenge types](https://letsencrypt.org/docs/challenge-types/)
 
 ## 10. Work packages, dependencies and acceptance
 
@@ -291,6 +535,96 @@ One RKE2 server plus a worker has one control-plane failure point. Three server-
 | **M6 · Hosted products** | Select individual product slices from section 9 by operator demand. Proxmox, VMware, deployment, builds, managed databases, billing and managed Kubernetes each get an independent release decision. | Each product has real provider end-to-end tests, typed contract, four public projections, reference docs, recovery evidence and an explicit support matrix. Self-hosted minimal profile stays green. |
 
 M0–M3 are the initial coding assignment. A public cloud launch requires real provider, tenant isolation and recovery evidence beyond M3. The UI can move independently once the M1 bundle is available. Optionally, if operators must attach private REST-only, WS-only or MCP-only provider implementations, deliver the generated private bindings from section 6 as **M5b**. Test M5b by running the same provider conformance lifecycle against each advertised binding while public clients remain unchanged. A distribution can claim public four-protocol support with M3. It can claim unknown product extensions with M5, and private four-protocol driver support only after M5b. Keep this distinction in the public support matrix.
+
+### Production backend release gates
+
+These gates track the backend separately from Console readiness. Qualify
+each advertised hosted capability before enabling it for customers.
+
+**Workspace and IAM API**
+
+- [x] Support multiple Owners for account-managed workspaces. Guard the
+  last Owner during concurrent changes. Projects remain assigned to the
+  workspace when an Owner changes or leaves.
+- [x] Add predefined Reader, Writer and Admin roles and
+  owner-managed custom roles per workspace. Version role edits and pin
+  custom-role invitations to their reviewed revision. Validate permissions
+  against the Core catalog and audit role changes and assignments.
+- [x] Core creates one personal workspace and a default project after a
+  verified login. It lists workspaces and projects from live Cloud grants.
+  Concurrent first calls and tenant isolation are covered by local tests.
+- [x] Store project display names and icons and use them in the MCP
+  consent picker. Core continues to bind authorization to project IDs.
+  Desktop and mobile browser tests cover the picker.
+- [x] Core lists non-deleted apps with a cursor within an authorized
+  project. Local tests verify cross-project denial, access removal
+  between pages and the SDK response over native gRPC and WebSocket.
+- [x] Implement owner-managed expiring single-use invitations, verified
+  redemption and membership listing and removal for personal workspaces.
+  The browser Console can consume these endpoints when its account flow
+  is ready.
+- [x] Verify removal on the next protected request and on an open gRPC
+  watch across two local API replicas. Exercise a buffered workload log
+  in a PostgreSQL-backed test, and verify that another workspace remains
+  available after removal.
+- [ ] Connect the Console to the membership APIs and qualify managed
+  identity organization policies. Track [account onboarding](#82-todo--hosted-identity-provisioning-and-account-management)
+  and [workload federation](#workload-identity-federation-todo) alongside
+  this work.
+
+**MCP pilot**
+
+- [x] The branded Login V2 dialog delegates `apps.read` on selected
+  projects. Core binds each token to its own expiring, revocable grant and
+  checks current IAM on protected calls. Local Zitadel tests cover consent,
+  concurrent decisions across two login replicas, reversed code exchange,
+  direct-issuer denial and independent revocation.
+- [ ] Configure the registered pilot client, Core profile and two bridge
+  credentials. Route the existing public issuer token endpoint through
+  the bridge and verify the flow with the intended MCP client in staging.
+  The Console can ship independently of this pilot.
+- [x] Model Git build deployment as a distinct `apps.deploy` action. Migrate
+  existing role permissions and recheck the grant at the build handoff.
+- [ ] Qualify app-level deployment scopes and separate log permissions
+  before offering them in MCP consent.
+  See [scoped MCP delegation](adr/0001-identity-and-cloud-authorization.md#scoped-mcp-delegation).
+
+**Safe upgrades and recovery**
+
+- [x] The separate provisioning worker drains on SIGTERM and recovers
+  durable work after a forced restart. Its independent restart was tested
+  locally with the Kubernetes provider.
+- [x] Drain the API, build worker and GitHub reporter with deadlines. Local
+  evidence covers an in-flight API write, gRPC and WebSocket watches,
+  active and queued builds, and checkpointing a report during shutdown.
+- [x] Test schema 23 to 25 with the previous binary and restore the
+  pre-upgrade backup. This schema change requires downtime.
+- [x] Provide an audited operator command for an uncertain provisioning
+  operation. Check the lease and generation before advancing the next
+  observation by the pinned provider.
+
+**Multiple API replicas**
+
+- [x] Redeem each WebSocket ticket once across replicas. Test ticket
+  issuance on one replica, redemption on another and simultaneous
+  redemption attempts.
+- [x] Enforce shared WebSocket ticket and connection limits per principal
+  and concurrent watch and log follow limits per project. Test that a full
+  project leaves capacity for another project.
+- [x] Export queue age, retained failures and retries through a restricted
+  operator snapshot without tenant or resource IDs.
+- [ ] Qualify the limits under production-like mixed load and connect the
+  queue exporter to staging monitoring and alerts.
+
+**Public hosting**
+
+- [ ] Qualify isolated execution of untrusted Git builds, including
+  credentials, network access, resource limits and cleanup at the build
+  boundary.
+- [ ] Ship managed app routes under `.spitzli.space`, with `.spitzli.site`
+  as an optional second suffix. Add custom hostname ownership verification,
+  routing and TLS activation and removal. Test conflicting claims and
+  reassignment between projects. See [application domains](#application-domains-todo).
 
 ### Cross-protocol acceptance scenario
 

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use provider::Grpc;
-use wire::private::container_server::ContainerServer;
+use wire::private::{container_server::ContainerServer, workload_logs_server::WorkloadLogsServer};
 
 mod docker;
 mod engine;
@@ -20,10 +20,13 @@ async fn main() -> anyhow::Result<()> {
         std::env::var("DOCKER_IMAGE_REPOSITORY")?,
     )
     .await?;
-    let grpc = Grpc::new(provider.clone(), &std::env::var("PROVIDER_TOKEN")?)?;
+    let token = std::env::var("PROVIDER_TOKEN")?;
+    let grpc = Grpc::new(provider.clone(), &token)?;
+    let logs = Grpc::new(provider.clone(), &token)?;
     let worker = provider.run();
     let server = tonic::transport::Server::builder()
         .add_service(ContainerServer::new(grpc).max_decoding_message_size(16_384))
+        .add_service(WorkloadLogsServer::new(logs).max_decoding_message_size(4096))
         .serve(address);
     tokio::select! {
         () = worker => {},

@@ -39,6 +39,22 @@
       }
     },
     {
+      "method": "Apps.ListApps",
+      "action": "apps.read",
+      "http": "GET",
+      "path": "/v1/projects/{project}/apps",
+      "socket": "apps.v1.list",
+      "tool": "apps_v1_list",
+      "key": false,
+      "description": "List non-deleted apps in an authorized project with an ascending ID cursor.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "pageSize": 10
+      }
+    },
+    {
       "method": "Apps.UpdateApp",
       "action": "apps.update",
       "http": "PUT",
@@ -76,6 +92,47 @@
           "value": "123456789012345679"
         },
         "expectedGeneration": 2
+      }
+    },
+    {
+      "method": "Apps.QueueAppBuild",
+      "action": "apps.deploy",
+      "http": "POST",
+      "path": "/v1/projects/{project}/apps/{app}/builds",
+      "socket": "apps.v1.queue-build",
+      "tool": "apps_v1_queue_build",
+      "key": true,
+      "description": "Build an exact Git commit and queue a conditional app deployment.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "app": {
+          "value": "123456789012345679"
+        },
+        "expectedGeneration": 1,
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "method": "Apps.GetAppBuild",
+      "action": "apps.read",
+      "http": "GET",
+      "path": "/v1/projects/{project}/apps/{app}/builds/{build}",
+      "socket": "apps.v1.get-build",
+      "tool": "apps_v1_get_build",
+      "key": false,
+      "description": "Read a build and any deployment queued for its output.",
+      "example": {
+        "project": {
+          "value": "123456789012345678"
+        },
+        "app": {
+          "value": "123456789012345679"
+        },
+        "build": {
+          "value": "123456789012345681"
+        }
       }
     },
     {

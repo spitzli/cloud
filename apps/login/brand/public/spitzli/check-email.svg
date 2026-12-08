@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="128" viewBox="0 0 150 128" fill="none">
+  <style>
+/* Six-second loop from the Figma Motion keyframes. */
+#mail-shine { animation: mail-shine-translate 6s linear infinite both; }
+#mail-sparkle-1 { animation: mail-sparkle-1-translate 6s linear infinite both, mail-sparkle-1-opacity 6s linear infinite both; }
+#mail-sparkle-2 { animation: mail-sparkle-2-translate 6s linear infinite both, mail-sparkle-2-opacity 6s linear infinite both; }
+#mail-sparkle-3 { animation: mail-sparkle-3-translate 6s linear infinite both, mail-sparkle-3-opacity 6s linear infinite both; }
+
+@keyframes mail-shine-translate {
+  0% { translate: 0px 0px; animation-timing-function: linear; }
+  20% { translate: 0px 0px; animation-timing-function: ease-in-out; }
+  35% { translate: 120px 0px; animation-timing-function: linear; }
+  100% { translate: 120px 0px; }
+}
+
+@keyframes mail-sparkle-1-translate {
+  0% { translate: 0px 0px; animation-timing-function: linear; }
+  10% { translate: 0px 0px; animation-timing-function: ease-out; }
+  30% { translate: 0px -16px; animation-timing-function: linear; }
+  100% { translate: 0px -16px; }
+}
+
+@keyframes mail-sparkle-1-opacity {
+  0% { opacity: 0; animation-timing-function: linear; }
+  10% { opacity: 0; animation-timing-function: ease-out; }
+  15% { opacity: 1; animation-timing-function: ease-in; }
+  30% { opacity: 0; animation-timing-function: linear; }
+  100% { opacity: 0; }
+}
+
+@keyframes mail-sparkle-2-translate {
+  0% { translate: 0px 0px; animation-timing-function: linear; }
+  36.67% { translate: 0px 0px; animation-timing-function: ease-out; }
+  56.67% { translate: 0px -16px; animation-timing-function: linear; }
+  100% { translate: 0px -16px; }
+}
+
+@keyframes mail-sparkle-2-opacity {
+  0% { opacity: 0; animation-timing-function: linear; }
+  36.67% { opacity: 0; animation-timing-function: ease-out; }
+  41.67% { opacity: 1; animation-timing-function: ease-in; }
+  56.67% { opacity: 0; animation-timing-function: linear; }
+  100% { opacity: 0; }
+}
+
+@keyframes mail-sparkle-3-translate {
+  0% { translate: 0px 0px; animation-timing-function: linear; }
+  63.33% { translate: 0px 0px; animation-timing-function: ease-out; }
+  83.33% { translate: 0px -16px; animation-timing-function: linear; }
+  100% { translate: 0px -16px; }
+}
+
+@keyframes mail-sparkle-3-opacity {
+  0% { opacity: 0; animation-timing-function: linear; }
+  63.33% { opacity: 0; animation-timing-function: ease-out; }
+  68.33% { opacity: 1; animation-timing-function: ease-in; }
+  83.33% { opacity: 0; animation-timing-function: linear; }
+  100% { opacity: 0; }
+}
+</style>
+  <path d="M135.864 83.06L81.8037 114.272V117.944L135.864 86.8V83.06Z" fill="#E6E6EA" stroke-width="0.68" stroke-linejoin="round" stroke="#0F766E" stroke-opacity="0.45" />
+  <path d="M13.7363 74.968L81.8043 114.272V117.944L13.7363 78.64V74.968Z" fill="#D6D6DC" stroke-width="0.68" stroke-linejoin="round" stroke="#0F766E" stroke-opacity="0.45" />
+  <path d="M67.7963 43.756L135.864 83.06L81.8043 114.272L13.7363 74.968L67.7963 43.756Z" fill="#F7F7F8" stroke-width="0.68" stroke-linejoin="round" stroke="#0F766E" stroke-opacity="0.45" />
+  <path d="M127.84 81.904L81.8037 108.492V109.648L127.84 83.06V81.904Z" fill="#E1E1E6" />
+  <path d="M21.7598 73.812L81.8038 108.492V109.648L21.7598 74.968V73.812Z" fill="#D3D3D9" />
+  <path d="M67.7958 47.224L127.84 81.904L81.8038 108.492L21.7598 73.812L67.7958 47.224Z" fill="#EFEFF2" />
+  <path d="M65.8241 55.112L113.832 82.856L83.7761 100.196L35.7681 72.452L65.8241 55.112Z" fill="#0B5E58" />
+  <path d="M65.8237 55.112L113.832 82.856V65.992L89.8277 33.624L65.8237 38.18V55.112Z" fill="url(#paint0_linear_190_83)" stroke-width="0.68" stroke-linejoin="round" stroke="white" stroke-opacity="0.25" />
+  <path d="M65.8241 55.112L35.7681 72.452V54.364L65.8241 38.18V55.112Z" fill="url(#paint1_linear_190_83)" stroke-width="0.68" stroke-linejoin="round" stroke="white" stroke-opacity="0.25" />
+  <g clip-path="url(#clip0_190_83)">
+    <rect width="42.16" height="39.44" rx="2.72" transform="matrix(0.866019 0.500011 0 1 60.3843 24.6888)" fill="#F0FCFA" />
+    <g clip-path="url(#clip1_190_83)">
+      <path d="M65.6841 33.5289C65.1962 33.2472 64.8007 33.4755 64.8007 34.0389C64.8007 34.6022 65.1962 35.2872 65.6841 35.5689V34.5489V33.5289ZM83.9398 46.1091C84.4276 46.3908 84.8231 46.1625 84.8231 45.5991C84.8231 45.0358 84.4276 44.3508 83.9398 44.0691V45.0891V46.1091ZM65.6841 38.2889C65.1962 38.0072 64.8007 38.2355 64.8007 38.7989C64.8007 39.3622 65.1962 40.0472 65.6841 40.3289V39.3089V38.2889ZM78.0508 47.469C78.5387 47.7507 78.9342 47.5224 78.9342 46.9591C78.9342 46.3957 78.5387 45.7107 78.0508 45.429V46.449V47.469ZM65.6841 34.5489V35.5689L83.9398 46.1091V45.0891V44.0691L65.6841 33.5289V34.5489ZM65.6841 39.3089V40.3289L78.0508 47.469V46.449V45.429L65.6841 38.2889V39.3089Z" fill="#0F766E" fill-opacity="0.35" />
+      <path d="M75.1068 56.989L73.929 56.309C73.929 58.1867 72.6107 58.9478 70.9846 58.0089V59.3689V60.7289C73.9117 62.419 76.2846 61.049 76.2846 57.669L75.1068 56.989ZM70.9846 59.3689V58.0089C69.3584 57.07 68.0401 54.7867 68.0401 52.9089L66.8623 52.2289L65.6845 51.5489C65.6845 54.9288 68.0574 59.0389 70.9846 60.7289V59.3689ZM66.8623 52.2289L68.0401 52.9089C68.0401 51.0311 69.3584 50.27 70.9846 51.2089V49.8489V48.4889C68.0574 46.7989 65.6845 48.1689 65.6845 51.5489L66.8623 52.2289ZM70.9846 49.8489V51.2089C72.6107 52.1478 73.929 54.4312 73.929 56.309L75.1068 56.989L76.2846 57.669C76.2846 54.289 73.9117 50.179 70.9846 48.4889V49.8489Z" fill="#0F766E" />
+      <path d="M75.1064 55.629C74.456 55.2535 73.9287 55.5579 73.9287 56.309C73.9287 57.0601 74.456 57.9735 75.1064 58.349V56.989V55.629ZM89.8288 66.8492C90.4792 67.2248 91.0066 66.9203 91.0066 66.1692C91.0066 65.4181 90.4792 64.5048 89.8288 64.1292V65.4892V66.8492ZM86.8843 63.7892C86.8843 63.0381 86.357 62.1247 85.7065 61.7491C85.056 61.3736 84.5287 61.678 84.5287 62.4291L85.7065 63.1091L86.8843 63.7892ZM84.5287 67.1891C84.5287 67.9402 85.056 68.8536 85.7065 69.2291C86.357 69.6047 86.8843 69.3003 86.8843 68.5492L85.7065 67.8691L84.5287 67.1891ZM90.4177 65.8292C90.4177 65.0781 89.8904 64.1648 89.2399 63.7892C88.5894 63.4136 88.0621 63.7181 88.0621 64.4692L89.2399 65.1492L90.4177 65.8292ZM88.0621 68.5492C88.0621 69.3003 88.5894 70.2136 89.2399 70.5892C89.8904 70.9648 90.4177 70.6603 90.4177 69.9092L89.2399 69.2292L88.0621 68.5492ZM75.1064 56.989V58.349L89.8288 66.8492V65.4892V64.1292L75.1064 55.629V56.989ZM85.7065 63.1091L84.5287 62.4291V67.1891L85.7065 67.8691L86.8843 68.5492V63.7892L85.7065 63.1091ZM89.2399 65.1492L88.0621 64.4692V68.5492L89.2399 69.2292L90.4177 69.9092V65.8292L89.2399 65.1492Z" fill="#0F766E" />
+    </g>
+    <g transform="matrix(0.866019 0.500011 0 1 60.3843 24.6888)">
+      <g id="mail-shine">
+        <rect x="-64.582" y="-27.875" width="14" height="110" transform="rotate(25 -57.582 27.125)" fill="url(#mail-shine-gradient)" />
+      </g>
+    </g>
+  </g>
+  <rect x="0.294446" y="0.510004" width="41.48" height="38.76" rx="2.38" transform="matrix(0.866019 0.500011 0 1 60.4237 24.5416)" stroke="#0F756E" stroke-opacity="0.35" stroke-width="0.68" />
+  <path d="M113.832 82.856L83.7764 100.196V82.176L113.832 65.992V82.856Z" fill="#14B8A6" stroke-width="0.68" stroke-linejoin="round" stroke="white" stroke-opacity="0.3" />
+  <path d="M35.7681 72.452L83.7761 100.196V82.176L59.7721 79.864L35.7681 54.364V72.452Z" fill="url(#paint2_linear_190_83)" stroke-width="0.816" stroke-linejoin="round" stroke="white" stroke-opacity="0.45" />
+  <path d="M35.7681 72.452L52.7681 72.996" stroke-width="0.816" stroke-linecap="round" stroke="white" stroke-opacity="0.45" />
+  <path d="M83.7764 100.196L66.7764 81.088" stroke-width="0.816" stroke-linecap="round" stroke="white" stroke-opacity="0.45" />
+  <g id="mail-sparkle-1" opacity="0">
+    <svg x="25.35" y="29.61" width="6.8" height="6.8" viewBox="0 0 6.8 6.8" fill="none" overflow="visible">
+      <g id="mail-sparkle-1-Sparkle" clip-path="url(#mail-sparkle-1-clip0_0_28)">
+        <path id="mail-sparkle-1-Vector" d="M3.4 0L6.8 3.4L3.4 6.8L0 3.4L3.4 0Z" fill="#2DD4BF" />
+      </g>
+      <defs>
+        <clipPath id="mail-sparkle-1-clip0_0_28">
+          <rect width="6.8" height="6.8" fill="white" />
+        </clipPath>
+      </defs>
+    </svg>
+  </g>
+  <g id="mail-sparkle-2" opacity="0">
+    <svg x="125.46" y="45.8" width="6.8" height="6.8" viewBox="0 0 6.8 6.8" fill="none" overflow="visible">
+      <g id="mail-sparkle-2-Sparkle" clip-path="url(#mail-sparkle-2-clip0_0_245)">
+        <path id="mail-sparkle-2-Vector" d="M3.4 0L6.8 3.4L3.4 6.8L0 3.4L3.4 0Z" fill="#2DD4BF" />
+      </g>
+      <defs>
+        <clipPath id="mail-sparkle-2-clip0_0_245">
+          <rect width="6.8" height="6.8" fill="white" />
+        </clipPath>
+      </defs>
+    </svg>
+  </g>
+  <g id="mail-sparkle-3" opacity="0">
+    <svg x="81.41" y="78.16" width="6.8" height="6.8" viewBox="0 0 6.8 6.8" fill="none" overflow="visible">
+      <g id="mail-sparkle-3-Sparkle" clip-path="url(#mail-sparkle-3-clip0_0_37)">
+        <path id="mail-sparkle-3-Vector" d="M3.4 0L6.8 3.4L3.4 6.8L0 3.4L3.4 0Z" fill="#2DD4BF" />
+      </g>
+      <defs>
+        <clipPath id="mail-sparkle-3-clip0_0_37">
+          <rect width="6.8" height="6.8" fill="white" />
+        </clipPath>
+      </defs>
+    </svg>
+  </g>
+  <defs>
+    <linearGradient id="paint0_linear_190_83" x1="89.8277" y1="33.624" x2="89.8277" y2="68.984" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#14B8A6" />
+      <stop offset="1" stop-color="#0F766E" />
+    </linearGradient>
+    <linearGradient id="paint1_linear_190_83" x1="65.8241" y1="38.18" x2="35.7681" y2="72.452" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#14B8A6" />
+      <stop offset="1" stop-color="#0B5E58" />
+    </linearGradient>
+    <linearGradient id="paint2_linear_190_83" x1="35.7681" y1="54.364" x2="83.7761" y2="100.196" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#99F6E4" />
+      <stop offset="0.5" stop-color="#5EEAD4" />
+      <stop offset="1" stop-color="#2DD4BF" />
+    </linearGradient>
+    <clipPath id="clip0_190_83">
+      <rect width="42.16" height="39.44" rx="2.72" transform="matrix(0.866019 0.500011 0 1 60.3843 24.6888)" fill="white" />
+    </clipPath>
+    <clipPath id="clip1_190_83">
+      <rect width="42.16" height="39.44" fill="white" transform="matrix(0.866019 0.500011 0 1 60.3843 24.6888)" />
+    </clipPath>
+    <linearGradient id="mail-shine-gradient">
+      <stop offset="0" stop-color="white" stop-opacity="0" />
+      <stop offset="0.5" stop-color="white" stop-opacity=".85" />
+      <stop offset="1" stop-color="white" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+</svg>

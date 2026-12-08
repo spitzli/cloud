@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -8,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{
         State, WebSocketUpgrade,
-        ws::{Message, WebSocket},
+        ws::{CloseFrame, Message, WebSocket, close_code},
     },
     http::{HeaderMap, header},
     response::Response,
@@ -18,42 +17,57 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
-use wire::{BINDINGS, WATCH_SOCKET, WEBSOCKET_PROTOCOL, cloud::FailureCode};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use wire::{
+    BINDINGS, WATCH_SOCKET, WEBSOCKET_PROTOCOL,
+    cloud::{FailureCode, GetOperationRequest, ListEventsRequest},
+};
 
 use crate::{
-    application::api::{Api, decode},
-    domain::{Error, Result},
+    application::{
+        api::{Api, decode},
+        workload_logs::{self, WorkloadLogs},
+    },
+    domain::{Error, Project, Result},
     extension::Dispatcher,
     identity::{Actor, Identity},
+    storage::postgres::{PostgresStore, StreamSlot},
 };
 
 #[derive(Clone)]
 struct Socket {
     api: Api,
     extension: Option<Arc<Dispatcher>>,
+    logs: Option<WorkloadLogs>,
     identity: Identity,
     origin: Arc<str>,
-    tickets: Arc<Mutex<HashMap<String, (Instant, Actor)>>>,
+    store: Arc<PostgresStore>,
     connections: Arc<tokio::sync::Semaphore>,
+    stop: watch::Receiver<()>,
 }
 
 pub fn router(
-    api: Api,
+    store: Arc<PostgresStore>,
     identity: Identity,
     origin: String,
     extension: Option<Arc<Dispatcher>>,
+    logs: Option<WorkloadLogs>,
+    stop: watch::Receiver<()>,
+    connections: Arc<tokio::sync::Semaphore>,
 ) -> Router {
     Router::new()
         .route("/v1/socket-ticket", post(ticket))
         .route("/v1/socket", get(upgrade))
         .with_state(Socket {
-            api,
+            api: Api::new(store.clone()),
             extension,
+            logs,
             identity,
             origin: origin.into(),
-            tickets: Arc::new(Mutex::new(HashMap::new())),
-            connections: Arc::new(tokio::sync::Semaphore::new(128)),
+            store,
+            connections,
+            stop,
         })
 }
 
@@ -75,15 +89,17 @@ async fn ticket(
 ) -> Result<impl axum::response::IntoResponse> {
     check_origin(&socket, &headers)?;
     let actor = socket.identity.header(&headers, false).await?;
-    let mut tickets = socket.tickets.lock().await;
-    tickets.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(30));
-    if tickets.len() >= 512 {
-        return Err(FailureCode::Unavailable.into());
-    }
     let mut random = [0; 32];
     getrandom::fill(&mut random).map_err(|_| FailureCode::Unavailable)?;
     let ticket = URL_SAFE_NO_PAD.encode(random);
-    tickets.insert(ticket.clone(), (Instant::now(), actor));
+    socket
+        .store
+        .issue_socket_ticket(
+            &Sha256::digest(ticket.as_bytes()).into(),
+            &socket.origin,
+            &actor,
+        )
+        .await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({"ticket":ticket, "expiresIn":30})),
@@ -111,31 +127,42 @@ async fn upgrade(
         .split(',')
         .map(str::trim)
         .find_map(|value| value.strip_prefix("ticket."))
+        .filter(|value| value.len() == 43)
         .ok_or(FailureCode::Unauthenticated)?;
+    let hash = Sha256::digest(ticket.as_bytes()).into();
     let permit = socket
         .connections
+        .clone()
         .try_acquire_owned()
         .map_err(|_| FailureCode::Unavailable)?;
-    let (time, actor) = socket
-        .tickets
-        .lock()
-        .await
-        .remove(ticket)
-        .ok_or(FailureCode::Unauthenticated)?;
-    if time.elapsed() >= Duration::from_secs(30) {
-        return Err(FailureCode::Unauthenticated.into());
-    }
-    actor.require_active()?;
+    let actor = socket
+        .store
+        .redeem_socket_ticket(&hash, &socket.origin)
+        .await?;
+    let failed_store = socket.store.clone();
     Ok(upgrade
         .protocols([WEBSOCKET_PROTOCOL])
         .max_frame_size(16_384)
         .max_message_size(16_384)
         .write_buffer_size(0)
         .max_write_buffer_size(64 * 1024)
+        .on_failed_upgrade(move |_| {
+            tokio::spawn(async move { release_session(&failed_store, &hash).await });
+        })
         .on_upgrade(move |stream| async move {
             let _permit = permit;
-            session(socket.api, actor, stream, socket.extension).await;
+            session(socket.clone(), hash, actor, stream).await;
+            release_session(&socket.store, &hash).await;
         }))
+}
+
+async fn release_session(store: &PostgresStore, hash: &[u8; 32]) {
+    if !matches!(
+        tokio::time::timeout(Duration::from_secs(2), store.close_socket_session(hash)).await,
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("WebSocket session release deferred to lease expiry");
+    }
 }
 
 #[derive(Deserialize)]
@@ -158,20 +185,35 @@ async fn write(stream: &mut WebSocket, message: Message) -> bool {
     )
 }
 
-async fn session(
-    api: Api,
-    actor: Actor,
-    mut stream: WebSocket,
-    extension: Option<Arc<Dispatcher>>,
-) {
+async fn session(socket: Socket, hash: [u8; 32], actor: Actor, mut stream: WebSocket) {
+    let Socket {
+        api,
+        extension,
+        logs,
+        store,
+        mut stop,
+        ..
+    } = socket;
     type Watch = std::pin::Pin<
         Box<dyn futures_util::Stream<Item = Result<wire::cloud::OperationEvent>> + Send>,
     >;
     let mut watch: Option<(String, Watch)> = None;
+    let mut follow: Option<(String, String, workload_logs::FollowStream)> = None;
     let mut timer = tokio::time::interval(Duration::from_secs(5));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_pong = Instant::now();
+    let mut last_renewal = Instant::now();
     loop {
+        if last_renewal.elapsed() >= Duration::from_secs(20) {
+            break;
+        }
         tokio::select! {
+            _ = stop.changed() => {
+                write(&mut stream, Message::Close(Some(CloseFrame {
+                    code: close_code::RESTART, reason: "service restart".into(),
+                }))).await;
+                break;
+            }
             frame = stream.recv() => {
                 match frame {
                     Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
@@ -182,7 +224,7 @@ async fn session(
                             continue;
                         };
                         if command.id.is_empty() || command.id.len() > 64 { break; }
-                        let (response, request_id) = if let Some(extension) = &extension
+                        let dispatch = async { if let Some(extension) = &extension
                             && command.operation == extension.socket_operation() {
                             if extension.conceals_from(Some(&actor)).await {
                                 (Err(FailureCode::NotFound.into()), None)
@@ -193,17 +235,43 @@ async fn session(
                                 }
                             }
                         } else { (match command.operation.as_str() {
-                            "operations.v1.cancel" => { watch = None; Ok(json!({})) }
+                            "operations.v1.cancel" => {
+                                if watch.is_some() {
+                                    store.set_socket_stream(&hash, StreamSlot::Watch, None).await.map(|()| { watch = None; json!({}) })
+                                } else { Ok(json!({})) }
+                            }
+                            workload_logs::CANCEL => {
+                                if follow.is_some() {
+                                    store.set_socket_stream(&hash, StreamSlot::Logs, None).await.map(|()| { follow = None; json!({}) })
+                                } else { Ok(json!({})) }
+                            }
+                            workload_logs::FOLLOW if follow.is_some() => Err(FailureCode::Busy.into()),
+                            workload_logs::FOLLOW => {
+                                async {
+                                    let input: workload_logs::LogInput = decode(command.input)?;
+                                    let logs = logs.as_ref().ok_or(FailureCode::Unavailable)?;
+                                    let (request_id, generation, records) = logs.follow_stream(actor.clone(), input, Some(&hash)).await?;
+                                    follow = Some((command.id.clone(), request_id.clone(), records));
+                                    Ok(json!({ "requestId": request_id, "generation": generation }))
+                                }.await
+                            }
                             WATCH_SOCKET if watch.is_some() => Err(FailureCode::Busy.into()),
-                            WATCH_SOCKET => decode(command.input).map(|input| {
+                            WATCH_SOCKET => async {
+                                let input: ListEventsRequest = decode(command.input)?;
+                                let project = Project::parse(input.project.clone())?;
+                                api.operation(&actor, GetOperationRequest {
+                                    project: input.project.clone(), operation: input.operation.clone(),
+                                }).await?;
+                                store.set_socket_stream(&hash, StreamSlot::Watch, Some(project)).await?;
                                 watch = Some((command.id.clone(), Box::pin(api.watch(actor.clone(), input))));
-                                json!({})
-                            }),
+                                Ok(json!({}))
+                            }.await,
                             operation => match BINDINGS.iter().find(|binding| binding.socket == operation) {
                                 Some(binding) => api.json(&actor, binding.method, command.idempotency_key.as_deref(), command.input).await,
                                 None => Err(FailureCode::NotFound.into()),
                             },
-                        }, None) };
+                        }, None) } };
+                        let Ok((response, request_id)) = tokio::time::timeout(Duration::from_secs(8), dispatch).await else { break; };
                         let mut value = match response {
                             Ok(result) => json!({"type":"result","id":command.id,"result":result}),
                             Err(error) => json!({"type":"error","id":command.id,"error":error.wire()}),
@@ -224,6 +292,9 @@ async fn session(
                 }
             } => {
                 let (id, event) = next;
+                if !matches!(&event, Some(Ok(_))) &&
+                    !matches!(tokio::time::timeout(Duration::from_secs(2),
+                        store.set_socket_stream(&hash, StreamSlot::Watch, None)).await, Ok(Ok(()))) { break; }
                 let value = match event {
                     Some(Ok(event)) => json!({"type":"event","id":id,"event":event}),
                     Some(Err(error)) => { watch = None; json!({"type":"error","id":id,"error":error.wire()}) }
@@ -231,9 +302,33 @@ async fn session(
                 };
                 if !send(&mut stream, value).await { break; }
             }
+            next = async {
+                if let Some((id, request_id, records)) = &mut follow {
+                    (id.clone(), request_id.clone(), records.next().await)
+                } else {
+                    std::future::pending().await
+                }
+            } => {
+                let (id, request_id, record) = next;
+                if !matches!(&record, Some(Ok(_))) &&
+                    !matches!(tokio::time::timeout(Duration::from_secs(2),
+                        store.set_socket_stream(&hash, StreamSlot::Logs, None)).await, Ok(Ok(()))) { break; }
+                let value = match record {
+                    Some(Ok(record)) => json!({"type":"event","id":id,"requestId":request_id,"event":record}),
+                    Some(Err(error)) => { follow = None; json!({"type":"error","id":id,"requestId":request_id,"error":error.wire()}) }
+                    None => { follow = None; json!({"type":"complete","id":id,"requestId":request_id}) }
+                };
+                if !send(&mut stream, value).await { break; }
+            }
             _ = timer.tick() => {
-                if actor.require_active().is_err() || last_pong.elapsed() > Duration::from_secs(20)
-                    || !write(&mut stream, Message::Ping(Default::default())).await { break; }
+                let renewal_started = Instant::now();
+                if actor.require_active().is_err() || last_pong.elapsed() > Duration::from_secs(20) { break; }
+                match tokio::time::timeout(Duration::from_secs(2), store.renew_socket_session(&hash)).await {
+                    Ok(Ok(())) => last_renewal = renewal_started,
+                    Ok(Err(Error { code: FailureCode::Unauthenticated, .. })) => break,
+                    _ => {}
+                }
+                if !write(&mut stream, Message::Ping(Default::default())).await { break; }
             }
         }
     }

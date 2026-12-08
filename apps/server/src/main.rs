@@ -9,23 +9,45 @@ use axum::{
 };
 use provider::{Provider, Remote};
 use server::{
-    application::{api::Api, worker},
-    domain::{Error, Project},
+    application::{api::Api, worker, workload_logs::WorkloadLogs},
+    domain::{App, Error, Operation, Project},
     extension::{self, ConfiguredExtension, Dispatcher},
     identity::{Identity, IdentityBinding},
-    storage::postgres::{ExtensionChange, PostgresJobStore, PostgresStore, ProviderState, migrate},
-    transport::{grpc::Grpc, http, mcp, socket},
+    storage::postgres::{
+        ExtensionChange, PostgresBuildQueue, PostgresGithubReports, PostgresJobStore,
+        PostgresStore, ProviderState, migrate,
+    },
+    transport::{
+        accounts, app_domains, build_hooks, file_areas, github_console, grpc::Grpc, http, mcp,
+        mcp_delegations, socket, workload_exchange,
+    },
 };
-use wire::cloud::{ProjectId, apps_server::AppsServer, operations_server::OperationsServer};
+use tokio::sync::watch;
+use tracing_subscriber::{
+    Layer as _, filter::Targets, layer::SubscriberExt as _, util::SubscriberInitExt as _,
+};
+use wire::cloud::{
+    AppId, OperationId, ProjectId, apps_server::AppsServer, operations_server::OperationsServer,
+};
+use wire::private::Capabilities;
 
 mod config;
 
 const INSTANCE: &str = "reference-container-v1";
+const SOCKET_CAPACITY: u32 = 128;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+    let log_targets = env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| value.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(log_targets),
+        )
         .init();
     let mut args = env::args().skip(1).peekable();
     let config_path = if args.next_if(|argument| argument == "--config").is_some() {
@@ -62,6 +84,66 @@ async fn main() -> anyhow::Result<()> {
         println!("Cloud schema is up to date");
         return Ok(());
     }
+    if command.as_deref() == Some("queue-metrics") {
+        anyhow::ensure!(args.next().is_none(), "usage: server queue-metrics");
+        let snapshot =
+            server::storage::postgres::queue_metrics::snapshot(&env::var("CLOUD_METRICS_DSN")?)
+                .await?;
+        print!("{snapshot}");
+        return Ok(());
+    }
+    if command.as_deref() == Some("register-file-area") {
+        use server::storage::postgres::file_areas::{FileAreaRegistration, register_area};
+
+        let input: Vec<_> = args.collect();
+        let [
+            workspace,
+            name,
+            backend,
+            instance,
+            root,
+            credential_ref,
+            quota_bytes,
+        ] = input.as_slice()
+        else {
+            anyhow::bail!(
+                "usage: server register-file-area WORKSPACE NAME BACKEND INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES"
+            );
+        };
+        let registration = FileAreaRegistration {
+            workspace: wire::id::parse(workspace)
+                .ok_or_else(|| anyhow::anyhow!("invalid workspace ID"))?,
+            name,
+            backend,
+            instance,
+            root,
+            credential_ref,
+            quota_bytes: quota_bytes.parse()?,
+        };
+        let area = register_area(&env::var("CLOUD_ADMIN_DSN")?, registration).await?;
+        println!("{}", serde_json::to_string(&area)?);
+        return Ok(());
+    }
+    if command.as_deref() == Some("reconcile-operation") {
+        let input: Vec<_> = args.collect();
+        let [project, operation, generation, reason] = input.as_slice() else {
+            anyhow::bail!("usage: server reconcile-operation PROJECT OPERATION GENERATION REASON");
+        };
+        let receipt = PostgresStore::reconcile_operation(
+            &env::var("CLOUD_OPERATOR_DSN")?,
+            Project::parse(Some(ProjectId {
+                value: project.clone(),
+            }))?,
+            Operation::parse(Some(OperationId {
+                value: operation.clone(),
+            }))?,
+            generation.parse()?,
+            reason,
+        )
+        .await?;
+        println!("{receipt}");
+        return Ok(());
+    }
     if command.as_deref() == Some("bootstrap") {
         let input: Vec<_> = args.collect();
         let [subject, quota] = input.as_slice() else {
@@ -72,6 +154,23 @@ async fn main() -> anyhow::Result<()> {
             .bootstrap_project(&env::var("CLOUD_ISSUER")?, subject, quota.parse()?)
             .await?;
         println!("{project}");
+        return Ok(());
+    }
+    if command.as_deref() == Some("set-project-display") {
+        let input: Vec<_> = args.collect();
+        let [project, name, icon] = input.as_slice() else {
+            anyhow::bail!("usage: server set-project-display PROJECT NAME ICON");
+        };
+        PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
+            .await?
+            .set_project_display(
+                Project::parse(Some(ProjectId {
+                    value: project.clone(),
+                }))?,
+                name,
+                icon,
+            )
+            .await?;
         return Ok(());
     }
 
@@ -93,7 +192,73 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if command.as_deref() == Some("init-build-webhook") {
+        let input: Vec<_> = args.collect();
+        let [project, app] = input.as_slice() else {
+            anyhow::bail!("usage: server init-build-webhook PROJECT APP");
+        };
+        let project = Project::parse(Some(ProjectId {
+            value: project.clone(),
+        }))?;
+        let app = App::parse(Some(AppId { value: app.clone() }))?;
+        let principal = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
+            .await?
+            .init_webhook_actor(project, app)
+            .await?;
+        println!("{principal}");
+        return Ok(());
+    }
+
+    if let Some(
+        verb @ ("grant-app-logs" | "revoke-app-logs" | "grant-build-logs" | "revoke-build-logs"),
+    ) = command.as_deref()
+    {
+        let input: Vec<_> = args.collect();
+        let [project, app, subject] = input.as_slice() else {
+            anyhow::bail!("usage: server {verb} PROJECT APP SUBJECT");
+        };
+        let project = Project::parse(Some(ProjectId {
+            value: project.clone(),
+        }))?;
+        let app = App::parse(Some(AppId { value: app.clone() }))?;
+        let issuer = env::var("CLOUD_ISSUER")?;
+        let identity = IdentityBinding::new(&issuer, subject)?;
+        let admin = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?).await?;
+        if verb.ends_with("build-logs") {
+            admin
+                .change_build_log_grant(project, app, identity, verb == "grant-build-logs")
+                .await?;
+        } else {
+            admin
+                .change_workload_log_grant(project, app, identity, verb == "grant-app-logs")
+                .await?;
+        }
+        return Ok(());
+    }
+
     let mut config = config::Config::load(config_path.as_deref())?;
+    if command.as_deref() == Some("worker") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server [--config PATH] worker"
+        );
+        let concurrency = config.worker_concurrency()?;
+        let instance = provider_instance()?;
+        let shutdown = process_shutdown()?;
+        let provider = configured_provider()
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("worker requires a configured provider"))?;
+        provider_capabilities(&*provider).await?;
+        let jobs = PostgresJobStore::open(&env::var("CLOUD_WORKER_DSN")?).await?;
+        return worker::run(
+            Arc::new(jobs),
+            instance,
+            Arc::from(provider),
+            concurrency,
+            shutdown,
+        )
+        .await;
+    }
     if command.as_deref() == Some("extension") {
         let files = config
             .extension
@@ -152,18 +317,75 @@ async fn main() -> anyhow::Result<()> {
             .await?;
         return Ok(());
     }
+    let build_sources = config
+        .builds
+        .take()
+        .map(|settings| settings.validate().map(Arc::new))
+        .transpose()?;
+    if command.as_deref() == Some("github-report-worker") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH github-report-worker"
+        );
+        let signal = process_shutdown()?;
+        let sources =
+            build_sources.ok_or_else(|| anyhow::anyhow!("configure builds in --config PATH"))?;
+        let queue = PostgresGithubReports::open(&env::var("CLOUD_REPORTER_DSN")?).await?;
+        let (stop, receiver) = watch::channel(());
+        return drain_worker(
+            "github reporter",
+            signal,
+            stop,
+            server::application::github_reports::run(&queue, &sources, receiver),
+            Duration::from_secs(60),
+        )
+        .await;
+    }
     let dsn = env::var("CLOUD_DSN")?;
+    if command.as_deref() == Some("build-worker") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH build-worker"
+        );
+        let signal = process_shutdown()?;
+        let sources =
+            build_sources.ok_or_else(|| anyhow::anyhow!("configure builds in --config PATH"))?;
+        let store = PostgresStore::open(&dsn, None)
+            .await?
+            .with_build_sources(Some(sources.clone()));
+        let worker = PostgresBuildQueue::open(&env::var("CLOUD_BUILDER_DSN")?).await?;
+        let (stop, receiver) = watch::channel(());
+        return drain_worker(
+            "build worker",
+            signal,
+            stop,
+            server::application::builds::run(&store, &worker, &sources, receiver),
+            Duration::from_secs(430),
+        )
+        .await;
+    }
     let cache = config.jwks_cache()?;
     let identity = match env::var("CLOUD_ISSUER") {
-        Ok(issuer) => Some(Identity::new(
+        Ok(issuer) => Some(Identity::new_with_accounts(
             issuer,
             env::var("CLOUD_API_AUDIENCE")?,
             env::var("CLOUD_MCP_AUDIENCE")?,
             cache,
+            config.accounts.take(),
+            config
+                .mcp_delegations
+                .as_ref()
+                .map(|settings| settings.client_id.clone()),
         )?),
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    anyhow::ensure!(config.accounts.is_none(), "accounts requires CLOUD_ISSUER");
+    anyhow::ensure!(
+        config.mcp_delegations.is_none()
+            || identity.as_ref().is_some_and(Identity::accounts_enabled),
+        "MCP delegations require the account identity profile"
+    );
     let mut max_replicas = match env::var("CLOUD_PROVIDER_MAX_REPLICAS") {
         Ok(value) => value.parse::<u32>()?,
         Err(env::VarError::NotPresent) => provider::MAX_REPLICAS,
@@ -173,20 +395,47 @@ async fn main() -> anyhow::Result<()> {
         (1..=provider::MAX_REPLICAS).contains(&max_replicas),
         "invalid provider replica limit"
     );
-    if command.as_deref() == Some("mcp-stdio") {
+    let stdio = command.as_deref() == Some("mcp-stdio");
+    let api_only = command.as_deref() == Some("api");
+    anyhow::ensure!(command.is_none() || stdio || api_only, "unknown command");
+    anyhow::ensure!(
+        !api_only || args.next().is_none(),
+        "usage: server [--config PATH] api"
+    );
+    anyhow::ensure!(
+        config.extension.is_none() || identity.is_some(),
+        "extension requires an issuer"
+    );
+    let instance = provider_instance()?;
+    let fixture_stdio = stdio
+        && env::var_os("CLOUD_PROVIDER_ENDPOINT").is_none()
+        && cfg!(feature = "fixture")
+        && env::var_os("FIXTURE_DSN").is_some();
+    let provider: Option<Arc<dyn Provider>> = if fixture_stdio {
+        None
+    } else {
+        configured_provider().await?.map(Arc::from)
+    };
+    let mut private_http = false;
+    if let Some(provider) = &provider
+        && let Some(caps) = provider_capabilities(&**provider).await?
+    {
+        max_replicas = max_replicas.min(caps.max_replicas);
+        private_http = caps.private_http;
+    }
+    let offering = (env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1")
+        && (provider.is_some() || fixture_stdio))
+        .then(|| instance.clone());
+    let store = Arc::new(
+        PostgresStore::open(&dsn, offering)
+            .await?
+            .with_replica_limit(max_replicas)
+            .with_private_http(private_http.then(|| instance.clone()))
+            .with_build_sources(build_sources),
+    );
+    if stdio {
         let identity =
             identity.ok_or_else(|| anyhow::anyhow!("mcp-stdio requires CLOUD_ISSUER"))?;
-        let instance = env::var("CLOUD_PROVIDER_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
-        let provider_configured = env::var_os("CLOUD_PROVIDER_ENDPOINT").is_some()
-            || (cfg!(feature = "fixture") && env::var_os("FIXTURE_DSN").is_some());
-        let offering = (provider_configured
-            && env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1"))
-        .then_some(instance);
-        let store = Arc::new(
-            PostgresStore::open(&dsn, offering)
-                .await?
-                .with_replica_limit(max_replicas),
-        );
         let extension = config
             .extension
             .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
@@ -199,48 +448,33 @@ async fn main() -> anyhow::Result<()> {
         )
         .await;
     }
-    anyhow::ensure!(command.is_none(), "unknown command");
+
     let rest_enabled = env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1");
     let grpc_enabled = env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1");
     anyhow::ensure!(
-        config.extension.is_none() || identity.is_some(),
-        "extension requires an issuer"
+        !config.workload_exchange
+            || (rest_enabled && identity.as_ref().is_some_and(Identity::accounts_enabled)),
+        "workload exchange requires the account REST API"
     );
-    let instance = env::var("CLOUD_PROVIDER_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
-    anyhow::ensure!(
-        (1..=64).contains(&instance.len())
-            && instance
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
-        "invalid provider instance identifier"
-    );
-    let provider = configured_provider().await?;
-    if let Some(provider) = &provider {
-        match provider.inspect().await {
-            Ok(caps) => {
-                anyhow::ensure!(
-                    caps.contract == provider::CONTRACT && caps.max_replicas > 0,
-                    "incompatible provider capability"
-                );
-                max_replicas = max_replicas.min(caps.max_replicas);
-            }
-            Err(_) => {
-                tracing::warn!("provider unavailable at startup; durable operations will retry")
-            }
-        }
-    }
-    let offering = (env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1"))
-        .then(|| provider.as_ref().map(|_| instance.clone()))
-        .flatten();
-    let store = Arc::new(
-        PostgresStore::open(&dsn, offering)
-            .await?
-            .with_replica_limit(max_replicas),
-    );
-    if let Some(provider) = provider {
+    let signal = process_shutdown()?;
+    let (stop, receiver) = watch::channel(());
+    let logs = provider
+        .as_ref()
+        .map(|provider| WorkloadLogs::new(store.clone(), instance.clone(), provider.clone()));
+    let mut embedded_worker = if let Some(provider) = provider.filter(|_| !api_only) {
+        let concurrency = config.worker_concurrency()?;
         let jobs = PostgresJobStore::open(&env::var("CLOUD_WORKER_DSN")?).await?;
-        tokio::spawn(worker::run(Arc::new(jobs), instance, provider));
-    }
+        let worker_stop = receiver.clone();
+        Some(tokio::spawn(async move {
+            worker::run(Arc::new(jobs), instance, provider, concurrency, async {
+                wait_for_shutdown(worker_stop).await;
+                Ok(())
+            })
+            .await
+        }))
+    } else {
+        None
+    };
 
     let listen = local_address("CLOUD_HTTP_LISTEN", "127.0.0.1:8080")?;
     let mut router = Router::new()
@@ -251,6 +485,8 @@ async fn main() -> anyhow::Result<()> {
             }),
         )
         .with_state(store.clone());
+    let mut grpc_server = None;
+    let socket_connections = Arc::new(tokio::sync::Semaphore::new(SOCKET_CAPACITY as usize));
     if let Some(identity) = identity {
         let origin = env::var("CLOUD_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{listen}"));
         let url = reqwest::Url::parse(&origin)?;
@@ -263,19 +499,58 @@ async fn main() -> anyhow::Result<()> {
             .extension
             .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
             .transpose()?;
-        let api = Api::new(store);
+        let api = Api::new(store.clone());
+        if let Some(delegations) = config.mcp_delegations {
+            anyhow::ensure!(rest_enabled, "MCP delegations require the account REST API");
+            router = router.merge(
+                mcp_delegations::router(store.clone(), identity.clone(), delegations).await?,
+            );
+        }
         if rest_enabled {
+            if identity.accounts_enabled() {
+                router = router
+                    .merge(accounts::router(store.clone(), identity.clone()).layer(
+                        axum::Extension(workload_exchange::Availability(config.workload_exchange)),
+                    ))
+                    .merge(file_areas::router(store.clone(), identity.clone()));
+            }
+            if config.workload_exchange {
+                router = router.merge(workload_exchange::router(store.clone())?);
+            }
+            if let Some(domains) = config.app_domains {
+                router = router.merge(app_domains::router(
+                    store.clone(),
+                    identity.clone(),
+                    app_domains::AppDomains::new(domains.allow_site, domains.dns_resolver)?,
+                ));
+            }
+            router = router
+                .merge(build_hooks::webhook_router(store.clone()))
+                .merge(build_hooks::logs_router(store.clone(), identity.clone()));
+            if let Some(github) = config.github_console {
+                router = router.merge(github_console::router(
+                    store.clone(),
+                    identity.clone(),
+                    github,
+                )?);
+            }
             router = router.merge(http::router(api.clone(), identity.clone())?);
+            if let Some(logs) = logs.clone() {
+                router = router.merge(http::workload_logs_router(logs, identity.clone()));
+            }
             if let Some(extension) = &extension {
                 router = router.merge(extension.clone().rest_router(identity.clone()));
             }
         }
         router = router
             .merge(socket::router(
-                api.clone(),
+                store,
                 identity.clone(),
                 origin.clone(),
                 extension.clone(),
+                logs,
+                receiver.clone(),
+                socket_connections.clone(),
             ))
             .merge(mcp::router(
                 api.clone(),
@@ -290,6 +565,7 @@ async fn main() -> anyhow::Result<()> {
             let grpc = Grpc {
                 api,
                 identity: identity.clone(),
+                stop: receiver.clone(),
             };
             let routes = tonic::service::Routes::new(
                 AppsServer::new(grpc.clone()).max_decoding_message_size(16_384),
@@ -299,33 +575,84 @@ async fn main() -> anyhow::Result<()> {
                 Some(extension) => extension.grpc_routes(identity, routes),
                 None => routes,
             };
-            let serving = tonic::transport::Server::builder()
-                .concurrency_limit_per_connection(32)
-                .add_routes(routes)
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
-            let http = serve_http(listen, router);
-            tokio::select! {
-                result = serving => result?,
-                result = http => result?,
-                result = tokio::signal::ctrl_c() => result?,
-            }
-            return Ok(());
+            grpc_server = Some((listener, routes));
         }
     }
-    tokio::select! {
-        result = serve_http(listen, router) => result?,
-        result = tokio::signal::ctrl_c() => result?,
+    let grpc_stop = receiver.clone();
+    let grpc = async move {
+        if let Some((listener, routes)) = grpc_server {
+            tonic::transport::Server::builder()
+                .concurrency_limit_per_connection(32)
+                .add_routes(routes)
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    wait_for_shutdown(grpc_stop),
+                )
+                .await?;
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    let http = async {
+        serve_http(listen, router, receiver)
+            .await
+            .map_err(anyhow::Error::from)
+    };
+    let serving = async {
+        tokio::try_join!(http, grpc)?;
+        let _all_connections = socket_connections.acquire_many(SOCKET_CAPACITY).await?;
+        Ok::<(), anyhow::Error>(())
+    };
+    tokio::pin!(serving);
+    let outcome = tokio::select! {
+        result = &mut serving => {
+            drop(stop);
+            result
+        }
+        result = async {
+            if let Some(worker) = &mut embedded_worker {
+                worker.await
+            } else {
+                std::future::pending().await
+            }
+        } => {
+            drop(stop);
+            embedded_worker = None;
+            result??;
+            Err(anyhow::anyhow!("embedded provisioning worker exited unexpectedly"))
+        }
+        result = signal => {
+            drop(stop);
+            tracing::info!("draining API listeners");
+            let drained = tokio::time::timeout(Duration::from_secs(12), &mut serving).await;
+            result?;
+            match drained {
+                Ok(result) => result,
+                Err(_) => {
+                    tracing::warn!("API drain deadline reached with open connections");
+                    Ok(())
+                }
+            }
+        }
+    };
+    if let Some(worker) = embedded_worker {
+        worker.await??;
     }
-    Ok(())
+    outcome
 }
 
-async fn serve_http(address: SocketAddr, router: Router) -> std::io::Result<()> {
+async fn serve_http(
+    address: SocketAddr,
+    router: Router,
+    stop: watch::Receiver<()>,
+) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     let router = router.layer(middleware::from_fn_with_state(
         Arc::new(tokio::sync::Semaphore::new(64)),
         admit_http,
     ));
-    axum::serve(listener, router).await
+    axum::serve(listener, router)
+        .with_graceful_shutdown(wait_for_shutdown(stop))
+        .await
 }
 
 async fn admit_http(
@@ -368,4 +695,71 @@ async fn configured_provider() -> anyhow::Result<Option<Box<dyn Provider>>> {
         (None, Some(_)) => anyhow::bail!("this build excludes the native fixture"),
         (None, None) => Ok(None),
     }
+}
+
+async fn provider_capabilities(provider: &dyn Provider) -> anyhow::Result<Option<Capabilities>> {
+    let Ok(caps) = provider.inspect().await else {
+        tracing::warn!("provider unavailable at startup; durable operations will retry");
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        matches!(
+            caps.contract.as_str(),
+            provider::CONTRACT | provider::PROJECT_SCOPED_CONTRACT
+        ) && caps.max_replicas > 0,
+        "incompatible provider capability"
+    );
+    Ok(Some(caps))
+}
+
+fn provider_instance() -> anyhow::Result<String> {
+    let instance = env::var("CLOUD_PROVIDER_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
+    anyhow::ensure!(
+        (1..=64).contains(&instance.len())
+            && instance
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "invalid provider instance identifier"
+    );
+    Ok(instance)
+}
+
+async fn wait_for_shutdown(mut stop: watch::Receiver<()>) {
+    let _ = stop.changed().await;
+}
+
+async fn drain_worker(
+    process: &str,
+    signal: impl Future<Output = std::io::Result<()>>,
+    stop: watch::Sender<()>,
+    worker: impl Future<Output = anyhow::Result<()>>,
+    deadline: Duration,
+) -> anyhow::Result<()> {
+    tokio::pin!(worker);
+    tokio::select! {
+        result = &mut worker => result,
+        result = signal => {
+            drop(stop);
+            tracing::info!(process, "draining worker");
+            let drained = tokio::time::timeout(deadline, worker).await;
+            result?;
+            drained.map_err(|_| anyhow::anyhow!("{process} drain deadline exceeded"))??;
+            tracing::info!(process, "worker stopped");
+            Ok(())
+        }
+    }
+}
+
+fn process_shutdown() -> std::io::Result<impl Future<Output = std::io::Result<()>>> {
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    Ok(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+        #[cfg(not(unix))]
+        tokio::signal::ctrl_c().await
+    })
 }

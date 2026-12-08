@@ -31,6 +31,11 @@ boundary. Core reads the cache backend from its YAML configuration and uses
 the process-local adapter by default.
 Application state, quota and IAM decisions come from PostgreSQL.
 
+For Kubernetes-native batch workloads, Core owns durable intent and the
+provider reconciles execution. The optional Kueue admission proposal is
+deferred pending a native Job use case and a measured bottleneck.
+[Batch admission ADR draft](adr/0002-kueue-batch-admission.md)
+
 ## Performance provenance
 
 - Shared, bounded PostgreSQL pools and adaptive idle queue polling are concepts credited to `lejyfps` (commits `9351f710` and `4189b959`). Measure connection saturation and first-job latency before choosing production thresholds.

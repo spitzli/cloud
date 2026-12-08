@@ -15,6 +15,12 @@
       "value": "123456789012345679"
     }
   },
+  "apps_v1_list": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "pageSize": 10
+  },
   "apps_v1_update": {
     "project": {
       "value": "123456789012345678"
@@ -36,6 +42,28 @@
     },
     "expectedGeneration": 2,
     "idempotencyKey": "demo-job-001"
+  },
+  "apps_v1_queue_build": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "app": {
+      "value": "123456789012345679"
+    },
+    "expectedGeneration": 1,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "idempotencyKey": "demo-job-001"
+  },
+  "apps_v1_get_build": {
+    "project": {
+      "value": "123456789012345678"
+    },
+    "app": {
+      "value": "123456789012345679"
+    },
+    "build": {
+      "value": "123456789012345681"
+    }
   },
   "operations_v1_get": {
     "project": {

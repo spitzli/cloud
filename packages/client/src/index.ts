@@ -1,14 +1,14 @@
 import { create, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import { methods } from './gen/catalog.js';
 import {
-  AppSchema, AppIdSchema, CreateAppRequestSchema, DeleteAppRequestSchema, EventPageSchema,
-  GetAppRequestSchema, GetOperationRequestSchema, ListEventsRequestSchema, OperationIdSchema,
-  OperationReceiptSchema, OperationSchema, OperationState, ProjectIdSchema, UpdateAppRequestSchema,
+  AppBuildSchema, AppPageSchema, AppSchema, AppIdSchema, BuildIdSchema, CreateAppRequestSchema, DeleteAppRequestSchema, EventPageSchema,
+  GetAppBuildRequestSchema, GetAppRequestSchema, GetOperationRequestSchema, ListAppsRequestSchema, ListEventsRequestSchema, OperationIdSchema,
+  OperationReceiptSchema, OperationSchema, OperationState, ProjectIdSchema, QueueAppBuildRequestSchema, UpdateAppRequestSchema,
 } from './gen/spitzli/cloud/v1/cloud_pb.js';
-import type { AppId, Failure, OperationId, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
+import type { AppId, BuildId, Failure, OperationId, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
-export type { App, AppId, EventPage, Failure, Operation, OperationEvent, OperationId, OperationReceipt, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
-export { FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
+export type { App, AppBuild, AppId, AppPage, BuildId, EventPage, Failure, Operation, OperationEvent, OperationId, OperationReceipt, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
+export { BuildState, FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
 export class CloudError extends Error {
   constructor(public readonly failure: Failure) {
@@ -25,6 +25,7 @@ function checkedId(value: string): string {
 
 export const projectId = (value: string): ProjectId => create(ProjectIdSchema, { value: checkedId(value) });
 export const appId = (value: string): AppId => create(AppIdSchema, { value: checkedId(value) });
+export const buildId = (value: string): BuildId => create(BuildIdSchema, { value: checkedId(value) });
 export const operationId = (value: string): OperationId => create(OperationIdSchema, { value: checkedId(value) });
 
 export type CallOptions = { signal?: AbortSignal; };
@@ -63,10 +64,18 @@ export function client(transport: Transport) {
         transport.call(methods.CreateApp, CreateAppRequestSchema, OperationReceiptSchema, create(CreateAppRequestSchema, input), options),
       get: (project: ProjectId, app: AppId, options?: CallOptions) =>
         transport.call(methods.GetApp, GetAppRequestSchema, AppSchema, create(GetAppRequestSchema, { project, app }), options),
+      list: (input: { project: ProjectId; after?: string; pageSize?: number }, options?: CallOptions) =>
+        transport.call(methods.ListApps, ListAppsRequestSchema, AppPageSchema, create(ListAppsRequestSchema, input), options),
       update: (input: { project: ProjectId; app: AppId; expectedGeneration: number; image: string; replicas: number }, options: MutationOptions) =>
         transport.call(methods.UpdateApp, UpdateAppRequestSchema, OperationReceiptSchema, create(UpdateAppRequestSchema, input), options),
       delete: (input: { project: ProjectId; app: AppId; expectedGeneration: number }, options: MutationOptions) =>
         transport.call(methods.DeleteApp, DeleteAppRequestSchema, OperationReceiptSchema, create(DeleteAppRequestSchema, input), options),
+    },
+    builds: {
+      queue: (input: { project: ProjectId; app: AppId; expectedGeneration: number; commit: string }, options: MutationOptions) =>
+        transport.call(methods.QueueAppBuild, QueueAppBuildRequestSchema, AppBuildSchema, create(QueueAppBuildRequestSchema, input), options),
+      get: (project: ProjectId, app: AppId, build: BuildId, options?: CallOptions) =>
+        transport.call(methods.GetAppBuild, GetAppBuildRequestSchema, AppBuildSchema, create(GetAppBuildRequestSchema, { project, app, build }), options),
     },
     operations: {
       get: operation,

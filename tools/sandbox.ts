@@ -1,17 +1,27 @@
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { resolve } from 'node:path';
-import { allScopes, apiAudience, mcpAudience, startIssuer } from '../tests/issuer';
+import { accountAudience, accountClient, allScopes, apiAudience, mcpAudience, startIssuer } from '../tests/issuer';
 import { asRecord, image, rpcMeta } from '../tests/client';
 import { benchmarkPostgres } from './postgres-bench';
 import { extensionEvidence } from './extension-evidence';
+import { openExtensionSocket, socketEvent } from './extension-wire';
 import { extensionLifecycle } from './extension-lifecycle';
 import { privateExtensionEvidence } from './extension-private';
+import { privateGitFixture } from './private-git-evidence';
+import { rolloutEvidence } from './rollout-evidence';
+import { startDemoUi } from './demo-ui';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'zitadel', 'baseline', 'docker', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'extension', 'extension-private'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout'].includes(mode)) throw new Error('Unknown sandbox mode');
+const sustainedBenchmark = mode === 'postgres-sustained';
+const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
+const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
+if (sustainedLanes !== undefined && (!Number.isInteger(sustainedLanes) || sustainedLanes < 1 || sustainedLanes > 8)) {
+  throw new Error('postgres-sustained requires 1–8 worker lanes');
+}
 const suffix = randomBytes(5).toString('hex');
 const pg = `spitzli-rebuild-db-${suffix}`;
 const proxy = `spitzli-rebuild-proxy-${suffix}`;
@@ -63,9 +73,11 @@ let dragonflyStarted = false;
 let registryStarted = false;
 let shuttingDown = false;
 const services = new Set<ReturnType<typeof Bun.spawn>>();
+let stopDemo: (() => Promise<void>) | undefined;
 async function stop() {
   if (shuttingDown) return;
   shuttingDown = true;
+  await stopDemo?.();
   for (const service of services) service.kill('SIGTERM');
   await Promise.all([...services].map(service => service.exited));
   await issuer.stop();
@@ -84,7 +96,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 try {
   run(['docker', 'run', '--detach', '--rm', '--name', pg, '-e', 'POSTGRES_PASSWORD',
-    '-p', '127.0.0.1::5432', 'postgres:18.6', ...(mode === 'postgres-load' ? [
+    '-p', '127.0.0.1::5432', 'postgres:18.6', ...(mode === 'postgres-load' || splitWorkerBenchmark ? [
       '-c', 'log_lock_waits=on', '-c', 'deadlock_timeout=5ms', '-c', 'log_line_prefix=%m [%p] %a ',
     ] : [])], { POSTGRES_PASSWORD: password });
   dbStarted = true;
@@ -95,11 +107,17 @@ try {
   run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud', '-c', 'CREATE DATABASE fixture']);
   const apiPassword = randomBytes(24).toString('hex');
   const workerPassword = randomBytes(24).toString('hex');
+  const builderPassword = randomBytes(24).toString('hex');
+  const reporterPassword = randomBytes(24).toString('hex');
   run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', `
     CREATE ROLE spitzli_api NOLOGIN;
     CREATE ROLE spitzli_worker NOLOGIN;
+    CREATE ROLE spitzli_builder NOLOGIN;
+    CREATE ROLE spitzli_reporter NOLOGIN;
     CREATE ROLE sandbox_api LOGIN PASSWORD '${apiPassword}' IN ROLE spitzli_api;
     CREATE ROLE sandbox_worker LOGIN PASSWORD '${workerPassword}' IN ROLE spitzli_worker;
+    CREATE ROLE sandbox_builder LOGIN PASSWORD '${builderPassword}' IN ROLE spitzli_builder;
+    CREATE ROLE sandbox_reporter LOGIN PASSWORD '${reporterPassword}' IN ROLE spitzli_reporter;
   `]);
   const adminDsn = `${dbAuthority}/cloud`;
   function runtimeDatabase(dsn: string) {
@@ -109,7 +127,13 @@ try {
     api.password = apiPassword;
     worker.username = 'sandbox_worker';
     worker.password = workerPassword;
-    return { CLOUD_DSN: api.href, CLOUD_WORKER_DSN: worker.href };
+    const builder = new URL(dsn);
+    builder.username = 'sandbox_builder';
+    builder.password = builderPassword;
+    const reporter = new URL(dsn);
+    reporter.username = 'sandbox_reporter';
+    reporter.password = reporterPassword;
+    return { CLOUD_DSN: api.href, CLOUD_WORKER_DSN: worker.href, CLOUD_BUILDER_DSN: builder.href, CLOUD_REPORTER_DSN: reporter.href };
   }
   const [http, grpc, tls, grpcTls, remote] = await Promise.all(Array.from({ length: 5 }, port));
   if (!http || !grpc || !tls || !grpcTls || !remote) throw new Error('Failed to allocate local ports');
@@ -176,7 +200,8 @@ try {
     'nginx', '-g', 'daemon off;', '-c', '/sandbox/nginx.conf']);
   proxyStarted = true;
 
-  const server = resolve(mode === 'baseline' ? 'target/minimal/debug/server' : 'target/debug/server');
+  const server = resolve(mode === 'baseline' ? 'target/minimal/debug/server'
+    : splitWorkerBenchmark ? 'target/release/server' : 'target/debug/server');
   run([server, 'migrate'], { CLOUD_ADMIN_DSN: adminDsn });
   if (mode === 'baseline') {
     const before = performance.now();
@@ -231,7 +256,26 @@ try {
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
       tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (extensionMode) {
+    if (mode === 'demo-ui') {
+      const demo = await startDemoUi({ dir, server, base: { ...base, ...fixture }, adminDsn, issuer, port, run, launch, until });
+      stopDemo = demo.stop;
+      log(`Spitzli Cloud test console at ${demo.origin}. Stop with Ctrl+C.`);
+      if (process.argv.includes('--test')) {
+        const { demoUiEvidence } = await import('./demo-ui-evidence');
+        await demoUiEvidence(demo.origin);
+        log('demo browser checks passed');
+      } else {
+        await new Promise(() => {});
+      }
+    } else if (mode === 'rollout') {
+      await rolloutEvidence({
+        server, dir, base: { ...base, ...fixture }, publicOrigin, project, neighbor, adminDsn,
+        issuer, run, launch, port, until, runtimeDatabase, log,
+        previousServer: process.argv[3] ? resolve(process.argv[3]) : undefined,
+      });
+      await launch(['cargo', 'test', '--locked', '-p', 'server', 'github_reports_recover_http_writes', '--', '--ignored'],
+        { ...base, ...fixture, CLOUD_ADMIN_DSN: adminDsn }, true);
+    } else if (extensionMode) {
       const extensionContext = {
         dir, server, base, env, services, ready, run, adminDsn, origin: publicOrigin,
         project, neighbor, ca: await Bun.file(trust).text(), caPath: trust,
@@ -248,20 +292,24 @@ try {
       }
     } else if (mode === 'docker') {
       await dockerEvidence(remote);
+    } else if (mode === 'kubernetes') {
+      await kubernetesEvidence(remote);
     } else if (mode === 'dragonfly' || mode === 'dragonfly-tls') {
       await dragonflyEvidence(http, mode === 'dragonfly-tls');
-    } else if (mode === 'postgres-load') {
+    } else if (mode === 'postgres-load' || splitWorkerBenchmark) {
       await benchmarkPostgres({
         postgres: pg, database: adminDsn, fixture: fixture.FIXTURE_DSN,
-        project, token: test.TEST_TOKEN, until,
+        project, token: test.TEST_TOKEN, until, sustainedLanes,
         pg: (dsn, sql) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', dsn, '-c', sql]),
         bootstrap: dsn => run([server, 'bootstrap', 'developer-a', '256'], { ...base, CLOUD_ADMIN_DSN: dsn }),
         async launchCore(dsn, fixtureDsn) {
           const listen = await port();
           const origin = `http://127.0.0.1:${listen}`;
-          const child = await launch([server], {
-            ...base, ...runtimeDatabase(dsn), FIXTURE_DSN: fixtureDsn, CLOUD_HTTP_LISTEN: `127.0.0.1:${listen}`,
-            CLOUD_GRPC_DISABLED: '1',
+          const settings = { ...base, ...runtimeDatabase(dsn), FIXTURE_DSN: fixtureDsn,
+            CLOUD_HTTP_LISTEN: `127.0.0.1:${listen}`,
+            CLOUD_GRPC_DISABLED: '1' };
+          const child = await launch(splitWorkerBenchmark ? [server, 'api'] : [server], {
+            ...settings, ...(splitWorkerBenchmark ? { CLOUD_WORKER_DSN: '' } : {}),
           });
           await until('benchmark Core', async () => (await fetch(origin + '/healthz')).ok);
           return {
@@ -274,6 +322,45 @@ try {
             },
           };
         },
+        launchWorker: splitWorkerBenchmark ? async (dsn, fixtureDsn, lanes) => {
+          const workerDir = mkdtempSync(resolve(dir, 'worker-'));
+          const config = resolve(workerDir, 'cloud.yml');
+          const logFile = resolve(workerDir, 'worker.log');
+          writeFileSync(config, `worker_concurrency: ${lanes}\n`);
+          const logFd = openSync(logFile, 'w', 0o600);
+          const child = (() => {
+            try {
+              return Bun.spawn([server, '--config', config, 'worker'], {
+                env: {
+                  ...env, CLOUD_WORKER_DSN: runtimeDatabase(dsn).CLOUD_WORKER_DSN, FIXTURE_DSN: fixtureDsn,
+                  ...(sustainedBenchmark ? { RUST_LOG: 'info,server::application::worker=debug' } : {}),
+                },
+                stdout: 'ignore', stderr: logFd,
+              });
+            } finally {
+              closeSync(logFd);
+            }
+          })();
+          services.add(child);
+          const waitForLog = (message: string) => until(message, async () => (await Bun.file(logFile).text()).includes(message));
+          try {
+            await waitForLog('provisioning worker started');
+          } catch (error) {
+            console.error(await Bun.file(logFile).text());
+            throw error;
+          }
+          return {
+            waitForDrain: () => waitForLog('draining provisioning worker'),
+            readLog: () => Bun.file(logFile).text(),
+            async stop(signal) {
+              if (services.delete(child)) {
+                child.kill(signal ?? 'SIGTERM');
+                const status = await child.exited;
+                if (!signal && status !== 0) throw new Error(`Provisioning worker exited with status ${status}\n${await Bun.file(logFile).text()}`);
+              }
+            },
+          };
+        } : undefined,
       });
     } else if (mode === 'serve') {
       await launch([server], { ...base, ...fixture });
@@ -363,20 +450,150 @@ try {
       run(['bun', 'build', 'tests/node-client.ts', '--target=node', `--outfile=${nodeScript}`]);
       await launch(['node', nodeScript], test, true);
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
-        '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations']);
+        '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations',
+        '-c', 'CREATE DATABASE cloud_forge_migrations', '-c', 'CREATE DATABASE cloud_owner_migrations']);
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
+        CREATE ROLE sandbox_builder_group NOLOGIN IN ROLE spitzli_builder;
+        CREATE ROLE sandbox_api_mixed LOGIN PASSWORD '${apiPassword}' IN ROLE spitzli_api, spitzli_builder;
+        CREATE ROLE sandbox_worker_mixed LOGIN PASSWORD '${workerPassword}' IN ROLE spitzli_worker, sandbox_builder_group;
+      `]);
+      const { CLOUD_DSN, CLOUD_WORKER_DSN } = runtimeDatabase(adminDsn);
+      const mixedApi = new URL(CLOUD_DSN);
+      mixedApi.username = 'sandbox_api_mixed';
+      const mixedWorker = new URL(CLOUD_WORKER_DSN);
+      mixedWorker.username = 'sandbox_worker_mixed';
       await launch(['cargo', 'test', '--locked', '-p', 'server', '--', '--ignored', '--test-threads=1'], {
         ...test, ...remoteConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored`,
         CLOUD_ADMIN_DSN: adminDsn,
+        CLOUD_MIXED_API_DSN: mixedApi.href,
+        CLOUD_MIXED_WORKER_DSN: mixedWorker.href,
         CLOUD_CLOCK_DSN: `${dbAuthority}/cloud_clock`,
         CLOUD_MIGRATIONS_DSN: `${dbAuthority}/cloud_migrations`,
         CLOUD_EXTENSION_MIGRATIONS_DSN: `${dbAuthority}/cloud_extension_migrations`,
+        CLOUD_FORGE_MIGRATIONS_DSN: `${dbAuthority}/cloud_forge_migrations`,
+        CLOUD_FORGE_BUILDER_DSN: runtimeDatabase(`${dbAuthority}/cloud_forge_migrations`).CLOUD_BUILDER_DSN,
+        CLOUD_OWNER_MIGRATIONS_DSN: `${dbAuthority}/cloud_owner_migrations`,
+        CLOUD_OWNER_MIGRATIONS_API_DSN: runtimeDatabase(`${dbAuthority}/cloud_owner_migrations`).CLOUD_DSN,
       }, true);
       await stopChild(core);
-      await launch([server], { ...restored, ...remoteConfig, CLOUD_GRPC_DISABLED: '1' });
+      core = await launch([server], { ...restored, ...remoteConfig, CLOUD_GRPC_DISABLED: '1' });
       await ready();
       const restOnly = await create('rest-with-grpc-disabled');
       if (restOnly.status !== 202) throw new Error('REST depended on the gRPC listener');
       log('native, remote, REST-disabled and gRPC-disabled suites passed');
+      await stopChild(core);
+      const accountsConfig = resolve(dir, 'accounts.yml');
+      writeFileSync(accountsConfig, JSON.stringify({
+        accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
+      }));
+      await launch([server, '--config', accountsConfig, 'api'], { ...base, ...fixture, CLOUD_GRPC_DISABLED: '1' });
+      await ready();
+      const accountFetch = (path: string, token: string, method = 'GET') => fetch(publicOrigin + path, {
+        method, tls: { ca }, headers: { authorization: `Bearer ${token}` },
+      });
+      const personal = '/v1/account/personal-workspace';
+      const catalog = '/v1/account/workspaces';
+      const badAccounts = [
+        [issuer.token('new-api', apiAudience), 401],
+        [issuer.token('new-mcp', mcpAudience, allScopes), 401],
+        [issuer.token('id-token', accountAudience, undefined, 300, { azp: accountClient }), 401],
+        [issuer.accountToken('mixed-audience', true, { aud: [accountAudience, apiAudience] }), 401],
+        [issuer.accountToken('wrong-client', true, { azp: 'someone-else' }), 401],
+        [issuer.accountToken('conflicting-client', true, { client_id: 'someone-else' }), 401],
+        [issuer.accountToken('exchanged', true, { act: { sub: 'service' } }), 401],
+        [issuer.accountToken('unverified', false), 403],
+        [issuer.accountToken('developer-a'), 403],
+      ] as const;
+      for (const [token, status] of badAccounts) {
+        if ((await accountFetch(personal, token, 'POST')).status !== status) {
+          throw new Error(`Invalid first-login token did not get HTTP ${status}`);
+        }
+      }
+      const firstAccount = issuer.accountToken('workspace-first', true, {}, 'workspace-first@example.invalid');
+      const secondAccount = issuer.accountToken('workspace-second', true, {}, 'workspace-second@example.invalid');
+      if ((await accountFetch(catalog, firstAccount)).status !== 403) throw new Error('GET created an account');
+      const created = await Promise.all(Array.from({ length: 4 }, () => accountFetch(personal, firstAccount, 'POST')));
+      const first = asRecord(await created[0]?.json());
+      const peers = await Promise.all(created.slice(1).map(reply => reply.json()));
+      const otherReply = await accountFetch(personal, secondAccount, 'POST');
+      const other = asRecord(await otherReply.json());
+      const { workspace: firstWorkspace, project: firstProject } = first;
+      const { workspace: otherWorkspace, project: otherProject } = other;
+      const validId = (id: unknown): id is string => typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id);
+      if (created.some(reply => reply.status !== 200) || otherReply.status !== 200
+          || peers.some(item => JSON.stringify(item) !== JSON.stringify(first))
+          || !validId(firstWorkspace) || !validId(firstProject) || !validId(otherWorkspace) || !validId(otherProject)
+          || firstWorkspace === otherWorkspace) {
+        throw new Error('Concurrent first login did not converge on one workspace');
+      }
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
+        INSERT INTO teams (id,organization) VALUES (66,${firstWorkspace});
+        INSERT INTO members (team,principal)
+          SELECT 66, principal FROM identities WHERE subject='workspace-first';
+        INSERT INTO project_roles (project,team,role) VALUES (${otherProject},66,'viewer');
+      `]);
+      const firstList = asRecord(await (await accountFetch(catalog, firstAccount)).json());
+      const firstProjects = asRecord(await (await accountFetch(`${catalog}/${firstWorkspace}/projects`, firstAccount)).json());
+      const otherList = asRecord(await (await accountFetch(catalog, secondAccount)).json());
+      if (JSON.stringify(firstList.items) !== JSON.stringify([{ id: firstWorkspace, personal: true }])
+          || JSON.stringify(firstProjects.items) !== JSON.stringify([{ id: firstProject, name: null, icon: 'grid' }])
+          || JSON.stringify(otherList.items) !== JSON.stringify([{ id: otherWorkspace, personal: true }])
+          || (await accountFetch(`${catalog}/${otherWorkspace}/projects`, firstAccount)).status !== 404
+          || (await accountFetch(`/v1/projects/${firstProject}/apps/1`, firstAccount)).status !== 401
+          || (await accountFetch(`/v1/projects/${firstProject}/apps/1`, issuer.token('workspace-first', apiAudience))).status !== 404) {
+        throw new Error('Account catalog leaked tenant data or substituted an app credential');
+      }
+      const correlation = created.map(reply => reply.headers.get('x-request-id')).filter(id => id && /^[a-f0-9]{32}$/.test(id));
+      const audit = run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+        `SELECT request_id FROM audit WHERE project=(SELECT w.default_project FROM personal_workspaces w
+          JOIN identities i ON i.principal=w.principal WHERE i.subject='workspace-first')
+          AND action='iam.personal_workspace.created'`]);
+      if (!correlation.includes(audit)) throw new Error('First-login audit was missing, duplicated or uncorrelated');
+      const legacyProject = run([server, 'bootstrap', 'workspace-first', '2'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+      if (!validId(legacyProject)) throw new Error('Bootstrap returned an invalid project');
+      const afterPersonal = async () => asRecord(await (await accountFetch(`${catalog}?after=${firstWorkspace}`, firstAccount)).json()).items;
+      const inherited: unknown = await afterPersonal();
+      const additional = Array.isArray(inherited) ? asRecord(inherited[0]) : {};
+      if (!Array.isArray(inherited) || inherited.length !== 1 || typeof additional.id !== 'string' || additional.personal !== false) {
+        throw new Error('Account catalog omitted a project granted through the existing IAM model');
+      }
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+        `DELETE FROM project_roles WHERE project=${legacyProject} AND principal=(
+           SELECT principal FROM identities WHERE subject='workspace-first')`]);
+      if (JSON.stringify(await afterPersonal()) !== '[]'
+          || (await accountFetch(`${catalog}/${additional.id}/projects`, firstAccount)).status !== 404) {
+        throw new Error('Revoked project remained visible in the account catalog');
+      }
+      log('account workspace onboarding, concurrent replay, cursor listing, live revocation and tenant isolation passed');
+      const [replicaA, replicaB, replicaBGrpc] = await Promise.all([port(), port(), port()]);
+      if (!replicaA || !replicaB || !replicaBGrpc) throw new Error('Could not bind workspace evidence replicas');
+      const launchReplica = async (listen: number, grpcPort?: number) => {
+        const origin = `http://127.0.0.1:${listen}`;
+        await launch([server, '--config', accountsConfig, 'api'], {
+          ...base, ...fixture, CLOUD_HTTP_LISTEN: `127.0.0.1:${listen}`, CLOUD_PUBLIC_ORIGIN: origin,
+          ...(grpcPort ? { CLOUD_GRPC_LISTEN: `127.0.0.1:${grpcPort}` } : { CLOUD_GRPC_DISABLED: '1' }),
+        });
+        await until('workspace evidence replica', async () => (await fetch(origin + '/healthz')).ok);
+        return origin;
+      };
+      const firstOrigin = await launchReplica(replicaA);
+      const secondOrigin = await launchReplica(replicaB, replicaBGrpc);
+      const { testWorkloadIdentity } = await import('./workload-identity-evidence');
+      await testWorkloadIdentity({
+        firstOrigin, secondOrigin, ownerAccount: firstAccount, memberAccount: secondAccount,
+        ownerProduct: issuer.token('workspace-first', apiAudience), workspace: firstWorkspace, otherWorkspace,
+        sql: query => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]),
+      });
+      log('workload identity configuration, isolation and revocation across two Core replicas passed');
+      const { testWorkspaceInvitations } = await import('./workspace-invitations-evidence');
+      await testWorkspaceInvitations({
+        issuer, firstOrigin, secondOrigin, secondGrpc: `127.0.0.1:${replicaBGrpc}`, until,
+        ownerAccount: firstAccount, memberAccount: secondAccount,
+        ownerProduct: issuer.token('workspace-first', apiAudience), memberProduct: issuer.token('workspace-second', apiAudience),
+        workspace: firstWorkspace, project: firstProject, otherWorkspace, otherProject,
+        sql: query => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]),
+      });
+      log('workspace invitations, concurrent redemption, live revocation and multi-owner checks across two Core replicas passed');
     }
 
     async function dragonflyEvidence(httpPort: number, encrypted: boolean) {
@@ -479,6 +696,564 @@ try {
       }
     }
 
+    async function kubernetesEvidence(providerPort: number) {
+      const context = 'spitzli-dev';
+      const kubeconfig = resolve('target/spitzli-dev/admin.kubeconfig');
+      const kube = ['kubectl', '--kubeconfig', kubeconfig, '--context', context, '--request-timeout=8s'];
+      const namespace = `spitzli-a-${suffix}`;
+      const neighborNamespace = `spitzli-b-${suffix}`;
+      const instance = 'local-kubernetes';
+      const appRepo = `localhost:5000/spitzli-${suffix}`;
+      const kubeApply = (objects: unknown[]) => {
+        const fixture = resolve(dir, 'kube-fixture.json');
+        writeFileSync(fixture, JSON.stringify({ apiVersion: 'v1', kind: 'List', items: objects }));
+        run([...kube, 'apply', '-f', fixture]);
+      };
+      const clusterValue = (field: string) => run([...kube, 'config', 'view', '--raw', '--minify',
+        '--flatten', '-o', `jsonpath={.clusters[0].cluster.${field}}`]);
+      const apiServer = clusterValue('server');
+      const nodeIp = run(['minikube', 'ip', '--profile', context]);
+      if (apiServer !== `https://${nodeIp}:8443`) throw new Error('Expected the dedicated Minikube Docker API');
+      const localTls = { ca: await Bun.file(cert).text() };
+      const createdNamespaces: string[] = [];
+      const registryPort = await port();
+      const pushRepo = `localhost:${registryPort}/spitzli-${suffix}`;
+      let privateGit: ReturnType<typeof privateGitFixture> | undefined;
+      try {
+        for (const [ns, id] of [[namespace, project], [neighborNamespace, neighbor]] as const) {
+          kubeApply([{ apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns,
+            labels: { 'pod-security.kubernetes.io/enforce': 'restricted' } } }]);
+          createdNamespaces.push(ns);
+          kubeApply([
+            { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'spitzli-project', namespace: ns },
+              immutable: true, data: { project: id } },
+            { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy',
+              metadata: { name: 'deny-all', namespace: ns }, spec: { podSelector: {}, policyTypes: ['Ingress', 'Egress'] } },
+            { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata: { name: instance, namespace: ns },
+              rules: [
+                { apiGroups: [''], resources: ['configmaps'], resourceNames: ['spitzli-project'], verbs: ['get'] },
+                { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'create', 'update'] },
+                { apiGroups: [''], resources: ['services'], verbs: ['get', 'create', 'delete'] },
+                { apiGroups: ['apps'], resources: ['replicasets'], verbs: ['get'] },
+                { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
+                { apiGroups: [''], resources: ['pods/log'], verbs: ['get'] },
+              ] },
+            { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'RoleBinding', metadata: { name: instance, namespace: ns },
+              subjects: [{ kind: 'ServiceAccount', name: instance, namespace }],
+              roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: instance } },
+          ]);
+        }
+        run([...kube, '-n', namespace, 'create', 'serviceaccount', instance]);
+        const tokenForKube = run([...kube, '-n', namespace, 'create', 'token', instance, '--duration=10m']);
+        const providerKubeconfig = resolve(dir, 'kube-provider.kubeconfig');
+        writeFileSync(providerKubeconfig, JSON.stringify({
+          apiVersion: 'v1', kind: 'Config', 'current-context': context,
+          clusters: [{ name: context, cluster: { server: apiServer, 'certificate-authority-data': clusterValue('certificate-authority-data') } }],
+          contexts: [{ name: context, context: { cluster: context, user: instance } }],
+          users: [{ name: instance, user: { token: tokenForKube } }],
+        }), { mode: 0o600 });
+        const config = resolve(dir, 'kube-provider.yml');
+        writeFileSync(config, JSON.stringify({
+          instance, kubeconfig: providerKubeconfig, context, image_repository: appRepo,
+          projects: { [project]: namespace, [neighbor]: neighborNamespace },
+        }));
+
+        await launch([...kube, '-n', 'kube-system', 'port-forward', 'service/registry',
+          `${registryPort}:80`, '--address=127.0.0.1'], {});
+        await until('Minikube registry forwarding', async () => (await fetch(`http://localhost:${registryPort}/v2/`)).ok);
+        if (Bun.spawnSync(['docker', 'image', 'inspect', 'busybox:1.37.0'], { stderr: 'ignore' }).exitCode !== 0) {
+          run(['docker', 'pull', 'busybox:1.37.0']);
+        }
+        const gitRepo = resolve(dir, 'git-app');
+        mkdirSync(gitRepo);
+        const git = ['git', '-C', gitRepo, '-c', 'user.name=Spitzli Sandbox', '-c', 'user.email=sandbox@example.invalid',
+          '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+        run([...git, 'init', '--quiet', '--initial-branch=main']);
+        let baseImage = run(['docker', 'image', 'inspect', 'busybox:1.37.0', '--format', '{{index .RepoDigests 0}}']);
+        if (baseImage.startsWith('busybox@')) baseImage = `docker.io/library/${baseImage}`;
+        if (!/^docker\.io\/library\/busybox@sha256:[a-f0-9]{64}$/.test(baseImage)) {
+          throw new Error('Expected a pinned BusyBox base image');
+        }
+        const dockerfile = resolve(gitRepo, 'Dockerfile');
+        const index = resolve(gitRepo, 'index.html');
+        const commit = (subject: string) => {
+          run([...git, 'add', '--all']);
+          run([...git, 'commit', '--quiet', '-m', subject]);
+          return run([...git, 'rev-parse', 'HEAD']);
+        };
+        writeFileSync(resolve(gitRepo, 'ready'), 'ready');
+        const commits = [];
+        for (const [version, port] of [['v1', 8080], ['v2', 8081], ['v3', 8081], ['v4', 8081], ['v5', 8081]]) {
+          const script = `httpd -f -p ${port} -h /www & web=$!; trap 'kill "$web"; exit 0' TERM;
+            echo spitzli-kube-${version}; while :; do sleep 1; echo spitzli-kube-live; done`;
+          writeFileSync(dockerfile, `FROM ${baseImage}\nCOPY index.html ready /www/\nCMD ${JSON.stringify(['sh', '-c', script])}\n`);
+          writeFileSync(index, `spitzli-http-${version}`);
+          commits.push(commit(`Serve ${version}`));
+        }
+        writeFileSync(dockerfile, `FROM ${baseImage}\nRUN exit 9\n`);
+        const badCommit = commit('Fail during the build');
+        writeFileSync(index, 'this uncommitted content must never be deployed');
+        writeFileSync(resolve(gitRepo, '.git', 'info', 'attributes'), 'index.html export-ignore\n');
+
+        const builder = resolve('target/debug/git-builder');
+        const build = async (sha: string) => {
+          const out = asRecord(JSON.parse(run([builder, gitRepo, sha, pushRepo])));
+          if (out.commit !== sha || typeof out.image !== 'string' || !out.image.startsWith(`${pushRepo}@sha256:`)) {
+            throw new Error('Git build did not return the requested commit and pushed image digest');
+          }
+          const digest = out.image.slice(pushRepo.length + 1);
+          if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid Git build image digest');
+          const manifest = await fetch(`http://localhost:${registryPort}/v2/spitzli-${suffix}/manifests/${digest}`, {
+            method: 'HEAD', headers: { accept: 'application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json' },
+          });
+          if (!manifest.ok || manifest.headers.get('docker-content-digest') !== digest
+              || !manifest.headers.get('content-type')?.startsWith('application/vnd.oci.image.')) {
+            throw new Error('Git build digest did not resolve to an OCI artifact in the registry');
+          }
+          return `${appRepo}@${digest}`;
+        };
+        const images = [];
+        for (const sha of commits.slice(0, 2)) images.push(await build(sha));
+        const [first, second] = images;
+        const deployCommit = commits[2];
+        const webhookCommit = commits[3];
+        const gitlabCommit = commits[4];
+        if (!first || !second || first === second || !deployCommit || !webhookCommit || !gitlabCommit) {
+          throw new Error('Expected five distinct Git versions');
+        }
+        run([...git, 'clone', '--quiet', '--bare', gitRepo, resolve(dir, 'fixture.git')]);
+        privateGit = privateGitFixture(dir, cert, key, resolve(dir, 'git-read-token'));
+        privateGit.setCredentials(false);
+        const gitCAFile = resolve(dir, 'git-ca.pem');
+        writeFileSync(gitCAFile, localTls.ca);
+        const buildConfig = resolve(dir, 'core-builds.yml');
+        const webhookSecret = randomBytes(32).toString('hex');
+        const webhookSecretFile = resolve(dir, 'github-hook-secret');
+        writeFileSync(webhookSecretFile, webhookSecret, { mode: 0o600 });
+        const repositoryId = 38191;
+        const gitlabToken = randomBytes(32);
+        const gitlabSecretFile = resolve(dir, 'gitlab-hook-secret');
+        writeFileSync(gitlabSecretFile, `whsec_${gitlabToken.toString('base64')}`, { mode: 0o600 });
+        const remote = { ...privateGit.remote, ca_file: gitCAFile };
+        const writeBuildConfig = (app?: string, forge: 'github' | 'gitlab' = 'github') => writeFileSync(buildConfig, JSON.stringify({
+          builds: { builder, projects: { [project]: { remote, allowed_ref: 'refs/heads/main',
+            publish_repository: pushRepo, deploy_repository: appRepo, provider_instance: instance,
+            ...(app ? { [`${forge}_webhook`]: { app, repository_id: repositoryId,
+              secret_file: forge === 'github' ? webhookSecretFile : gitlabSecretFile } } : {}) } } },
+        }));
+        writeBuildConfig();
+
+        const startProvider = () => launch([resolve('target/debug/kubernetes-provider')], {
+          KUBE_PROVIDER_CONFIG: config, PROVIDER_LISTEN: `127.0.0.1:${providerPort}`, PROVIDER_TOKEN: token,
+        });
+        const provider = await startProvider();
+        await until('Kubernetes provider listener', () => new Promise<boolean>(resolveReady => {
+          const connection = createConnection({ host: '127.0.0.1', port: providerPort });
+          connection.once('connect', () => { connection.destroy(); resolveReady(true); });
+          connection.once('error', () => resolveReady(false));
+        }));
+        const providerBinding = {
+          CLOUD_PROVIDER_ENDPOINT: `http://127.0.0.1:${providerPort}`,
+          PROVIDER_TOKEN: token, CLOUD_PROVIDER_INSTANCE: instance,
+        };
+        const startCore = () => launch([server, '--config', buildConfig, 'api'], {
+          ...base, ...providerBinding, CLOUD_WORKER_DSN: '',
+        });
+        const startProvisioningWorker = () => launch([server, 'worker'], {
+          ...providerBinding, CLOUD_WORKER_DSN: base.CLOUD_WORKER_DSN,
+        });
+        let core = await startCore();
+        await ready();
+        const provisioningWorker = await startProvisioningWorker();
+        const api = (path: string, method = 'GET', body?: unknown, key?: string, generation?: number, other = false) =>
+          fetch(publicOrigin + path, { method, tls: localTls, headers: {
+            authorization: `Bearer ${other ? test.TEST_OTHER_TOKEN : test.TEST_TOKEN}`,
+            ...(key ? { 'idempotency-key': key } : {}),
+            ...(body ? { 'content-type': 'application/json' } : {}),
+            ...(generation ? { 'if-match': `"${generation}"` } : {}),
+          }, body: body === undefined ? undefined : JSON.stringify(body) });
+        async function accepted(reply: Response) {
+          const location = reply.headers.get('location');
+          if (reply.status !== 202 || !location) throw new Error(`Mutation not accepted (${reply.status}): ${await reply.text()}`);
+          return { location, body: asRecord(await reply.json()) };
+        }
+        async function succeeded(location: string, other = false) {
+          await until('Kubernetes operation', async () =>
+            asRecord(await (await api(location, 'GET', undefined, undefined, undefined, other)).json()).state === 'OPERATION_STATE_SUCCEEDED');
+        }
+        function appId(receipt: Record<string, unknown>) {
+          const id = asRecord(receipt.app).value;
+          if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) throw new Error('Missing app Snowflake');
+          return id;
+        }
+        const apps = `/v1/projects/${project}/apps`;
+        const neighborApps = `/v1/projects/${neighbor}/apps`;
+        // Keep Pods unschedulable through the worker and provider restarts.
+        kubeApply([{ apiVersion: 'v1', kind: 'ResourceQuota', metadata: { name: 'hold-pods', namespace },
+          spec: { hard: { pods: '0' } } }]);
+        await until('synthetic quota admission', () =>
+          run([...kube, '-n', namespace, 'get', 'resourcequota', 'hold-pods', '-o', 'jsonpath={.status.hard.pods}']) === '0');
+        const input = { name: 'kube-evidence', image: first, replicas: 2,
+          http: { port: 8080, readinessPath: '/ready' } };
+        const created = await accepted(await api(apps, 'POST', input, 'kube-create'));
+        const app = appId(created.body);
+        const appPath = `${apps}/${app}`;
+        const deploymentUid = () => run([...kube, '-n', namespace, 'get', 'deployment', `spitzli-${app}`,
+          '--ignore-not-found', '-o', 'jsonpath={.metadata.uid}']);
+        await until('in-flight Kubernetes Deployment', () => Boolean(deploymentUid()));
+        const uid = deploymentUid();
+        const state = asRecord(await (await api(created.location)).json()).state;
+        if (state === 'OPERATION_STATE_SUCCEEDED') throw new Error('Expected to restart during provisioning');
+        provisioningWorker.kill('SIGKILL');
+        await provisioningWorker.exited;
+        services.delete(provisioningWorker);
+        const other = await accepted(await api(neighborApps, 'POST', { ...input, replicas: 1 }, 'kube-other', undefined, true));
+        const otherApp = appId(other.body);
+        const queued = await api(other.location, 'GET', undefined, undefined, undefined, true);
+        if (queued.status !== 200 || asRecord(await queued.json()).state !== 'OPERATION_STATE_PENDING') {
+          throw new Error('Expected the API to retain a pending operation while the worker is down');
+        }
+        await startProvisioningWorker();
+        await succeeded(other.location, true);
+        provider.kill();
+        await provider.exited;
+        services.delete(provider);
+        await startProvider();
+        run([...kube, '-n', namespace, 'delete', 'resourcequota', 'hold-pods']);
+        await succeeded(created.location);
+        const adminSettings = { ...base, CLOUD_ADMIN_DSN: adminDsn };
+        run([server, 'init-build-webhook', project, app], adminSettings);
+        writeBuildConfig(app);
+        core.kill();
+        await core.exited;
+        services.delete(core);
+        core = await startCore();
+        await ready();
+        const serviceIp = () => run([...kube, '-n', namespace, 'get', 'service', `spitzli-${app}`,
+          '-o', 'jsonpath={.spec.clusterIP}']);
+        const originalIp = serviceIp();
+        const reachesService = (version: string) => run(['docker', 'exec', context, 'curl', '-fsS',
+          '--max-time', '2', `http://${originalIp}/`], {}, true) === `spitzli-http-${version}`;
+        if (!/^[0-9.]+$/.test(originalIp) || run([...kube, '-n', namespace, 'get', 'service',
+          `spitzli-${app}`, '-o', 'jsonpath={.spec.type}']) !== 'ClusterIP') {
+          throw new Error('Expected an internal ClusterIP Service');
+        }
+        await until('first committed HTTP response through the Service', () => reachesService('v1'));
+        const buildPath = `${appPath}/builds`;
+        const deniedBuild = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'private-denied', 1));
+        if (deniedBuild.body.state !== 'BUILD_STATE_QUEUED') throw new Error('Expected a durable queued build before the worker starts');
+        const replayBuild = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'private-denied', 1));
+        if (replayBuild.location !== deniedBuild.location
+            || (await api(deniedBuild.location, 'GET', undefined, undefined, undefined, true)).status !== 403
+            || (await api(buildPath, 'POST', { commit: badCommit }, 'private-denied', 1)).status !== 409) {
+          throw new Error('Build replay or project scope was invalid');
+        }
+        const startBuildWorker = () => launch([server, '--config', buildConfig, 'build-worker'], base);
+        let buildWorker = await startBuildWorker();
+        const failed = (build: { location: string }) => until('failed Git build with no deployment', async () => {
+          const status = asRecord(await (await api(build.location)).json());
+          return status.state === 'BUILD_STATE_FAILED'
+            && asRecord(status.failure).code === 'FAILURE_CODE_PROVIDER_FAILED'
+            && status.image === undefined && status.operation === undefined;
+        });
+        await failed(deniedBuild);
+        if (privateGit.counts().denied === 0 || privateGit.counts().authenticated !== 0) {
+          throw new Error('The private Git fixture did not reject the wrong token');
+        }
+        privateGit.setCredentials(true);
+        const badCAKey = resolve(dir, 'unrelated-ca.key');
+        run(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+          '-subj', '/CN=Unrelated Git test CA', '-keyout', badCAKey, '-out', gitCAFile], {}, true);
+        const beforeWrongCA = privateGit.counts();
+        const badCA = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'private-wrong-ca', 1));
+        await failed(badCA);
+        if (JSON.stringify(privateGit.counts()) !== JSON.stringify(beforeWrongCA)) {
+          throw new Error('Git sent a request with an untrusted TLS certificate');
+        }
+        writeFileSync(gitCAFile, localTls.ca);
+        privateGit.setRedirect(true);
+        const redirectedBuild = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'private-redirect', 1));
+        await failed(redirectedBuild);
+        const redirected = privateGit.counts();
+        if (redirected.authenticated === 0 || redirected.redirected !== 0) {
+          throw new Error('The private Git fetch followed a redirect or did not use the rotated token');
+        }
+        privateGit.setRedirect(false);
+        const failedBuild = await accepted(await api(buildPath, 'POST', { commit: badCommit }, 'bad-build', 1));
+        await failed(failedBuild);
+        if (privateGit.counts().authenticated <= redirected.authenticated) {
+          throw new Error('The failing build did not fetch its private repository');
+        }
+        const afterFailure = asRecord(await (await api(appPath)).json());
+        if (afterFailure.generation !== 1 || afterFailure.image !== first || !reachesService('v1')) {
+          throw new Error('A failed Git build changed the running app');
+        }
+        const branchBuild = Bun.spawnSync([builder, gitRepo, 'HEAD', pushRepo], { env, stderr: 'ignore' });
+        if (branchBuild.exitCode !== 1 || branchBuild.stdout.length !== 0) {
+          throw new Error('Builder accepted a mutable Git reference');
+        }
+        const invalid = await api(apps, 'POST', { ...input, http: { port: 65536, readinessPath: '/ready' } }, 'invalid-port');
+        if (invalid.status !== 400) throw new Error('Invalid HTTP port was accepted');
+        const changed = await api(apps, 'POST', { ...input, http: { ...input.http, readinessPath: '/changed' } }, 'kube-create');
+        if (changed.status !== 409) throw new Error('Changed HTTP intent replayed as identical');
+        const negative = await accepted(await api(apps, 'POST', {
+          ...input, name: 'kube-readiness-denied', replicas: 1, http: { ...input.http, readinessPath: '/missing' },
+        }, 'bad-readiness'));
+        const negativeApp = appId(negative.body);
+        await until('started Pod with failed readiness', () => {
+          const output = run([...kube, '-n', namespace, 'get', 'pod', '-l', `spitzli.cloud/app=${negativeApp}`, '-o', 'json']);
+          const pods = asRecord(JSON.parse(output)).items;
+          return Array.isArray(pods) && pods.some(pod => {
+            const status = asRecord(asRecord(pod).status);
+            return status.phase === 'Running' && Array.isArray(status.conditions)
+              && status.conditions.some(condition => asRecord(condition).type === 'Ready' && asRecord(condition).status === 'False');
+          });
+        });
+        if (asRecord(await (await api(negative.location)).json()).state === 'OPERATION_STATE_SUCCEEDED') {
+          throw new Error('Failing HTTP probe allowed a Ready app');
+        }
+        // Shorten the Kubernetes controller deadline only for the negative fixture.
+        run([...kube, '-n', namespace, 'patch', 'deployment', `spitzli-${negativeApp}`, '--type=merge',
+          '-p', '{"spec":{"progressDeadlineSeconds":8}}']);
+
+        const replay = await accepted(await api(apps, 'POST', input, 'kube-create'));
+        const afterRestart = deploymentUid();
+        if (!uid || uid !== afterRestart || JSON.stringify(replay) !== JSON.stringify(created)
+            || (await api(`${neighborApps}/${otherApp}`)).status !== 403
+            || (await api(`${appPath}/logs`)).status !== 403) {
+          throw new Error('Kubernetes replay or tenant isolation failed');
+        }
+        if (run([...kube, '-n', neighborNamespace, 'get', 'deployment', `spitzli-${app}`, '--ignore-not-found'])) {
+          throw new Error('Deployment unexpectedly exists in the wrong project namespace');
+        }
+        const grant = (enabled: boolean) => run(
+          [server, enabled ? 'grant-app-logs' : 'revoke-app-logs', project, app, 'developer-a'],
+          { ...base, CLOUD_ADMIN_DSN: adminDsn },
+        );
+        grant(true);
+        if ((await api(`${appPath}/logs`, 'GET', undefined, undefined, undefined, true)).status !== 403) {
+          throw new Error('Kubernetes log grant allowed the other project');
+        }
+        await until('authorized logs from two Pods', async () => {
+          const reply = await api(`${appPath}/logs?tailLines=12`);
+          if (!reply.ok) return false;
+          const page = asRecord(await reply.json());
+          const records = Array.isArray(page.records) ? page.records.map(asRecord) : [];
+          return new Set(records.filter(line => line.channel === 'LOG_CHANNEL_COMBINED').map(line => line.source)).size === 2;
+        });
+        const { socket } = await openExtensionSocket({ origin: publicOrigin, ca: localTls.ca, token: test.TEST_TOKEN });
+        const frame = async () => asRecord(JSON.parse(String((await socketEvent(socket, 'message')).data)));
+        try {
+          const ack = frame();
+          socket.send(JSON.stringify({ id: 'kube-live', operation: 'apps.logs.v1.follow',
+            input: { project: { value: project }, app: { value: app } } }));
+          if ((await ack).type !== 'result') throw new Error('Kubernetes live logs did not open');
+          let event = await frame();
+          if (event.type !== 'event' || asRecord(event.event).message !== 'spitzli-kube-live') {
+            throw new Error('Missing live Kubernetes log');
+          }
+          let next = frame();
+          grant(false);
+          for (let attempt = 0; attempt < 8; attempt++) {
+            event = await next;
+            if (event.type !== 'event' || attempt === 7) break;
+            next = frame();
+          }
+          if (event.id !== 'kube-live' || event.type !== 'error'
+              || asRecord(event.error).code !== 'FAILURE_CODE_FORBIDDEN') {
+            throw new Error('Kubernetes log stream survived grant revocation');
+          }
+        } finally {
+          socket.close();
+        }
+        const updated = await accepted(await api(appPath, 'PUT', { image: second, replicas: 1,
+          http: { port: 8081, readinessPath: '/ready' } }, 'kube-update', 1));
+        await succeeded(updated.location);
+        const deployedImage = run([...kube, '-n', namespace, 'get', 'deployment', `spitzli-${app}`,
+          '-o', 'jsonpath={.spec.template.spec.containers[0].image}']);
+        if (deployedImage !== second || serviceIp() !== originalIp) {
+          throw new Error('Kubernetes rollout did not keep the Service or deploy the requested image');
+        }
+        await until('updated HTTP response through the same Service', () => reachesService('v2'));
+        const updatedApp = asRecord(await (await api(appPath)).json());
+        if (asRecord(updatedApp.http).port !== 8081) throw new Error('HTTP settings were lost on readback');
+        const unchanged = await accepted(await api(appPath, 'PUT', { image: second, replicas: 1 }, 'keep-http', 2));
+        await succeeded(unchanged.location);
+        const unchangedApp = asRecord(await (await api(appPath)).json());
+        if (asRecord(unchangedApp.http).port !== 8081 || serviceIp() !== originalIp) {
+          throw new Error('An existing client update without HTTP settings disabled the endpoint');
+        }
+        await until('HTTP response after an update from an existing client', () => reachesService('v2'));
+        const pushBody = (commit: string, id = repositoryId, branch = 'refs/heads/main') =>
+          JSON.stringify({ repository: { id }, ref: branch, after: commit, deleted: false });
+        const hook = (body: string, delivery = randomUUID(), signedBody = body) => fetch(
+          `${publicOrigin}/v1/webhooks/github/${project}`, { method: 'POST', tls: localTls,
+            headers: { 'content-type': 'application/json', 'x-github-event': 'push', 'x-github-delivery': delivery,
+              'x-hub-signature-256': `sha256=${createHmac('sha256', webhookSecret).update(signedBody).digest('hex')}` },
+            body,
+          });
+        const upcoming = pushBody(webhookCommit);
+        const delivery = randomUUID();
+        if ((await hook(upcoming, randomUUID(), upcoming + ' ')).status !== 401
+            || (await hook(pushBody(webhookCommit, repositoryId + 1))).status !== 403
+            || (await hook(pushBody(webhookCommit, repositoryId, 'refs/heads/other'))).status !== 204) {
+          throw new Error('GitHub webhook admitted an invalid signature, repo or branch');
+        }
+        buildWorker.kill();
+        await buildWorker.exited;
+        services.delete(buildWorker);
+        const queuedBuild = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'deploy-build', 3));
+        if ((await hook(upcoming, delivery)).status !== 409) throw new Error('Busy app accepted a webhook');
+        buildWorker = await startBuildWorker();
+        let queuedOperation: string | undefined;
+        let builtImage: string | undefined;
+        await until('Git build deployment handoff', async () => {
+          const status = asRecord(await (await api(queuedBuild.location)).json());
+          if (status.state !== 'BUILD_STATE_DEPLOYMENT_QUEUED' || typeof status.image !== 'string') return false;
+          const operation = asRecord(status.operation).value;
+          if (typeof operation !== 'string' || !/^[1-9][0-9]{0,18}$/.test(operation)) return false;
+          queuedOperation = operation;
+          builtImage = status.image;
+          return status.commit === deployCommit && builtImage.startsWith(`${appRepo}@sha256:`);
+        });
+        await succeeded(`/v1/projects/${project}/operations/${queuedOperation}`);
+        await until('HTTP response from the durable Git deployment', () => reachesService('v3'));
+        const builtApp = asRecord(await (await api(appPath)).json());
+        if (builtApp.generation !== 4 || builtApp.image !== builtImage || asRecord(builtApp.http).port !== 8081) {
+          throw new Error('The deployment did not retain the app settings and use the accepted build image');
+        }
+        const replayedDeploy = await accepted(await api(buildPath, 'POST', { commit: deployCommit }, 'deploy-build', 3));
+        if (replayedDeploy.location !== queuedBuild.location || asRecord(replayedDeploy.body.operation).value !== queuedOperation) {
+          throw new Error('Replayed build changed its deployment receipt');
+        }
+        const webhookBuildId = (sha: string, integration = 'github') => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+          `SELECT id FROM app_builds WHERE project=${project} AND app=${app}
+            AND webhook_integration LIKE '${integration}' AND commit_hash='${sha}'`]);
+        const old = await hook(pushBody(deployCommit));
+        if (old.status !== 202) throw new Error('Expected a durable webhook build before checking the fetched head');
+        const oldId = webhookBuildId(deployCommit);
+        await until('reject superseded webhook commit', async () => {
+          const status = asRecord(await (await api(`${buildPath}/${oldId}`)).json());
+          return status.state === 'BUILD_STATE_FAILED' && asRecord(status.failure).code === 'FAILURE_CODE_STALE_GENERATION'
+            && status.operation === undefined;
+        });
+        run(['git', '--git-dir', resolve(dir, 'fixture.git'), 'update-ref', 'refs/heads/main', webhookCommit]);
+        const posted = await Promise.all([hook(upcoming, delivery), hook(upcoming, delivery)]);
+        if (posted.some(reply => reply.status !== 202) || (await hook(upcoming)).status !== 204) {
+          throw new Error('Webhook retry or duplicate-commit handling failed');
+        }
+        const webhookBuild = webhookBuildId(webhookCommit);
+        if (!/^[1-9][0-9]{0,18}$/.test(webhookBuild)) throw new Error('Expected exactly one webhook build for the commit');
+        if ((await hook(pushBody(deployCommit), delivery)).status !== 409) throw new Error('Webhook reused a delivery ID with different bytes');
+        let webhookOperation: string | undefined;
+        await until('webhook queues deployment', async () => {
+          const status = asRecord(await (await api(`${buildPath}/${webhookBuild}`)).json());
+          if (status.state !== 'BUILD_STATE_DEPLOYMENT_QUEUED') return false;
+          const operation = asRecord(status.operation).value;
+          if (typeof operation !== 'string') return false;
+          webhookOperation = operation;
+          return true;
+        });
+        await succeeded(`/v1/projects/${project}/operations/${webhookOperation}`);
+        await until('HTTP response from GitHub-triggered build', () => reachesService('v4'));
+
+        const logPath = `${buildPath}/${webhookBuild}/logs`;
+        grant(true);
+        if ((await api(logPath)).status !== 403) throw new Error('Runtime log grant exposed build logs');
+        run([server, 'grant-build-logs', project, negativeApp, 'developer-a'], adminSettings);
+        if ((await api(logPath)).status !== 403) throw new Error('Sibling app grant exposed build logs');
+        run([server, 'grant-build-logs', project, app, 'developer-a'], adminSettings);
+        const logResponse = await api(logPath);
+        const logResult = asRecord(await logResponse.json());
+        const requestId = logResult.requestId;
+        if (logResponse.status !== 200 || logResponse.headers.get('cache-control') !== 'no-store'
+            || logResult.finished !== true || typeof logResult.text !== 'string'
+            || !logResult.text.includes('local Git build published') || logResult.text.includes(webhookSecret)
+            || typeof requestId !== 'string' || !/^[0-9a-f]{32}$/.test(requestId)
+            || (await api(logPath, 'GET', undefined, undefined, undefined, true)).status !== 403
+            || (await api(`${neighborApps}/${otherApp}/builds/${webhookBuild}/logs`, 'GET', undefined, undefined, undefined, true)).status !== 403) {
+          throw new Error('Build log delivery was unreadable or crossed an authorization boundary');
+        }
+        const audit = run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+          `SELECT count(*) FROM audit WHERE project=${project} AND build=${webhookBuild}
+            AND request_id='${requestId}' AND action='builds.logs.read'`]);
+        if (audit !== '1') throw new Error('Build log read was not audited');
+        run([server, 'revoke-build-logs', project, app, 'developer-a'], adminSettings);
+        if ((await api(logPath)).status !== 403) throw new Error('Revoked build log grant still works');
+        writeBuildConfig(app, 'gitlab');
+        for (const child of [core, buildWorker]) {
+          child.kill();
+          await child.exited;
+          services.delete(child);
+        }
+        run(['git', '--git-dir', resolve(dir, 'fixture.git'), 'update-ref', 'refs/heads/main', gitlabCommit]);
+        core = await startCore();
+        await ready();
+        buildWorker = await startBuildWorker();
+        const projectUrl = remote.url.replace(/\.git$/, '');
+        const gitlabBody = (url = projectUrl, repository = repositoryId, kind = 'push') => JSON.stringify({
+          object_kind: kind, event_name: kind, project_id: repository,
+          project: { id: repository, web_url: url },
+          ref: 'refs/heads/main', after: gitlabCommit,
+        });
+        const gitlabDelivery = randomUUID();
+        const gitlab = (body: string, id = randomUUID(), timestamp = Math.floor(Date.now() / 1000), signedId = id) => {
+          const signature = createHmac('sha256', gitlabToken).update(`${signedId}.${timestamp}.${body}`).digest('base64');
+          return fetch(`${publicOrigin}/v1/webhooks/gitlab/${project}`, { method: 'POST', tls: localTls,
+            headers: { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': String(timestamp),
+              'webhook-signature': `v1,${Buffer.alloc(32).toString('base64')} v1,${signature}` }, body });
+        };
+        const now = Math.floor(Date.now() / 1000);
+        const legacy = await fetch(`${publicOrigin}/v1/webhooks/gitlab/${project}`, { method: 'POST', tls: localTls,
+          headers: { 'content-type': 'application/json', 'x-gitlab-token': 'legacy-test-only' }, body: gitlabBody() });
+        if (legacy.status !== 401
+            || (await gitlab(gitlabBody(), randomUUID(), now - 301)).status !== 401
+            || (await gitlab(gitlabBody(), randomUUID(), now + 301)).status !== 401
+            || (await gitlab(gitlabBody(), randomUUID(), now, randomUUID())).status !== 401
+            || (await gitlab(gitlabBody('https://other.invalid/fixture'))).status !== 403
+            || (await gitlab(gitlabBody(projectUrl + '-other'))).status !== 403
+            || (await gitlab(gitlabBody(projectUrl, repositoryId + 1))).status !== 403
+            || (await gitlab(gitlabBody(projectUrl, repositoryId, 'tag_push'))).status !== 204) {
+          throw new Error('GitLab accepted untrusted signing metadata, repository or event');
+        }
+        const gitlabReplies = await Promise.all([gitlab(gitlabBody(), gitlabDelivery), gitlab(gitlabBody(), gitlabDelivery)]);
+        if (gitlabReplies.some(reply => reply.status !== 202)
+            || (await gitlab(gitlabBody(), gitlabDelivery, now + 1)).status !== 202
+            || (await gitlab(gitlabBody())).status !== 204) {
+          throw new Error('GitLab webhook replay made an unexpected result');
+        }
+        const gitlabBuild = webhookBuildId(gitlabCommit, 'gitlab-%');
+        if (!/^[1-9][0-9]{0,18}$/.test(gitlabBuild)) throw new Error('Expected exactly one GitLab build');
+        let gitlabOperation: string | undefined;
+        await until('GitLab queues a deployment', async () => {
+          const status = asRecord(await (await api(`${buildPath}/${gitlabBuild}`)).json());
+          if (status.state !== 'BUILD_STATE_DEPLOYMENT_QUEUED') return false;
+          const operation = asRecord(status.operation).value;
+          if (typeof operation !== 'string') return false;
+          gitlabOperation = operation;
+          return true;
+        });
+        await succeeded(`/v1/projects/${project}/operations/${gitlabOperation}`);
+        await until('HTTP response from GitLab-triggered build', () => reachesService('v5'));
+        const deleted = await accepted(await api(appPath, 'DELETE', undefined, 'kube-delete', 6));
+        await succeeded(deleted.location);
+        const appPods = run([...kube, '-n', namespace, 'get', 'pods', '-l', `spitzli.cloud/app=${app}`, '-o', 'name']);
+        const keptUid = run([...kube, '-n', namespace, 'get', 'deployment', `spitzli-${app}`, '-o', 'jsonpath={.metadata.uid}']);
+        const removedService = run([...kube, '-n', namespace, 'get', 'service', `spitzli-${app}`, '--ignore-not-found']);
+        if (appPods || removedService || keptUid !== uid) throw new Error('Kubernetes deletion left Pods or a Service, or lost its generation fence');
+        await until('failed readiness operation after the Kubernetes deadline', async () => {
+          const failed = asRecord(await (await api(negative.location)).json());
+          return failed.state === 'OPERATION_STATE_FAILED' && asRecord(failed.failure).code === 'FAILURE_CODE_PROVIDER_FAILED';
+        });
+        const negativeDelete = await accepted(await api(`${apps}/${negativeApp}`, 'DELETE', undefined, 'delete-unready', 1));
+        await succeeded(negativeDelete.location);
+        log('independent provisioning worker recovery, private HTTPS Git authentication, token rotation, TLS and redirect denial, signed GitHub and GitLab deliveries, replay and origin rejection, independent build logs, Kubernetes lifecycle and private HTTP passed');
+      } finally {
+        await privateGit?.close();
+        if (createdNamespaces.length) run([...kube, 'delete', 'namespace', ...createdNamespaces, '--wait=false', '--ignore-not-found']);
+      }
+    }
+
     async function dockerEvidence(providerPort: number) {
       const repository = 'registry:5000/spitzli-demo';
       const providerInstance = 'm4-docker';
@@ -511,7 +1286,9 @@ try {
       const images: string[] = [];
       for (const version of ['v1', 'v2']) {
         const tag = `${repository}:${version}`;
-        run([...engine, 'commit', '--change', 'CMD ["sleep","86400"]', '--change', `LABEL demo.version=${version}`, seed, tag]);
+        const script = `echo sandbox-stdout-${version}; echo sandbox-stderr >&2; head -c 2600 /dev/zero | tr '\\000' x; echo;
+          trap 'echo sandbox-live' USR1; trap 'exit 0' TERM; while :; do sleep 1; done`;
+        run([...engine, 'commit', '--change', `CMD ${JSON.stringify(['sh', '-c', script])}`, '--change', `LABEL demo.version=${version}`, seed, tag]);
         run([...engine, 'push', tag]);
         const digest = run([...engine, 'image', 'inspect', tag, '--format', '{{index .RepoDigests 0}}']);
         if (!digest.startsWith(`${repository}@sha256:`)
@@ -540,6 +1317,7 @@ try {
             server.timeout(request, 0);
             await gate;
           }
+          if (url.pathname.endsWith('/logs')) server.timeout(request, 0);
           return fetch(`http://docker${url.pathname}${url.search}`, {
             unix: socket, method: request.method, headers: request.headers,
             body: request.body, redirect: 'error',
@@ -592,6 +1370,11 @@ try {
         if ((await request(path, 'POST', 'invalid', { name: 'docker-demo', image: oldImage, replicas: 2 })).status !== 400) {
           throw new Error('Docker admitted more than one replica');
         }
+        if ((await request(path, 'POST', 'unsupported-http', {
+          name: 'docker-http', image: oldImage, http: { port: 8080, readinessPath: '/ready' },
+        })).status !== 503) {
+          throw new Error('Docker offered an HTTP Service it cannot provision');
+        }
         // Exercise pending changes at the provider journal boundary. The public API serializes them.
         const providerWrite = (sql: string) => run(
           ['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', journal, '-c', sql], { PGOPTIONS: '-c lock_timeout=2000' },
@@ -631,6 +1414,90 @@ try {
         if (status.state !== 'RESOURCE_STATE_READY' || status.observedGeneration !== 1) {
           throw new Error('Core did not observe the running container');
         }
+        const logPath = `${appPath}/logs`;
+        const logs = (path: string, credential = test.TEST_TOKEN) => fetch(publicOrigin + path, {
+          tls: { ca }, headers: { authorization: `Bearer ${credential}` },
+        });
+        if ((await logs(logPath)).status !== 403) throw new Error('Deployer received logs before the grant');
+        const setGrant = (enabled: boolean) => run(
+          [server, enabled ? 'grant-app-logs' : 'revoke-app-logs', project, app, 'developer-a'],
+          { ...base, CLOUD_ADMIN_DSN: adminDsn },
+        );
+        setGrant(true);
+        setGrant(true);
+        const createdSibling = await accepted(await request(path, 'POST', 'create-log-sibling', {
+          name: 'docker-log-sibling', image: oldImage,
+        }));
+        await succeeded(createdSibling.location);
+        const sibling = asRecord(createdSibling.body.app).value;
+        if (typeof sibling !== 'string') throw new Error('Missing sibling app');
+        if ((await logs(`${path}/${sibling}/logs`)).status !== 403
+            || (await logs(logPath, test.TEST_OTHER_TOKEN)).status !== 403
+            || (await logs(`/v1/projects/${neighbor}/apps/${app}/logs`)).status !== 403) {
+          throw new Error('Workload log permission leaked beyond the exact app grant');
+        }
+        await until('Docker stderr log', async () => {
+          const response = await logs(logPath);
+          return response.ok && JSON.stringify(await response.json()).includes('sandbox-stderr');
+        });
+        const history = await logs(`${logPath}?tailLines=10`);
+        const page = asRecord(await history.json());
+        const records = Array.isArray(page.records) ? page.records.map(asRecord) : [];
+        const requestId = page.requestId;
+        if (history.status !== 200 || history.headers.get('cache-control') !== 'no-store'
+            || page.generation !== 1 || typeof requestId !== 'string' || !/^[a-f0-9]{32}$/.test(requestId)
+            || page.truncated !== true
+            || !records.some(record => record.channel === 'LOG_CHANNEL_STDOUT' && record.message === 'sandbox-stdout-v1')
+            || !records.some(record => record.channel === 'LOG_CHANNEL_STDERR' && record.message === 'sandbox-stderr')
+            || !records.some(record => record.truncated === true && typeof record.message === 'string' && record.message.length === 2048)) {
+          throw new Error('Docker history lacked channel separation, correlation or truncation');
+        }
+        if ((await logs(`${logPath}?tailLines=101`)).status !== 400) throw new Error('History accepted an unbounded tail');
+        const { socket: logSocket } = await openExtensionSocket({ origin: publicOrigin, ca, token: test.TEST_TOKEN });
+        const logFrame = async () => asRecord(JSON.parse(String((await socketEvent(logSocket, 'message')).data)));
+        const subscribe = (id: string, appId: string) => logSocket.send(JSON.stringify({
+          id, operation: 'apps.logs.v1.follow', input: { project: { value: project }, app: { value: appId } },
+        }));
+        try {
+          const denied = logFrame();
+          subscribe('sibling-logs', sibling);
+          const deniedFrame = await denied;
+          if (deniedFrame.type !== 'error' || asRecord(deniedFrame.error).code !== 'FAILURE_CODE_FORBIDDEN') {
+            throw new Error('WebSocket accepted a sibling without a grant');
+          }
+          const ack = logFrame();
+          subscribe('live-logs', app);
+          const start = await ack;
+          if (start.type !== 'result') throw new Error(`Live logs did not open: ${JSON.stringify(start)}`);
+          const sessionId = asRecord(start.result).requestId;
+          if (typeof sessionId !== 'string' || !/^[a-f0-9]{32}$/.test(sessionId)) throw new Error('Live logs did not open');
+          // An idle live stream must outlast the normal provider request deadline.
+          await Bun.sleep(6_500);
+          const line = logFrame();
+          // Signal the test process without setting Docker's manual-stop flag.
+          run([...engine, 'exec', first, 'kill', '-USR1', '1']);
+          const frame = await line;
+          if (frame.id !== 'live-logs' || frame.requestId !== sessionId || asRecord(frame.event).message !== 'sandbox-live') {
+            throw new Error('WebSocket did not receive the live Docker log');
+          }
+          const revoked = logFrame();
+          setGrant(false);
+          setGrant(false);
+          const ended = await revoked;
+          if (ended.id !== 'live-logs' || ended.requestId !== sessionId
+              || ended.type !== 'error' || asRecord(ended.error).code !== 'FAILURE_CODE_FORBIDDEN') {
+            throw new Error('Revocation did not terminate an idle log stream');
+          }
+          if ((await logs(logPath)).status !== 403) throw new Error('Revoked grant still allowed history');
+          const evidence = run(['psql', '-XAt', adminDsn, '-c', `SELECT
+            (SELECT count(*) FROM workload_log_access WHERE request_id IN ('${requestId}','${sessionId}'))
+            || ':' || (SELECT string_agg(event, ',' ORDER BY time) FROM workload_log_grant_audit WHERE app=${app})`]);
+          if (evidence !== '2:granted,revoked') throw new Error('Missing correlated workload log audit evidence');
+        } finally {
+          logSocket.close();
+        }
+        await succeeded((await accepted(await request(`${path}/${sibling}`, 'DELETE', 'delete-log-sibling', undefined, 1))).location);
+        log('Docker workload logs passed: scoped history, capped records, live WSS, idle revocation, and correlated audit');
         await stopProcess(external);
         // Simulate a provider restart after Docker started the container but before journaling readiness.
         run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', journal, '-c',
@@ -694,7 +1561,8 @@ try {
     run(['docker', 'run', '--detach', '--rm', '--name', zitadel, '--network', network, '-p', `127.0.0.1:${zitadelPort}:8080`, '--user', String(process.getuid?.() ?? 1000),
       '--mount', `type=bind,source=${dir},target=/sandbox`,
       '--mount', `type=bind,source=${hosts},target=/etc/hosts,readonly`, ...Object.keys(config).flatMap(name => ['-e', name]),
-      'ghcr.io/zitadel/zitadel:v4.15.0', 'start-from-init', '--init-projections', '--masterkeyFromEnv', '--tlsMode', 'disabled',
+      env.SPITZLI_MCP_LOGIN_SERVER ? 'ghcr.io/zitadel/zitadel:v4.21.0' : 'ghcr.io/zitadel/zitadel:v4.15.0',
+      'start-from-init', '--init-projections', '--masterkeyFromEnv', '--tlsMode', 'disabled',
       '--externalDomain', '127.0.0.1', '--externalPort', String(zitadelPort), '--port', '8080',
     ], config);
     zitadelStarted = true;
@@ -899,7 +1767,7 @@ try {
         return asRecord(asRecord(await response.json()).result);
       };
       const catalog = await mcp(wrong, 'tools/list', {});
-      if (!Array.isArray(catalog.tools) || catalog.tools.length !== 3) throw new Error('Unexpected delegated tool catalog');
+      if (!Array.isArray(catalog.tools) || catalog.tools.length !== 4) throw new Error('Unexpected delegated tool catalog');
       const original = asRecord(await allowed.json());
       const read = await mcp(wrong, 'tools/call', { name: 'operations_v1_get', arguments: {
         project: { value: project }, operation: original.operation,
@@ -938,8 +1806,159 @@ try {
       const loginCredential = await field(await admin(`/v2/users/${loginSubject}/pats`, 'POST', {
         expirationDate: new Date(Date.now() + 600_000).toISOString(),
       }), 'token');
-      const interactive = await zitadelPkce({
+      if (env.SPITZLI_MCP_LOGIN_SERVER) {
+        const trustedLoginHost = await admin('/admin/v1/trusted_domains', 'POST', { domain: 'localhost' });
+        if (!trustedLoginHost.ok) throw new Error(`Could not trust the disposable login host (${trustedLoginHost.status})`);
+        run(['docker', 'run', '--detach', '--name', dragonfly, '-e', 'DFLY_requirepass',
+          '-p', '127.0.0.1::6379', 'docker.dragonflydb.io/dragonflydb/dragonfly:v2.0.2',
+          '--proactor_threads=1', '--maxmemory=300mb', '--dbfilename='], { DFLY_requirepass: password });
+        dragonflyStarted = true;
+        const store = new URL(`redis://${run(['docker', 'port', dragonfly, '6379/tcp'])}/0`);
+        store.password = password;
+        const storeUrlFile = resolve(dir, 'mcp-consent-store-url');
+        writeFileSync(storeUrlFile, store.href, { mode: 0o600 });
+        const innerPorts = await Promise.all([port(), port()]);
+        let nextDecisionReplica = 0;
+        const listener = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('MCP callback') });
+        const redirectUri = new URL('/callback', listener.url).href;
+        const loginEdge = Bun.serve({
+          hostname: '127.0.0.1', port: 0,
+          async fetch(request, edge) {
+            const url = new URL(request.url);
+            const headers = new Headers(request.headers);
+            const publicHost = `localhost:${edge.port}`;
+            headers.set('accept-encoding', 'identity');
+            headers.set('x-zitadel-instance-host', new URL(issuer).host);
+            headers.set('x-zitadel-public-host', publicHost);
+            headers.set('x-forwarded-host', publicHost);
+            headers.set('x-forwarded-proto', 'http');
+            const replica = url.pathname.endsWith('/mcp-consent/decision') ? nextDecisionReplica++ % innerPorts.length : 0;
+            try {
+              const response = await fetch(`http://127.0.0.1:${innerPorts[replica]}${url.pathname}${url.search}`, {
+                method: request.method, headers, body: request.body, redirect: 'manual',
+              });
+              const responseHeaders = new Headers(response.headers);
+              responseHeaders.set('x-test-login-replica', String(replica));
+              return new Response(response.body, { status: response.status, headers: responseHeaders });
+            } catch {
+              return new Response(null, { status: 502 });
+            }
+          },
+        });
+        try {
+          const loginOrigin = `http://localhost:${loginEdge.port}`;
+          const pilotAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'Branded MCP resource' }), 'id');
+          for (const roleKey of ['apps.read', 'apps.create']) {
+            const pilotRole = await admin(`/management/v1/projects/${pilotAudience}/roles`, 'POST', { roleKey, displayName: roleKey });
+            if (!pilotRole.ok) throw new Error(`Could not register the branded MCP test role (${pilotRole.status})`);
+          }
+          const register = async (resource: string, name: string) => field(await admin(`/management/v1/projects/${resource}/apps/oidc`, 'POST', {
+            name, appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
+            redirectUris: [redirectUri], responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
+            grantTypes: ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'], accessTokenType: 'OIDC_TOKEN_TYPE_JWT',
+            devMode: true, skipNativeAppSuccessPage: true,
+            loginVersion: { loginV2: { baseUri: `${loginOrigin}/ui/v2/login/` } },
+          }), 'clientId');
+          const pilotId = await register(pilotAudience, 'Branded MCP pilot');
+          const otherClientId = await register(audience, 'Unrelated OAuth client');
+          const pilotLogin = 'sandbox-delegation@example.invalid';
+          const pilotSubject = await field(await admin('/v2/users/human', 'POST', {
+            username: 'sandbox-delegation', profile: { givenName: 'Sandbox', familyName: 'Delegation' },
+            email: { email: pilotLogin, isVerified: true },
+            password: { password: humanPassword, changeRequired: false },
+          }), 'userId');
+          const firstProject = run([server, 'bootstrap', pilotSubject, '5'], adminSettings);
+          const secondProject = run([server, 'bootstrap', pilotSubject, '5'], adminSettings);
+          if (![firstProject, secondProject].every(id => /^[1-9][0-9]{0,18}$/.test(id))) throw new Error('Invalid MCP pilot project');
+          const firstProjectName = 'Customer Portal';
+          const secondProjectName = 'Platform API';
+          run([server, 'set-project-display', firstProject, firstProjectName, 'globe'], adminSettings);
+          run([server, 'set-project-display', secondProject, secondProjectName, 'cube'], adminSettings);
+          run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
+            INSERT INTO apps (project,id,name,image,replicas,generation,state,provider) VALUES
+              (${firstProject}, 6101, 'first-pilot-app', 'fixture', 1, 1, 2, 'reference-container-v1'),
+              (${secondProject}, 6102, 'second-pilot-app', 'fixture', 1, 1, 2, 'reference-container-v1');
+          `]);
+          const manageAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'MCP consent account management' }), 'id');
+          const management = await zitadelPkce({
+            issuer, audience: manageAudience, login: pilotLogin, password: humanPassword,
+            subject: pilotSubject, loginCredential, actions: [], includeEmail: true,
+            register: async (accountRedirect, accountOrigin) => field(await admin(`/management/v1/projects/${manageAudience}/apps/oidc`, 'POST', {
+              name: 'Delegation owner account', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
+              redirectUris: [accountRedirect], responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
+              grantTypes: ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'], accessTokenType: 'OIDC_TOKEN_TYPE_JWT',
+              devMode: true, skipNativeAppSuccessPage: true, loginVersion: { loginV2: { baseUri: accountOrigin } },
+            }), 'clientId'),
+          });
+          const loginBridgeFile = resolve(dir, 'mcp-delegation-login-key');
+          const tokenBridgeFile = resolve(dir, 'mcp-delegation-token-key');
+          writeFileSync(loginBridgeFile, randomBytes(32).toString('hex'), { mode: 0o600 });
+          writeFileSync(tokenBridgeFile, randomBytes(32).toString('hex'), { mode: 0o600 });
+          const delegatedCoreConfig = resolve(dir, 'mcp-delegation.yml');
+          writeFileSync(delegatedCoreConfig, JSON.stringify({
+            accounts: { audience: manageAudience, client_id: management.clientId, userinfo_url: `${issuer}/oidc/v1/userinfo` },
+            mcp_delegations: { client_id: pilotId, login_secret_file: loginBridgeFile, token_secret_file: tokenBridgeFile },
+          }));
+          const corePort = await port();
+          const pilotCoreOrigin = `http://127.0.0.1:${corePort}`;
+          const pilotCore = Bun.spawn([server, '--config', delegatedCoreConfig, 'api'], {
+            env: { ...env, ...settings, CLOUD_MCP_AUDIENCE: pilotAudience,
+              CLOUD_HTTP_LISTEN: `127.0.0.1:${corePort}`, CLOUD_PUBLIC_ORIGIN: pilotCoreOrigin, CLOUD_GRPC_DISABLED: '1' },
+            stdout: 'inherit', stderr: 'inherit',
+          });
+          services.add(pilotCore);
+          await until('scoped MCP Core', async () => (await fetch(`${pilotCoreOrigin}/healthz`)).ok);
+          const pilotScope = await field(await admin('/management/v1/actions', 'POST', {
+            name: 'sandboxBrandedMcpScope',
+            script: `function sandboxBrandedMcpScope(ctx, api) {
+              if (ctx.v1.getUser().id === ${JSON.stringify(pilotSubject)} && ctx.v1.application.getClientId() === ${JSON.stringify(pilotId)}) {
+                api.v1.claims.setClaim("scope", "apps.read");
+              }
+            }`,
+            timeout: '2s', allowedToFail: false,
+          }), 'id');
+          const pilotTrigger = await admin('/management/v1/flows/2/trigger/5', 'POST', { actionIds: [action, pilotScope] });
+          if (!pilotTrigger.ok) throw new Error(`Could not register the branded MCP scope mapping (${pilotTrigger.status})`);
+          const loginServer = env.SPITZLI_MCP_LOGIN_SERVER;
+          const sessionSecret = randomBytes(48).toString('base64url');
+          const children = innerPorts.map(innerPort => Bun.spawn(['node', loginServer], {
+            env: {
+              ...env, PORT: String(innerPort), HOSTNAME: '127.0.0.1', OTEL_SDK_DISABLED: 'true',
+              ZITADEL_API_URL: issuer, ZITADEL_SERVICE_USER_TOKEN: loginCredential,
+              ZITADEL_SESSION_COOKIE_SECRET: sessionSecret,
+              SPITZLI_MCP_CONSENT_ORIGIN: loginOrigin, SPITZLI_MCP_CONSENT_CLIENT_ID: pilotId,
+              SPITZLI_MCP_CONSENT_AUDIENCE: pilotAudience, SPITZLI_MCP_CONSENT_CLIENT_NAME: 'Sandbox MCP',
+              SPITZLI_MCP_CONSENT_REQUIRED: 'true',
+              SPITZLI_MCP_CONSENT_STORE_URL_FILE: storeUrlFile,
+              SPITZLI_MCP_DELEGATION_CORE_URL: pilotCoreOrigin,
+              SPITZLI_MCP_DELEGATION_ISSUER: issuer,
+              SPITZLI_MCP_DELEGATION_LOGIN_SECRET_FILE: loginBridgeFile,
+              SPITZLI_MCP_DELEGATION_TOKEN_SECRET_FILE: tokenBridgeFile,
+            },
+            stdout: 'inherit', stderr: 'inherit',
+          }));
+          for (const child of children) services.add(child);
+          for (const innerPort of innerPorts) {
+            await until('branded MCP login', async () => (await fetch(`http://127.0.0.1:${innerPort}/ui/v2/login/ready`)).ok);
+          }
+          const { testMcpLogin } = await import('./mcp-login-evidence');
+          await testMcpLogin({
+            origin: loginOrigin, issuer, redirectUri, audience: pilotAudience, clientId: pilotId, otherClientId,
+            login: pilotLogin, password: humanPassword, screenshot: env.SPITZLI_BRANDED_MCP_SCREENSHOT,
+            core: pilotCoreOrigin, firstProject, secondProject, firstProjectName, secondProjectName,
+            ownerToken: management.accessToken, mobileScreenshot: env.SPITZLI_BRANDED_MCP_MOBILE_SCREENSHOT,
+          });
+          log('MCP project delegation, reverse code exchange, direct-issuer denial, isolated revocation and concurrent consent passed');
+          for (const child of children) child.kill();
+          await Promise.all(children.map(child => child.exited));
+          for (const child of children) services.delete(child);
+        } finally {
+          await Promise.all([loginEdge.stop(true), listener.stop(true)]);
+        }
+      }
+      const { accessToken: interactive } = await zitadelPkce({
         issuer, audience: delegateAudience, login: humanLogin, password: humanPassword, subject: humanSubject, loginCredential, actions,
+        consentScreenshot: env.SPITZLI_MCP_CONSENT_SCREENSHOT,
         register: async (redirectUri, loginOrigin) => {
           const clientId = await field(await admin(`/management/v1/projects/${delegateAudience}/apps/oidc`, 'POST', {
             name: 'Sandbox MCP', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
@@ -1019,6 +2038,64 @@ try {
       }
       log('Zitadel browser login verified: explicit consent and refusal, scope limits, S256 PKCE, tenant denial and live IAM revocation');
       log('local onboarding verified: Zitadel consent, independent RMCP discovery and call, separate scope and grant, correlated provider read and revocation');
+
+      const accountAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud Account' }), 'id');
+      const accountLogin = 'sandbox-account@example.invalid';
+      const accountSubject = await field(await admin('/v2/users/human', 'POST', {
+        username: 'sandbox-new-account', profile: { givenName: 'Sandbox', familyName: 'Account' },
+        email: { email: accountLogin, isVerified: true },
+        password: { password: humanPassword, changeRequired: false },
+      }), 'userId');
+      const consoleToken = await zitadelPkce({
+        issuer, audience: accountAudience, login: accountLogin, password: humanPassword,
+        subject: accountSubject, loginCredential, actions: [], includeEmail: true,
+        register: async (redirectUri, loginOrigin) => field(await admin(`/management/v1/projects/${accountAudience}/apps/oidc`, 'POST', {
+          name: 'Sandbox Account', appType: 'OIDC_APP_TYPE_NATIVE', authMethodType: 'OIDC_AUTH_METHOD_TYPE_NONE',
+          redirectUris: [redirectUri], responseTypes: ['OIDC_RESPONSE_TYPE_CODE'],
+          grantTypes: ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'], accessTokenType: 'OIDC_TOKEN_TYPE_JWT',
+          devMode: true, skipNativeAppSuccessPage: true, loginVersion: { loginV2: { baseUri: loginOrigin } },
+        }), 'clientId'),
+      });
+      const accountConfig = resolve(dir, 'zitadel-accounts.yml');
+      writeFileSync(accountConfig, JSON.stringify({
+        accounts: {
+          audience: accountAudience, client_id: consoleToken.clientId, userinfo_url: `${issuer}/oidc/v1/userinfo`,
+        },
+      }));
+      const accountCore = Bun.spawn([server, '--config', accountConfig, 'api'], {
+        env: { ...env, ...settings, CLOUD_GRPC_DISABLED: '1' }, stdout: 'inherit', stderr: 'inherit',
+      });
+      services.add(accountCore);
+      await ready('Zitadel account Core');
+      const onboard = (token: string) => fetch(`${publicOrigin}/v1/account/personal-workspace`, {
+        method: 'POST', tls, headers: { authorization: `Bearer ${token}` },
+      });
+      const approved = await onboard(consoleToken.accessToken);
+      const refused = await onboard(consoleToken.idToken);
+      const machine = await onboard(await alice.token(accountAudience, 'email'));
+      if (approved.status !== 200 || refused.status !== 401 || machine.status !== 401) {
+        const claims = asRecord(JSON.parse(Buffer.from(consoleToken.accessToken.split('.')[1] ?? '', 'base64url').toString()));
+        const userinfo = await fetch(`${issuer}/oidc/v1/userinfo`, {
+          headers: { authorization: `Bearer ${consoleToken.accessToken}` },
+        });
+        const expectedAudience = Array.isArray(claims.aud) ? claims.aud.includes(accountAudience) : claims.aud === accountAudience;
+        console.error('Zitadel account credential profile', {
+          expectedAudience, azpPresent: typeof claims.azp === 'string', azpMatches: claims.azp === consoleToken.clientId,
+          clientIdPresent: typeof claims.client_id === 'string', clientIdMatches: claims.client_id === consoleToken.clientId,
+          userinfoStatus: userinfo.status,
+        });
+        await userinfo.body?.cancel();
+        throw new Error(`Zitadel account credential separation failed (access=${approved.status}, ID=${refused.status}, machine=${machine.status})`);
+      }
+      const account = asRecord(await approved.json());
+      const accountList = await fetch(`${publicOrigin}/v1/account/workspaces`, {
+        tls, headers: { authorization: `Bearer ${consoleToken.accessToken}` },
+      });
+      if (accountList.status !== 200
+          || JSON.stringify(asRecord(await accountList.json()).items) !== JSON.stringify([{ id: account.workspace, personal: true }])) {
+        throw new Error('Zitadel account did not list its new personal workspace');
+      }
+      log('Zitadel account authorization code, JWT access token, verified UserInfo, ID-token rejection and workspace onboarding passed');
     });
   }
 } finally {

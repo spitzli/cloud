@@ -1,6 +1,11 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use provider::{CALL_TIMEOUT, Provider};
+use tokio::{sync::watch, task::JoinSet};
+use tracing::Instrument as _;
 use wire::{
     cloud::{FailureCode, OperationState, ResourceState},
     private::{Allocation, AllocationState, Observation, ResourceRef},
@@ -28,7 +33,14 @@ pub async fn step(store: &dyn JobStore, instance: &str, provider: &dyn Provider)
     let Some(job) = store.claim(instance, LEASE).await? else {
         return Ok(false);
     };
+    let started = Instant::now();
     let outcome = deliver(&job, provider).await;
+    tracing::debug!(
+        operation_id = job.operation,
+        attempt = job.attempt,
+        elapsed_us = started.elapsed().as_micros() as u64,
+        "provisioning provider call finished"
+    );
     let completion = complete(&job, outcome);
     store.finish(job, completion).await?;
     Ok(true)
@@ -86,15 +98,19 @@ fn complete(job: &Job, outcome: Outcome) -> JobCompletion {
 
 async fn deliver(job: &Job, provider: &dyn Provider) -> Outcome {
     let input = Allocation {
+        project: job.project.to_string(),
         resource: job.app.to_string(),
         operation: job.operation.to_string(),
         generation: job.generation,
         image: job.image.clone(),
         replicas: job.replicas,
+        http: job.http.clone(),
     };
     if job.attempt > 1 || job.provider_started || job.reconciling {
         let reference = ResourceRef {
+            project: input.project.clone(),
             resource: input.resource.clone(),
+            expected_generation: Some(job.generation),
         };
         let Ok(Ok(observation)) =
             tokio::time::timeout(CALL_TIMEOUT, provider.observe(reference)).await
@@ -108,8 +124,10 @@ async fn deliver(job: &Job, provider: &dyn Provider) -> Outcome {
         let absent = observation.state == i32::from(AllocationState::Absent)
             && observation.generation == 0
             && observation.external_ref.is_none();
-        let prior_generation = observation.state == i32::from(AllocationState::Ready)
-            && (1..job.generation).contains(&observation.generation)
+        let prior_generation = matches!(
+            AllocationState::try_from(observation.state),
+            Ok(AllocationState::Ready | AllocationState::Rejected)
+        ) && (1..job.generation).contains(&observation.generation)
             && valid_reference(&observation).is_some();
         if !absent && !prior_generation {
             return Outcome::Unknown;
@@ -141,6 +159,13 @@ fn classify(job: &Job, observation: &Observation) -> Option<Outcome> {
     if observation.generation != job.generation {
         return None;
     }
+    if observation
+        .operation
+        .as_deref()
+        .is_some_and(|id| wire::id::parse(id) != Some(job.operation))
+    {
+        return Some(Outcome::Unknown);
+    }
     match AllocationState::try_from(observation.state).ok()? {
         state if state == expected => {
             valid_reference(observation).map(|reference| Outcome::Observed(reference.to_owned()))
@@ -158,9 +183,63 @@ fn valid_reference(observation: &Observation) -> Option<&str> {
         .filter(|value| !value.is_empty() && value.len() <= 256)
 }
 
-pub async fn run(store: Arc<dyn JobStore>, instance: String, provider: Box<dyn Provider>) {
+pub async fn run(
+    store: Arc<dyn JobStore>,
+    instance: String,
+    provider: Arc<dyn Provider>,
+    concurrency: usize,
+    shutdown: impl Future<Output = std::io::Result<()>>,
+) -> anyhow::Result<()> {
+    let (stop, receiver) = watch::channel(());
+    let mut lanes = JoinSet::new();
+    for lane in 1..=concurrency {
+        let span = tracing::info_span!("provisioning_worker", provider_instance = %instance, lane);
+        lanes.spawn(
+            run_lane(
+                store.clone(),
+                instance.clone(),
+                provider.clone(),
+                receiver.clone(),
+            )
+            .instrument(span),
+        );
+    }
+    tracing::info!(provider_instance = %instance, concurrency, "provisioning worker started");
+    let result = tokio::select! {
+        result = shutdown => result.map_err(anyhow::Error::from),
+        lane = lanes.join_next() => match lane {
+            Some(Err(error)) => Err(error.into()),
+            _ => Err(anyhow::anyhow!("provisioning worker lane exited unexpectedly")),
+        }
+    };
+
+    // Let claimed operations finish before stopping. After the deadline their leases can recover.
+    drop(stop);
+    tracing::info!(provider_instance = %instance, "draining provisioning worker");
+    let drained = tokio::time::timeout(LEASE, async {
+        let mut outcome = result;
+        while let Some(joined) = lanes.join_next().await {
+            outcome = outcome.and(joined.map_err(anyhow::Error::from));
+        }
+        outcome
+    })
+    .await;
+    match drained {
+        Ok(outcome) => outcome?,
+        Err(_) => anyhow::bail!("provisioning worker drain deadline exceeded"),
+    }
+    tracing::info!(provider_instance = %instance, "provisioning worker stopped");
+    Ok(())
+}
+
+async fn run_lane(
+    store: Arc<dyn JobStore>,
+    instance: String,
+    provider: Arc<dyn Provider>,
+    mut stop: watch::Receiver<()>,
+) {
     let mut delay = Duration::from_millis(40);
-    loop {
+    while stop.has_changed().is_ok() {
         match step(&*store, &instance, &*provider).await {
             Ok(true) => {
                 delay = Duration::from_millis(40);
@@ -169,7 +248,9 @@ pub async fn run(store: Arc<dyn JobStore>, instance: String, provider: Box<dyn P
             Ok(false) => {}
             Err(error) => tracing::warn!(code = %error, "worker step failed"),
         }
-        tokio::time::sleep(delay).await;
+        if tokio::time::timeout(delay, stop.changed()).await.is_ok() {
+            break;
+        }
         delay = (delay * 2).min(Duration::from_millis(800));
     }
 }

@@ -15,7 +15,11 @@ just test-zitadel
 just demo
 ```
 
-The demo prints its TLS address and the location of a private environment file containing synthetic credentials. Source that file to call the API locally. The sandbox owns its temporary containers and removes them on shutdown.
+Run `just demo-ui` for the local browser test console. It starts disposable
+Core databases and uses two synthetic workspaces. Open the loopback URL
+printed by the sandbox. `just test-demo-ui` runs the browser checks headlessly.
+
+The API-only `just demo` prints its TLS address and the location of a private environment file containing synthetic credentials. Source that file to call the API locally. The sandbox owns its temporary containers and removes them on shutdown.
 
 ```sh
 curl --cacert "$TEST_CA" "$TEST_ORIGIN/healthz"
@@ -32,7 +36,7 @@ Follow the `Location` response header with the same bearer token. Retry a lost c
 - [TypeScript create and wait example](packages/client/examples/create.ts)
 - [Generated API reference](docs/reference/README.md)
 - [Architecture and provenance](docs/architecture.md)
-- [Original rebuild plan](docs/SPITZLI_CLOUD_REBUILD_PLAN_V2.md)
+- [Rebuild plan](docs/SPITZLI_CLOUD_REBUILD_PLAN_V2.md)
 - [Configuration and recovery](docs/operations.md)
 - [Acceptance evidence](docs/acceptance.md)
 

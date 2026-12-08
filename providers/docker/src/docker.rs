@@ -177,10 +177,14 @@ impl Docker {
             state: state.into(),
             generation: job.generation,
             external_ref: Some(self.engine.name(job.resource)),
+            operation: None,
         }
     }
 
     async fn submit(&self, input: Allocation, delete: bool) -> Result<Observation, Error> {
+        if input.http.is_some() {
+            return Err(Error::Invalid);
+        }
         let resource = wire::id::parse(&input.resource).ok_or(Error::Invalid)?;
         let operation = wire::id::parse(&input.operation).ok_or(Error::Invalid)?;
         if input.generation == 0
@@ -409,6 +413,7 @@ impl Provider for Docker {
             self.engine.ping().await?;
             Ok(Capabilities {
                 contract: provider::CONTRACT.into(),
+                private_http: false,
                 max_replicas: MAX_REPLICAS,
             })
         })
@@ -436,8 +441,44 @@ impl Provider for Docker {
                     state: AllocationState::Absent.into(),
                     generation: 0,
                     external_ref: None,
+                    operation: None,
                 }),
             }
+        })
+    }
+
+    fn logs(&self, input: wire::private::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
+        Box::pin(async move {
+            let resource = wire::id::parse(&input.resource).ok_or(Error::Invalid)?;
+            if input.generation == 0
+                || input.tail_lines > provider::LOG_TAIL_LIMIT
+                || input.request_id.len() != 32
+                || !input
+                    .request_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(Error::Invalid);
+            }
+            let job = self
+                .job(resource)
+                .await?
+                .filter(|job| !job.delete && job.generation == input.generation)
+                .ok_or(Error::Unavailable)?;
+            let container = self
+                .engine
+                .inspect(resource)
+                .await?
+                .filter(|container| job.owns(container))
+                .ok_or(Error::Unavailable)?;
+            tracing::debug!(
+                request_id = input.request_id,
+                resource,
+                generation = input.generation,
+                follow = input.follow,
+                "Docker workload log read"
+            );
+            self.engine.logs(&container, input.tail_lines, input.follow)
         })
     }
 

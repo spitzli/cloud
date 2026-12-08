@@ -1,3 +1,5 @@
+#[cfg(feature = "file-prototype")]
+pub mod files;
 mod port;
 pub mod postgres;
 

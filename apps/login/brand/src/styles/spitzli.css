@@ -1,0 +1,543 @@
+.spitzli-shell {
+  --spitzli-bg: #fff;
+  --spitzli-ink: #1a1a20;
+  --spitzli-muted: #6b6b76;
+  --spitzli-border: #e6e6ea;
+  --spitzli-accent: #0f766e;
+  --spitzli-button: #1a1a20;
+  --spitzli-button-text: #fff;
+  --spitzli-radius: 8px;
+  --spitzli-body-size: clamp(13px, 10px + 0.21vw, 16px);
+  --spitzli-form-width: clamp(380px, 250px + 9vw, 480px);
+  min-height: 100svh;
+  background: var(--spitzli-bg);
+  color: var(--spitzli-ink);
+  font-size: var(--spitzli-body-size);
+  line-height: 1.5;
+}
+
+.dark .spitzli-shell {
+  --spitzli-bg: #16161b;
+  --spitzli-ink: #f5f5f6;
+  --spitzli-muted: #b6b6c0;
+  --spitzli-border: #41414a;
+  --spitzli-accent: #5eebd4;
+  --spitzli-button: #f5f5f6;
+  --spitzli-button-text: #1a1a20;
+}
+
+.spitzli-brand {
+  display: flex;
+  align-items: center;
+  padding: 21px 24px;
+  background: #09090b;
+  color: #fff;
+}
+
+.spitzli-brand__home {
+  --spitzli-accent: #5eebd4;
+  display: inline-flex;
+  justify-self: start;
+  border-radius: 4px;
+}
+
+.spitzli-brand__logo {
+  width: 150px;
+  height: 25px;
+}
+
+.spitzli-brand__graphic,
+.spitzli-brand__copy {
+  display: none;
+}
+
+.spitzli-main {
+  position: relative;
+  display: grid;
+  place-items: start center;
+  min-width: 0;
+  min-height: calc(100svh - 67px);
+  padding: clamp(96px, 16svh, 144px) 24px 48px;
+}
+
+.spitzli-language {
+  position: absolute;
+  inset-block-start: 20px;
+  inset-inline-end: 24px;
+  z-index: 1;
+}
+
+.spitzli-language button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 6px;
+  color: var(--spitzli-muted);
+  font: inherit;
+}
+
+.spitzli-language button:not(:disabled):hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--spitzli-ink);
+}
+
+.spitzli-form {
+  display: grid;
+  width: min(100%, var(--spitzli-form-width));
+  min-width: 0;
+  gap: clamp(20px, 8px + 1vw, 28px);
+}
+
+.spitzli-flow {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.spitzli-form h1,
+.spitzli-form .ztdl-h1 {
+  font-family: var(--spitzli-headline), system-ui, sans-serif;
+  font-size: clamp(22px, 13px + 0.625vw, 28px);
+  font-weight: 600;
+  line-height: 1.27;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.spitzli-form .ztdl-p {
+  color: var(--spitzli-muted);
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+.spitzli-flow > :first-child > h1 + p {
+  margin-block-start: 6px;
+}
+
+.spitzli-form a,
+.spitzli-inline-action {
+  color: var(--spitzli-accent);
+}
+
+.spitzli-form a:hover,
+.spitzli-inline-action:hover {
+  text-decoration: underline;
+}
+
+.spitzli-inline-action {
+  font-weight: 500;
+}
+
+.spitzli-recovery-illustration {
+  display: block;
+  width: 150px;
+  height: auto;
+}
+
+.spitzli-reset-link {
+  display: block;
+  margin-inline-start: auto;
+}
+
+.spitzli-register-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-start: 20px;
+  padding-block-start: 20px;
+  border-block-start: 1px solid var(--spitzli-border);
+  color: var(--spitzli-muted);
+}
+
+.spitzli-form label:has(> .spitzli-field) {
+  font-size: var(--spitzli-body-size);
+}
+
+.spitzli-form label:has(> .spitzli-field) > span:first-child {
+  margin-block-end: 6px;
+  font-size: inherit;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.spitzli-form .spitzli-field {
+  min-width: 0;
+  height: clamp(36px, 20px + 1.12vw, 48px);
+  padding-inline: 12px;
+  border-radius: var(--spitzli-radius);
+  background: var(--spitzli-bg);
+  color: var(--spitzli-ink);
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+.spitzli-form .spitzli-field:not([aria-invalid="true"], :focus) {
+  border-color: var(--spitzli-border);
+}
+
+.spitzli-form .spitzli-field::placeholder {
+  color: var(--spitzli-muted);
+  font-style: normal;
+}
+
+.spitzli-form .spitzli-primary:not(:disabled) {
+  border: 0;
+  background: var(--spitzli-button);
+  color: var(--spitzli-button-text);
+}
+
+.spitzli-form .spitzli-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--spitzli-button) 85%, var(--spitzli-button-text));
+}
+
+.spitzli-form .spitzli-primary {
+  min-height: clamp(40px, 25px + 1.05vw, 52px);
+  justify-content: center;
+  border-radius: var(--spitzli-radius);
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.spitzli-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin-block-start: 20px;
+}
+
+.spitzli-actions > button[type="button"] {
+  align-self: flex-start;
+}
+
+.spitzli-main:has(.spitzli-consent) {
+  padding-block-start: clamp(75px, 11svh, 115px);
+}
+
+.spitzli-main:has(.spitzli-consent) .spitzli-controls {
+  position: absolute;
+  inset-block-start: 18px;
+  inset-inline-end: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spitzli-main:has(.spitzli-consent) .spitzli-language {
+  position: static;
+}
+
+.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--spitzli-border);
+  border-radius: 8px;
+}
+
+.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--spitzli-muted);
+}
+
+.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch button:is(:hover, [aria-pressed="true"]) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--spitzli-ink);
+}
+
+.spitzli-consent {
+  width: min(100%, 490px);
+  gap: 20px;
+  line-height: 1.45;
+}
+
+.spitzli-consent h1 {
+  font-size: clamp(26px, 1.9vw, 36px);
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+}
+
+.spitzli-consent__mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-block-end: 14px;
+  border: 1px solid color-mix(in srgb, var(--spitzli-accent) 25%, var(--spitzli-border));
+  border-radius: 12px;
+  color: var(--spitzli-accent);
+  background: color-mix(in srgb, var(--spitzli-accent) 9%, var(--spitzli-bg));
+}
+
+.spitzli-consent__mark svg {
+  width: 22px;
+  height: 22px;
+}
+
+.spitzli-consent__header p {
+  margin-block-start: 6px;
+  overflow-wrap: anywhere;
+}
+
+.spitzli-consent__permissions {
+  display: grid;
+  grid-template-columns: 19px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--spitzli-accent) 6%, var(--spitzli-bg));
+}
+
+.spitzli-consent__permissions > svg {
+  width: 19px;
+  margin-block-start: 1px;
+  color: var(--spitzli-accent);
+}
+
+.spitzli-consent__permissions strong {
+  font-weight: 600;
+}
+
+.spitzli-consent__permissions p,
+.spitzli-consent__destination,
+.spitzli-consent__hint {
+  color: var(--spitzli-muted);
+  overflow-wrap: anywhere;
+}
+
+.spitzli-consent__permissions p {
+  margin-block-start: 3px;
+}
+
+.spitzli-consent [data-consent-decision] {
+  display: none;
+}
+
+.spitzli-consent__actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 10px;
+}
+
+.spitzli-consent__actions button {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.spitzli-consent__actions button:disabled {
+  cursor: default;
+  color: var(--spitzli-muted);
+  background: color-mix(in srgb, var(--spitzli-muted) 9%, var(--spitzli-bg));
+}
+
+.spitzli-consent .spitzli-primary:not(:disabled) {
+  background: var(--spitzli-accent);
+  color: var(--spitzli-bg);
+}
+
+.spitzli-consent .spitzli-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--spitzli-accent) 87%, var(--spitzli-ink));
+}
+
+.spitzli-consent__deny {
+  border: 1px solid var(--spitzli-border);
+  border-radius: var(--spitzli-radius);
+  font-weight: 500;
+}
+
+.spitzli-consent__deny:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.spitzli-consent__projects {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.spitzli-consent__projects legend {
+  padding: 0;
+  font-weight: 600;
+  font-size: 1.08em;
+}
+
+.spitzli-consent__options {
+  display: grid;
+  gap: 2px;
+  padding: 3px;
+  max-block-size: 13rem;
+  overflow: auto;
+  border: 1px solid var(--spitzli-border);
+  border-radius: 12px;
+}
+
+.spitzli-project-option {
+  display: grid;
+  position: relative;
+  grid-template-columns: 34px minmax(0, 1fr) 21px;
+  align-items: center;
+  gap: 11px;
+  min-height: 53px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.spitzli-project-option:hover {
+  background: color-mix(in srgb, var(--spitzli-muted) 6%, var(--spitzli-bg));
+}
+
+.spitzli-project-option:has(input:checked) {
+  border-color: color-mix(in srgb, var(--spitzli-accent) 35%, var(--spitzli-border));
+  background: color-mix(in srgb, var(--spitzli-accent) 7%, var(--spitzli-bg));
+}
+
+.spitzli-project-option:has(input:focus-visible) {
+  outline: 2px solid var(--spitzli-accent);
+  outline-offset: -2px;
+}
+
+.spitzli-project-option:has(input:disabled) {
+  cursor: default;
+  opacity: 0.62;
+}
+
+.spitzli-project-option input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.spitzli-project-option__icon,
+.spitzli-project-option__check {
+  display: grid;
+  place-items: center;
+}
+
+.spitzli-project-option__icon {
+  --project-ink: var(--spitzli-muted);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--project-ink);
+  background: color-mix(in srgb, var(--project-ink) 12%, var(--spitzli-bg));
+}
+
+.spitzli-project-option__icon svg { width: 19px; height: 19px; }
+.spitzli-project-option__icon--globe { --project-ink: var(--spitzli-accent); }
+.spitzli-project-option__icon--cube,
+.spitzli-project-option__icon--database { --project-ink: #6554c0; }
+.spitzli-project-option__icon--rocket,
+.spitzli-project-option__icon--lab { --project-ink: #94610b; }
+.dark .spitzli-project-option__icon--cube,
+.dark .spitzli-project-option__icon--database { --project-ink: #b7adff; }
+.dark .spitzli-project-option__icon--rocket,
+.dark .spitzli-project-option__icon--lab { --project-ink: #edbd6f; }
+
+.spitzli-project-option__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.spitzli-project-option__check {
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--spitzli-border);
+  border-radius: 6px;
+}
+
+.spitzli-project-option__check svg { width: 14px; opacity: 0; }
+
+.spitzli-project-option:has(input:checked) .spitzli-project-option__check {
+  border-color: var(--spitzli-accent);
+  color: var(--spitzli-bg);
+  background: var(--spitzli-accent);
+}
+
+.spitzli-project-option:has(input:checked) .spitzli-project-option__check svg { opacity: 1; }
+.spitzli-consent__next { justify-self: start; }
+
+.spitzli-consent__destination {
+  margin-block-start: -8px;
+  text-align: center;
+  font-size: 0.88em;
+}
+.spitzli-shell :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--spitzli-accent);
+  outline-offset: 3px;
+}
+
+@media (min-width: 900px) {
+  .spitzli-shell {
+    display: grid;
+    grid-template-columns: minmax(0, min(44.444vw, 1000px)) minmax(0, 1fr);
+  }
+
+  .spitzli-brand {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: center;
+    gap: clamp(24px, 4vh, 40px);
+    padding: clamp(32px, 3.89vw, 88px);
+  }
+
+  .spitzli-brand__graphic {
+    display: block;
+    width: min(calc(100% + 32px), clamp(400px, 38.89vw, 820px), 72svh);
+    max-width: none;
+    height: auto;
+    margin-inline: auto;
+    justify-self: center;
+  }
+
+  .spitzli-brand__copy {
+    display: grid;
+    align-self: start;
+    gap: 16px;
+  }
+
+  .spitzli-brand__tagline {
+    font-family: var(--spitzli-headline), system-ui, sans-serif;
+    font-size: clamp(28px, 3.06vw, 58px);
+    font-weight: 600;
+    line-height: 1.14;
+    letter-spacing: -0.015em;
+  }
+
+  .spitzli-brand__tagline span {
+    display: block;
+    color: #2dd4bf;
+  }
+
+  .spitzli-brand__description {
+    max-width: clamp(400px, 27.78vw, 520px);
+    color: rgb(255 255 255 / 70%);
+  }
+
+  .spitzli-main {
+    place-items: center;
+    min-height: 100svh;
+    padding: 80px 48px;
+  }
+
+  .spitzli-language {
+    inset-block-start: 34px;
+    inset-inline-end: 36px;
+  }
+}

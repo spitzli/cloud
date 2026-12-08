@@ -1,3 +1,10 @@
+# Concurrent provisioning lanes in one worker process. Defaults to 1.
+worker_concurrency: 1
+# Opt in after qualifying the account profile and a staging GitHub Actions exchange.
+# workload_exchange: true
+# app_domains:
+#   dns_resolver: "127.0.0.1:53"
+#   allow_site: false
 cache:
   backend: dragonfly
   url: redis://127.0.0.1:6379/0

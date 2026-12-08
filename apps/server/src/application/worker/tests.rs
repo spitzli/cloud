@@ -28,6 +28,7 @@ async fn durable_workflow_rollback_contention_and_lease_recovery() -> anyhow::Re
         subject: "durability-test-actor".into(),
         expiry: u64::MAX,
         scopes: None,
+        mcp_token_hash: None,
     };
     let other_actor = Actor {
         subject: "durability-test-other".into(),
@@ -50,6 +51,7 @@ async fn durable_workflow_rollback_contention_and_lease_recovery() -> anyhow::Re
         name: "durable".into(),
         image,
         replicas: None,
+        http: None,
     };
     let mut db = admin.test_pool().get().await?;
     db.batch_execute(
@@ -207,6 +209,7 @@ enum Fault {
 
 #[derive(Clone)]
 struct FaultyFixture {
+    project: String,
     fixture: std::sync::Arc<provider::fixture::Fixture>,
     fault: Fault,
     available: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -228,6 +231,9 @@ impl Provider for FaultyFixture {
     fn ensure(&self, input: Allocation) -> provider::Call<'_, Observation> {
         Box::pin(async move {
             use std::sync::atomic::Ordering;
+            if input.project != self.project {
+                return Err(provider::Error::Invalid);
+            }
             self.ensures.fetch_add(1, Ordering::Relaxed);
             let mut observation = self.fixture.ensure(input).await?;
             match self.fault {
@@ -244,6 +250,9 @@ impl Provider for FaultyFixture {
     fn observe(&self, reference: ResourceRef) -> provider::Call<'_, Observation> {
         Box::pin(async move {
             use std::sync::atomic::Ordering;
+            if reference.project != self.project {
+                return Err(provider::Error::Invalid);
+            }
             if self.available.load(Ordering::Relaxed) {
                 return self.fixture.observe(reference).await;
             }
@@ -259,19 +268,42 @@ impl Provider for FaultyFixture {
     }
 
     fn delete(&self, input: Allocation) -> provider::Call<'_, Observation> {
-        self.fixture.delete(input)
+        Box::pin(async move {
+            if input.project != self.project {
+                return Err(provider::Error::Invalid);
+            }
+            self.fixture.delete(input).await
+        })
+    }
+
+    fn logs(
+        &self,
+        input: wire::private::RuntimeLogRequest,
+    ) -> provider::Call<'_, provider::LogStream> {
+        Box::pin(async move {
+            if input.project != self.project {
+                return Err(provider::Error::Invalid);
+            }
+            Ok(Box::pin(futures_util::stream::empty()) as provider::LogStream)
+        })
     }
 }
 
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL sandbox"]
 async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow::Result<()> {
+    use crate::{
+        application::workload_logs::{LogInput, WorkloadLogs},
+        identity::IdentityBinding,
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     use tokio_stream::wrappers::TcpListenerStream;
-    use wire::private::container_server::ContainerServer;
+    use wire::private::{
+        container_server::ContainerServer, workload_logs_server::WorkloadLogsServer,
+    };
 
     let dsn = std::env::var("CLOUD_DSN")?;
     let worker_dsn = std::env::var("CLOUD_WORKER_DSN")?;
@@ -287,7 +319,20 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
     ] {
         let store = PostgresStore::open(&dsn, Some(instance.into())).await?;
         let jobs = PostgresJobStore::open(&worker_dsn).await?;
+        let actor = Actor {
+            issuer: "https://issuer.example".into(),
+            subject: instance.into(),
+            expiry: u64::MAX,
+            scopes: None,
+            mcp_token_hash: None,
+        };
+        let project = Project(
+            admin
+                .bootstrap_project(&actor.issuer, &actor.subject, 1)
+                .await?,
+        );
         let provider = FaultyFixture {
+            project: project.0.to_string(),
             fixture: Arc::new(provider::fixture::Fixture::open(&fixture_dsn).await?),
             fault,
             available: Arc::new(AtomicBool::new(false)),
@@ -296,23 +341,14 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let service = ContainerServer::new(provider::Grpc::new(provider.clone(), &token)?);
+        let log_service = WorkloadLogsServer::new(provider::Grpc::new(provider.clone(), &token)?);
         let server = tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(service)
+                .add_service(log_service)
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );
         let remote = provider::Remote::new(format!("http://{address}"), &token)?;
-        let actor = Actor {
-            issuer: "https://issuer.example".into(),
-            subject: instance.into(),
-            expiry: u64::MAX,
-            scopes: None,
-        };
-        let project = Project(
-            admin
-                .bootstrap_project(&actor.issuer, &actor.subject, 1)
-                .await?,
-        );
         let api = Api::new(std::sync::Arc::new(store.clone()));
         let receipt = api
             .create(
@@ -323,6 +359,7 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
                     name: instance.into(),
                     image: format!("registry.example/app@sha256:{}", "a".repeat(64)),
                     replicas: None,
+                    http: None,
                 },
             )
             .await?;
@@ -383,6 +420,31 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
             1
         );
 
+        admin
+            .change_workload_log_grant(
+                project,
+                app,
+                IdentityBinding::new(&actor.issuer, &actor.subject)?,
+                true,
+            )
+            .await?;
+        let logs = WorkloadLogs::new(
+            Arc::new(restarted.clone()),
+            instance.into(),
+            Arc::new(provider::Remote::new(format!("http://{address}"), &token)?),
+        );
+        let history = logs
+            .history(
+                &actor,
+                LogInput {
+                    project: project.wire(),
+                    app: app.wire(),
+                    tail_lines: Some(1),
+                },
+            )
+            .await?;
+        assert!(!history.request_id.is_empty());
+
         let deletion = Api::new(std::sync::Arc::new(restarted.clone()))
             .delete(
                 &actor,
@@ -433,6 +495,13 @@ async fn private_provider_conformance() -> anyhow::Result<()> {
     for (index, provider) in providers.into_iter().enumerate() {
         let resource = ResourceRef {
             resource: (index + 1).to_string(),
+            expected_generation: None,
+            // The globally keyed fixture also accepts legacy clients without a project field.
+            project: if index == 0 {
+                String::new()
+            } else {
+                "42".into()
+            },
         };
         let capabilities = provider.inspect().await?;
         assert_eq!(capabilities.contract, provider::CONTRACT);
@@ -457,11 +526,13 @@ async fn private_provider_conformance() -> anyhow::Result<()> {
         );
 
         let allocation = Allocation {
+            project: resource.project.clone(),
             resource: resource.resource.clone(),
             operation: (index * 2 + 3).to_string(),
             generation: 1,
             image: format!("registry.example/app@sha256:{}", "a".repeat(64)),
             replicas: 1,
+            http: None,
         };
         let first = provider.ensure(allocation.clone()).await?;
         assert_eq!(first.state, i32::from(AllocationState::Ready));
@@ -490,4 +561,36 @@ async fn private_provider_conformance() -> anyhow::Result<()> {
         assert_eq!(provider.observe(resource).await?, removed);
     }
     Ok(())
+}
+
+#[test]
+fn reconciliation_does_not_accept_another_operations_generation() {
+    let job = Job {
+        project: 1,
+        app: 2,
+        operation: 3,
+        attempt: 2,
+        generation: 1,
+        image: String::new(),
+        replicas: 1,
+        http: None,
+        delete: false,
+        provider_started: true,
+        reconciling: true,
+    };
+    let mut observation = Observation {
+        state: AllocationState::Ready.into(),
+        generation: job.generation,
+        external_ref: Some("deployment".into()),
+        operation: Some("4".into()),
+    };
+    assert!(matches!(
+        classify(&job, &observation),
+        Some(Outcome::Unknown)
+    ));
+    observation.operation = Some("3".into());
+    assert!(matches!(
+        classify(&job, &observation),
+        Some(Outcome::Observed(_))
+    ));
 }

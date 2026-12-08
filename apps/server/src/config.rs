@@ -1,5 +1,6 @@
 use std::{
     fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -7,8 +8,11 @@ use std::{
 use anyhow::Context as _;
 use serde::Deserialize;
 use server::{
+    application::builds::BuildConfig,
     cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
     extension::ExtensionFiles,
+    identity::AccountIdentityConfig,
+    transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
 use url::Url;
 
@@ -16,7 +20,22 @@ use url::Url;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     cache: Option<Cache>,
+    pub worker_concurrency: Option<usize>,
+    pub accounts: Option<AccountIdentityConfig>,
+    pub mcp_delegations: Option<McpDelegationConfig>,
     pub extension: Option<ExtensionFiles>,
+    pub builds: Option<BuildConfig>,
+    pub github_console: Option<GithubConsoleConfig>,
+    pub app_domains: Option<AppDomainsConfig>,
+    pub workload_exchange: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppDomainsConfig {
+    pub dns_resolver: SocketAddr,
+    #[serde(default)]
+    pub allow_site: bool,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +46,15 @@ enum Cache {
 }
 
 impl Config {
+    pub fn worker_concurrency(&self) -> anyhow::Result<usize> {
+        let concurrency = self.worker_concurrency.unwrap_or(1);
+        anyhow::ensure!(
+            (1..=8).contains(&concurrency),
+            "worker_concurrency must be 1–8"
+        );
+        Ok(concurrency)
+    }
+
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let Some(path) = path else {
             return Ok(Self::default());
@@ -55,6 +83,15 @@ impl Config {
             for provider in &mut extension.providers {
                 provider.token_file = directory.join(&provider.token_file);
             }
+        }
+        if let Some(builds) = &mut config.builds {
+            builds.resolve_paths(directory);
+        }
+        if let Some(github) = &mut config.github_console {
+            github.resolve_paths(directory);
+        }
+        if let Some(mcp) = &mut config.mcp_delegations {
+            mcp.resolve_paths(directory);
         }
         Ok(config)
     }
@@ -87,6 +124,44 @@ fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_config_allows_a_private_pull_registry_with_the_same_repository_path() {
+        let validate = |publish: &str, deploy: &str| {
+            let yaml = format!(
+                "builder: /usr/bin/git-builder
+projects:
+  '123456789':
+    repository: /srv/fixture
+    allowed_ref: refs/heads/main
+    publish_repository: {publish}
+    deploy_repository: {deploy}
+    provider_instance: staging"
+            );
+            yaml_serde::from_str::<BuildConfig>(&yaml)
+                .unwrap()
+                .validate()
+        };
+        assert!(validate("localhost:6000/test/app", "registry.example.com/test/app").is_ok());
+        assert!(
+            validate(
+                "localhost:6000/test/app",
+                "registry.example.com:5443/test/app"
+            )
+            .is_ok()
+        );
+        assert!(validate("localhost:6000/test/app", "127.0.0.1:5000/test/app").is_ok());
+        assert!(
+            validate(
+                "registry.example.com:5443/test/app",
+                "registry.example.com/test/app"
+            )
+            .is_err()
+        );
+        assert!(validate("localhost:6000/test/app", "registry.example.com/other/app").is_err());
+        assert!(validate("localhost:6000/test/app", "unqualified/test/app").is_err());
+        assert!(validate("localhost:6000/test/app", "localhost/test/app").is_err());
+    }
 
     #[test]
     fn config_selects_a_backend_and_rejects_unknown_fields() {

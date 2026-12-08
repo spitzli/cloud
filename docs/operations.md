@@ -5,8 +5,12 @@ Core and fixture use separate databases and need PostgreSQL 15 or newer. Use loc
 | Setting | Meaning |
 |---|---|
 | `CLOUD_DSN` | Local PostgreSQL connection string for the API login. Required when serving, including MCP stdio. Secret. |
-| `CLOUD_WORKER_DSN` | Local PostgreSQL connection string for the worker login on the same Core database. Required when a provider is configured. Secret. |
-| `CLOUD_ADMIN_DSN` | Local connection string for the database owner. Required by `migrate`, `bootstrap` and `link-identity`. Secret. |
+| `CLOUD_WORKER_DSN` | Local PostgreSQL connection string for the provisioning worker login on the same Core database. Required by `server worker` and by combined mode with a configured provider. Secret. |
+| `CLOUD_BUILDER_DSN` | Local PostgreSQL connection string for the build queue login. Required by `server build-worker`. Secret. |
+| `CLOUD_REPORTER_DSN` | Local PostgreSQL connection string for the GitHub report worker login. Secret. |
+| `CLOUD_ADMIN_DSN` | Local connection string for the database owner. Required by operator commands such as `migrate`, `bootstrap` and `link-identity`. Secret. |
+| `CLOUD_OPERATOR_DSN` | Local connection string for a named operator login used by `reconcile-operation`. Secret. |
+| `CLOUD_METRICS_DSN` | Local connection string for the read-only queue snapshot login. Secret. |
 | `CLOUD_ISSUER` | Exact OIDC issuer. HTTPS or loopback HTTP. Omission enables the health-only profile. |
 | `CLOUD_API_AUDIENCE` and `CLOUD_MCP_AUDIENCE` | Required with issuer. Distinct resource audiences for API and MCP. |
 | `CLOUD_PUBLIC_ORIGIN` | Exact origin for WebSocket browser checks and MCP metadata. Defaults to the HTTP listener origin. |
@@ -21,6 +25,210 @@ Core and fixture use separate databases and need PostgreSQL 15 or newer. Use loc
 `server bootstrap SUBJECT QUOTA` prints a new project ID and creates a project with an explicitly bound first deployer and writes an audit row. Run it from a trusted host using the canonical issuer and subject. New project, app, operation and event IDs are decimal strings representing positive signed 64-bit IDs. All operations use the existing server-owned project binding. Configure viewer and deployer grants against that project. DB administrators performing grant changes should lock the project row first and audit the change in the same transaction. The bootstrap command is the current administrative entry point.
 
 The verifier uses the configured issuer's own discovery and JWKS endpoint, RS256, expiry and audience. Configure Zitadel to issue JWT access tokens and add the project audience to the authorization request. MCP discovery at `/.well-known/oauth-protected-resource/mcp` supplies the exact resource and issuer. Authorization must yield a JWT for the MCP audience with the approved action names in the space-separated `scope` claim. The Core rejects tokens carrying both configured Cloud audiences. MCP discovery and each call require both the token scope and a current Cedar grant on the project. Use `server mcp-stdio` with the MCP credential for local clients.
+
+### Account onboarding
+
+The optional REST account profile uses a dedicated OAuth resource and a
+registered human login client. Configure it only on an issuer where that
+client uses the authorization-code flow with S256 PKCE. For Zitadel,
+register the client in a separate account project, enable JWT access tokens
+and request `openid email` and the account project audience. Restrict
+project access to the intended product users. Use the same signed issuer
+and subject when a separate API credential accesses the resulting project.
+
+```yaml
+accounts:
+  audience: "ACCOUNT_RESOURCE_ID"
+  client_id: "REGISTERED_ACCOUNT_CLIENT_ID"
+  userinfo_url: https://auth.spitzli.cloud/oidc/v1/userinfo
+```
+
+Core verifies the issuer, audience and signed authorized party, and queries
+the issuer-local UserInfo endpoint for the same subject and a verified
+email. The email check is an admission signal. Identity links use only
+issuer and subject. API and MCP audiences stay separate from the account
+audience. Service principals created with `server bootstrap` retain their
+existing grants and are ineligible for personal workspace provisioning.
+
+After login, `POST /v1/account/personal-workspace` with the account bearer
+returns decimal-string `workspace` and `project` IDs. The first call creates
+the user principal, personal workspace and default project with an initial
+quota of one app. The creation audit and response carry the request ID.
+Concurrent calls return the same workspace and project. The two read
+endpoints use live grants and accept `?after=<nextCursor>` for pages of 50.
+
+- `GET /v1/account/workspaces`
+- `GET /v1/account/workspaces/{workspace}/projects`
+
+Project list entries include the stored display name and icon. Use
+`server set-project-display PROJECT NAME ICON` with the admin connection
+to name an existing project. Available icons are `grid`, `cube`, `globe`,
+`rocket`, `database` and `lab`. Older projects without a stored name use
+a localized fallback in consent. Personal default projects have their own
+fallback label.
+
+### Workspace invitations and membership
+
+Workspace owners manage invitations and members with the
+account credential. Invitees sign in with their existing verified account
+and complete account onboarding before redeeming an invitation.
+
+| Route | Request or result |
+|---|---|
+| `POST /v1/account/workspaces/{workspace}/invitations` | Send `email` and `role`. Returns the invitation token once and an expiry time. |
+| `POST /v1/account/workspace-invitations/accept` | Send the invitation `token` in the body. Returns the workspace, principal and role. |
+| `GET /v1/account/workspaces/{workspace}/members` | List active members. Use the returned `nextCursor` as `after`. |
+| `DELETE /v1/account/workspaces/{workspace}/members/{principal}` | Remove a member. Repeat requests are safe. |
+
+Invitations expire after 24 hours. Redemption checks the verified UserInfo
+email, preserving the local part and comparing the domain case-insensitively.
+Tokens are stored as hashes. An expired, used or mismatched invitation
+returns the same response. The pilot returns the token to the owner for
+delivery through the client.
+
+Workspace roles `viewer` and `deployer` apply to projects in the workspace.
+Log and extension permissions still have separate grants. Removing a
+member revokes their workspace access and removes their direct, team, log
+and extension grants there. Existing MCP grants lose the affected project
+permissions. Pending invitations issued before removal cannot restore
+access. A fresh invitation assigns the new role. Revocation reaches other
+replicas through live database authorization, including checks before
+publishing buffered stream records. Accepted jobs retain their existing durable
+worker lifecycle.
+
+### Workspace roles
+
+Workspace owners can manage roles with the account credential. The
+predefined roles are shared by all workspaces.
+
+| Title | Role key | Permissions |
+|---|---|---|
+| Reader | `viewer` | `apps.read` |
+| Writer | `operator` | `apps.read`, `apps.update` |
+| Admin | `deployer` | `apps.read`, `apps.create`, `apps.update`, `apps.delete` |
+| Owner | `owner` | Admin app permissions and workspace membership, invitation and role management |
+
+Use the role catalog to select from the supported app permissions when
+creating a custom role. Custom roles belong to one workspace. Include
+`apps.read` when members need to read apps or follow operation progress.
+Workspace administration is an ownership capability. Log and
+extension access still use their independent grants.
+
+An owner assigns `owner` to an existing active member through the member
+role endpoint. Invitations offer the other roles. Co-owners share the
+same authority. The API returns a conflict if a role change or removal
+would leave the workspace without an owner. Projects belong to the
+workspace and keep their IDs through ownership changes. Removing the
+person who originally received the workspace as their default detaches
+that personal preference. Their next onboarding call can create a new
+personal workspace. A demotion keeps the preference while the member
+remains active.
+
+| Route | Request or result |
+|---|---|
+| `GET /v1/account/workspaces/{workspace}/roles` | List predefined roles, supported permissions and the workspace's custom roles. Use `after` with `nextCursor`. |
+| `POST /v1/account/workspaces/{workspace}/roles` | Create a custom role with `name` and `permissions`. Returns the role ID and revision. |
+| `PUT /v1/account/workspaces/{workspace}/roles/{role}` | Replace `name` and `permissions` using `expectedRevision`. |
+| `DELETE /v1/account/workspaces/{workspace}/roles/{role}?expectedRevision={revision}` | Disable a custom role and retain its audit history. |
+| `PUT /v1/account/workspaces/{workspace}/members/{principal}/role` | Assign `role` to an active member, including `owner`. Include `roleRevision` when assigning a custom role ID. |
+
+Invitations accept either a predefined role key or a custom role ID.
+Pin custom roles with `roleRevision`. Updating or disabling that revision
+invalidates outstanding invitations that reference it. Changes to assigned
+roles take effect on live authorization checks, including operation
+streams. Disabling a role removes that role's permissions and keeps the
+member available for reassignment. Independent scoped grants are separate
+from role changes. Workspace membership removal still revokes those grants
+within that workspace.
+
+### Workload identities
+
+The account API at `/v1/account/workspaces/{workspace}/workload-identity`
+lets Workspace Owners manage service accounts, GitHub Actions trust providers
+and exact subject bindings. Each trust provider has its own exchange audience.
+Bind the immutable GitHub repository owner ID and repository ID alongside the
+exact `sub` claim. A binding can receive the dedicated `apps.read` grant for
+one project in the same workspace through `PUT /bindings/{id}/project`.
+Deleting the grant revokes it. Create a new binding to target a different
+project or to replace a revoked grant.
+
+Enable the optional token exchange with `workload_exchange: true` in the
+API YAML and an account identity profile. Submit the workspace, provider,
+binding and signed GitHub assertion to `POST /v1/workload-identity/token`.
+Use the returned bearer credential for
+`GET /v1/workload-identity/projects/{project}/apps`. It lasts at most two
+minutes, is scoped to the granted project and is checked against the live
+binding and grant. Normal product, account and MCP routes keep their
+existing credential profiles. Qualify an end-to-end staging exchange with
+the intended GitHub workflow before enabling real workloads.
+Keep the exchange disabled during database restore. Revoke restored
+credentials and wait out the assertion replay window before reopening it.
+
+### App domains
+
+Enable the domain API in server YAML with an explicitly trusted DNS resolver.
+Use a private resolver you control. The provider queries it directly over
+UDP and TCP.
+
+```yaml
+app_domains:
+  dns_resolver: "127.0.0.1:53"
+  allow_site: false
+```
+
+List and claim names under `/v1/projects/{project}/apps/{app}/domains`.
+Create a managed reservation with `{"kind":"managed","slug":"hello"}`.
+Create a custom claim with `{"kind":"custom","hostname":"hello.example.org"}`.
+Publish the exact TXT challenge returned by Core and call
+`POST /v1/projects/{project}/apps/{app}/domains/{domain}/verify` to verify it.
+Claims expire after 30 minutes. Authorize and validate routing and TLS
+separately before opening customer traffic. A verified domain remains
+`routing_pending` at this stage.
+
+### Registered file areas
+
+A database owner can register an already allocated backend with
+`server register-file-area WORKSPACE NAME BACKEND INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES`.
+Use an opaque credential reference. Store credentials in the operator's
+secret system. The current Workspace Owner can read summary metadata at
+`/v1/account/workspaces/{workspace}/file-areas`. The database retains up to
+32 denied reads per principal per minute in the audit table. The prototype's
+transfer and cleanup tests remain independent of metadata registration.
+
+### List apps in a project
+
+Use `GET /v1/projects/{project}/apps` or `client(transport).apps.list`.
+The list contains current apps, including pending and failed apps, in
+ascending ID order. Confirmed deletions are omitted. Use `pageSize` from
+1 to 20, with a default of 16. If the response includes `nextCursor`,
+pass it as `after` on the next request for the same project. Core checks
+the current `apps.read` grant and any active MCP delegation on every page.
+
+### Project-scoped MCP delegation
+
+Enable the pilot with the account profile and a fixed MCP client ID.
+Configure it on every API and MCP stdio instance before routing traffic.
+Use two distinct private bridge secrets. The login deployment uses the
+same credentials from file mounts. Keep `/internal/mcp-delegations/*`
+on the trusted network.
+
+```yaml
+mcp_delegations:
+  client_id: "REGISTERED_MCP_CLIENT_ID"
+  login_secret_file: /run/secrets/mcp-delegation-login
+  token_secret_file: /run/secrets/mcp-delegation-token
+```
+
+The pilot lets the client delegate `apps.read` for explicitly selected
+projects. It covers app details, operations, events and build status under
+the same read action. Core stores the approved permission rows and the
+fingerprints of the exact OAuth code and access token. The grant lasts
+at most 15 minutes. A valid Zitadel access token from a direct issuer
+exchange cannot use MCP without a matching Core grant. On every protected
+call Core checks the token scope, active grant, selected project and live
+IAM role. The separate account token can list and revoke the user's own
+grants through `GET /v1/account/mcp-delegations` and
+`DELETE /v1/account/mcp-delegations/{id}`.
 
 For interactive testing, `just test-zitadel` registers a public native
 client with S256 PKCE and a loopback redirect. It exercises a disposable
@@ -57,7 +265,7 @@ records retain the same principal.
 
 ## Core database roles and migrations
 
-Create the two group roles and their distinct logins once per PostgreSQL
+Create the group roles and their distinct logins once per PostgreSQL
 cluster before migrating a fresh or existing Core database. For example,
 run the following as a role administrator in `psql` and set both passwords
 at the prompts. Use a dedicated schema owner for `CLOUD_ADMIN_DSN`. If a
@@ -67,6 +275,8 @@ cluster serves multiple Core installations, restrict each database's
 ```sql
 CREATE ROLE spitzli_api NOLOGIN;
 CREATE ROLE spitzli_worker NOLOGIN;
+CREATE ROLE spitzli_builder NOLOGIN;
+CREATE ROLE spitzli_reporter NOLOGIN;
 CREATE ROLE cloud_api_login LOGIN IN ROLE spitzli_api;
 CREATE ROLE cloud_worker_login LOGIN IN ROLE spitzli_worker;
 \password cloud_api_login
@@ -78,6 +288,28 @@ Stop Core processes before upgrading an existing deployment. Run
 worker with their respective restricted logins. Reserve the owner credential
 for operator commands. The server embeds the numbered migrations in
 `apps/server/migrations`.
+
+The runtime checks the exact embedded migration ledger. For schema 23 to 25,
+quiesce API and worker writes before taking the pre-upgrade backup. Preserve
+the current binary and configuration. Apply migrations with the new binary
+and start all processes on it. If reverting, restore the pre-upgrade backup
+to a fresh database and start the previous binary against that database.
+Reconcile any writes and provider effects accepted after the backup before
+reopening traffic. Clear `socket_sessions` from a restored database when
+that table is present so clients obtain fresh tickets.
+
+Provision the `spitzli_builder` group role before applying migration 0013 on
+an existing database. Create a dedicated login in this group when enabling
+the local build worker.
+
+Stop the API and both workers for migration 0015. It renames the GitHub
+delivery fields to shared webhook fields and preserves recorded GitHub
+delivery IDs, source fingerprints and pending builds.
+
+Provision the `spitzli_reporter` group role before migration 0016. The
+migration adds the report queue for new GitHub webhook builds. Create a
+dedicated login in this group when enabling the GitHub report worker and
+give only that process its `CLOUD_REPORTER_DSN`.
 
 The API binds the verified identity and project to each SQL transaction.
 Row-Level Security filters project data at the database and Cedar checks
@@ -243,14 +475,111 @@ An event records pending acceptance, a running worker attempt, a pending retry o
 
 The worker accepts a later confirmation only for the requested generation and state. If the provider cannot confirm the effect, the record remains blocked and an operator should inspect the allocation by Core resource ID before intervening.
 
+To advance the next provider observation for an operation with an unknown
+outcome, use its project, operation and current generation with the restricted
+operator database path. Grant each named login schema usage, ledger read
+access and execution of the reconciliation function.
+
+```sql
+GRANT USAGE ON SCHEMA public TO cloud_operator_login;
+GRANT SELECT ON public.cloud_schema TO cloud_operator_login;
+GRANT EXECUTE ON FUNCTION public.reconcile_unknown_operation(bigint,bigint,bigint,text)
+    TO cloud_operator_login;
+```
+
+```sh
+server reconcile-operation "$PROJECT_ID" "$OPERATION_ID" "$GENERATION" "provider recovery verified"
+```
+
+The command returns a `reconciliation_audit` ID tied to the operator login.
+It refuses leased operations and stale generations. If the operation is
+already due, the command records the request and preserves the earlier due
+time. The worker claims the same
+operation through its usual lease, observes the pinned provider and resolves
+only an observation it can verify. If the provider still cannot confirm the
+effect, the operation stays blocked.
+
 To inspect the queue without customer content:
 
 ```sql
-SELECT state, count(*), max(attempts), min(due)
+SELECT state, count(*) AS depth,
+       sum(greatest(attempts - 1, 0)) AS attempts_after_first,
+       count(*) FILTER (WHERE failure IS NOT NULL) AS with_failure,
+       max(now() - due) FILTER (WHERE state IN (1, 5) AND due <= now()) AS oldest_due_lateness
 FROM operations GROUP BY state ORDER BY state;
 
 SELECT count(*) FROM operations WHERE state = 2 AND lease_until < now();
 ```
+
+### Queue monitoring
+
+The `server queue-metrics` command emits a Prometheus text-format snapshot
+for provisioning, builds and GitHub reports. The login needs schema usage,
+ledger read access and execution of the aggregate function. Keep it
+separate from API and database owner logins.
+
+```sql
+GRANT USAGE ON SCHEMA public TO cloud_metrics_login;
+GRANT SELECT ON public.cloud_schema TO cloud_metrics_login;
+GRANT EXECUTE ON FUNCTION public.cloud_queue_metrics() TO cloud_metrics_login;
+```
+
+Expose the output through the operator's internal collection path. The
+snapshot includes waiting, leased, failed, retried and unknown records and
+the oldest waiting record's age since admission. An expired build or
+provisioning lease returns to the waiting gauge when it can be reclaimed.
+Rows are grouped by queue alone. Checkpoints track explicit GitHub send
+failures and retries from schema 29 onward. These gauges reflect retained
+database records. Set staging alert thresholds after collecting real
+backlog and delay measurements. [Prometheus text format](https://prometheus.io/docs/instrumenting/exposition_formats/)
+
+## Provisioning worker
+
+Run the API and worker as two processes using the same server binary.
+
+```sh
+server --config /etc/spitzli/api.yml api
+server --config /etc/spitzli/worker.yml worker
+```
+
+Give the API `CLOUD_DSN` and the worker `CLOUD_WORKER_DSN`. Set the same
+provider endpoint and `CLOUD_PROVIDER_INSTANCE` for both so the API places
+apps on the instance the worker polls. The API also uses the provider for
+capability discovery and workload logs. The worker uses one connection pool
+of up to eight connections and has no HTTP listener. Set
+`worker_concurrency: 2` in worker YAML to run two concurrent lanes. The
+supported range is 1–8 and the default is 1. Running `server` without a
+subcommand starts the combined API and embedded worker.
+
+On SIGTERM or Ctrl+C the API stops taking connections and drains active HTTP
+and gRPC calls for up to 12 seconds. WebSocket clients receive close code
+1012, and gRPC watches receive `UNAVAILABLE` so clients can reconnect.
+The standalone provisioning worker stops polling and allows up to 15 seconds
+for in-flight work to finish. An embedded worker drains alongside the API.
+Build and GitHub report workers stop claiming new jobs and give the current
+claim up to 430 and 60 seconds respectively to finish and checkpoint. Set
+the process manager's termination grace period above the applicable drain
+window. Let the build supervisor signal the worker first and terminate its
+children together on forced shutdown. PostgreSQL retains queued work and
+fences late completion after an expired lease.
+
+API replicas sharing PostgreSQL can redeem a ticket minted by any replica
+serving the same public origin. Tickets are single-use and expire after 30
+seconds. The shared caps are eight pending tickets and eight open sockets per
+Cloud principal. Watches and log follows count toward a combined limit of 16
+per project and eight per principal within that project. Socket leases renew while the connection is live
+and expire within 30 seconds if its process disappears. Clients should
+request a fresh ticket on reconnect.
+
+The API locks a project's row for mutation admission to coordinate
+permissions, idempotency, quota and desired state. The worker claims a
+ready operation with `FOR UPDATE OF o SKIP LOCKED` and commits the lease
+before calling the provider. On completion it locks the project first,
+then verifies and updates the operation and app. The Maylily allocator
+also briefly serializes ID reservations on the shared clock row. API and
+worker pools use `deadpool-postgres`. A pool checkout timeout measures
+waiting for a connection and SQL lock wait measures contention within
+PostgreSQL.
 
 ## PostgreSQL load baseline
 
@@ -263,4 +592,382 @@ above the 5 ms threshold. The separate restart scenario kills a worker
 holding a lease and checks that retries preserve the operation IDs,
 reservations and provider allocations.
 
+`just bench-workers` builds the Release binary and runs one API with a
+standalone worker at 1, 2 and 4 lanes. It spreads 128 creates over eight
+projects and reports HTTP latency, throughput, queue latency per project,
+lock waits and database deadlocks in `target/postgres-workers.json`. It
+also checks API availability through worker loss, replay after the lease
+expires, and graceful SIGTERM with both in-flight and pending work.
+
+`just bench-sustained` runs one Release API and a standalone worker with
+one lane on disposable PostgreSQL. Use `just bench-sustained 2` to repeat
+with two lanes. Both runs send fixed-rate traffic to eight projects with
+the native fixture provider and sample queue depth at eight-second
+intervals from outbox event timestamps. The report at
+`target/postgres-sustained.json` or `target/postgres-sustained-2.json`
+includes HTTP acceptance, queue and provider latency, lock waits above
+5 ms by SQL statement, and PostgreSQL's deadlock count. The benchmark
+enables worker debug logs with `RUST_LOG=info,server::application::worker=debug`
+and correlates timings to the accepted operation IDs.
+
 Stop the Core and its worker before a coordinated backup or restore. Snapshot both Core and provider DBs and protect the issuer keys separately. When restoring to another PostgreSQL cluster, provision the role names and database owner before restoring the schema and grants. Restore to fresh databases, check that provider generation and Core observed generation agree, then restart with the same provider instance and configuration. The Snowflake schema requires fresh Core and fixture databases when starting from an earlier development build.
+
+## Workload logs
+
+With the Docker and Kubernetes providers, a principal can read recent logs from the current app
+generation once an operator grants the exact `apps.logs.read` permission. A
+project viewer or deployer needs this grant as well. Use the same issuer as Core
+when resolving the subject. Grant changes are idempotent and recorded in
+`workload_log_grant_audit`.
+
+```sh
+server grant-app-logs "$PROJECT" "$APP" "$OIDC_SUBJECT"
+server revoke-app-logs "$PROJECT" "$APP" "$OIDC_SUBJECT"
+```
+
+These operator commands use `CLOUD_ADMIN_DSN` and `CLOUD_ISSUER`. They apply
+pending Core migrations in the same way as other administrative commands. A
+running Core binary requires the exact migration ledger for its version.
+
+- History uses `GET /v1/projects/{project}/apps/{app}/logs?tailLines=50` with
+  the API bearer token. The default is 50, up to 100. The response carries
+  `requestId`, `generation`, `records` and `truncated`. The server caps the
+  page and keeps the newest records when the byte limit is reached.
+- Follow uses the regular authenticated WebSocket and
+  `apps.logs.v1.follow` with input
+  `{"project":{"value":"…"},"app":{"value":"…"},"tailLines":0}`.
+  An accepted subscription returns the generation and request ID. Records use
+  the existing `event` envelope and repeat the request ID.
+  `apps.logs.v1.cancel` with an empty input releases the subscription.
+  A connection can follow one app alongside an operation watch.
+- Each record has a source, an optional provider timestamp, a channel
+  (`LOG_CHANNEL_STDOUT`, `LOG_CHANNEL_STDERR` or `LOG_CHANNEL_COMBINED`),
+  a message and a truncation flag. Omitted message and truncation fields have
+  the usual Protobuf JSON defaults of empty text and false. The limit is 2,048
+  message bytes per record.
+  Core rechecks the grant and pinned generation about once per second while
+  following, including during idle periods. A subscription lasts up to five
+  minutes. A reconnect may overlap or miss records. Ask for a fresh tail as
+  needed. Docker rotation, replacement and deletion limit the available history.
+- `workload_log_access` records authorized attempts with principal, app,
+  generation, mode and request ID. Core records denied requests and stream
+  outcomes as structured metadata. Workload content stays in the runtime log
+  storage and the authorized response path.
+- This is a local HTTP and WebSocket interface. Generated SDKs, the public gRPC
+  API and MCP continue to expose the M5 methods.
+
+### Hosted RKE2 and Rancher
+
+Core passes a canonical project ID on private allocation, observation and
+workload-log calls. The worker takes it from the durable operation, including
+during reconciliation. The log path takes it from the authorized app grant.
+Project-aware providers must resolve it to an operator-provisioned namespace
+and reject missing, invalid or unmapped projects before calling Kubernetes.
+A missing or unmapped scope is a provider configuration failure. Treat it as
+retryable, because reporting an absent workload can trigger reconciliation in
+the wrong namespace. The globally keyed reference and Docker providers accept
+clients that omit this field. Upgrade all Core workers before enabling a
+namespace-scoped provider for new allocations.
+
+The Kubernetes provider calls the private Kubernetes API directly.
+Rancher Manager operates the clusters. Give the provider its own rotatable
+service identity and namespaced RoleBindings. In each project namespace an
+operator creates the immutable `spitzli-project` ConfigMap with the canonical
+project ID in `data.project`. The provider checks it before accessing workloads.
+Its Role needs `get` on that ConfigMap, `get/create/update` on Deployments,
+`get/create/delete` on Services, `get` on ReplicaSets, `get/list` on Pods
+and `get` on `pods/log`. Run one provider process per set of mapped
+namespaces.
+
+On deletion the provider waits until the app has zero Pods and retains the
+zero-replica Deployment as its generation fence. Preserve these objects with
+the provider's cluster state. Update uses Kubernetes Recreate semantics in
+this profile. Logs come from the selected generation's owned Pods and use
+combined output with Pod aliases. Follow attaches to the Pods present when
+it opens. Reconnect for a replacement Pod. The requested history count is
+shared across the selected Pods and timestamps are per source.
+
+For hosted acceptance, run with Rancher unavailable and with multiple replicas,
+a restart and a roll-out. Verify namespace and app isolation, grant revocation,
+traffic and retention bounds, and the behavior of the actual TLS proxy.
+See [Hosted infrastructure](SPITZLI_CLOUD_INFRASTRUCTURE_PLAN.md#4-rancher-rke2-und-direkte-deployments)
+and the [Kubernetes Pod log API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
+
+### Local Kubernetes development
+
+`just test-kubernetes` uses the dedicated `spitzli-dev` Minikube profile with
+the Docker driver, an explicit sandbox kubeconfig and the Minikube registry.
+It creates two disposable project namespaces and short-lived provider
+credentials. The test deploys images by digest through Spitzli and exercises
+the app lifecycle, replay, the provider restart, tenant checks, REST log
+history, live WebSocket logs and grant revocation. The Minikube profile remains
+available for subsequent runs. Continue to run `just test-docker` for the
+Docker provider. [Minikube Docker driver](https://minikube.sigs.k8s.io/docs/reference/drivers/docker/)
+
+To make a Kubernetes app reachable inside the cluster, include
+`"http":{"port":8080,"readinessPath":"/ready"}` in the app request. The
+container must listen on its Pod interface and serve that path. The stable
+Service exposes TCP port 80 to the app's named container port. The provider
+waits for the readiness probe and checks the Service before confirming
+readiness. Updates omitting `http` preserve the current settings. Deleting the
+app removes its Service as well as its Pods.
+
+ClusterIP scopes the address to the cluster. Hosted tenant isolation also
+requires enforced ingress and egress policies for workload namespaces.
+Customer domains, ingress and public TLS are separate work.
+[Kubernetes readiness probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+
+To run the provider independently, set `PROVIDER_LISTEN` to a loopback
+address, `PROVIDER_TOKEN` to the shared gRPC credential, and
+`KUBE_PROVIDER_CONFIG` to a YAML file:
+
+```yaml
+instance: local-kubernetes
+kubeconfig: service-account.kubeconfig
+context: spitzli-dev
+image_repository: localhost:5000/example
+projects:
+  "123456789": spitzli-project-a
+  "987654321": spitzli-project-b
+```
+
+Core uses the same instance and token with `CLOUD_PROVIDER_INSTANCE` and
+`CLOUD_PROVIDER_ENDPOINT`. Use a kubeconfig with a verified CA and a service
+identity scoped to the mapped namespaces.
+
+Tilt can later rebuild and restart local Core and provider processes on file
+changes. Submit test apps through Spitzli to exercise the provider and IAM.
+Hosted verification remains a separate RKE2 exercise, including network and
+runtime isolation, production proxy behavior and Rancher unavailability.
+[Tilt local resources](https://docs.tilt.dev/local_resource.html)
+
+### Local builds from Git
+
+`git-builder` builds an explicit full commit ID from a local repository and
+pushes the OCI image to a loopback registry. Its JSON result contains the
+commit and the image reference by digest. Build progress goes to stderr.
+Pass the successful image reference into the normal Spitzli app request.
+
+```sh
+cargo build --locked -p git-builder
+target/debug/git-builder /path/to/trusted/repo "$COMMIT" localhost:5000/example
+```
+
+The local builder uses Docker BuildKit through `/var/run/docker.sock` and
+consumes a Git archive from a temporary, clean Git directory. Its archive is
+limited to 256 MiB and a build has a five-minute deadline. Use trusted
+repositories and Dockerfiles with a root Docker engine. `RUN` networking is
+disabled where BuildKit applies the configured network mode. Registry and
+base-image access still use the builder's network. Hosted build isolation
+needs separate implementation.
+[Docker Buildx options](https://docs.docker.com/reference/cli/docker/buildx/build/)
+
+### Queued Git builds in the local profile
+
+Configure explicit source mappings in Core and start the separate
+`server --config PATH build-worker` process with `CLOUD_DSN` and
+`CLOUD_BUILDER_DSN`. Only this process needs access to the local Docker
+engine. Use trusted repository history and an operator-controlled branch.
+
+```yaml
+builds:
+  builder: /opt/spitzli/git-builder
+  projects:
+    "123456789":
+      repository: /srv/spitzli/trusted-app
+      allowed_ref: refs/heads/main
+      publish_repository: localhost:5001/example
+      deploy_repository: localhost:5000/example
+      provider_instance: local-kubernetes
+```
+
+In the local test, the publish address is forwarded to the same registry
+that Minikube reaches at the deploy address. Both mappings use the same
+repository path. Staging can set `deploy_repository` to the same path on
+the registry's explicit private TLS hostname. Configure the provider's
+image repository and the workload's pull access for that hostname. Keep
+`publish_repository` on an explicit loopback port. The public request
+accepts only a full commit ID and the
+existing app's expected generation. Queue with
+`POST /v1/projects/{project}/apps/{app}/builds`, an `Idempotency-Key`,
+an `If-Match` generation and a JSON `commit` field. Poll the returned
+`Location` or read the build via gRPC, WebSocket or MCP. A successful build
+returns an operation ID for tracking the separately queued deployment.
+
+The worker checks branch ancestry, the recorded source mapping and the
+builder's commit and digest. Core rechecks the submitting principal's
+permission and the expected generation before updating the app. It commits
+the app update, deployment operation, outbox event and build receipt in one
+transaction. Build IDs correlate the audit and structured logs. Raw builder
+output stays out of Core logs and API responses. On worker loss an expired
+lease is reclaimable. A restarted build can publish an additional unused
+image. Only the current lease can queue a deployment.
+
+### Private HTTPS Git sources
+
+Replace the project's `repository` entry with a `remote` entry to fetch a
+private repository in the local build profile:
+
+```yaml
+remote:
+  url: https://git.example.com/team/app.git
+  username: build-reader
+  token_file: /run/secrets/git-read-token
+  ca_file: /etc/ssl/certs/internal-git-ca.pem
+```
+
+Keep the project's `allowed_ref` and registry settings. Use a short-lived,
+read-only token for that repository. The token file must be owned by the
+build-worker user and readable only by that user. The worker reads it per
+attempt, so replacing its contents at the same path supports rotation with
+the same source mapping. Omit `ca_file` to use Git's default TLS trust.
+
+The worker fetches only the configured branch into a fresh bare repository,
+with redirects and submodule fetches disabled. It checks that the requested
+object is a commit reachable from the fetched branch. A force-push that
+removes the commit from that history can make the build fail. The fetch has
+a 45-second deadline. Git fetches branch history, so give the worker a
+private temporary filesystem with suitable disk quota and cleanup for hard
+crashes. The 256 MiB archive limit applies later when the builder exports the
+commit.
+
+The token stays out of the builder's arguments, environment and temporary
+Git configuration. The fetcher and builder still share the worker's OS
+identity. This local profile assumes an operator-controlled worker, build
+binary and trusted repositories. Running customer-supplied builds requires
+a separate OS isolation boundary.
+[Git HTTP and credential configuration](https://git-scm.com/docs/git-config)
+
+### GitHub push webhooks
+
+The GitHub receiver uses the existing private HTTPS Git source. On its
+project mapping, add a fixed target app, numeric GitHub repository ID and
+a private file containing the webhook secret:
+
+```yaml
+github_webhook:
+  app: "123456790"
+  repository_id: 38191
+  secret_file: /run/secrets/github-push-hook
+```
+
+Set GitHub's JSON webhook URL to `/v1/webhooks/github/{project}` on the Core
+HTTPS origin. Choose push events and configure the same secret in GitHub.
+Use a distinct secret per mapping, at least 32 bytes, in a file owned by the
+API service user with no group or world permissions. An operator runs
+`server init-build-webhook PROJECT APP` with `CLOUD_ADMIN_DSN` to create the
+app's dedicated service actor, which has no OIDC identity. The receiver
+authenticates the original body with `X-Hub-Signature-256` and accepts at
+most 1 MiB. It accepts pushes only for the configured repository and
+`allowed_ref`, and the builder requires the commit to equal the fetched
+branch tip. The app generation and the service actor's deploy permission
+are checked again at deployment handoff.
+
+Core returns `202` for a new build and for a replay of its original delivery
+with the same body. A different delivery for an already accepted commit is
+ignored with `204`. A busy app returns `409` without accepting the delivery.
+GitHub does not retry failed deliveries automatically. Redeliver after the
+active build clears. Use the authenticated manual build endpoint to retry a
+terminal build or to deploy a commit already accepted by webhook.
+[GitHub delivery verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+· [GitHub redelivery](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
+
+### GitHub build checks and deployment statuses
+
+Install a GitHub App on the repository configured in `github_webhook`.
+Grant read and write access to **Checks** and **Deployments** for the
+repository. The report worker uses the App credentials for outbound status
+updates. The existing per-project webhook continues to authenticate push
+deliveries.
+
+This example belongs next to `github_webhook` in the same project mapping.
+
+```yaml
+github_reporting:
+  app_id: 12345
+  installation_id: 67890
+  private_key_file: /run/secrets/github-app.pem
+  details_url: "https://console.example.com/projects/{project}/apps/{app}/builds/{build}"
+  environment_url: https://my-app.spitzli.space/
+```
+
+Set `details_url` to an existing authenticated build view that checks the
+user's access before showing build data. It requires all three placeholders
+in the path. Omit it while staging has no build view. Set
+`environment_url` to the canonical app URL once ingress
+serves it, or omit it. GitHub displays these links to repository readers.
+Both URLs require HTTPS and exclude credentials, query strings and fragments.
+
+Mount the App key only in the report worker, owned by its OS user and with
+mode `0600`. Run `server --config PATH github-report-worker` with that
+worker's `CLOUD_REPORTER_DSN`. It authenticates to `api.github.com` and
+checks that each installation token can access exactly the configured
+repository. It obtains separate tokens for Checks and Deployments so either
+can report while the other permission is pending. The API and build worker
+do not need the App key.
+
+Each newly accepted GitHub push queues a report for its exact commit. The
+**Spitzli Build** check reports the image-build outcome and links to the
+build view. After the build hands off a rollout, the worker creates a
+GitHub Deployment for the app. It reports success and includes the app
+URL only after the provider confirms readiness. A rollout under
+reconciliation stays in progress. GitHub receives fixed status text and
+the configured links. Build logs retain their existing authorization.
+
+GitHub API failures are retried independently for each report type. The
+worker logs the project, app, build ID and report type and checkpoints
+successful writes in PostgreSQL. It looks up prior GitHub writes after
+restart. Update both process configurations together. A changed
+repository, App installation, source binding or URL leaves older reports
+associated with the original configuration. Repeated webhook deliveries
+reuse the original build. GitHub's check re-run action is unsupported.
+[GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+· [Check runs](https://docs.github.com/en/rest/checks/runs)
+· [Deployment statuses](https://docs.github.com/en/rest/deployments/statuses)
+
+### GitLab push webhooks
+
+The GitLab adapter uses GitLab's signed Standard Webhooks format, introduced
+in 19.0 and generally available in 19.1. It is the same adapter for GitLab.com
+and self-managed GitLab. Set the webhook URL on the Core HTTPS origin to
+`/v1/webhooks/gitlab/{project}`, select push events, and save the GitLab
+signing token in a private file owned by the API user. Configure this project
+source with `gitlab_webhook` in place of `github_webhook`. Use the same
+`server init-build-webhook PROJECT APP` command for its service actor.
+
+```yaml
+gitlab_webhook:
+  app: "123456790"
+  repository_id: 15
+  secret_file: /run/secrets/gitlab-signing-token
+```
+
+Keep the `whsec_` prefix from GitLab. The receiver verifies the signed
+delivery ID, timestamp and raw JSON body, with a five-minute clock window.
+It checks the numeric project ID and compares the signed project URL to the
+configured private HTTPS clone URL, including host, port and full group or
+installation path. Use the canonical instance URL for the clone and configure
+the private CA through the Git source where needed. Each GitLab repository
+binding has its own deduplication scope. The shared build queue applies the
+same branch-tip, permissions and app-generation checks as for GitHub.
+Use signed webhooks for this profile. A legacy `X-Gitlab-Token` alone yields
+`401`. A busy app still requires a redelivery.
+[GitLab signing tokens](https://docs.gitlab.com/user/project/integrations/webhooks/#signing-tokens)
+· [GitLab push events](https://docs.gitlab.com/user/project/integrations/webhook_events/#push-events)
+
+### Build logs
+
+Build output is readable only with the app's separate `builds.logs.read`
+grant. An operator can add or remove it with
+`server grant-build-logs PROJECT APP SUBJECT` and
+`server revoke-build-logs PROJECT APP SUBJECT`, using the expected issuer
+and admin database configuration. Runtime log grants and project roles do
+not confer this action.
+
+Read the latest completed attempt through
+`GET /v1/projects/{project}/apps/{app}/builds/{build}/logs`. The response
+includes the terminal flag, up to 32 KiB of the builder's stderr tail,
+the truncation flag and the audited request ID. Core persists the log
+with the fenced build result and keeps raw output from Git authentication
+out of the stored log. Build output is sensitive tenant data. The local
+profile retains it with its build record.

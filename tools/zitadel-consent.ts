@@ -3,6 +3,9 @@ import { asRecord } from '../tests/client';
 
 export const readScope = 'apps.read';
 export const zitadelRoleScope = (action: string) => `urn:zitadel:iam:org:project:role:${action}`;
+export const sandboxLoginScopes = (audience: string, actions: readonly string[], includeEmail = false) => [
+  'openid', ...(includeEmail ? ['email'] : []), ...actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${audience}:aud`,
+];
 
 type Session = { sessionId: string; sessionToken: string };
 type Login = { authPath: string; expires: number; session?: Session };
@@ -16,11 +19,13 @@ export function startZitadelConsent(settings: {
   subject: string;
   redirectUri: string;
   actions: readonly string[];
+  includeEmail?: boolean;
 }) {
-  if (!settings.actions.length || !settings.actions.every(action => /^[a-z][a-z0-9._]*$/.test(action))) {
+  if ((!settings.actions.length && !settings.includeEmail) || !settings.actions.every(action => /^[a-z][a-z0-9._]*$/.test(action))) {
     throw new Error('Invalid sandbox consent actions');
   }
-  const allowedScopes = ['openid', ...settings.actions.map(zitadelRoleScope), `urn:zitadel:iam:org:project:id:${settings.audience}:aud`];
+  const allowedScopes = sandboxLoginScopes(settings.audience, settings.actions, settings.includeEmail);
+  const heading = settings.includeEmail ? 'Allow Sandbox Account to verify your email?' : 'Allow Sandbox MCP to use these permissions?';
   const callbackOrigin = new URL(settings.redirectUri).origin;
   const logins = new Map<string, Login>();
   let clientId: string | undefined;
@@ -96,7 +101,7 @@ export function startZitadelConsent(settings: {
         }
         login.session = { sessionId: session.sessionId, sessionToken: session.sessionToken };
         const permissions = settings.actions.map(action => `<li><code>${action}</code></li>`).join('');
-        return page('Allow Sandbox MCP to use these permissions?', `<ul>${permissions}</ul>
+        return page(heading, `${permissions ? `<ul>${permissions}</ul>` : ''}
           <form method="post" action="/consent">
           <button name="decision" value="allow">Allow</button>
           <button name="decision" value="deny">Deny</button></form>`);
@@ -108,5 +113,5 @@ export function startZitadelConsent(settings: {
     },
   });
 
-  return { server, bind(id: string) { clientId = id; } };
+  return { server, heading, bind(id: string) { clientId = id; } };
 }
