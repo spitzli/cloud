@@ -91,6 +91,20 @@ export async function startDemoUi(ctx: DemoContext) {
     const config = {
       accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
       app_domains: { dns_resolver: dns.address, allow_site: true },
+      file_storage: {
+        backends: {
+          'demo-box': {
+            backend: 'sftp', endpoint: '127.0.0.1:2222',
+            credentials: { 'demo-lea-key': { user: 'fixture_lea', key_file: 'demo-credentials/lea' } },
+          },
+          'demo-objects': {
+            backend: 's3', endpoint: 'https://objects.example.test', bucket: 'demo-files', region: 'us-east-1',
+            credentials: { 'demo-tim-key': {
+              access_key_file: 'demo-credentials/tim-access', secret_key_file: 'demo-credentials/tim-secret',
+            } },
+          },
+        },
+      },
     };
     const configFile = resolve(dir, 'demo.yml');
     writeFileSync(configFile, JSON.stringify(config), { mode: 0o600 });
@@ -172,8 +186,8 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
         const status = await core(entry.subject, `/v1/projects/${entry.project}/apps/${app}`);
         return status.status === 200 && asRecord(status.body).state === 'RESOURCE_STATE_READY';
       });
-      run([server, 'register-file-area', entry.id, entry.key === 'lea' ? 'Teamarchiv' : 'Medien',
-        entry.key === 'lea' ? 'sftp' : 's3', 'demo-storage',
+      run([server, '--config', configFile, 'register-file-area', entry.id, entry.key === 'lea' ? 'Teamarchiv' : 'Medien',
+        entry.key === 'lea' ? 'demo-box' : 'demo-objects',
         entry.key === 'lea' ? '/fixtures/lea' : '/fixtures/tim',
         `demo-${entry.key}-key`, '1073741824'], { CLOUD_ADMIN_DSN: adminDsn });
     }));

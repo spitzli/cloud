@@ -20,8 +20,13 @@ use tokio::{
 use url::Url;
 use wire::cloud::FailureCode;
 
-use super::{FileBody, FileId, FileScope, SignedTransfer};
-use crate::domain::{Error, Result};
+use super::{FileBody, FileId, SignedTransfer};
+use crate::{
+    domain::{Error, Result},
+    storage::file_config::{
+        canonical_root, valid_bucket, valid_s3_endpoint, valid_sftp_endpoint, valid_sftp_user,
+    },
+};
 
 const CALL: Duration = Duration::from_secs(10);
 const TRANSFER: Duration = Duration::from_secs(90);
@@ -41,6 +46,7 @@ pub enum BackendConfig<'a> {
         endpoint: &'a Url,
         bucket: &'a str,
         region: &'a str,
+        root: &'a str,
         access_key: &'a str,
         secret_key: &'a str,
         direct: Option<DirectTransferConfig>,
@@ -67,7 +73,7 @@ struct DirectS3 {
 }
 
 impl Backend {
-    pub(super) fn new(scope: FileScope, config: BackendConfig<'_>) -> Result<Self> {
+    pub(super) fn new(config: BackendConfig<'_>) -> Result<Self> {
         let (operator, direct) = match config {
             BackendConfig::JailedSftp {
                 endpoint,
@@ -79,15 +85,10 @@ impl Backend {
                     .to_str()
                     .filter(|_| key_file.is_absolute())
                     .ok_or_else(|| Error::invalid("sftpKeyFile"))?;
-                if !valid_sftp_endpoint(endpoint)
-                    || user.is_empty()
-                    || !user
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                {
+                if !valid_sftp_endpoint(endpoint) || !valid_sftp_user(user) {
                     return Err(Error::invalid("sftpAccount"));
                 }
-                if !valid_sftp_root(root) {
+                if root == "/" || !canonical_root(root) {
                     return Err(Error::invalid("sftpRoot"));
                 }
                 let sftp = services::Sftp::default()
@@ -102,6 +103,7 @@ impl Backend {
                 endpoint,
                 bucket,
                 region,
+                root,
                 access_key,
                 secret_key,
                 direct,
@@ -114,6 +116,9 @@ impl Backend {
                 {
                     return Err(Error::invalid("s3Placement"));
                 }
+                if root == "/" || !canonical_root(root) {
+                    return Err(Error::invalid("s3Root"));
+                }
                 if direct.is_some()
                     && endpoint.host_str().is_some_and(|host| {
                         host == "s3.amazonaws.com"
@@ -124,7 +129,7 @@ impl Backend {
                 {
                     return Err(Error::invalid("s3Endpoint"));
                 }
-                let root = format!("w{}/a{}/", scope.workspace, scope.area);
+                let root = format!("{}/", root.trim_start_matches('/'));
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .no_proxy()
@@ -397,55 +402,6 @@ fn signed_expiry() -> Result<SystemTime> {
         .map_err(|_| FailureCode::Unavailable)?
         .as_secs();
     Ok(UNIX_EPOCH + Duration::from_secs(seconds) + SIGNED_TTL)
-}
-
-fn valid_s3_endpoint(endpoint: &Url) -> bool {
-    let https = endpoint.scheme() == "https";
-    let local_fixture =
-        cfg!(test) && endpoint.scheme() == "http" && endpoint.host_str() == Some("127.0.0.1");
-    (https || local_fixture)
-        && endpoint.host_str().is_some()
-        && endpoint.path() == "/"
-        && endpoint.username().is_empty()
-        && endpoint.password().is_none()
-        && endpoint.query().is_none()
-        && endpoint.fragment().is_none()
-}
-
-fn valid_sftp_endpoint(endpoint: &str) -> bool {
-    let authority = endpoint.strip_prefix("ssh://").unwrap_or(endpoint);
-    if !authority
-        .as_bytes()
-        .first()
-        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'[')
-        || !authority
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':' | b'[' | b']'))
-    {
-        return false;
-    }
-    Url::parse(&format!("ssh://{authority}"))
-        .is_ok_and(|url| url.host_str().is_some() && url.port() != Some(0))
-}
-
-fn valid_sftp_root(root: &str) -> bool {
-    root.strip_prefix('/').is_some_and(|path| {
-        path.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        })
-    })
-}
-
-fn valid_bucket(bucket: &str) -> bool {
-    (3..=63).contains(&bucket.len())
-        && bucket
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !bucket.starts_with('-')
-        && !bucket.ends_with('-')
 }
 
 async fn bounded<T>(call: impl IntoFuture<Output = opendal::Result<T>>) -> Result<T> {

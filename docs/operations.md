@@ -239,9 +239,18 @@ through the current worker and verify their removal before restoring.
 ### Registered file areas
 
 A database owner can register an already allocated backend with
-`server register-file-area WORKSPACE NAME BACKEND INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES`.
-Use an opaque credential reference. Store credentials in the operator's
-secret system. The current Workspace Owner can read summary metadata at
+`server --config cloud.yml register-file-area WORKSPACE NAME INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES`.
+Declare named instances in `file_storage.backends`. Each instance selects
+the SFTP or S3 adapter and assigns opaque credential references to files in
+the operator's secret store. Core derives the backend type from the named
+instance and validates the credential reference before registration.
+Use absolute scoped paths such as `/areas/team-files` for `ROOT`.
+Relative credential file paths resolve from the YAML file's directory.
+The [example YAML](../cloud.example.yml) shows both backend kinds.
+For a different server or bucket, register a new instance and reconcile
+the placement through the storage cutover process.
+
+The current Workspace Owner can read summary metadata at
 `/v1/account/workspaces/{workspace}/file-areas`. The database retains up to
 32 denied reads per principal per minute in the audit table. The prototype's
 transfer and cleanup tests remain independent of metadata registration.

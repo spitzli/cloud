@@ -42,6 +42,14 @@ credential references stay in the operator path. The displayed `registered`
 status confirms the metadata; provisioning and durable file transfers are
 still cutover requirements.
 
+Named `file_storage.backends` entries in [cloud.example.yml](../cloud.example.yml)
+hold protocol and endpoint details. The OpenDAL fixture uses the same
+registry to resolve the area root and credentials. SFTP selects the
+configured server and technical account. S3 selects the configured endpoint,
+bucket, region and registered prefix. Credential files must be owned by the
+runtime user and private. Set `direct_transfer_ingress_drain_seconds` only
+for an S3 endpoint qualified for the direct transfer protocol.
+
 - **Authoritative placement.** Persist the immutable workspace, area ID,
   backend instance, assigned root or prefix, credential reference, quota
   and enabled capabilities. Resolve that placement server-side. Provision

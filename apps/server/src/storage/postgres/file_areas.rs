@@ -3,7 +3,11 @@ use tokio_postgres::{IsolationLevel, Row};
 use wire::cloud::FailureCode;
 
 use super::{PostgresStore, migrations, open_pool, snowflake};
-use crate::{domain::Result, identity::AccountActor};
+use crate::{
+    domain::Result,
+    identity::AccountActor,
+    storage::file_config::{canonical_root, placement_ref},
+};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
 const PAGE_LIMIT: usize = 50;
@@ -157,32 +161,6 @@ pub struct FileAreaRegistration<'a> {
     pub root: &'a str,
     pub credential_ref: &'a str,
     pub quota_bytes: i64,
-}
-
-fn placement_ref(value: &str) -> bool {
-    value.len() <= 63
-        && value
-            .as_bytes()
-            .first()
-            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && value.bytes().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-')
-        })
-}
-
-fn canonical_root(value: &str) -> bool {
-    if value == "/" {
-        return true;
-    }
-    value.len() <= 512
-        && value.strip_prefix('/').is_some_and(|path| {
-            path.split('/').all(|segment| {
-                !matches!(segment, "" | "." | "..")
-                    && segment
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
-            })
-        })
 }
 
 pub async fn register_area(

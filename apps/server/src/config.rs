@@ -12,6 +12,7 @@ use server::{
     cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
     extension::ExtensionFiles,
     identity::AccountIdentityConfig,
+    storage::file_config::FileStorageConfig,
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
 use url::Url;
@@ -28,6 +29,7 @@ pub struct Config {
     pub github_console: Option<GithubConsoleConfig>,
     pub app_domains: Option<AppDomainsConfig>,
     pub workload_exchange: bool,
+    pub file_storage: Option<FileStorageConfig>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +94,9 @@ impl Config {
         }
         if let Some(mcp) = &mut config.mcp_delegations {
             mcp.resolve_paths(directory);
+        }
+        if let Some(storage) = &mut config.file_storage {
+            storage.resolve_paths(directory)?;
         }
         Ok(config)
     }

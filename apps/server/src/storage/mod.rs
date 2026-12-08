@@ -1,3 +1,4 @@
+pub mod file_config;
 #[cfg(feature = "file-prototype")]
 pub mod files;
 mod port;

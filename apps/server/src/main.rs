@@ -96,19 +96,50 @@ async fn main() -> anyhow::Result<()> {
         use server::storage::postgres::file_areas::{FileAreaRegistration, register_area};
 
         let input: Vec<_> = args.collect();
-        let [
-            workspace,
-            name,
-            backend,
-            instance,
-            root,
-            credential_ref,
-            quota_bytes,
-        ] = input.as_slice()
-        else {
-            anyhow::bail!(
-                "usage: server register-file-area WORKSPACE NAME BACKEND INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES"
+        let (workspace, name, declared_kind, instance, root, credential_ref, quota_bytes) =
+            match input.as_slice() {
+                [workspace, name, instance, root, credential_ref, quota_bytes] => (
+                    workspace,
+                    name,
+                    None,
+                    instance,
+                    root,
+                    credential_ref,
+                    quota_bytes,
+                ),
+                [
+                    workspace,
+                    name,
+                    backend,
+                    instance,
+                    root,
+                    credential_ref,
+                    quota_bytes,
+                ] => (
+                    workspace,
+                    name,
+                    Some(backend.as_str()),
+                    instance,
+                    root,
+                    credential_ref,
+                    quota_bytes,
+                ),
+                _ => anyhow::bail!(
+                    "usage: server --config PATH register-file-area WORKSPACE NAME INSTANCE ROOT CREDENTIAL_REF QUOTA_BYTES"
+                ),
+            };
+        let config = config::Config::load(config_path.as_deref())?;
+        let backend = if let Some(registry) = &config.file_storage {
+            let configured = registry.placement_kind(instance, root, credential_ref)?;
+            anyhow::ensure!(
+                declared_kind.is_none_or(|kind| kind == configured),
+                "file backend kind does not match the configured instance"
             );
+            configured
+        } else {
+            declared_kind.ok_or_else(|| {
+                anyhow::anyhow!("configure file_storage or supply the legacy backend argument")
+            })?
         };
         let registration = FileAreaRegistration {
             workspace: wire::id::parse(workspace)

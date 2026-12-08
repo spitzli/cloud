@@ -1,5 +1,8 @@
 use std::{
     env,
+    fs::OpenOptions,
+    io::Write as _,
+    os::unix::fs::OpenOptionsExt as _,
     path::PathBuf,
     sync::{
         Arc,
@@ -217,19 +220,35 @@ async fn s3_direct_and_proxy() {
     assert_eq!(endpoint.host_str(), Some("127.0.0.1"));
     let access = get_env("FILE_FIXTURE_KEY");
     let secret = get_env("FILE_FIXTURE_SECRET");
+    let directory = tempfile::tempdir().unwrap();
+    for (name, value) in [("access", &access), ("secret", &secret)] {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(directory.path().join(name))
+            .unwrap()
+            .write_all(value.as_bytes())
+            .unwrap();
+    }
     let allowed = Arc::new(AtomicBool::new(true));
-    let make_area = |scope, direct| {
-        FileArea::new(
+    let make_area = |scope: FileScope, direct: Option<DirectTransferConfig>| {
+        let config = serde_json::json!({"backends":{"test-s3":{
+            "backend":"s3", "endpoint":endpoint.as_str(), "bucket":"file-fixture",
+            "region":"us-east-1",
+            "credentials":{"file-key":{"access_key_file":"access","secret_key_file":"secret"}},
+            "direct_transfer_ingress_drain_seconds": direct.map(|settings|settings.ingress_drain.as_secs())
+        }}});
+        let mut registry: FileStorageConfig = yaml_serde::from_str(&config.to_string()).unwrap();
+        registry.resolve_paths(directory.path()).unwrap();
+        let root = format!("/primary/{}-{}", scope.workspace, scope.area);
+        FileArea::from_registry(
             scope,
             14,
-            BackendConfig::S3 {
-                endpoint: &endpoint,
-                bucket: "file-fixture",
-                region: "us-east-1",
-                access_key: &access,
-                secret_key: &secret,
-                direct,
-            },
+            &registry,
+            "test-s3",
+            &root,
+            "file-key",
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()
@@ -269,6 +288,7 @@ async fn s3_direct_and_proxy() {
         .await
         .unwrap();
     let put = first.put.unwrap();
+    assert!(put.url.path().starts_with("/file-fixture/primary/7-11/"));
     assert_eq!(put.method, Method::PUT);
     assert_eq!(put.content_length, Some(4));
     assert!(
@@ -547,16 +567,20 @@ async fn sftp_streams_and_jail() {
     let key_file = PathBuf::from(get_env("FILE_FIXTURE_SSH_KEY"));
     let other_key = PathBuf::from(get_env("FILE_FIXTURE_SSH_OTHER_KEY"));
     let allowed = Arc::new(AtomicBool::new(true));
-    let make_area = |scope, endpoint: &str, user, key_file: &std::path::Path| {
-        FileArea::new(
+    let make_area = |scope, endpoint: &str, user, key_file: &Path| {
+        let config = serde_json::json!({"backends":{"test-sftp":{
+            "backend":"sftp", "endpoint":endpoint,
+            "credentials":{"file-key":{"user":user,"key_file":key_file}}
+        }}});
+        let mut registry: FileStorageConfig = yaml_serde::from_str(&config.to_string()).unwrap();
+        registry.resolve_paths(Path::new("/")).unwrap();
+        FileArea::from_registry(
             scope,
             2 * 1024 * 1024,
-            BackendConfig::JailedSftp {
-                endpoint,
-                user,
-                key_file,
-                root: "/files",
-            },
+            &registry,
+            "test-sftp",
+            "/files",
+            "file-key",
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()

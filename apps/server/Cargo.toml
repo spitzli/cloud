@@ -57,5 +57,5 @@ getrandom.workspace = true
 hex = "0.4"
 hmac = "0.12"
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["tokio"] }
-url.workspace = true
+url = { workspace = true, features = ["serde"] }
 wire.workspace = true

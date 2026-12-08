@@ -6,6 +6,10 @@ pub use backend::{BackendConfig, DirectTransferConfig};
 use std::{
     collections::HashMap,
     fmt,
+    fs::File,
+    io::Read as _,
+    os::unix::fs::MetadataExt as _,
+    path::Path,
     pin::Pin,
     time::{Duration, SystemTime},
 };
@@ -27,6 +31,7 @@ use self::backend::{Backend, PROXY_DRAIN, SIGNED_TTL};
 use crate::{
     domain::{Error, Result},
     identity::Actor,
+    storage::file_config::{FileBackend, FileStorageConfig},
 };
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -218,11 +223,78 @@ impl FileArea {
         Ok(Self {
             scope,
             quota,
-            backend: Backend::new(scope, config)?,
+            backend: Backend::new(config)?,
             auth,
             state: Mutex::default(),
             reaping: Mutex::default(),
         })
+    }
+
+    pub fn from_registry(
+        scope: FileScope,
+        quota: u64,
+        registry: &FileStorageConfig,
+        instance: &str,
+        root: &str,
+        credential_ref: &str,
+        auth: Box<dyn FileAuthorizer>,
+    ) -> Result<Self> {
+        let backend = registry
+            .placement(instance, root, credential_ref)
+            .map_err(|_| FailureCode::OfferingUnavailable)?;
+        match backend {
+            FileBackend::Sftp {
+                endpoint,
+                credentials,
+            } => {
+                let entry = credentials
+                    .get(credential_ref)
+                    .ok_or(FailureCode::OfferingUnavailable)?;
+                private_credential_file(&entry.key_file)?;
+                Self::new(
+                    scope,
+                    quota,
+                    BackendConfig::JailedSftp {
+                        endpoint,
+                        user: &entry.user,
+                        key_file: &entry.key_file,
+                        root,
+                    },
+                    auth,
+                )
+            }
+            FileBackend::S3 {
+                endpoint,
+                bucket,
+                region,
+                credentials,
+                direct_transfer_ingress_drain_seconds,
+            } => {
+                let entry = credentials
+                    .get(credential_ref)
+                    .ok_or(FailureCode::OfferingUnavailable)?;
+                let access_key = read_credential(&entry.access_key_file)?;
+                let secret_key = read_credential(&entry.secret_key_file)?;
+                let direct =
+                    direct_transfer_ingress_drain_seconds.map(|seconds| DirectTransferConfig {
+                        ingress_drain: Duration::from_secs(seconds),
+                    });
+                Self::new(
+                    scope,
+                    quota,
+                    BackendConfig::S3 {
+                        endpoint,
+                        bucket,
+                        region,
+                        root,
+                        access_key: &access_key,
+                        secret_key: &secret_key,
+                        direct,
+                    },
+                    auth,
+                )
+            }
+        }
     }
 
     pub fn capabilities(&self) -> FileCapabilities {
@@ -601,6 +673,36 @@ impl Drop for Audit {
             "file access"
         );
     }
+}
+
+fn private_credential_file(path: &Path) -> Result<File> {
+    let file = File::open(path).map_err(|_| FailureCode::OfferingUnavailable)?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| FailureCode::OfferingUnavailable)?;
+    if !metadata.is_file()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(FailureCode::OfferingUnavailable.into());
+    }
+    Ok(file)
+}
+
+fn read_credential(path: &Path) -> Result<String> {
+    let mut value = String::new();
+    private_credential_file(path)?
+        .take(8193)
+        .read_to_string(&mut value)
+        .map_err(|_| FailureCode::OfferingUnavailable)?;
+    if value.len() > 8192 {
+        return Err(FailureCode::OfferingUnavailable.into());
+    }
+    let value = value.trim_end_matches(['\r', '\n']);
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(FailureCode::OfferingUnavailable.into());
+    }
+    Ok(value.to_owned())
 }
 
 #[cfg(test)]
