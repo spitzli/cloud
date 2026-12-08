@@ -572,6 +572,30 @@ M0–M3 are the initial coding assignment. A public cloud launch requires real p
 These gates track the backend separately from Console readiness. Qualify
 each advertised hosted capability before enabling it for customers.
 
+#### Personal staging acceptance
+
+- [ ] **Owner walkthrough on 9 December 2026.** Start with two test accounts
+  and complete the configured Zitadel sign-up and verification email.
+  Ensure the first account gets one personal workspace. Invite the second
+  account, redeem the token and check the assigned role. Deploy an approved
+  immutable image, follow the operation, and verify workload readiness on
+  RKE2. Revoke the second account's access and check an open watch across
+  two API replicas. Verify the app and operation receipt after a restore to
+  disposable PostgreSQL. Record the deployment revision and request IDs.
+
+If staging is still on the GitHub smoke profile, run `just demo-ui`, open the
+printed loopback URL and switch between Lea and Tim. Use the actual Core
+response panel to follow an app operation and check workspace isolation.
+
+Preflight on 8 December 2026 against `6079434e`: local `just test-zitadel`,
+`just test-api`, `just test-rollout` (schema 23 to 35 with rollback restore),
+`just test-domain-routing` and `just test-demo-ui` passed. The existing RKE2
+GitHub smoke deployment at generation 2 had the expected running image
+digest and returned HTTP 200 on `/ready` through a temporary port-forward.
+The dedicated routing namespaces were absent from RKE2. Hosted sign-up,
+verification email delivery and the end-to-end run across two staging API
+replicas remain open.
+
 **Workspace and IAM API**
 
 - [x] Support multiple Owners for account-managed workspaces. Guard the
