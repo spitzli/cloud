@@ -12,7 +12,6 @@ export type ConsoleConfig = {
   port: number;
   key: Buffer;
   accounts?: AccountSignInConfig;
-  publicApiOrigin?: string;
 };
 
 export type AccountSignInConfig = {
@@ -48,7 +47,6 @@ export function loadConfig(file: string): ConsoleConfig {
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid Console port");
   const bind = input.bind ?? "127.0.0.1";
   if (typeof bind !== "string" || !bind) throw new Error("Invalid Console bind address");
-  const publicApiOrigin = input.publicApiOrigin === undefined ? undefined : exactOrigin(required("publicApiOrigin"), false);
   let accounts: AccountSignInConfig | undefined;
   if (input.accounts !== undefined) {
     const account = input.accounts as Partial<AccountSignInConfig> | null;
@@ -68,7 +66,7 @@ export function loadConfig(file: string): ConsoleConfig {
     issuer: exactOrigin(required("issuer"), true),
     clientId: required("clientId"),
     scopes: required("scopes"),
-    bind, port, accounts, publicApiOrigin,
+    bind, port, accounts,
     key: Buffer.from(raw, "hex"),
   };
 }

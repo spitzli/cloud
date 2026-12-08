@@ -124,20 +124,18 @@ export async function testOnboarding(ctx: Context) {
   }));
   assert.equal(placement.status, 303);
 
-  const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core, publicApiOrigin: 'https://api.fixture.test',
+  const console = { ...base, origin: 'https://console.fixture.test', coreOrigin: ctx.core,
     clientId: 'fixture-product-client', scopes: 'openid',
     accounts: { clientId: ctx.accountClient, scopes: `openid email audience:${ctx.accountAudience}`,
       registrationOrganization: ctx.registrationOrganization } };
   const accountFlow = mockOAuth(console, ctx.accountClient, '/api/account/callback', ctx.customer);
   const customer = createConsole(console, accountFlow.fetcher);
   const publicDocs = await customer(new Request(console.origin + '/docs'));
-  assert.equal(publicDocs.status, 200);
-  assert.match(await publicDocs.text(), /src="\/docs\/scalar\.js"/);
+  assert.equal(publicDocs.status, 308);
+  assert.equal(publicDocs.headers.get('location'), 'https://docs.spitzli.cloud/api-reference');
   const publicSpec = await customer(new Request(console.origin + '/docs/openapi.json'));
-  assert.equal(publicSpec.status, 200);
-  const publicDocument = await publicSpec.text();
-  assert(!publicDocument.includes('/v1/operator') && !publicDocument.includes('/internal/'));
-  assert.deepEqual(asRecord(JSON.parse(publicDocument)).servers, [{ url: console.publicApiOrigin }]);
+  assert.equal(publicSpec.status, 308);
+  assert.equal(publicSpec.headers.get('location'), 'https://raw.githubusercontent.com/spitzli/docs/main/openapi/core.json');
   async function accountLogin(token: string, register: boolean) {
     accountFlow.token(token);
     const kickoff = await customer(new Request(console.origin + (register ? '/register?organization=ignored' : '/account/sign-in?organization=ignored')));

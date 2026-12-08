@@ -111,7 +111,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage("Spitzli Cloud Operator API", true);
+            : referencePage("Spitzli Cloud Operator API");
         }
         if (path === "/console.css") return new Response(stylesheet, { headers: { "content-type": "text/css; charset=utf-8" } });
         if (path === "/") {

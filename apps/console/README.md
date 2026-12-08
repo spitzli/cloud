@@ -36,12 +36,9 @@ bun apps/console/server.ts /etc/spitzli/console.json
 
 ## Public API reference
 
-The Console serves the Scalar reference at `/docs` and the generated public
-OpenAPI document at `/docs/openapi.json`. Both are available without signing
-in. Install the pinned dependencies with `bun install --frozen-lockfile` so
-the Console can serve the Scalar script from its own origin. To show the
-public API base URL in examples, add `"publicApiOrigin": "https://api.example.com"`
-to the Console JSON file.
+The [public API reference](https://docs.spitzli.cloud/api-reference) is
+maintained in [spitzli/docs](https://github.com/spitzli/docs).
+The Console keeps redirects for `/docs` and `/docs/openapi.json`.
 
 ## Customer registration
 

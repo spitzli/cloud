@@ -34,7 +34,8 @@ curl --cacert "$TEST_CA" -D - -X POST "$TEST_ORIGIN/v1/projects/$TEST_PROJECT/ap
 Follow the `Location` response header with the same bearer token. Retry a lost create response with the same key and intent. The browser SDK gets a one-use ticket from the same origin. A WebSocket subscription resumes from its last processed operation cursor.
 
 - [TypeScript create and wait example](packages/client/examples/create.ts)
-- [Generated API reference](docs/reference/README.md)
+- [Public API reference](https://docs.spitzli.cloud/api-reference)
+- [Generated contracts](docs/reference/README.md)
 - [Architecture and provenance](docs/architecture.md)
 - [Rebuild plan](docs/SPITZLI_CLOUD_REBUILD_PLAN_V2.md)
 - [Configuration and recovery](docs/operations.md)

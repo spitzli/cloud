@@ -30,7 +30,7 @@ export const privateReferenceHeaders = {
   "Cache-Control": "private, no-store", Vary: "Cookie", "X-Robots-Tag": "noindex, nofollow",
 };
 
-export function referencePage(title: string, privatePage = false): Response {
+export function referencePage(title: string): Response {
   return new Response(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escaping(title)}</title>
@@ -41,7 +41,7 @@ export function referencePage(title: string, privatePage = false): Response {
       "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      ...(privatePage ? privateReferenceHeaders : {}),
+      ...privateReferenceHeaders,
     },
   });
 }
