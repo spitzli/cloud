@@ -34,6 +34,17 @@ query strings and cookies out of reverse-proxy and request logs.
 bun apps/console/server.ts /etc/spitzli/console.json
 ```
 
+## Project tools
+
+Signed-in users open `/projects/{project}/tools`. The Console lists the
+extension contributions that Core returns from
+`GET /v1/projects/{project_id}/extensions`. Core lists a tool only when the
+caller could invoke it in that project. **Abfragen** sends the extension's
+REST read with the user's session and shows the fields of the response.
+Each listing, tool page and call is authorized again in Core. An
+unavailable or revoked tool answers 404. The Console renders declarative
+contributions only and never loads plugin code.
+
 ## Public API reference
 
 The [public API reference](https://docs.spitzli.cloud/api-reference) is

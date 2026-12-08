@@ -18,7 +18,7 @@ const PROJECT_ID: &str = "spitzli.cloud.v1.ProjectId";
 
 mod dispatch;
 mod schema;
-pub use dispatch::{ConfiguredExtension, Dispatcher};
+pub use dispatch::{ConfiguredExtension, Dispatcher, project_tools_router};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +112,14 @@ impl ExtensionContract {
 
     pub fn has_configuration(&self) -> bool {
         self.configuration.is_some()
+    }
+
+    fn project_tools_title(&self) -> Option<&str> {
+        self.declaration
+            .ui
+            .iter()
+            .find(|contribution| contribution.slot == UiSlot::ProjectTools)
+            .map(|contribution| contribution.title.as_str())
     }
 
     pub fn compatible_successor_of(&self, previous: &Self) -> anyhow::Result<()> {

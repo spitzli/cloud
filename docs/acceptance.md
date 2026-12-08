@@ -371,6 +371,21 @@ change to a default affects new areas. The example verifies schema-derived
 settings and UI metadata, rejects unknown fields, and reads the configured
 status label from the running extension provider.
 
+The operator panel's plugin page renders the approved configuration schema
+and saves through the private API with CSRF, origin and `If-Match` checks.
+Stale, forged and oversized submissions fail, and the audit records the
+staff identity. The customer Console lists and calls the project tool only
+for a granted caller. Another workspace, an ungranted user and a revoked
+grant see no tool and get 404 for its page and call. Core denies the direct
+REST call with 403. Chromium covers these entry points with real cookies and
+`Origin` headers: Staff sign-in, a settings submit, a stale second tab, a
+denied non-staff account, a tool call that returns the new setting and
+cross-workspace denial. The private extension fixture checks that listings
+match an unknown project before a grant, after a provider is disabled and
+after a revoke. `just test-plugin DIR PROVIDER` validates, installs, grants,
+configures and calls a plugin from a separate checkout, such as
+`spitzli/cloud-plugin-template` or a plugin created with its `cloud-plugin new`.
+
 The same test exercises Staff sign-in and both wizard forms against the
 private API. It checks audience isolation, live UserInfo, CSRF, stale saves,
 preserved workspace overrides and audited staff attribution. The Console

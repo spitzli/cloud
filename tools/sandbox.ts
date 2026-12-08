@@ -16,7 +16,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin'].includes(mode)) throw new Error('Unknown sandbox mode');
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -263,6 +263,13 @@ try {
         dir, server, project, neighbor, base, adminDsn, issuer, userToken: test.TEST_TOKEN, port, run, launch, until,
       });
       log('configuration import, placement pinning, revision checks and typed provider settings passed');
+    } else if (mode === 'plugin') {
+      const [plugin, provider] = process.argv.slice(3);
+      if (!plugin || !provider) throw new Error('Usage: bun tools/sandbox.ts plugin PLUGIN_DIR PROVIDER_BINARY');
+      const { testPlugin } = await import('./plugin-evidence');
+      await testPlugin({ dir, server, project, neighbor, base, adminDsn, issuer, port, run, launch, until,
+        plugin: resolve(plugin), provider: resolve(provider) });
+      log('external plugin validated, installed, configured and called through Core');
     } else if (mode === 'demo-ui') {
       const demo = await startDemoUi({ dir, server, base: { ...base, ...fixture }, adminDsn, issuer, port, run, launch, until });
       stopDemo = demo.stop;

@@ -86,3 +86,49 @@ test("Console authenticates with PKCE and confirms the repository using the same
   expect(await (await local(path, { headers: { Cookie: sessionCookie } })).text()).toContain("&lt;test fixture&gt;");
   expect((await local("/projects/5/apps/2/github", { headers: { Cookie: sessionCookie } })).status).toBe(403);
 });
+
+test("Console lists only Core-confirmed project tools and escapes their results", async () => {
+  const config: ConsoleConfig = {
+    origin: "https://console.example", issuer: "https://login.example", coreOrigin: "https://core.example",
+    clientId: "test-console", scopes: "openid", key: Buffer.alloc(32, 2), bind: "127.0.0.1", port: 3000,
+  };
+  const authorize = `${config.issuer}/oauth/v2/authorize`, tokenEndpoint = `${config.issuer}/oauth/v2/token`;
+  const tool = "/v1/projects/1/extensions/acme.notes.v1/summary";
+  const calls: string[] = [];
+  const fetcher: Fetch = async (url) => {
+    if (url === `${config.issuer}/.well-known/openid-configuration`) {
+      return Response.json({ issuer: config.issuer, authorization_endpoint: authorize, token_endpoint: tokenEndpoint });
+    }
+    if (url === tokenEndpoint) return Response.json({ access_token: "oidc-test-token", token_type: "Bearer", expires_in: 300 });
+    calls.push(url.slice(config.coreOrigin.length));
+    if (url === `${config.coreOrigin}/v1/projects/1/extensions`) {
+      return Response.json({ items: [
+        { namespace: "acme.notes.v1", title: "<Notes>", path: tool },
+        { namespace: "acme.other.v1", title: "Elsewhere", path: "/v1/projects/2/extensions/acme.other.v1/x" },
+      ] });
+    }
+    if (url === `${config.coreOrigin}${tool}`) return Response.json({ summary: "<b>ok</b>", count: 2 });
+    return new Response(null, { status: 403 });
+  };
+  const console = createConsole(config, fetcher);
+  const kickoff = await console(new Request(`${config.origin}/login?next=${encodeURIComponent("/projects/1/tools")}`));
+  const state = new URL(kickoff.headers.get("location")!).searchParams.get("state")!;
+  const login = kickoff.headers.getSetCookie()[0]!.split(";")[0]!;
+  const signedIn = await console(new Request(`${config.origin}/api/auth/callback?code=c&state=${state}`, { headers: { cookie: login } }));
+  expect(signedIn.headers.get("location")).toBe("/projects/1/tools");
+  const cookie = signedIn.headers.getSetCookie().find(value => value.startsWith("__Host-spitzli-session="))!.split(";")[0]!;
+  const open = (path: string, init: RequestInit = {}) => console(new Request(config.origin + path, { ...init, headers: { cookie, ...init.headers } }));
+
+  const listing = await (await open("/projects/1/tools")).text();
+  expect(listing).toContain('href="/projects/1/tools/acme.notes.v1">&lt;Notes&gt;</a>');
+  expect(listing).not.toContain("Elsewhere");
+  expect((await open("/projects/1/tools/acme.other.v1")).status).toBe(404);
+  expect((await open("/projects/1/tools/acme.notes.v1", { method: "POST", headers: { origin: "https://evil.example" } })).status).toBe(403);
+  const result = await open("/projects/1/tools/acme.notes.v1", { method: "POST", headers: { origin: config.origin } });
+  expect(result.status).toBe(200);
+  const html = await result.text();
+  expect(html).toContain("<code>&lt;b&gt;ok&lt;/b&gt;</code>");
+  expect(html).toContain("<dt>count</dt><dd><code>2</code></dd>");
+  expect(calls.filter(path => path === tool)).toHaveLength(1);
+  expect((await open("/projects/1/tools/acme.notes.v1", { method: "DELETE" })).status).toBe(405);
+});

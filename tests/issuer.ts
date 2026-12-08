@@ -22,6 +22,14 @@ export function startIssuer() {
           return Response.json({ issuer: origin, jwks_uri: `${origin}/jwks` });
         case '/jwks':
           return Response.json({ keys: [jwk] });
+        case '/authorize': {
+          // Browser fixture: approves immediately and returns to a loopback client callback.
+          const query = new URL(request.url).searchParams;
+          const callback = new URL(query.get('redirect_uri') ?? '');
+          if (callback.hostname !== 'localhost') return new Response(null, { status: 400 });
+          callback.search = new URLSearchParams({ code: 'browser-fixture', state: query.get('state') ?? '' }).toString();
+          return Response.redirect(callback.href, 303);
+        }
         case '/userinfo': {
           const token = request.headers.get('authorization')?.replace(/^Bearer /, '');
           const info = token && accountTokens.get(token);
