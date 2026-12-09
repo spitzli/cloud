@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="560" height="493" viewBox="0 0 560 493" fill="none">
   <style>
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 /* Six-second loop from the Figma Motion keyframes. */
 #browser-float { animation: browser-float-translate 6s linear infinite both; }
 #browser-progress { animation: browser-progress-width 6s linear infinite both; }

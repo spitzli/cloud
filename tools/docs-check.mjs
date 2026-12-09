@@ -31,7 +31,7 @@ for (const [file, digest] of Object.entries(manifest.artifacts)) {
     throw new Error(`Invalid reference artifact digest: ${file}`);
   }
 }
-for (const doc of ['README.md', 'docs/architecture.md', 'docs/operations.md', 'docs/reference/README.md']) {
+for (const doc of ['README.md', 'apps/console/README.md', 'apps/operator/README.md', 'docs/reference/README.md']) {
   for (const [, target] of readFileSync(doc, 'utf8').matchAll(/\]\(([^)#]+)\)/g)) {
     if (!target.includes('://')) readFileSync(new URL(target, new URL('../' + doc, import.meta.url)));
   }

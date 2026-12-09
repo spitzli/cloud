@@ -4,6 +4,31 @@ export function escaping(value: string | number): string {
   })[char] ?? char);
 }
 
+export function id(value: string | null | undefined): value is string {
+  return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+
+export function go(location: string, ...cookies: string[]): Response {
+  const headers = new Headers({ Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 303, headers });
+}
+
+export function fail(status: number, account = false): Response {
+  const copy: Record<number, [string, string]> = {
+    400: ["Anfrage ungültig", account ? "Prüfe die Eingaben und versuche es erneut." : "Öffne die App und starte den Vorgang erneut."],
+    401: ["Anmeldung erforderlich", account ? "Melde dich erneut an." : "Öffne die App und melde dich erneut an."],
+    403: ["Zugriff verweigert", "Dein Konto hat für diesen Vorgang keine Berechtigung."],
+    404: ["Seite nicht gefunden", account ? "Prüfe den Link oder den Einladungsnachweis." : "Prüfe den Link zur App."],
+    405: ["Aktion nicht unterstützt", "Öffne die Seite und verwende die Aktionen dort."],
+    409: ["Änderung nicht möglich", "Lade die Seite erneut und prüfe die aktuellen Rollen und Ressourcen."],
+    503: ["Dienst nicht verfügbar", "Der Vorgang kann gerade nicht abgeschlossen werden."],
+  };
+  const [title, body] = copy[status] ?? copy[503]!;
+  const back = account ? '<a href="/account">Zum Konto</a>' : '<a href="/">Eine App öffnen</a>';
+  return page(title, `<section><p>${body}</p>${back}</section>`, status in copy ? status : 503);
+}
+
 export const stylesheet = `
 :root{color-scheme:dark;--bg:#101819;--panel:#172223;--text:#eaf3f1;--muted:#a9bdba;--border:#304644;--accent:#65dec9;font:16px/1.5 system-ui,sans-serif}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
@@ -16,6 +41,19 @@ input{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--b
 button{color:#102321;background:var(--accent);border:0;border-radius:6px;padding:10px 15px;font:inherit;font-weight:650;cursor:pointer}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .notice{color:var(--muted)}nav{display:flex;gap:16px;flex-wrap:wrap}
+main:has(.account-page){width:min(900px,calc(100% - 32px))}
+.account-page nav{align-items:center}.account-page h2{margin:0 0 16px}.account-page h3{margin:20px 0 12px}
+.account-page ul{padding-inline-start:20px}.account-page li{margin-block:8px;overflow-wrap:anywhere}
+.actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.actions>label{flex:1 1 11rem;min-width:0}
+.actions select,.actions input{margin-bottom:0}.actions button{min-height:44px}
+select{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font:inherit}
+select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.account-page fieldset{margin:12px 0 16px;border:1px solid var(--border);border-radius:6px;padding:8px 12px}
+.account-page fieldset input{display:inline;width:auto;margin:0 6px 0 0}
+.account-page details+details{margin-top:12px}.account-page summary{cursor:pointer}.account-page details>form{margin-top:12px}
+.account-page .iam-row{padding:10px 0;border-bottom:1px solid var(--border)}
+.account-page .iam-row:last-child{border-bottom:0}
+.account-page .secondary{color:var(--text);background:var(--panel);border:1px solid var(--border)}
 `;
 
 export function page(title: string, html: string, status = 200): Response {

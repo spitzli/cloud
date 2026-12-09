@@ -48,6 +48,10 @@ test-demo-ui:
     cargo build --locked -p server
     bun tools/sandbox.ts demo-ui --test
 
+demo-console:
+    cargo build --locked -p server
+    bun tools/sandbox.ts demo-console
+
 baseline:
     cargo build --locked -p server --no-default-features --target-dir target/minimal
     bun tools/sandbox.ts baseline

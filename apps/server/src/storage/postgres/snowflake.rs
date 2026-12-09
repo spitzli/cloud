@@ -11,6 +11,15 @@ pub async fn next(tx: &Transaction<'_>) -> Result<i64> {
     Ok(id)
 }
 
+// Account-level creates reserve the ID before locking its parent hierarchy.
+pub(super) async fn next_detached(pool: &deadpool_postgres::Pool) -> Result<i64> {
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    let id = next(&tx).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 pub async fn reserve<const N: usize>(tx: &Transaction<'_>) -> Result<[i64; N]> {
     // Reserve adjacent IDs with one clock write in the owning transaction.
     let count = i32::try_from(N)

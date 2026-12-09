@@ -96,7 +96,9 @@ export async function testOnboarding(ctx: Context) {
   assert.equal(spec.headers.get('vary'), 'Cookie');
   assert.match(spec.headers.get('cache-control') ?? '', /private, no-store/);
   const privateSpec = await spec.text();
-  assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), ['/v1/operator/config', '/v1/operator/plugin/{instance}']);
+  assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), [
+    '/v1/operator/config', '/v1/operator/identity', '/v1/operator/identity/{scope}/{group}', '/v1/operator/plugin/{instance}',
+  ]);
   assert(!privateSpec.includes(ctx.operatorToken) && !privateSpec.includes(ctx.operatorOrigin));
   const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));
   assert.equal(view.status, 200);

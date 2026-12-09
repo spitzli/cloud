@@ -22,8 +22,15 @@ pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
     Router::new()
         .route("/v1/account/personal-workspace", post(ensure))
         .route("/v1/account/register", post(register))
-        .route("/v1/account/workspaces", get(list))
-        .route("/v1/account/workspaces/{workspace}/projects", get(projects))
+        .route(
+            "/v1/account/workspaces",
+            get(list).post(super::organizations::create_personal_workspace),
+        )
+        .route("/v1/account/workspaces/{workspace}", get(workspace))
+        .route(
+            "/v1/account/workspaces/{workspace}/projects",
+            get(projects).post(create_project),
+        )
         .route(
             "/v1/account/workspaces/{workspace}/invitations",
             post(invite),
@@ -37,7 +44,10 @@ pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
             "/v1/account/workspaces/{workspace}/members/{principal}",
             delete(revoke_member),
         )
+        .merge(super::organizations::router())
         .merge(super::workspace_roles::router())
+        .merge(super::project_iam::router())
+        .merge(super::transfers::router())
         .merge(super::workload_identity::router())
         .layer(DefaultBodyLimit::max(4096))
         .with_state((store, identity))
@@ -45,12 +55,12 @@ pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cursor {
+pub(super) struct Cursor {
     after: Option<String>,
 }
 
 impl Cursor {
-    fn after(&self) -> Result<i64> {
+    pub(super) fn after(&self) -> Result<i64> {
         self.after.as_deref().map_or(Ok(0), |value| {
             wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
         })
@@ -105,8 +115,53 @@ struct Redeem {
     token: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewProject {
+    name: String,
+}
+
+async fn create_project(
+    State((store, identity)): State<Accounts>,
+    Path(workspace): Path<String>,
+    headers: HeaderMap,
+    Json(project): Json<NewProject>,
+) -> Result<Response> {
+    let account = identity.account(&headers).await?;
+    let correlation = request_id()?;
+    let project = store
+        .create_workspace_project(
+            &account,
+            workspace_id(&workspace)?,
+            &project.name,
+            &correlation,
+        )
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", correlation),
+        ],
+        Json(project),
+    )
+        .into_response())
+}
+
 pub(super) fn workspace_id(value: &str) -> Result<i64> {
     wire::id::parse(value).ok_or_else(|| Error::invalid("workspace"))
+}
+
+async fn workspace(
+    State((store, identity)): State<Accounts>,
+    Path(workspace): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let account = identity.account(&headers).await?;
+    let workspace = store
+        .account_workspace(&account, workspace_id(&workspace)?)
+        .await?;
+    Ok(([("cache-control", "no-store")], Json(workspace)).into_response())
 }
 
 async fn invite(

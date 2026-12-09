@@ -18,11 +18,12 @@ use crate::{
 };
 
 #[derive(Clone)]
-struct Admin {
-    settings: InstallationConfig,
+pub(super) struct Admin {
+    pub(super) settings: InstallationConfig,
     credential: Option<Arc<[u8]>>,
     operator: Option<OperatorIdentity>,
     plugin: Option<Arc<ExtensionContract>>,
+    pub(super) identity_management: Option<crate::identity_management::IdentityManagement>,
 }
 
 pub fn operator_router(
@@ -30,10 +31,15 @@ pub fn operator_router(
     token_file: Option<&Path>,
     operator: Option<OperatorIdentity>,
     plugin: Option<ExtensionContract>,
+    identity_management: Option<crate::identity_management::IdentityManagement>,
 ) -> anyhow::Result<Router> {
     anyhow::ensure!(
         token_file.is_some() != operator.is_some(),
         "configure exactly one authentication mode: operator identity or service credential"
+    );
+    anyhow::ensure!(
+        identity_management.is_none() || operator.is_some(),
+        "identity management requires operator identity authentication"
     );
     let credential = token_file.map(service_credential).transpose()?;
     Ok(Router::new()
@@ -42,12 +48,14 @@ pub fn operator_router(
             "/v1/operator/plugin/{instance}",
             get(plugin_snapshot).put(plugin_replace),
         )
+        .merge(super::identity_settings::router())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(Admin {
             settings,
             credential,
             operator,
             plugin: plugin.map(Arc::new),
+            identity_management,
         }))
 }
 
@@ -70,7 +78,7 @@ fn service_credential(token_file: &Path) -> anyhow::Result<Arc<[u8]>> {
     Ok(Arc::from(format!("Bearer {token}").into_bytes()))
 }
 
-async fn authorize<'a>(
+pub(super) async fn authorize<'a>(
     admin: &'a Admin,
     headers: &HeaderMap,
 ) -> Result<Option<IdentityBinding<'a>>, StatusCode> {
@@ -271,7 +279,7 @@ fn versioned(revision: i64, document: impl serde::Serialize) -> Response {
         .into_response()
 }
 
-fn reply(status: StatusCode, message: &'static str) -> Response {
+pub(super) fn reply(status: StatusCode, message: &'static str) -> Response {
     (
         status,
         [(header::CACHE_CONTROL, "no-store")],

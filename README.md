@@ -36,10 +36,10 @@ Follow the `Location` response header with the same bearer token. Retry a lost c
 - [TypeScript create and wait example](packages/client/examples/create.ts)
 - [Public API reference](https://docs.spitzli.cloud/api-reference)
 - [Generated contracts](docs/reference/README.md)
-- [Architecture and provenance](docs/architecture.md)
-- [Rebuild plan](docs/SPITZLI_CLOUD_REBUILD_PLAN_V2.md)
-- [Configuration and recovery](docs/operations.md)
-- [Acceptance evidence](docs/acceptance.md)
+- [Local development and test profiles](https://docs.spitzli.cloud/developers/local-development)
+
+The Spitzli vault holds project plans, architecture decisions, operations notes
+and acceptance evidence.
 
 Plugin authors start from [spitzli/cloud-plugin-template](https://github.com/spitzli/cloud-plugin-template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
 

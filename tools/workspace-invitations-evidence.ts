@@ -95,6 +95,25 @@ export async function testWorkspaceInvitations(ctx: Context) {
     })}`);
   }
 
+  const projectMembers = `/v1/account/projects/${ctx.project}/members`;
+  const projectMember = `${projectMembers}/${principal}`;
+  if ((await http(ctx.secondOrigin, projectMembers, ctx.memberAccount)).status !== 404
+      || (await http(ctx.firstOrigin, projectMembers, ctx.ownerProduct)).status !== 401
+      || (await http(ctx.firstOrigin, `/v1/account/projects/${ctx.otherProject}/members`, ctx.ownerAccount)).status !== 404) {
+    throw new Error('Project IAM was visible outside its workspace or with a product token');
+  }
+  const projectGrant = await http(ctx.firstOrigin, projectMember, ctx.ownerAccount, 'PUT', { role: 'admin' });
+  const scopedRoster = asRecord(await (await http(ctx.secondOrigin, projectMembers, ctx.memberAccount)).json());
+  const scopedMembers = scopedRoster.items;
+  if (projectGrant.status !== 204 || scopedRoster.workspace !== ctx.workspace || scopedRoster.canManageAdmins !== false
+      || !Array.isArray(scopedMembers) || scopedMembers.length !== 1
+      || asRecord(scopedMembers[0]).principal !== principal || asRecord(scopedMembers[0]).role !== 'admin'
+      || (await http(ctx.secondOrigin, projectMember, ctx.memberAccount, 'DELETE')).status !== 404
+      || ctx.sql(`SELECT request_id FROM project_iam_audit WHERE project=${ctx.project} AND target=${principal}`)
+        !== projectGrant.headers.get('x-request-id')) {
+    throw new Error('Project IAM role, delegated authority, or audit did not match across replicas');
+  }
+
   const pendingInvite = await createInvite('deployer');
   const app = await http(ctx.firstOrigin, apps(ctx.project), ctx.ownerProduct, 'POST', { name: 'membership-watch', image }, 'membership-watch');
   const receipt = asRecord(await app.json());
@@ -119,6 +138,8 @@ export async function testWorkspaceInvitations(ctx: Context) {
     }
     if ((await http(ctx.secondOrigin, apps(ctx.project), ctx.memberProduct)).status !== 403
         || (await http(ctx.secondOrigin, apps(ctx.otherProject), ctx.memberProduct)).status !== 200
+        || (await http(ctx.secondOrigin, projectMembers, ctx.memberAccount)).status !== 404
+        || ctx.sql(`SELECT count(*) FROM project_roles WHERE project=${ctx.project} AND principal=${principal} AND customer_managed`) !== '0'
         || (await accept(ctx.secondOrigin, ctx.memberAccount, pendingInvite.token)).status !== 404
         || ctx.sql(`SELECT count(*) FROM workload_log_grants WHERE project=${ctx.project} AND principal=${principal}`) !== '0'
         || ctx.sql(`SELECT request_id FROM workspace_membership_audit WHERE workspace=${ctx.workspace}
@@ -236,21 +257,21 @@ export async function testWorkspaceInvitations(ctx: Context) {
     if ((await assignRole(ctx.firstOrigin, ctx.ownerAccount, principal, 'owner')).status !== 204
         || (await http(ctx.secondOrigin, members, ctx.memberAccount)).status !== 200
         || (await http(ctx.secondOrigin, roles, ctx.memberAccount, 'POST', { ...definition, name: 'Created by co-owner' })).status !== 201
-        || (await assignRole(ctx.secondOrigin, ctx.memberAccount, owner, 'viewer')).status !== 204
-        || (await http(ctx.firstOrigin, roles, ctx.ownerAccount)).status !== 404
+        || (await assignRole(ctx.secondOrigin, ctx.memberAccount, owner, 'viewer')).status !== 409
+        || (await http(ctx.firstOrigin, roles, ctx.ownerAccount)).status !== 200
         || (await http(ctx.firstOrigin, apps(ctx.project), ctx.ownerProduct)).status !== 200) {
       throw new Error('Co-owner authority or founder demotion failed');
     }
     const otherMember = typedId(updatedMember.principal);
     if ((await assignRole(ctx.secondOrigin, ctx.memberAccount, otherMember, 'owner')).status !== 204
-        || (await remove(ctx.secondOrigin, ctx.memberAccount, owner)).status !== 204
-        || (await http(ctx.firstOrigin, apps(ctx.project), ctx.ownerProduct)).status !== 403) {
-      throw new Error('Removing the founder affected ownership or left their access active');
+        || (await remove(ctx.secondOrigin, ctx.memberAccount, owner)).status !== 409
+        || (await http(ctx.firstOrigin, apps(ctx.project), ctx.ownerProduct)).status !== 200) {
+      throw new Error('The personal account owner could be removed without a transfer');
     }
     const defaultReply = await http(ctx.firstOrigin, '/v1/account/personal-workspace', ctx.ownerAccount, 'POST');
     const replacement = asRecord(await defaultReply.json());
-    if (defaultReply.status !== 200 || replacement.workspace === ctx.workspace || replacement.project === ctx.project) {
-      throw new Error('The removed founder kept the old default workspace association');
+    if (defaultReply.status !== 200 || replacement.workspace !== ctx.workspace || replacement.project !== ctx.project) {
+      throw new Error('The owning account lost its default workspace association');
     }
 
     const race = await Promise.all([
@@ -263,10 +284,11 @@ export async function testWorkspaceInvitations(ctx: Context) {
     const remaining = race[0]?.status === 204 ? principal : otherMember;
     const remainingAccount = remaining === principal ? ctx.memberAccount : stranger;
     const remainingProduct = remaining === principal ? ctx.memberProduct : ctx.issuer.token('workspace-invite-stranger', apiAudience);
-    if (ctx.sql(`SELECT principal FROM workspace_memberships WHERE workspace=${ctx.workspace}
-                  AND role='owner' AND revoked_at IS NULL`) !== remaining
-        || (await remove(ctx.firstOrigin, remainingAccount, remaining)).status !== 409) {
-      throw new Error('The workspace did not retain exactly one protected owner');
+    const activeOwners = ctx.sql(`SELECT principal FROM workspace_memberships WHERE workspace=${ctx.workspace}
+                  AND role='owner' AND revoked_at IS NULL`).split('\n');
+    if (activeOwners.length !== 2 || !activeOwners.includes(owner) || !activeOwners.includes(remaining)
+        || (await remove(ctx.firstOrigin, remainingAccount, owner)).status !== 409) {
+      throw new Error('The workspace did not retain its personal owner and the surviving co-owner');
     }
     const originalApp = await http(ctx.secondOrigin, `${apps(ctx.project)}/${appId}`, remainingProduct);
     if (originalApp.status !== 200 || asRecord(asRecord(await originalApp.json()).id).value !== appId) {

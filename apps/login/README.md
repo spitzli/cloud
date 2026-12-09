@@ -10,7 +10,7 @@ image.
 With Node.js, pnpm, Git, and Docker available at the repository root:
 
 ```sh
-./apps/login/build.sh spitzli.local/identity/zitadel-login:v4.21.0-spitzli.13
+./apps/login/build.sh spitzli.local/identity/zitadel-login:v4.21.0-spitzli.14
 ```
 
 ## Run

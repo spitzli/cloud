@@ -1,8 +1,8 @@
 diff --git a/apps/login/locales/de.json b/apps/login/locales/de.json
-index 7848d87..bfb0cf1 100644
+index 7848d87..a4d5a75 100644
 --- a/apps/login/locales/de.json
 +++ b/apps/login/locales/de.json
-@@ -1,4 +1,48 @@
+@@ -1,4 +1,46 @@
  {
 +  "spitzli": {
 +    "mcpConsent": {
@@ -42,20 +42,18 @@ index 7848d87..bfb0cf1 100644
 +    "forgotPassword": "Passwort vergessen?",
 +    "registerAction": "Konto erstellen",
 +    "registerTitle": "Erstelle dein Konto",
-+    "registerDescription": "Starte dein erstes Projekt in wenigen Minuten.",
-+    "theme": "Erscheinungsbild",
-+    "themeLight": "Hellen Modus verwenden",
-+    "themeSystem": "Systemeinstellung verwenden",
-+    "themeDark": "Dunklen Modus verwenden"
++    "registerDescription": "Bestätige deine E-Mail-Adresse, um deinen persönlichen Workspace zu öffnen.",
++    "registerPasswordDescription": "Lege ein Passwort für dein Spitzli-Cloud-Konto fest.",
++    "registerMethodLabel": "Wie möchtest du dich anmelden?"
 +  },
    "common": {
      "back": "Zurück",
      "title": "Anmelden mit Zitadel"
 diff --git a/apps/login/locales/en.json b/apps/login/locales/en.json
-index 4179162..f754ef6 100644
+index 4179162..02ee6c7 100644
 --- a/apps/login/locales/en.json
 +++ b/apps/login/locales/en.json
-@@ -1,4 +1,48 @@
+@@ -1,4 +1,46 @@
  {
 +  "spitzli": {
 +    "mcpConsent": {
@@ -95,11 +93,9 @@ index 4179162..f754ef6 100644
 +    "forgotPassword": "Forgot password?",
 +    "registerAction": "Create an account",
 +    "registerTitle": "Create your account",
-+    "registerDescription": "Host your first project in a few minutes.",
-+    "theme": "Appearance",
-+    "themeLight": "Switch to light mode",
-+    "themeSystem": "Use system appearance",
-+    "themeDark": "Switch to dark mode"
++    "registerDescription": "Verify your email address to open your personal workspace.",
++    "registerPasswordDescription": "Choose a password for your Spitzli Cloud account.",
++    "registerMethodLabel": "How would you like to sign in?"
 +  },
    "common": {
      "back": "Back",
@@ -135,10 +131,10 @@ index 32fd276..6086adf 100644
      "clsx": "^2.1.1",
      "copy-to-clipboard": "^3.3.3",
 diff --git a/apps/login/src/app/(login)/layout.tsx b/apps/login/src/app/(login)/layout.tsx
-index 99317af..d14b59c 100644
+index 99317af..e849da1 100644
 --- a/apps/login/src/app/(login)/layout.tsx
 +++ b/apps/login/src/app/(login)/layout.tsx
-@@ -1,6 +1,6 @@
+@@ -1,83 +1,141 @@
  import "@/styles/globals.scss";
 +import "@/styles/spitzli.css";
  
@@ -146,7 +142,10 @@ index 99317af..d14b59c 100644
  import { LanguageProvider } from "@/components/language-provider";
  import { LanguageSwitcher } from "@/components/language-switcher";
  import { Skeleton } from "@/components/skeleton";
-@@ -11,73 +11,135 @@ import { getServiceConfig } from "@/lib/server/service-url";
+ import { ThemeProvider } from "@/components/theme-provider";
+-import ThemeSwitch from "@/components/theme-switch";
+ import { LANGS, getLanguage } from "@/lib/i18n";
+ import { getServiceConfig } from "@/lib/server/service-url";
  import { getAllowedLanguages } from "@/lib/server/zitadel";
  import * as Tooltip from "@radix-ui/react-tooltip";
  import type { Metadata } from "next";
@@ -233,11 +232,8 @@ index 99317af..d14b59c 100644
 -    <html className={`${lato.className}`} suppressHydrationWarning>
 -      <head />
 +    <LanguageProvider>
-+      <div className="spitzli-controls">
-+        <ThemeSwitch />
-+        <div className="spitzli-language">
-+          <LanguageSwitcher languages={languages} />
-+        </div>
++      <div className="spitzli-language">
++        <LanguageSwitcher languages={languages} />
 +      </div>
 +      {children}
 +    </LanguageProvider>
@@ -475,6 +471,19 @@ index 2b3b538..11a1d76 100644
          </p>
        </div>
  
+diff --git a/apps/login/src/app/(login)/register/password/page.tsx b/apps/login/src/app/(login)/register/password/page.tsx
+index daef0f2..13c10e4 100644
+--- a/apps/login/src/app/(login)/register/password/page.tsx
++++ b/apps/login/src/app/(login)/register/password/page.tsx
+@@ -55,7 +55,7 @@ export default async function Page(props: { searchParams: Promise<Record<string
+           <Translated i18nKey="password.title" namespace="register" />
+         </h1>
+         <p className="ztdl-p">
+-          <Translated i18nKey="description" namespace="register" />
++          <Translated i18nKey="registerPasswordDescription" namespace="spitzli" />
+         </p>
+       </div>
+
 diff --git a/apps/login/src/app/ready/route.ts b/apps/login/src/app/ready/route.ts
 index b228744..2ec55c4 100644
 --- a/apps/login/src/app/ready/route.ts
@@ -494,8 +503,119 @@ index b228744..2ec55c4 100644
      const headers = new Headers();
      applyCustomHeaders({
        set: (key, value) => headers.set(key, value),
+diff --git a/apps/login/src/components/authentication-method-radio.tsx b/apps/login/src/components/authentication-method-radio.tsx
+index 165f0e4..7a244f2 100644
+--- a/apps/login/src/components/authentication-method-radio.tsx
++++ b/apps/login/src/components/authentication-method-radio.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+
+ import { Label, Radio, RadioGroup } from "@headlessui/react";
++import { FingerPrintIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+ import { Translated } from "./translated";
+
+ export enum AuthenticationMethod {
+@@ -10,70 +11,40 @@ export enum AuthenticationMethod {
+
+ export const methods = [AuthenticationMethod.Passkey, AuthenticationMethod.Password];
+
++const methodIcons = {
++  [AuthenticationMethod.Passkey]: FingerPrintIcon,
++  [AuthenticationMethod.Password]: LockClosedIcon,
++};
++
+ export function AuthenticationMethodRadio({
+   selected,
+   selectionChanged,
+ }: {
+-  selected: any;
+-  selectionChanged: (value: any) => void;
++  selected: AuthenticationMethod;
++  selectionChanged: (value: AuthenticationMethod) => void;
+ }) {
+   return (
+-    <div className="w-full">
+-      <div className="mx-auto w-full max-w-md">
+-        <RadioGroup value={selected} onChange={selectionChanged}>
+-          <Label className="sr-only">Server size</Label>
+-          <div className="flex flex-row space-x-4">
+-            {methods.map((method) => (
+-              <Radio
+-                key={method}
+-                value={method}
+-                data-testid={method + "-radio"}
+-                className={({ focus, checked }) =>
+-                  `${focus ? "ring-primary-light-500/60 ring-2 dark:ring-white/20" : ""} ${
+-                    checked
+-                      ? "bg-background-light-400 ring-primary-light-500 dark:bg-background-dark-400 dark:ring-primary-dark-500 ring-2"
+-                      : "bg-background-light-400 dark:bg-background-dark-400"
+-                  } boder-divider-light dark:border-divider-dark relative flex h-full flex-1 cursor-pointer rounded-lg border px-5 py-4 hover:shadow-lg focus:outline-none dark:hover:bg-white/10`
+-                }
+-              >
+-                <div className="flex w-full flex-col items-center text-sm">
+-                  {method === "passkey" && (
+-                    <svg
+-                      xmlns="http://www.w3.org/2000/svg"
+-                      fill="none"
+-                      viewBox="0 0 24 24"
+-                      strokeWidth="1.5"
+-                      stroke="currentColor"
+-                      className="mb-3 h-8 w-8"
+-                    >
+-                      <path
+-                        strokeLinecap="round"
+-                        strokeLinejoin="round"
+-                        d="M7.864 4.243A7.5 7.5 0 0119.5 10.5c0 2.92-.556 5.709-1.568 8.268M5.742 6.364A7.465 7.465 0 004.5 10.5a7.464 7.464 0 01-1.15 3.993m1.989 3.559A11.209 11.209 0 008.25 10.5a3.75 3.75 0 117.5 0c0 .527-.021 1.049-.064 1.565M12 10.5a14.94 14.94 0 01-3.6 9.75m6.633-4.596a18.666 18.666 0 01-2.485 5.33"
+-                      />
+-                    </svg>
+-                  )}
+-                  {method === "password" && (
+-                    <svg className="mb-3 h-8 w-8 fill-current" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+-                      <title>form-textbox-password</title>
+-                      <path d="M17,7H22V17H17V19A1,1 0 0,0 18,20H20V22H17.5C16.95,22 16,21.55 16,21C16,21.55 15.05,22 14.5,22H12V20H14A1,1 0 0,0 15,19V5A1,1 0 0,0 14,4H12V2H14.5C15.05,2 16,2.45 16,3C16,2.45 16.95,2 17.5,2H20V4H18A1,1 0 0,0 17,5V7M2,7H13V9H4V15H13V17H2V7M20,15V9H17V15H20M8.5,12A1.5,1.5 0 0,0 7,10.5A1.5,1.5 0 0,0 5.5,12A1.5,1.5 0 0,0 7,13.5A1.5,1.5 0 0,0 8.5,12M13,10.89C12.39,10.33 11.44,10.38 10.88,11C10.32,11.6 10.37,12.55 11,13.11C11.55,13.63 12.43,13.63 13,13.11V10.89Z" />
+-                    </svg>
+-                  )}
+-
+-                  <Label>
+-                    {method === AuthenticationMethod.Passkey && (
+-                      <Translated i18nKey="methods.passkey" namespace="register" />
+-                    )}
+-                    {method === AuthenticationMethod.Password && (
+-                      <Translated i18nKey="methods.password" namespace="register" />
+-                    )}
+-                  </Label>
+-                </div>
+-              </Radio>
+-            ))}
+-          </div>
+-        </RadioGroup>
++    <RadioGroup className="spitzli-registration-methods" value={selected} onChange={selectionChanged}>
++      <Label className="spitzli-registration-methods__label">
++        <Translated i18nKey="registerMethodLabel" namespace="spitzli" />
++      </Label>
++      <div className="spitzli-registration-methods__choices">
++        {methods.map((method) => {
++          const Icon = methodIcons[method];
++          return (
++            <Radio
++              key={method}
++              value={method}
++              data-testid={method + "-radio"}
++              className="spitzli-registration-method"
++            >
++              <Icon className="spitzli-registration-method__icon" aria-hidden="true" />
++              <Translated i18nKey={`methods.${method}`} namespace="register" />
++              <span className="spitzli-registration-method__indicator" aria-hidden="true" />
++            </Radio>
++          );
++        })}
+       </div>
+-    </div>
++    </RadioGroup>
+   );
+ }
 diff --git a/apps/login/src/components/branding-context.tsx b/apps/login/src/components/branding-context.tsx
-index 898a9aa..256ab6f 100644
+index 898a9aa..c1e80a7 100644
 --- a/apps/login/src/components/branding-context.tsx
 +++ b/apps/login/src/components/branding-context.tsx
 @@ -4,8 +4,7 @@ import { useSyncExternalStore } from "react";
@@ -504,12 +624,15 @@ index 898a9aa..256ab6f 100644
   * Module-level store for themeMode from branding settings.
 - * This is used instead of React Context because ThemeSwitch in the layout
 - * is a sibling of (not a descendant of) the ThemeWrapper/DynamicTheme tree.
-+ * The root theme provider and switch need the policy from the nested login page.
++ * The root theme provider needs the policy from the nested login page.
   */
  let currentThemeMode = 0; // Default to UNSPECIFIED
  const listeners = new Set<() => void>();
-@@ -37,5 +36,5 @@ function getSnapshot() {
-  * Ensures ThemeSwitch always sees a consistent snapshot during concurrent renders.
+@@ -34,8 +33,7 @@ function getSnapshot() {
+
+ /**
+  * Hook to subscribe to themeMode changes using React 18+ useSyncExternalStore.
+- * Ensures ThemeSwitch always sees a consistent snapshot during concurrent renders.
   */
  export function useThemeMode(): number {
 -  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -1044,10 +1167,62 @@ index 8f4c45a..eb1724f 100644
    );
  }
 diff --git a/apps/login/src/components/register-form.tsx b/apps/login/src/components/register-form.tsx
-index 7c818a7..a76cef5 100644
+index 7c818a7..23a8632 100644
 --- a/apps/login/src/components/register-form.tsx
 +++ b/apps/login/src/components/register-form.tsx
-@@ -185,8 +185,7 @@ export function RegisterForm({
+@@ -118,11 +118,11 @@ export function RegisterForm({
+   return (
+     <>
+       <form className="w-full">
+-        <div className="mb-4 grid grid-cols-2 gap-4">
++        <div className="spitzli-registration-fields">
+           <div className="">
+             <TextInput
+-              type="firstname"
+-              autoComplete="firstname"
++              type="text"
++              autoComplete="given-name"
+               autoFocus
+               required
+               {...register("firstname", { required: t("required.firstname") })}
+@@ -133,8 +133,8 @@ export function RegisterForm({
+           </div>
+           <div className="">
+             <TextInput
+-              type="lastname"
+-              autoComplete="lastname"
++              type="text"
++              autoComplete="family-name"
+               required
+               {...register("lastname", { required: t("required.lastname") })}
+               label={t("labels.lastname")}
+@@ -142,7 +142,7 @@ export function RegisterForm({
+               data-testid="lastname-text-input"
+             />
+           </div>
+-          <div className="col-span-2">
++          <div className="spitzli-registration-fields__email">
+             <TextInput
+               type="email"
+               autoComplete="email"
+@@ -159,15 +159,7 @@ export function RegisterForm({
+         )}
+         {/* show chooser if both methods are allowed */}
+         {loginSettings && loginSettings.allowLocalAuthentication && loginSettings.passkeysType == PasskeysType.ALLOWED && (
+-          <>
+-            <p className="ztdl-p mt-4 mb-6 block text-left">
+-              <Translated i18nKey="selectMethod" namespace="register" />
+-            </p>
+-
+-            <div className="pb-4">
+-              <AuthenticationMethodRadio selected={selected} selectionChanged={setSelected} />
+-            </div>
+-          </>
++          <AuthenticationMethodRadio selected={selected} selectionChanged={setSelected} />
+         )}
+         {!loginSettings?.allowLocalAuthentication &&
+           loginSettings?.passkeysType !== PasskeysType.ALLOWED &&
+@@ -185,8 +177,7 @@ export function RegisterForm({
            </div>
          )}
  
@@ -1057,7 +1232,7 @@ index 7c818a7..a76cef5 100644
            <Button
              type="submit"
              variant={ButtonVariants.Primary}
-@@ -204,6 +203,7 @@ export function RegisterForm({
+@@ -204,6 +195,7 @@ export function RegisterForm({
              {loading && <Spinner className="mr-2 h-5 w-5" />}
              <Translated i18nKey="submit" namespace="register" />
            </Button>
@@ -1087,8 +1262,39 @@ index 4cf9028..08822ca 100644
          </div>
        </form>
      </>
+diff --git a/apps/login/src/components/set-register-password-form.tsx b/apps/login/src/components/set-register-password-form.tsx
+index bd85e36..4d51ed6 100644
+--- a/apps/login/src/components/set-register-password-form.tsx
++++ b/apps/login/src/components/set-register-password-form.tsx
+@@ -102,7 +102,7 @@ export function SetRegisterPasswordForm({
+   return (
+     <>
+       <form className="w-full">
+-        <div className="mb-4 grid grid-cols-1 gap-4 pt-4">
++        <div className="spitzli-registration-password-fields">
+           <input
+             type="text"
+             name="username"
+@@ -152,8 +152,7 @@ export function SetRegisterPasswordForm({
+
+         {error && <Alert>{error}</Alert>}
+
+-        <div className="mt-8 flex w-full flex-row items-center justify-between">
+-          <BackButton data-testid="back-button" />
++        <div className="spitzli-actions">
+           <Button
+             type="submit"
+             variant={ButtonVariants.Primary}
+@@ -163,6 +162,7 @@ export function SetRegisterPasswordForm({
+           >
+             {loading && <Spinner className="mr-2 h-5 w-5" />} <Translated i18nKey="password.submit" namespace="register" />
+           </Button>
++          <BackButton data-testid="back-button" />
+         </div>
+       </form>
+     </>
 diff --git a/apps/login/src/components/theme-provider.tsx b/apps/login/src/components/theme-provider.tsx
-index 9ae817f..184a16a 100644
+index 9ae817f..5ec99ec 100644
 --- a/apps/login/src/components/theme-provider.tsx
 +++ b/apps/login/src/components/theme-provider.tsx
 @@ -1,11 +1,17 @@
@@ -1106,124 +1312,10 @@ index 9ae817f..184a16a 100644
 +
    return (
 -    <ThemeP attribute="class" defaultTheme="system" storageKey="cp-theme" value={{ dark: "dark" }}>
-+    <NextThemeProvider attribute="class" defaultTheme="system" storageKey="cp-theme" forcedTheme={forcedTheme}>
++    <NextThemeProvider attribute="class" defaultTheme="system" storageKey="spitzli-login-theme" forcedTheme={forcedTheme}>
        {children}
 -    </ThemeP>
 +    </NextThemeProvider>
-   );
- }
-diff --git a/apps/login/src/components/theme-switch.tsx b/apps/login/src/components/theme-switch.tsx
-index dd9e9e1..3413de0 100644
---- a/apps/login/src/components/theme-switch.tsx
-+++ b/apps/login/src/components/theme-switch.tsx
-@@ -1,84 +1,43 @@
- "use client";
- 
--import { APPEARANCE_STYLES, getComponentRoundness, getThemeConfig } from "@/lib/theme";
- import { ComputerDesktopIcon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
- import { ThemeMode } from "@zitadel/proto/zitadel/settings/v2/branding_settings_pb";
-+import { useTranslations } from "next-intl";
- import { useTheme } from "next-themes";
- import { useEffect, useState } from "react";
- import { useThemeMode } from "./branding-context";
--function getThemeToggleRoundness() {
--  return getComponentRoundness("themeSwitch");
--}
--
--// Helper function to get card appearance styles for the theme switch wrapper
--function getThemeSwitchCardAppearance(): string {
--  const themeConfig = getThemeConfig();
--  const appearance = APPEARANCE_STYLES[themeConfig.appearance];
--  return appearance?.card || "bg-black/5 dark:bg-white/5"; // Fallback to current styling
--}
- 
--// Helper function to get selected button styling for clear visibility
--function getSelectedButtonStyle(isSelected: boolean): string {
--  const themeConfig = getThemeConfig();
--
--  if (!isSelected) {
--    return "text-gray-400 hover:text-gray-300 dark:text-gray-500 dark:hover:text-gray-400";
--  }
--
--  // Selected state styling based on appearance theme
--  switch (themeConfig.appearance) {
--    case "glass":
--      return "bg-white/30 dark:bg-black/30 text-gray-900 dark:text-white shadow-lg backdrop-blur-sm border border-white/40 dark:border-white/20";
--    case "material":
--      return "bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-md";
--    case "flat":
--    default:
--      return "bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700";
--  }
--}
-+const options = [
-+  { value: "light", label: "themeLight", Icon: SunIcon },
-+  { value: "system", label: "themeSystem", Icon: ComputerDesktopIcon },
-+  { value: "dark", label: "themeDark", Icon: MoonIcon },
-+] as const;
- 
- export default function ThemeSwitch() {
--  const [mounted, setMounted] = useState(false);
-+  const t = useTranslations("spitzli");
-   const { theme, setTheme } = useTheme();
--  const themeMode = useThemeMode();
--  const toggleRoundness = getThemeToggleRoundness();
--  const cardAppearance = getThemeSwitchCardAppearance();
--
--  useEffect(() => {
--    setMounted(true);
--  }, []);
-+  const mode = useThemeMode();
-+  const [mounted, setMounted] = useState(false);
- 
--  if (!mounted) return null;
-+  useEffect(() => setMounted(true), []);
- 
--  // Hide toggle when theme is forced to light or dark only
--  if (themeMode === ThemeMode.LIGHT || themeMode === ThemeMode.DARK) {
--    return null;
--  }
-+  if (mode === ThemeMode.LIGHT || mode === ThemeMode.DARK) return null;
- 
--  // themeMode is AUTO (1) or UNSPECIFIED (0): show light, system, dark options
-   return (
--    <div className={`flex space-x-1 p-1 ${toggleRoundness} ${cardAppearance}`}>
--      <button
--        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "light")}`}
--        onClick={() => setTheme("light")}
--        aria-label="Switch to light mode"
--      >
--        <SunIcon className="h-5 w-5" />
--      </button>
--      <button
--        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "system")}`}
--        onClick={() => setTheme("system")}
--        aria-label="Switch to system mode"
--      >
--        <ComputerDesktopIcon className="h-4 w-4" />
--      </button>
--      <button
--        className={`flex h-8 w-8 flex-row items-center justify-center ${toggleRoundness} transition-colors ${getSelectedButtonStyle(theme === "dark")}`}
--        onClick={() => setTheme("dark")}
--        aria-label="Switch to dark mode"
--      >
--        <MoonIcon className="h-4 w-4" />
--      </button>
-+    <div className="spitzli-theme-switch" role="group" aria-label={t("theme")}>
-+      {options.map(({ value, label, Icon }) => (
-+        <button
-+          key={value}
-+          type="button"
-+          title={t(label)}
-+          aria-label={t(label)}
-+          aria-pressed={mounted ? theme === value : undefined}
-+          disabled={!mounted}
-+          onClick={() => setTheme(value)}
-+        >
-+          <Icon className="size-4" aria-hidden="true" />
-+        </button>
-+      ))}
-     </div>
    );
  }
 diff --git a/apps/login/src/components/theme-wrapper.tsx b/apps/login/src/components/theme-wrapper.tsx

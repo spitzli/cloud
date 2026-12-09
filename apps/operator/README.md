@@ -17,7 +17,7 @@ settings.
 
 Run the panel behind an HTTPS reverse proxy on its own origin. Keep the
 panel and the configuration API bound to loopback. Configure the Staff
-OIDC profile in [Core](../../docs/operations.md#installation-configuration).
+OIDC profile through the Core YAML `operator_identity` section.
 Use a dedicated public staff client with S256 PKCE, JWT access tokens and
 the exact callback `https://ops.example.com/api/auth/callback`. Mount a
 dedicated 32-byte session key encoded as 64 lowercase hexadecimal characters
@@ -43,6 +43,57 @@ bun apps/operator/server.ts /etc/spitzli/operator.json
 Keep OAuth callback query strings and cookies out of proxy logs. Run
 `just test-config` for the local staff, wizard and customer registration
 flows against Core and PostgreSQL.
+
+## Identity settings
+
+Open `/identity` to manage a configured Zitadel installation. The page
+lists the available instance and organization settings. It edits signup,
+password, lockout, domain, MFA and session policies, links, feature flags,
+standard organization and language, branding colors, notification text,
+Login V2 translations, token lifetimes, code generators and SMTP sender
+details. Existing external login providers can be assigned to login
+policies. Organization policy overrides can be reset where Zitadel offers
+that operation.
+
+Configure the adapter on the private `config-serve` process with its own
+short-lived or rotatable Zitadel management credential:
+
+```yaml
+identity_management:
+  provider: zitadel
+  origin: https://auth.example.com
+  token_file: /run/secrets/zitadel-management.token
+  subjects: [STAFF_SUBJECT_ALLOWED_TO_MANAGE_IDENTITY]
+  organization_ids: ["123456789012345678", "123456789012345679"]
+  allow_instance_settings: true
+  login_redirect_origins: [https://console.example.com, https://login.example.com]
+```
+
+The credential file must be private and owned by the service user. The
+Staff subject list here is checked in addition to `operator_identity`.
+Only the designated subjects can use the adapter. When `organization_ids`
+is omitted, the adapter can manage the organizations visible to its
+Zitadel credential. Set `allow_instance_settings` to enable global changes.
+Login redirects may point to the issuer itself or an approved origin in the
+list. Keep a working native admin recovery route when changing login or MFA.
+
+Grant the config database role only the audit operations it needs:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
+  finish_identity_settings_change(text,text,text)
+TO your_config_service_role;
+```
+
+Core compares the current provider state before applying changes, records
+the Staff identity and request ID, and reads back the result. A provider
+timeout can leave the result unconfirmed. Read the setting again before
+retrying. The provider APIs lack a conditional write, so edits made directly
+in the native console can still race with a save. Credentials, keys,
+organization lifecycle and domain verification challenges, asset uploads,
+and the creation of new SMTP or IdP integrations use their native management
+flows. SMTP sender changes retain the configured server and authentication.
 
 ## Operator API reference
 

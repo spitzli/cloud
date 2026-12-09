@@ -248,7 +248,7 @@ pub(super) fn last_owner_error() -> Error {
     }
 }
 
-fn normalized_email(input: &str) -> Option<String> {
+pub(super) fn normalized_email(input: &str) -> Option<String> {
     let input = input.trim();
     let (local, domain) = input.split_once('@')?;
     if input.len() > 254

@@ -18,7 +18,6 @@ for (const [name, source] of Object.entries(manifest.exports)) {
 }
 writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
 JS
-cp docs/architecture.md docs/operations.md docs/acceptance.md "$work/docs/"
 cp LICENSE NOTICE "$work/"
 cp LICENSE NOTICE "$work/packages/client/"
 node_modules/.bin/buf build --path contracts/spitzli/cloud/v1 --as-file-descriptor-set -o "$work/docs/reference/cloud.bin"

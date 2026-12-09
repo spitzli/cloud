@@ -13,6 +13,7 @@ use server::{
     cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
     extension::ExtensionFiles,
     identity::{AccountIdentityConfig, OperatorIdentityConfig},
+    identity_management::ManagementConfig,
     storage::file_config::FileStorageConfig,
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
@@ -25,6 +26,7 @@ pub struct Config {
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
     pub operator_identity: Option<OperatorIdentityConfig>,
+    pub identity_management: Option<ManagementConfig>,
     pub mcp_delegations: Option<McpDelegationConfig>,
     pub extension: Option<ExtensionFiles>,
     pub builds: Option<BuildConfig>,
@@ -77,6 +79,9 @@ impl Config {
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
         if let Some(Cache::Dragonfly { password_file, .. }) = &mut config.cache {
             *password_file = directory.join(&*password_file);
+        }
+        if let Some(management) = &mut config.identity_management {
+            management.resolve_paths(directory);
         }
         if let Some(extension) = &mut config.extension {
             extension.manifest = directory.join(&extension.manifest);

@@ -173,6 +173,26 @@ const MIGRATIONS: &[Migration] = &[
         name: "staff_configuration_actor",
         sql: include_str!("../../../migrations/0035_staff_configuration_actor.sql"),
     },
+    Migration {
+        version: 36,
+        name: "account_organizations",
+        sql: include_str!("../../../migrations/0036_account_organizations.sql"),
+    },
+    Migration {
+        version: 37,
+        name: "project_iam",
+        sql: include_str!("../../../migrations/0037_project_iam.sql"),
+    },
+    Migration {
+        version: 38,
+        name: "resource_transfers",
+        sql: include_str!("../../../migrations/0038_resource_transfers.sql"),
+    },
+    Migration {
+        version: 39,
+        name: "identity_settings_audit",
+        sql: include_str!("../../../migrations/0039_identity_settings_audit.sql"),
+    },
 ];
 
 impl Migration {

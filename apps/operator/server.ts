@@ -2,6 +2,7 @@ import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sa
 import { escaping as e, page, stylesheet } from "../console/view.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
+import { identitySettings } from "./identity.js";
 
 const LOGIN = "__Host-spitzli-operator-login";
 const SESSION = "__Host-spitzli-operator-session";
@@ -13,6 +14,20 @@ type Plugin = { revision: number; title: string; fields: Field[]; configuration:
 type Field = { name: string; kind: "string" | "boolean" | "integer" | "number" | "enum" | "other"; options?: string[] };
 
 const INSTANCE = /^\/plugins\/([a-z0-9][a-z0-9_-]{0,63})$/;
+
+const identityStyles = `
+main:has(.identity-layout){width:min(1120px,calc(100% - 32px))}
+.identity-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start}
+.identity-nav,.identity-panel{margin:24px 0;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.identity-nav nav{display:grid;gap:4px;margin-top:16px}
+.identity-nav a{padding:7px 10px;border-radius:6px;color:var(--muted);text-decoration:none}
+.identity-nav a[aria-current=page]{background:var(--bg);color:var(--accent);font-weight:600}
+.identity-panel h2{margin:0 0 16px}.identity-panel form+form{margin-top:16px}
+.identity-panel textarea{width:100%;margin:6px 0 16px;padding:10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;resize:vertical}
+.identity-check{display:flex;align-items:center;gap:9px;margin:10px 0}.identity-check input{width:auto;margin:0}
+.identity-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:24px}
+@media(max-width:680px){.identity-layout{grid-template-columns:minmax(0,1fr);gap:0}.identity-nav{margin-bottom:0}}
+`;
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -142,7 +157,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a>${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a>${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -203,6 +218,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
       const url = new URL(request.url);
       const path = url.pathname;
       const session = openCookie<Session>(config, request, SESSION);
+      if (path === "/identity") {
+        if (!session) return redirect("/");
+        return await identitySettings(config, fetcher, request, session, sameSecret);
+      }
       if (request.method === "GET") {
         const asset = referenceAsset(path);
         if (asset) return asset;
@@ -224,7 +243,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
             : referencePage("Spitzli Cloud Operator API");
         }
-        if (path === "/console.css") return new Response(stylesheet, { headers: { "content-type": "text/css; charset=utf-8" } });
+        if (path === "/console.css") return new Response(stylesheet + identityStyles, { headers: { "content-type": "text/css; charset=utf-8" } });
         if (path === "/") {
           return session ? redirect("/setup") : page("Spitzli Cloud Betrieb",
             '<section><p>Melde dich mit deinem Staff-Konto an, um die Installation einzurichten.</p><a href="/login">Anmelden</a></section>');
@@ -269,7 +288,9 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (!session || request.headers.get("origin") !== config.origin) return statusPage(403);
         const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
         if (contentType !== "application/x-www-form-urlencoded") return statusPage(400);
-        const form = await request.formData();
+        const body = await request.arrayBuffer();
+        if (body.byteLength > 4096) return statusPage(413);
+        const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
         if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN));
@@ -321,5 +342,6 @@ if (import.meta.main) {
   if (!path) throw new Error("Usage: bun apps/operator/server.ts PATH_TO_CONFIG_JSON");
   const config = loadConfig(path);
   if (config.bind !== "127.0.0.1" && config.bind !== "::1") throw new Error("Bind the operator panel to loopback");
-  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 4096, fetch: createOperator(config) });
+  // URL encoding can triple the size of translated text supported by the API.
+  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 384 * 1024, fetch: createOperator(config) });
 }

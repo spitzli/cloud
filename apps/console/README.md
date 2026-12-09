@@ -53,6 +53,12 @@ The Console keeps redirects for `/docs` and `/docs/openapi.json`.
 
 ## Customer registration
 
+Run `just demo-console` from the repository root to try the full registration
+flow with a local Core, Zitadel and a Mailpit inbox. The command prints both
+browser URLs. Use a test address such as `lea@example.test`, enter the code from
+the inbox and open the personal workspace. The demo discards its data when it
+stops. Build the local Login V2 image first if the command reports it missing.
+
 Add the following `accounts` section to the Console JSON file. Use the
 immutable Zitadel ID of `Cloud` and a dedicated public account client with
 JWT access tokens, S256 PKCE and the exact callback
@@ -74,7 +80,7 @@ Verified customers and explicitly allowed Staff can use the same sign-in
 page. Keep the top-level API client's `scopes` free of a fixed organization
 so both can open apps from the Console. Verify the Cloud and Staff profiles
 in Core before enabling both.
-Enable [the Core account profile](../../docs/operations.md#account-onboarding)
+Enable the `accounts` profile in Core's YAML
 and verify mail delivery and the return to Console before exposing sign-up.
 
 ## GitHub repository verification

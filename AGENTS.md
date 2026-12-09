@@ -1,5 +1,7 @@
 # Spitzli Cloud project notes
 
+- Start Spitzli Cloud tasks with the `spitzli-vault` skill
+  (`/home/newt/.codex/skills/spitzli-vault/SKILL.md`), when available.
 - Choose review models by the size of the task. For smaller questions, use one
   of GPT-6.2 Astra, Claude Opus 5.5 or Claude Fable when a second opinion helps.
   For especially important decisions, ask all three independently, especially
@@ -10,4 +12,6 @@
   within the user's $20 plan.
 - Include structured logs, request correlation and audit evidence when planning
   new Core or provider flows. Track workload logs as a separately authorized
-  customer feature. See `docs/acceptance.md` for the M5 checks.
+  customer feature. The Spitzli vault holds plans, ADRs and manual acceptance
+  evidence. Run `just test-extension`, `just test-extension-sdk` and
+  `just test-config` for M5 validation.

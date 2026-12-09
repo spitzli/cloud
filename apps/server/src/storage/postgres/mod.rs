@@ -8,6 +8,9 @@ use wire::cloud as w;
 pub(crate) mod app_domains;
 pub mod file_areas;
 pub(crate) mod mcp_delegations;
+pub(crate) mod organizations;
+pub(crate) mod project_iam;
+pub(crate) mod transfers;
 pub(crate) mod workload_exchange;
 pub(crate) mod workload_identity;
 pub(crate) mod workspace_members;
@@ -235,11 +238,19 @@ impl PostgresStore {
         let rows = db
             .query(
                 &db.prepare_cached(
-                    "SELECT r.role,false AS custom_granted FROM project_roles r JOIN projects p ON p.id=r.project
-             WHERE r.project=$1 AND (r.principal=$2 OR EXISTS (
-                 SELECT 1 FROM teams t JOIN members m ON m.team=t.id
-                 WHERE t.id=r.team AND t.organization=p.organization AND m.principal=$2
-             ))
+                    "SELECT CASE r.role WHEN 'project.reader' THEN 'viewer' WHEN 'project.admin' THEN 'deployer'
+                 WHEN 'project.deployer' THEN NULL ELSE r.role END AS role,
+                 r.customer_managed AND r.role='project.deployer' AND $3 IN ('apps.read','apps.deploy') AS explicit_grant
+             FROM project_roles r JOIN projects p ON p.id=r.project
+             WHERE r.project=$1 AND (
+                 (r.customer_managed AND r.principal=$2 AND EXISTS (
+                     SELECT 1 FROM workspace_memberships m
+                     WHERE m.workspace=p.organization AND m.principal=$2 AND m.revoked_at IS NULL
+                 )) OR (NOT r.customer_managed AND (r.principal=$2 OR EXISTS (
+                     SELECT 1 FROM teams t JOIN members m ON m.team=t.id
+                     WHERE t.id=r.team AND t.organization=p.organization AND m.principal=$2
+                 )))
+             )
              UNION ALL
              SELECT m.role, CASE WHEN m.custom_role IS NOT NULL
                  THEN COALESCE(public.workspace_custom_role_allows(p.id,$2,$3),false) ELSE false END
@@ -251,16 +262,16 @@ impl PostgresStore {
             )
             .await?;
         let mut roles = Vec::new();
-        let mut custom_granted = false;
+        let mut explicit_grant = false;
         for row in rows {
             if let Some(role) = row.try_get::<_, Option<&str>>(0)? {
                 roles.push(Role::from_database(role).ok_or(w::FailureCode::Forbidden)?);
             }
-            custom_granted |= row.try_get::<_, bool>(1)?;
+            explicit_grant |= row.try_get::<_, bool>(1)?;
         }
         if self
             .iam
-            .allows_workspace(principal, action, project.0, &roles, custom_granted)
+            .allows_workspace(principal, action, project.0, &roles, explicit_grant)
         {
             Ok(())
         } else {

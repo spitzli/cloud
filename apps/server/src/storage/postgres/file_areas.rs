@@ -487,6 +487,17 @@ mod tests {
             &[first_workspace, &issuer, &second],
         )
         .await?;
+        // A personal account owner cannot be removed while it owns the workspace.
+        // Use an organization-owned workspace for the departed co-owner case.
+        db.execute(
+            "INSERT INTO cloud_organizations(id,name,slug) VALUES($1,'File area test','file-area-test')",
+            &[first_workspace],
+        ).await?;
+        db.execute(
+            "UPDATE workspace_ownership SET organization=$1,account=NULL WHERE workspace=$1",
+            &[first_workspace],
+        )
+        .await?;
         let tx = restricted.transaction().await?;
         let principal: i64 = db
             .query_one(

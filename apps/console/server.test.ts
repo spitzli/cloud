@@ -132,3 +132,123 @@ test("Console lists only Core-confirmed project tools and escapes their results"
   expect(calls.filter(path => path === tool)).toHaveLength(1);
   expect((await open("/projects/1/tools/acme.notes.v1", { method: "DELETE" })).status).toBe(405);
 });
+
+test("Account management uses scoped routes and keeps invitation credentials out of redirects", async () => {
+  const config: ConsoleConfig = {
+    origin: "https://console.example", issuer: "https://login.example", coreOrigin: "https://core.example",
+    clientId: "product-console", scopes: "openid", key: Buffer.alloc(32, 3), bind: "127.0.0.1", port: 3000,
+    accounts: { clientId: "account-console", scopes: "openid email", registrationOrganization: "8" },
+  };
+  const secret = "a".repeat(64);
+  const correlation = "b".repeat(32);
+  const mutations: Array<[string, string, unknown]> = [];
+  const org = { id: "15", name: "<Team>", slug: "my-team", role: "owner" };
+  const workspace = { id: "22", name: "Team-Workspace", organizationId: "15" };
+  const member = { principal: "44", email: "worker@example.test", role: "owner" };
+  const api = "/v1/account";
+  const policies = {
+    predefined: [{ id: "viewer", name: "Reader", permissions: ["apps.read"], disabled: false }],
+    custom: [{ id: "55", name: "Operator team", permissions: ["apps.read"], revision: 3, disabled: false }],
+    availablePermissions: ["apps.read", "apps.update"],
+  };
+  const data = (items: unknown[]) => ({ items });
+  const fixtures: Record<string, unknown> = {
+    [api + "/organizations"]: data([org, { ...org, id: "1/escape" }]),
+    [api + "/organizations/15"]: org,
+    [api + "/organizations/15/workspaces"]: data([workspace]),
+    [api + "/organizations/15/members"]: data([member]),
+    [api + "/organizations/15/invitations"]: data([]),
+    [api + "/workspaces"]: data([workspace, { id: "17", personal: true }]),
+    [api + "/workspaces/22"]: workspace,
+    [api + "/workspaces/22/projects"]: data([{ id: "33", name: "Team-Projekt", icon: "rocket" }]),
+    [api + "/workspaces/22/members"]: data([member]),
+    [api + "/workspaces/22/roles"]: policies,
+    [api + "/projects/33/members"]: { items: [], workspace: "22", canManageAdmins: true },
+    [api + "/transfers"]: { principal: "44", items: [{
+      id: "77", kind: "workspace", resourceId: "22", destinationKind: "account", destinationId: "44", proposedBy: "43",
+      status: "pending", expiresAt: 2000000000, canAccept: true, canCancel: false,
+    }] },
+  };
+  const fixturesResponse = (url: string, init?: RequestInit): Response => {
+    if (url === config.issuer + "/.well-known/openid-configuration") {
+      return Response.json({ issuer: config.issuer, authorization_endpoint: config.issuer + "/authorize", token_endpoint: config.issuer + "/token" });
+    }
+    if (url === config.issuer + "/token") return Response.json({ access_token: "account-fixture", token_type: "Bearer", expires_in: 300 });
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer account-fixture");
+    const path = url.slice(config.coreOrigin.length);
+    if (init?.method !== "GET") {
+      mutations.push([init?.method ?? "GET", path, typeof init?.body === "string" ? JSON.parse(init.body) as unknown : null]);
+      if (path === api + "/organizations/15/invitations") {
+        return Response.json({ id: "66", token: secret, expiresAt: 2000000000 }, { status: 201, headers: { "X-Request-Id": correlation } });
+      }
+      if (path === api + "/organizations/15/workspaces" || path === api + "/workspaces") return Response.json(workspace, { status: 201 });
+      return new Response(null, { status: 204 });
+    }
+    return path in fixtures ? Response.json(fixtures[path]) : new Response(null, { status: 404 });
+  };
+  const fetcher: Fetch = (url, init) => Promise.resolve(fixturesResponse(url, init));
+  const console = createConsole(config, fetcher);
+  const kickoff = await console(new Request(config.origin + "/account/sign-in"));
+  const state = new URL(kickoff.headers.get("location")!).searchParams.get("state")!;
+  const login = kickoff.headers.getSetCookie()[0]!.split(";")[0]!;
+  const signedIn = await console(new Request(config.origin + `/api/account/callback?code=c&state=${state}`, { headers: { cookie: login } }));
+  const cookie = signedIn.headers.getSetCookie().find(value => value.startsWith("__Host-spitzli-account-session="))!.split(";")[0]!;
+  const open = (path: string) => console(new Request(config.origin + path, { headers: { cookie } }));
+  const post = (path: string, values: Record<string, string>, origin = config.origin) =>
+    console(new Request(config.origin + path, { method: "POST", headers: { cookie, origin }, body: new URLSearchParams(values) }));
+
+  const home = await (await open("/account")).text();
+  expect(home).toContain('href="/account/organizations/15">&lt;Team&gt;');
+  expect(home).toContain("Persönlicher Workspace");
+  expect(home).not.toContain("1/escape");
+  expect(home).not.toContain("account-fixture");
+
+  const orgPage = await (await open("/account/organizations/15")).text();
+  expect(orgPage).toContain('href="/account/workspaces/22">Team-Workspace');
+  expect(orgPage).toContain("Organisations-IAM");
+  const workspacePage = await (await open("/account/workspaces/22")).text();
+  expect(workspacePage).toContain("<h1>Team-Workspace</h1>");
+  expect(workspacePage).toContain('href="/account/projects/33/iam"><span aria-hidden="true">▲</span> Team-Projekt');
+  expect(workspacePage).toContain('action="/account/workspaces/22/projects/new"');
+  const workspaceIam = await (await open("/account/workspaces/22/iam")).text();
+  expect(workspaceIam).toContain('value="55:3"');
+  expect((await (await open("/account/projects/33/iam")).text())).toContain('label="worker@example.test"');
+
+  const invalidOrigins = await post("/account/organizations/15/invitations/new", { email: "new@example.test", role: "member" }, "https://evil.example");
+  expect(invalidOrigins.status).toBe(403);
+  expect(mutations).toHaveLength(1);
+  const invitation = await post("/account/organizations/15/invitations/new", { email: "new@example.test", role: "member" });
+  expect(invitation.status).toBe(200);
+  expect(invitation.headers.get("Location")).toBeNull();
+  expect(invitation.headers.get("Cache-Control")).toBe("no-store");
+  expect(invitation.headers.get("X-Request-Id")).toBe(correlation);
+  expect(await invitation.text()).toContain(secret);
+  const redeemed = await post("/account/organization-invitations/accept", { token: secret });
+  expect(redeemed.headers.get("Location")).toBe("/account");
+
+  const orgWorkspace = await post("/account/organizations/15/workspaces/new", { name: "Neuer Workspace" });
+  expect(orgWorkspace.headers.get("Location")).toBe("/account/workspaces/22");
+  expect((await post("/account/workspaces/new", { name: "Privat" })).headers.get("Location")).toBe("/account/workspaces/22");
+  expect((await post("/account/workspaces/22/projects/new", { name: "Neues Projekt" })).headers.get("Location")).toBe("/account/workspaces/22");
+  await post("/account/workspaces/22/iam/members/44/role", { role: "55:3" });
+  await post("/account/projects/33/iam/members/new", { principal: "44", role: "reader" });
+  expect((await post("/account/workspaces/22/transfers/new", { destinationKind: "organization", destinationId: "15" })).headers.get("Location")).toBe("/account/transfers");
+  expect((await post("/account/projects/33/iam/transfers/new", { destinationWorkspace: "88" })).headers.get("Location")).toBe("/account/transfers");
+  const inbox = await (await open("/account/transfers")).text();
+  expect(inbox).toContain('action="/account/transfers/77/accept"');
+  expect(inbox).not.toContain('action="/account/transfers/77/cancel"');
+  expect((await post("/account/transfers/77/accept", {})).headers.get("Location")).toBe("/account/transfers");
+  expect(mutations).toEqual([
+    ["POST", api + "/personal-workspace", null],
+    ["POST", api + "/organizations/15/invitations", { email: "new@example.test", role: "member" }],
+    ["POST", api + "/organization-invitations/accept", { token: secret }],
+    ["POST", api + "/organizations/15/workspaces", { name: "Neuer Workspace" }],
+    ["POST", api + "/workspaces", { name: "Privat" }],
+    ["POST", api + "/workspaces/22/projects", { name: "Neues Projekt" }],
+    ["PUT", api + "/workspaces/22/members/44/role", { role: "55", roleRevision: 3 }],
+    ["PUT", api + "/projects/33/members/44", { role: "reader" }],
+    ["POST", api + "/workspaces/22/transfers", { destinationKind: "organization", destinationId: "15" }],
+    ["POST", api + "/projects/33/transfers", { destinationWorkspace: "88" }],
+    ["POST", api + "/transfers/77/accept", null],
+  ]);
+});

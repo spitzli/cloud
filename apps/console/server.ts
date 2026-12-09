@@ -1,12 +1,12 @@
 import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
-import { escaping as e, page, stylesheet } from "./view.js";
+import { accountManagement } from "./account-management.js";
+import { escaping as e, fail, go, id, page, stylesheet } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
 const GITHUB_LINK = "__Host-spitzli-github-link";
 const ACCOUNT_LOGIN = "__Host-spitzli-account-login";
 const ACCOUNT_SESSION = "__Host-spitzli-account-session";
-const MAX_ID = 9223372036854775807n;
 const PUBLIC_DOCS = "https://docs.spitzli.cloud/api-reference";
 const PUBLIC_OPENAPI = "https://raw.githubusercontent.com/spitzli/docs/main/openapi/core.json";
 const APP_PATH = /^\/projects\/([1-9][0-9]{0,18})\/apps\/([1-9][0-9]{0,18})(?:\/(github|github\/connect|github\/disconnect|builds\/([1-9][0-9]{0,18})))?$/;
@@ -21,10 +21,6 @@ type Login = { state: string; verifier: string; next: string; expires: number };
 type GithubLink = { state: string; session: string; project: string; app: string; expires: number };
 type AccountLogin = { state: string; verifier: string; register: boolean; expires: number };
 type AccountSession = { accessToken: string; expires: number };
-
-function id(value: string | null | undefined): value is string {
-  return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= MAX_ID;
-}
 
 function targetOf(path: string): Target | undefined {
   const match = APP_PATH.exec(path);
@@ -51,27 +47,8 @@ function displayPath(path: string): boolean {
   return Boolean(target && (!target.action || target.action === "github" || target.build)) || Boolean(toolsOf(path));
 }
 
-function go(location: string, ...cookies: string[]): Response {
-  const headers = new Headers({ Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
-  return new Response(null, { status: 303, headers });
-}
-
 function signIn(next: string): Response {
   return go(`/login?next=${encodeURIComponent(next)}`);
-}
-
-function fail(status: number): Response {
-  const copy: Record<number, [string, string]> = {
-    400: ["Anfrage ungültig", "Öffne die App und starte den Vorgang erneut."],
-    401: ["Anmeldung erforderlich", "Öffne die App und melde dich erneut an."],
-    403: ["Zugriff verweigert", "Dein Konto hat für diesen Vorgang keine Berechtigung."],
-    404: ["Seite nicht gefunden", "Prüfe den Link zur App."],
-    405: ["Aktion nicht unterstützt", "Öffne die App und verwende die Aktionen auf der Seite."],
-    503: ["Dienst nicht verfügbar", "Der Vorgang kann gerade nicht abgeschlossen werden."],
-  };
-  const [title, body] = copy[status] ?? ["Dienst nicht verfügbar", "Der Vorgang kann gerade nicht abgeschlossen werden."];
-  return page(title, `<section><p>${body}</p><a href="/">Eine App öffnen</a></section>`, status in copy ? status : 503);
 }
 
 function appView(name: string, target: Target): Response {
@@ -212,18 +189,6 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
   }
 
-  async function accountOverview(request: Request): Promise<Response> {
-    if (!accountFlow) return fail(404);
-    const session = openCookie<AccountSession>(config, request, ACCOUNT_SESSION);
-    if (!session) return go("/account/sign-in");
-    const response = await core(session, "/v1/account/workspaces");
-    if (response.status === 401) return go("/account/sign-in", clearCookie(ACCOUNT_SESSION));
-    if (!response.ok) return fail(response.status);
-    const data = await response.json() as { items?: { id?: string; personal?: boolean }[] };
-    const visible = (data.items ?? []).filter(item => id(item.id));
-    return page("Deine Workspaces", `<section><ul>${visible.map(item => `<li>${item.personal ? "Persönlicher Workspace" : "Workspace"} <code>${e(item.id ?? "")}</code></li>`).join("")}</ul><form method="post" action="/logout"><button type="submit">Abmelden</button></form></section>`);
-  }
-
   async function beginGithub(session: Session, target: Target): Promise<Response> {
     const response = await core(session, `${coreAppPath(target)}/github-connection/authorize`, "POST", { session: session.id });
     if (!response.ok) return response.status === 401 ? signIn(`${appPath(target)}/github`) : fail(response.status);
@@ -282,8 +247,15 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (path === "/api/auth/callback") return await finishLogin(request, url);
         if (path === "/register" || path === "/account/sign-in") return await beginAccount(path === "/register");
         if (path === "/api/account/callback") return await finishAccount(request, url);
-        if (path === "/account") return await accountOverview(request);
         if (path === "/api/github/callback") return await finishGithub(request, url, session);
+      }
+      if (path === "/account" || path.startsWith("/account/")) {
+        if (!accountFlow) return fail(404, true);
+        const account = openCookie<AccountSession>(config, request, ACCOUNT_SESSION);
+        if (!account) return go("/account/sign-in");
+        return await accountManagement(request, url, config.origin,
+          (apiPath, method, data) => core(account, apiPath, method, data),
+          () => go("/account/sign-in", clearCookie(ACCOUNT_SESSION)));
       }
       const toolTarget = toolsOf(path);
       if (toolTarget) {

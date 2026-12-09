@@ -146,6 +146,53 @@ impl InstallationConfig {
         read(&**self.pool.get().await?).await
     }
 
+    pub(crate) async fn begin_identity_change(
+        &self,
+        request_id: &str,
+        (provider, scope, setting): (&str, &str, &str),
+        revision: &str,
+        intent: &Value,
+        staff: &IdentityBinding<'_>,
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.begin_identity_settings_change($1,$2,$3,$4,$5,$6,$7,$8)",
+                &[
+                    &request_id,
+                    &provider,
+                    &scope,
+                    &setting,
+                    &staff.issuer,
+                    &staff.subject,
+                    &revision,
+                    intent,
+                ],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    pub(crate) async fn finish_identity_change(
+        &self,
+        request_id: &str,
+        outcome: &str,
+        revision: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.finish_identity_settings_change($1,$2,$3)",
+                &[&request_id, &outcome, &revision],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
     pub(crate) async fn plugin(
         &self,
         action: &str,

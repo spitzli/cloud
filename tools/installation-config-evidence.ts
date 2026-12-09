@@ -44,8 +44,39 @@ export async function testInstallationConfig(ctx: Context) {
   const providerToken = randomBytes(32).toString('hex');
   const operatorKey = resolve(dir, 'config-operator.token');
   const providerKey = resolve(dir, 'config-example-provider.token');
+  const identityKey = resolve(dir, 'config-zitadel.token');
+  const identityToken = randomBytes(32).toString('hex');
   writeFileSync(operatorKey, operatorToken, { mode: 0o600 });
   writeFileSync(providerKey, providerToken, { mode: 0o600 });
+  writeFileSync(identityKey, identityToken, { mode: 0o600 });
+  let identityRevision = 1;
+  let cloudPolicy: Record<string, unknown> | undefined;
+  const identityProvider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    if (request.headers.get('authorization') !== `Bearer ${identityToken}`) return new Response(null, { status: 401 });
+    const path = new URL(request.url).pathname;
+    if (path === '/.well-known/openid-configuration') return Response.json({ ui_locales_supported: ['de', 'en'] });
+    if (path === '/v2/organizations/_search') return Response.json({ result: [
+      { id: organization, name: 'Cloud' }, { id: staffOrganization, name: 'Admin' },
+    ] });
+    if (path === '/admin/v1/policies/login' || (path === '/management/v1/policies/login'
+      && request.headers.get('x-zitadel-orgid') === organization)) {
+      if (request.method === 'POST' && !cloudPolicy) {
+        cloudPolicy = asRecord(await request.json());
+        identityRevision++;
+        return Response.json({});
+      }
+      if (request.method === 'DELETE' && cloudPolicy) {
+        cloudPolicy = undefined;
+        identityRevision++;
+        return Response.json({});
+      }
+      if (request.method === 'GET') return Response.json({ policy: {
+        allowUsernamePassword: true, isDefault: !cloudPolicy, secondFactors: ['SECOND_FACTOR_TYPE_OTP'],
+        providerOnlyField: identityToken, details: { sequence: String(identityRevision) }, ...cloudPolicy,
+      } });
+    }
+    return new Response(null, { status: 404 });
+  } });
   const configDsn = new URL(adminDsn);
   configDsn.username = 'sandbox_config';
   configDsn.password = randomBytes(24).toString('hex');
@@ -54,7 +85,9 @@ export async function testInstallationConfig(ctx: Context) {
        GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
        GRANT EXECUTE ON FUNCTION save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
          bound_file_destinations(),read_extension_configuration(text,text,text),
-         save_extension_configuration(text,text,text,bigint,jsonb,text) TO sandbox_config`);
+         save_extension_configuration(text,text,text,bigint,jsonb,text),
+         begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
+         finish_identity_settings_change(text,text,text) TO sandbox_config`);
   const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
   const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
   const file = resolve(dir, 'configuration-seed.yml');
@@ -76,6 +109,8 @@ export async function testInstallationConfig(ctx: Context) {
   });
   const write = (concurrency: number, fallback: string) =>
     writeFileSync(file, JSON.stringify({ extension, operator_identity: staffIdentity, accounts, worker_concurrency: concurrency,
+      identity_management: { provider: 'zitadel', origin: identityProvider.url.origin,
+        token_file: identityKey, subjects: [staffSubject], organization_ids: [organization], allow_instance_settings: true },
       file_storage: fileStorage(fallback) }), { mode: 0o600 });
   write(1, 'box');
   run([server, '--config', file, 'extension', 'install'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
@@ -116,6 +151,32 @@ export async function testInstallationConfig(ctx: Context) {
     { token: issuer.userInfoToken(staffSubject,staffAudience,{ azp:staffClient },{ email_verified:true,[homeClaim]:'1000002',sub:'other' }), status:403 },
   ]) assert.equal((await asStaff(denied.token)).status,denied.status);
   assert.equal((await asStaff(staffToken)).status,200);
+  const identityPath = '/v1/operator/identity';
+  const loginPolicyPath = `${identityPath}/${organization}/login`;
+  assert.equal((await fetch(operatorOrigin + identityPath)).status, 401);
+  assert.equal((await asStaff(operatorToken, identityPath)).status, 401);
+  assert.equal((await asStaff(staffToken, `${identityPath}/${staffOrganization}/login`)).status, 404);
+  const identityCatalog = asRecord(await (await operator(identityPath)).json());
+  assert.deepEqual(identityCatalog.organizations, [{ id: organization, name: 'Cloud' }]);
+  const loginPolicy = await operator(loginPolicyPath);
+  const loginRevision = loginPolicy.headers.get('etag');
+  assert.match(loginRevision ?? '', /^"[a-f0-9]{64}"$/);
+  const policyBody = asRecord(await loginPolicy.json());
+  assert.equal(policyBody.inherited,true);
+  assert(!JSON.stringify(policyBody).includes(identityToken));
+  assert.equal((await operator(loginPolicyPath,{ forceMfa: true })).status,428);
+  assert.equal((await operator(loginPolicyPath,{ serviceToken: 'invalid' }, loginRevision ?? '')).status,400);
+  assert.equal((await operator(loginPolicyPath,{ defaultRedirectUri: 'https://external.fixture.test' }, loginRevision ?? '')).status,400);
+  const changedIdentity = await operator(loginPolicyPath,{ forceMfa: true },loginRevision ?? '');
+  assert.equal(changedIdentity.status,200);
+  assert.deepEqual(cloudPolicy?.secondFactors,['SECOND_FACTOR_TYPE_OTP']);
+  assert.equal((await operator(loginPolicyPath,{ forceMfa: false },loginRevision ?? '')).status,412);
+  const reset = await fetch(operatorOrigin + loginPolicyPath, { method: 'DELETE', headers: {
+    authorization: `Bearer ${staffToken}`, 'if-match': changedIdentity.headers.get('etag') ?? '',
+  } });
+  assert.equal(reset.status,200);
+  assert.equal(asRecord(await reset.json()).inherited,true);
+  assert.equal(sql(`SELECT count(*) FROM identity_settings_audit WHERE outcome='applied' AND staff_subject='${staffSubject}'`),'2');
   const initial = await operator(configPath);
   assert.equal(initial.headers.get('etag'), '"1"');
   const initialSettings = asRecord(asRecord(await initial.json()).settings);
@@ -206,6 +267,9 @@ export async function testInstallationConfig(ctx: Context) {
     unverified:accountToken('unverified-fixture',organization,false),
     otherOrganization:accountToken('wrong-org-fixture','1000003',true),
   });
+  const identityPage = await staffPage('/identity?scope=' + organization);
+  assert.equal(identityPage.status,200);
+  assert.match(await identityPage.text(), /MFA verlangen/);
   const provisionedStaff = await ensure(staffAccountToken);
   assert.equal(provisionedStaff.status, 200);
   const { project: staffProject, workspace: staffWorkspace } = asRecord(await provisionedStaff.json());
@@ -247,12 +311,14 @@ export async function testInstallationConfig(ctx: Context) {
   await testProjectTools({ issuer: issuer.origin, core, project: ctx.project, neighbor: ctx.neighbor,
     member: ctx.userToken, outsider, grant: extensionGrant });
   await pluginBrowserEvidence({ issuer: issuer.origin, core, operatorOrigin, project: ctx.project, neighbor: ctx.neighbor,
-    staff: staffToken, staffClient, staffAudience, member: ctx.userToken, outsider, product: productToken });
+    staff: staffToken, staffClient, staffAudience, member: ctx.userToken, outsider, product: productToken,
+    identityOrganization: organization });
   assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'3');
   issuer.revokeUserInfo(staffToken);
   assert.equal((await asStaff(staffToken)).status,401);
   assert.equal((await staffPage('/docs/openapi.json')).status, 401);
   assert.equal((await staffPage('/docs')).status, 303);
+  await identityProvider.stop(true);
   const servicePort = await port();
   await launch([server,'config-serve'], {
     CLOUD_CONFIG_DSN: configDsn.href,

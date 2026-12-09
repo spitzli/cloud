@@ -129,11 +129,16 @@ async fn main() -> anyhow::Result<()> {
                 .extension
                 .map(|files| extension::validate(&files.manifest, &files.descriptors))
                 .transpose()?;
+            let identity_management = config
+                .identity_management
+                .map(server::identity_management::IdentityManagement::open)
+                .transpose()?;
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
                 operator,
                 plugin,
+                identity_management,
             )?;
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;

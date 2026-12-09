@@ -16,7 +16,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin'].includes(mode)) throw new Error('Unknown sandbox mode');
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -228,7 +228,7 @@ try {
       startupMs, samples: samples.length, errors: 0,
       healthMs: { p50: ordered[49], p95: ordered[94], p99: ordered[98] },
     }));
-  } else if (mode === 'zitadel') {
+  } else if (mode === 'zitadel' || mode === 'demo-console') {
     await zitadelEvidence(issuer);
   } else {
     const project = run([server, 'bootstrap', 'developer-a', '64'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
@@ -549,9 +549,9 @@ try {
       const firstList = asRecord(await (await accountFetch(catalog, firstAccount)).json());
       const firstProjects = asRecord(await (await accountFetch(`${catalog}/${firstWorkspace}/projects`, firstAccount)).json());
       const otherList = asRecord(await (await accountFetch(catalog, secondAccount)).json());
-      if (JSON.stringify(firstList.items) !== JSON.stringify([{ id: firstWorkspace, personal: true }])
+      if (JSON.stringify(firstList.items) !== JSON.stringify([{ id: firstWorkspace, personal: true, name: 'Personal workspace' }])
           || JSON.stringify(firstProjects.items) !== JSON.stringify([{ id: firstProject, name: null, icon: 'grid' }])
-          || JSON.stringify(otherList.items) !== JSON.stringify([{ id: otherWorkspace, personal: true }])
+          || JSON.stringify(otherList.items) !== JSON.stringify([{ id: otherWorkspace, personal: true, name: 'Personal workspace' }])
           || (await accountFetch(`${catalog}/${otherWorkspace}/projects`, firstAccount)).status !== 404
           || (await accountFetch(`/v1/projects/${firstProject}/apps/1`, firstAccount)).status !== 401
           || (await accountFetch(`/v1/projects/${firstProject}/apps/1`, issuer.token('workspace-first', apiAudience))).status !== 404) {
@@ -608,6 +608,13 @@ try {
         sql: query => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]),
       });
       log('workspace invitations, concurrent redemption, live revocation and multi-owner checks across two Core replicas passed');
+      const { testOrganizations } = await import('./organization-evidence');
+      await testOrganizations({
+        firstOrigin, secondOrigin, ownerAccount: firstAccount, memberAccount: secondAccount,
+        ownerProduct: issuer.token('workspace-first', apiAudience), memberProduct: issuer.token('workspace-second', apiAudience),
+        sql: query => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]),
+      });
+      log('organization IAM, cross-replica invitations and independent workspace and project scopes passed');
     }
 
     async function dragonflyEvidence(httpPort: number, encrypted: boolean) {
@@ -1578,6 +1585,7 @@ try {
   async function zitadelEvidence(sourceIssuer: ReturnType<typeof startIssuer>) {
     const zitadelPort = await port();
     const issuer = `http://127.0.0.1:${zitadelPort}`;
+    const loginPort = mode === 'demo-console' ? await port() : undefined;
     const patPath = resolve(dir, 'setup.pat');
     const hosts = resolve(dir, 'zitadel-hosts');
     writeFileSync(hosts, '127.0.0.1 localhost\n');
@@ -1594,11 +1602,16 @@ try {
       ZITADEL_FIRSTINSTANCE_PATPATH: '/sandbox/setup.pat',
       ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: `Z!${randomBytes(16).toString('hex')}`,
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: 'false',
+      ...(loginPort === undefined ? {} : {
+        ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: `http://localhost:${loginPort}/ui/v2/login/`,
+        ZITADEL_DEFAULTINSTANCE_LOGINPOLICY_ALLOWREGISTER: 'true',
+        ZITADEL_DEFAULTINSTANCE_DOMAINPOLICY_SMTPSENDERADDRESSMATCHESINSTANCEDOMAIN: 'false',
+      }),
     };
     run(['docker', 'run', '--detach', '--rm', '--name', zitadel, '--network', network, '-p', `127.0.0.1:${zitadelPort}:8080`, '--user', String(process.getuid?.() ?? 1000),
       '--mount', `type=bind,source=${dir},target=/sandbox`,
       '--mount', `type=bind,source=${hosts},target=/etc/hosts,readonly`, ...Object.keys(config).flatMap(name => ['-e', name]),
-      env.SPITZLI_MCP_LOGIN_SERVER ? 'ghcr.io/zitadel/zitadel:v4.21.0' : 'ghcr.io/zitadel/zitadel:v4.15.0',
+      env.SPITZLI_MCP_LOGIN_SERVER || loginPort !== undefined ? 'ghcr.io/zitadel/zitadel:v4.21.0' : 'ghcr.io/zitadel/zitadel:v4.15.0',
       'start-from-init', '--init-projections', '--masterkeyFromEnv', '--tlsMode', 'disabled',
       '--externalDomain', '127.0.0.1', '--externalPort', String(zitadelPort), '--port', '8080',
     ], config);
@@ -1619,7 +1632,7 @@ try {
       if (typeof value !== 'string') throw new Error(`Zitadel response missing ${property}`);
       return value;
     }
-    function admin(path: string, method: string, input: unknown) {
+    function admin(path: string, method: string, input?: unknown) {
       return fetch(issuer + path, { method, headers: {
         authorization: `Bearer ${credential}`, 'content-type': 'application/json',
       }, body: JSON.stringify(input) });
@@ -1630,6 +1643,18 @@ try {
       if (!probe.ok) throw new Error(`Zitadel management probe returned ${probe.status}`);
       return true;
     });
+    if (loginPort !== undefined) {
+      const { startConsoleDemo } = await import('./console-demo');
+      const demo = await startConsoleDemo({
+        dir, network, suffix, issuer, loginPort, server, coreEnv: base, env,
+        run, port, until, admin, field,
+      });
+      stopDemo = demo.stop;
+      log(`Registration demo: ${demo.origin}/`);
+      log(`Local test mailbox: ${demo.mailbox}/`);
+      await new Promise<void>(() => {});
+      return;
+    }
     const audience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud API' }), 'id');
     const delegateAudience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud MCP' }), 'id');
 
@@ -2155,7 +2180,7 @@ try {
         tls, headers: { authorization: `Bearer ${consoleToken.accessToken}` },
       });
       if (accountList.status !== 200
-          || JSON.stringify(asRecord(await accountList.json()).items) !== JSON.stringify([{ id: account.workspace, personal: true }])) {
+          || JSON.stringify(asRecord(await accountList.json()).items) !== JSON.stringify([{ id: account.workspace, personal: true, name: 'Personal workspace' }])) {
         throw new Error('Zitadel account did not list its new personal workspace');
       }
       const staffToken = consoleToken.additionalAccessToken;

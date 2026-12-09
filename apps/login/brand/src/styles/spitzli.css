@@ -218,40 +218,206 @@
   padding-block-start: clamp(75px, 11svh, 115px);
 }
 
-.spitzli-main:has(.spitzli-consent) .spitzli-controls {
-  position: absolute;
-  inset-block-start: 18px;
-  inset-inline-end: 24px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.spitzli-shell:has(.spitzli-registration) {
+  --spitzli-form-width: 448px;
+  --spitzli-body-size: 15px;
 }
 
-.spitzli-main:has(.spitzli-consent) .spitzli-language {
-  position: static;
+.spitzli-main:has(.spitzli-registration) {
+  padding: 78px clamp(20px, 5vw, 56px) 40px;
 }
 
-.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch {
-  display: inline-flex;
+.spitzli-registration {
+  display: grid;
+  gap: 28px;
+}
+
+.spitzli-registration h1 {
+  font-size: clamp(28px, 22px + 1.5vw, 40px);
+  line-height: 1.13;
+  letter-spacing: -0.035em;
+}
+
+.spitzli-registration h1 + p {
+  margin-block-start: 10px;
+}
+
+.spitzli-registration-fields,
+.spitzli-registration-password-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.spitzli-registration-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.spitzli-registration-fields__email {
+  grid-column: 1 / -1;
+}
+
+.spitzli-registration-password-fields {
+  margin-block-end: 16px;
+}
+
+.spitzli-registration .spitzli-field {
+  height: 46px;
+}
+
+.spitzli-registration .spitzli-field:focus {
+  border-color: var(--spitzli-accent);
+  box-shadow: none;
+}
+
+.spitzli-registration-methods {
+  margin-block-start: 24px;
+}
+
+.spitzli-registration-methods__label {
+  display: block;
+  margin-block-end: 8px;
+  font-weight: 500;
+}
+
+.spitzli-registration-methods__choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.spitzli-registration-method {
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr) 15px;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: 9px;
+  min-height: 51px;
+  padding: 9px 10px;
   border: 1px solid var(--spitzli-border);
-  border-radius: 8px;
+  border-radius: var(--spitzli-radius);
+  cursor: pointer;
 }
 
-.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch button {
+.spitzli-registration-method__icon { color: var(--spitzli-muted); }
+
+.spitzli-registration-method__indicator {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--spitzli-muted);
+  border-radius: 50%;
+}
+
+.spitzli-registration-method:hover {
+  background: color-mix(in srgb, var(--spitzli-accent) 4%, var(--spitzli-bg));
+}
+
+.spitzli-registration-method[aria-checked="true"] {
+  border-color: var(--spitzli-accent);
+  background: color-mix(in srgb, var(--spitzli-accent) 9%, var(--spitzli-bg));
+}
+
+.spitzli-registration-method[aria-checked="true"] :is(.spitzli-registration-method__icon, .spitzli-registration-method__indicator) {
+  color: var(--spitzli-accent);
+  border-color: var(--spitzli-accent);
+}
+
+.spitzli-registration-method[aria-checked="true"] .spitzli-registration-method__indicator::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.spitzli-registration-method:focus-visible {
+  outline: 2px solid var(--spitzli-accent);
+  outline-offset: 3px;
+}
+
+.spitzli-registration .spitzli-actions {
+  gap: 8px;
+  margin-block-start: 25px;
+}
+
+.spitzli-registration .spitzli-primary {
+  min-height: 48px;
+}
+
+.spitzli-registration .spitzli-primary:disabled {
+  border: 1px solid var(--spitzli-border);
+  background: color-mix(in srgb, var(--spitzli-muted) 9%, var(--spitzli-bg));
+  color: var(--spitzli-muted);
+  cursor: not-allowed;
+}
+
+.spitzli-registration .spitzli-actions > button[type="button"] {
+  padding-inline: 8px;
+  border-color: transparent;
   color: var(--spitzli-muted);
 }
 
-.spitzli-main:has(.spitzli-consent) .spitzli-theme-switch button:is(:hover, [aria-pressed="true"]) {
-  background: color-mix(in srgb, currentColor 9%, transparent);
-  color: var(--spitzli-ink);
+@media (max-width: 380px) {
+  .spitzli-registration-fields,
+  .spitzli-registration-methods__choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 760px) {
+  .spitzli-shell:has(.spitzli-registration) {
+    display: grid;
+    grid-template-columns: minmax(0, min(40%, 680px)) minmax(0, 1fr);
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: clamp(20px, 4vh, 40px);
+    padding: clamp(24px, 4.1vw, 70px);
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__logo {
+    width: clamp(150px, 13vw, 200px);
+    height: auto;
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__graphic {
+    display: block;
+    justify-self: center;
+    width: min(calc(100% + 24px), 56svh);
+    max-width: none;
+    height: auto;
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__copy {
+    display: grid;
+    gap: 12px;
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__tagline {
+    font-family: var(--spitzli-headline), system-ui, sans-serif;
+    font-size: clamp(24px, 3.2vw, 48px);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__tagline span {
+    display: block;
+    color: #2dd4bf;
+  }
+
+  .spitzli-shell:has(.spitzli-registration) .spitzli-brand__description {
+    max-width: 34ch;
+    color: rgb(255 255 255 / 70%);
+  }
+
+  .spitzli-main:has(.spitzli-registration) {
+    place-items: center;
+    min-height: 100svh;
+    padding-block: 85px 60px;
+  }
 }
 
 .spitzli-consent {
