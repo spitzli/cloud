@@ -5206,6 +5206,7 @@ dependencies = [
  "iam",
  "jsonschema",
  "jsonwebtoken",
+ "kubernetes-provider",
  "opendal-file-provider",
  "prost",
  "prost-reflect",

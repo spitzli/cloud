@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createFileRegistry, fromBinary, toJson } from '@bufbuild/protobuf';
+import { create, createFileRegistry, fromBinary, toBinary, toJson } from '@bufbuild/protobuf';
+import { Server, ServerCredentials, status } from '@grpc/grpc-js';
 import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { asRecord } from '../tests/client';
 
@@ -156,6 +157,24 @@ export async function testDatabaseQueue(ctx: Fixture) {
   const dsn = new URL(adminDsn);
   dsn.username = 'sandbox_event_relay';
   dsn.password = password;
+  assert.match(project, /^[1-9][0-9]+$/);
+  const eventPassword = randomBytes(32).toString('hex');
+  const token = randomBytes(32).toString('hex');
+  const digest = 'bc'.repeat(32);
+  sql(`CREATE ROLE spitzli_event_dispatcher NOLOGIN;
+    CREATE ROLE sandbox_event_dispatcher LOGIN PASSWORD '${eventPassword}' IN ROLE spitzli_event_dispatcher;
+    INSERT INTO plugin_event_subscriptions (project,installation,plugin_id,version,manifest_sha256)
+    VALUES
+      (${project},'retry','test.consumer','1.0.0',decode('${digest}','hex')),
+      (${project},'reject','test.consumer','1.0.0',decode('${digest}','hex')),
+      (${project},'exhaust','test.consumer','1.0.0',decode('${digest}','hex')),
+      (${project},'revoked','test.consumer','1.0.0',decode('${digest}','hex')),
+      (${project},'wrong-release','test.consumer','0.9.0',decode('${digest}','hex')),
+      (1,'other-project','test.consumer','1.0.0',decode('${digest}','hex'))`);
+  run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-f', 'providers/postgres/plugin-event-dispatcher-grants.sql']);
+  const dispatcherDsn = new URL(adminDsn);
+  dispatcherDsn.username = 'sandbox_event_dispatcher';
+  dispatcherDsn.password = eventPassword;
   const config = resolve(dir, 'database-events.yml');
   writeFileSync(config, JSON.stringify({ plugin_events: true }), { mode: 0o600 });
   const memory = resolve(dir, 'memory-events.yml');
@@ -184,4 +203,93 @@ export async function testDatabaseQueue(ctx: Fixture) {
     sql(`SELECT count(*) FROM plugin_event_outbox WHERE operation=${operation}`) === '0');
   assert.equal(sql(`SELECT topic FROM plugin_queue_messages WHERE message_id='${operation}'`), 'spitzli.plugin.events.v1.AppProvisioned');
   assert.equal(sql(`SELECT has_table_privilege('spitzli_api','plugin_queue_messages','SELECT')`), 'f');
+
+  assert.equal(sql(`SELECT count(*) FROM plugin_event_deliveries WHERE operation=${operation}`), '5');
+  sql(`UPDATE plugin_event_subscriptions SET revoked_at=clock_timestamp() WHERE installation='revoked';
+       UPDATE plugin_event_deliveries SET attempt=7
+       WHERE subscription=(SELECT id FROM plugin_event_subscriptions WHERE installation='exhaust')`);
+  assert.equal(sql(`SELECT has_table_privilege('spitzli_api','plugin_event_deliveries','SELECT'),
+    has_table_privilege('spitzli_worker','plugin_event_subscriptions','SELECT'),
+    has_column_privilege('spitzli_event_dispatcher','plugin_event_subscriptions','revoked_at','UPDATE')`), 'f|f|f');
+
+  const descriptors = resolve(dir, 'subscriber-descriptors.bin');
+  run(['node_modules/.bin/buf', 'build', '--path', 'contracts/spitzli/plugin/events/v1',
+    '--as-file-descriptor-set', '-o', descriptors]);
+  const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, await Bun.file(descriptors).bytes()));
+  const request = registry.getMessage('spitzli.plugin.events.v1.DeliverEventRequest');
+  const reply = registry.getMessage('spitzli.plugin.events.v1.DeliveryReceipt');
+  assert(request && reply);
+  const grpc = new Server();
+  const calls = new Map<string, { id: string; attempts: number[] }>();
+  const faults: unknown[] = [];
+  grpc.addService({
+    deliver: {
+      path: '/spitzli.plugin.events.v1.EventConsumer/Deliver',
+      requestStream: false, responseStream: false,
+      requestSerialize: (bytes: Buffer) => Buffer.from(bytes),
+      requestDeserialize: bytes => bytes,
+      responseSerialize: (bytes: Buffer) => Buffer.from(bytes),
+      responseDeserialize: bytes => bytes,
+    },
+  }, {
+    deliver: (call: import('@grpc/grpc-js').ServerUnaryCall<Buffer, Buffer>,
+      callback: import('@grpc/grpc-js').sendUnaryData<Buffer>) => {
+      try {
+        assert.deepEqual(call.metadata.get('authorization'), [`Bearer ${token}`]);
+        const data = asRecord(toJson(request, fromBinary(request, call.request), { registry }));
+        const installation = data.installationId;
+        assert(installation === 'retry' || installation === 'reject' || installation === 'exhaust');
+        const event = asRecord(data.event);
+        assert.equal(event.eventId, operation);
+        assert.equal(asRecord(event.scope).projectId, project);
+        assert.equal(asRecord(data.release).version, '1.0.0');
+        assert.equal(asRecord(data.release).manifestSha256, Buffer.from(digest, 'hex').toString('base64'));
+        assert.equal(typeof data.deliveryId, 'string');
+        assert.equal(typeof data.attempt, 'number');
+        const seen = calls.get(installation) ?? { id: data.deliveryId as string, attempts: [] };
+        assert.equal(seen.id, data.deliveryId);
+        seen.attempts.push(data.attempt as number);
+        calls.set(installation, seen);
+        if (installation === 'retry' && data.attempt === 1) {
+          callback({ code: status.UNAVAILABLE, details: 'Temporary outage' });
+          return;
+        }
+        const disposition = installation === 'reject' ? 3 : installation === 'exhaust' ? 2 : 1;
+        callback(null, Buffer.from(toBinary(reply, create(reply, { disposition }))));
+      } catch (error) {
+        faults.push(error);
+        callback({ code: status.INTERNAL, details: 'Fixture assertion failed' });
+      }
+    },
+  });
+  const listener = await new Promise<number>((resolvePort, reject) => {
+    grpc.bindAsync('127.0.0.1:0', ServerCredentials.createInsecure(),
+      (error, port) => error ? reject(error) : resolvePort(port));
+  });
+  try {
+    writeFileSync(resolve(dir, 'subscriber-token'), token, { mode: 0o600 });
+    const dispatch = resolve(dir, 'dispatch.yml');
+    const event_consumers = Object.fromEntries(
+      ['retry', 'reject', 'exhaust', 'revoked', 'wrong-release', 'other-project'].map(name => [name, {
+        endpoint: `http://127.0.0.1:${listener}`,
+        plugin_id: 'test.consumer', version: '1.0.0', manifest_sha256: digest, token_file: 'subscriber-token',
+      }]),
+    );
+    writeFileSync(dispatch, JSON.stringify({ event_consumers }));
+    const spawn = () => launch([server, '--config', dispatch, 'plugin-event-dispatcher'],
+      { CLOUD_EVENT_DISPATCHER_DSN: dispatcherDsn.href });
+    await Promise.all([spawn(), spawn()]);
+    await until('per-subscriber delivery outcomes', () =>
+      sql(`SELECT string_agg(state,',' ORDER BY installation)
+           FROM plugin_event_deliveries d JOIN plugin_event_subscriptions s ON s.id=d.subscription
+           WHERE operation=${operation}`) === 'exhausted,rejected,acknowledged,revoked,pending');
+    assert.deepEqual(faults, []);
+    assert.deepEqual(calls.get('retry')?.attempts, [1, 2]);
+    assert.deepEqual(calls.get('reject')?.attempts, [1]);
+    assert.deepEqual(calls.get('exhaust')?.attempts, [8]);
+    assert.equal(calls.size, 3);
+    process.stdout.write('sandbox: fanout, two dispatcher replicas, safe retry, rejection, exhaustion, revoked/scope/release denial passed\n');
+  } finally {
+    grpc.forceShutdown();
+  }
 }

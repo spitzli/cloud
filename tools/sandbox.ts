@@ -17,6 +17,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
 if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin', 'rabbitmq', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
+const embeddedHosting = process.env.SPITZLI_TEST_EMBEDDED_KUBERNETES === '1' && mode === 'domain-routing';
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -204,8 +205,9 @@ try {
     'nginx', '-g', 'daemon off;', '-c', '/sandbox/nginx.conf']);
   proxyStarted = true;
 
-  const server = resolve(mode === 'baseline' ? 'target/minimal/debug/server'
-    : splitWorkerBenchmark ? 'target/release/server' : 'target/debug/server');
+  const server = resolve((embeddedHosting && process.env.SPITZLI_TEST_DISTRIBUTION_SERVER)
+    || (mode === 'baseline' ? 'target/minimal/debug/server'
+    : splitWorkerBenchmark ? 'target/release/server' : 'target/debug/server'));
   run([server, 'migrate'], { CLOUD_ADMIN_DSN: adminDsn });
   if (mode === 'baseline') {
     const before = performance.now();
@@ -905,13 +907,15 @@ try {
         const startProvider = () => launch([resolve('target/debug/kubernetes-provider')], {
           KUBE_PROVIDER_CONFIG: config, PROVIDER_LISTEN: `127.0.0.1:${providerPort}`, PROVIDER_TOKEN: token,
         });
-        const provider = await startProvider();
-        await until('Kubernetes provider listener', () => new Promise<boolean>(resolveReady => {
+        const provider = embeddedHosting ? undefined : await startProvider();
+        if (provider) await until('Kubernetes provider listener', () => new Promise<boolean>(resolveReady => {
           const connection = createConnection({ host: '127.0.0.1', port: providerPort });
           connection.once('connect', () => { connection.destroy(); resolveReady(true); });
           connection.once('error', () => resolveReady(false));
         }));
-        const providerBinding = {
+        const providerBinding: Record<string, string> = embeddedHosting ? {
+          CLOUD_EMBEDDED_KUBERNETES_CONFIG: config, CLOUD_PROVIDER_INSTANCE: instance,
+        } : {
           CLOUD_PROVIDER_ENDPOINT: `http://127.0.0.1:${providerPort}`,
           PROVIDER_TOKEN: token, CLOUD_PROVIDER_INSTANCE: instance,
         };
@@ -974,10 +978,12 @@ try {
         }
         await startProvisioningWorker();
         await succeeded(other.location, true);
-        provider.kill();
-        await provider.exited;
-        services.delete(provider);
-        await startProvider();
+        if (provider) {
+          provider.kill();
+          await provider.exited;
+          services.delete(provider);
+          await startProvider();
+        }
         run([...kube, '-n', namespace, 'delete', 'resourcequota', 'hold-pods']);
         await succeeded(created.location);
         const adminSettings = { ...base, CLOUD_ADMIN_DSN: adminDsn };

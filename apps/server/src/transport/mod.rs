@@ -1,5 +1,6 @@
 pub mod accounts;
 #[cfg(feature = "app-domains")]
+#[cfg(feature = "app-domains")]
 pub mod app_domains;
 pub mod build_hooks;
 pub mod connect;

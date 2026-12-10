@@ -108,7 +108,7 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
           AND pg_has_role(current_user, $1::name, 'USAGE')
           AND NOT EXISTS (
               SELECT 1 FROM pg_roles runtime
-              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer')
+              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher')
                 AND runtime.rolname <> $1::name
                 AND pg_has_role(current_user, runtime.oid, 'MEMBER')
           )
@@ -121,6 +121,9 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
             THEN row_security_active(to_regclass('public.github_build_reports'))
             WHEN $1::name = 'spitzli_queue_consumer'
             THEN row_security_active(to_regclass('public.plugin_queue_messages'))
+            WHEN $1::name = 'spitzli_event_dispatcher'
+            THEN row_security_active(to_regclass('public.plugin_event_deliveries'))
+              AND row_security_active(to_regclass('public.plugin_event_subscriptions'))
             WHEN $1::name = 'spitzli_event_relay'
             THEN row_security_active(to_regclass('public.plugin_event_outbox'))
             ELSE row_security_active(to_regclass('public.apps'))
@@ -959,3 +962,5 @@ impl spitzli_storage::AccountStore for PostgresStore {}
 impl spitzli_storage::LogAccessStore for PostgresStore {}
 impl spitzli_storage::CoreStore for PostgresStore {}
 impl spitzli_storage::InstallationStore for installation_config::InstallationConfig {}
+
+pub mod plugin_deliveries;

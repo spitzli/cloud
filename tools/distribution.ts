@@ -1,0 +1,168 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+const root = resolve(import.meta.dir, '..');
+
+function run(cwd: string, command: string, args: string[], capture = true): string {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'] });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} ${args[0]} failed`);
+  return result.stdout?.trim() ?? '';
+}
+
+function object(input: unknown, keys: string[]) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Expected a YAML mapping');
+  const fields = input as Record<string, unknown>;
+  for (const key of Object.keys(fields)) if (!keys.includes(key)) throw new Error(`Unknown field: ${key}`);
+  return fields;
+}
+
+function choice<const T extends string>(input: unknown, field: string, options: readonly T[]): T {
+  const value = options.find(option => option === input);
+  if (!value) throw new Error(`${field} must be one of: ${options.join(', ')}`);
+  return value;
+}
+
+function enabled(input: unknown, field: string): boolean {
+  if (input === undefined) return false;
+  if (typeof input !== 'boolean') throw new Error(`${field} must be a boolean`);
+  return input;
+}
+
+function distribution(input: unknown) {
+  const spec = object(input, ['revision', 'hosting', 'cache', 'queue', 'app_domains', 'domain_routes', 'zitadel', 'files']);
+  const hosting = choice(spec.hosting ?? 'none', 'hosting', ['none', 'kubernetes-embedded', 'kubernetes-remote', 'docker-remote', 'external']);
+  const cache = choice(spec.cache ?? 'memory', 'cache', ['memory', 'dragonfly']);
+  const queue = choice(spec.queue ?? 'database', 'queue', ['database', 'rabbitmq']);
+  const domains = enabled(spec.app_domains, 'app_domains');
+  const zitadel = enabled(spec.zitadel, 'zitadel');
+  const files = enabled(spec.files, 'files');
+  const externalRoutes = enabled(spec.domain_routes, 'domain_routes');
+  if (externalRoutes && hosting !== 'external') throw new Error('domain_routes is for external hosting profiles');
+  if (domains && !hosting.startsWith('kubernetes-') && !externalRoutes) {
+    throw new Error('app_domains requires a hosting provider with domain_routes');
+  }
+  if (spec.revision !== undefined && (typeof spec.revision !== 'string' || !/^[a-f0-9]{40}$/.test(spec.revision))) {
+    throw new Error('revision must be a full Git commit SHA');
+  }
+  const revision = run(root, 'git', ['rev-parse', 'HEAD']);
+  if (spec.revision !== undefined && revision !== spec.revision) {
+    throw new Error(`Check out the requested source revision ${spec.revision} before building`);
+  }
+  const features = ['postgres'];
+  if (domains) features.push('app-domains');
+  if (cache === 'dragonfly') features.push('dragonfly');
+  if (queue === 'rabbitmq') features.push('rabbitmq');
+  if (zitadel) features.push('zitadel');
+  if (files) features.push('file-prototype');
+  if (hosting === 'kubernetes-embedded') features.push('kubernetes');
+  const provider = hosting === 'docker-remote' ? 'docker-provider' : hosting === 'kubernetes-remote' ? 'kubernetes-provider' : null;
+  const roles = [
+    { name: 'api', command: ['server'], replicas: 1 },
+    ...(hosting === 'none' ? [] : [{ name: 'provisioning', command: ['server', 'worker'], replicas: 1 }]),
+    ...(domains ? [{ name: 'domain-routes', command: ['server', 'domain-route-worker'], replicas: 1 }] : []),
+    { name: 'event-dispatcher', command: ['server', 'plugin-event-dispatcher'], replicas: 0 },
+    { name: 'event-relay', command: ['server', 'plugin-event-relay'], replicas: 0 },
+    ...(provider ? [{ name: 'hosting-provider', command: [provider], replicas: 1 }] : []),
+  ];
+  return { revision, hosting, cache, queue, app_domains: domains, domain_routes: hosting.startsWith('kubernetes-') || externalRoutes, zitadel, files, features, provider, roles };
+}
+
+const save = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
+
+async function checksum(path: string) {
+  const hash = createHash('sha256');
+  const reader = Bun.file(path).stream().getReader();
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    hash.update(chunk.value);
+  }
+  return hash.digest('hex');
+}
+
+function localTarget() {
+  const override = process.env.SPITZLI_DISTRIBUTION_TARGET_DIR;
+  return override ? resolve(override) : join(root, 'target', 'distribution-build');
+}
+
+async function build(plan: ReturnType<typeof distribution>, output: string, profile: 'release' | 'debug') {
+  if (existsSync(output)) throw new Error('Output already exists');
+  const scratch = mkdtempSync(join(tmpdir(), 'spitzli-distribution-'));
+  const checkout = join(scratch, 'source');
+  let staging: string | undefined;
+  try {
+    run(root, 'git', ['worktree', 'add', '--detach', checkout, plan.revision]);
+    run(checkout, 'git', ['submodule', 'update', '--init', '--recursive'], false);
+    staging = mkdtempSync(join(dirname(output), '.spitzli-dist-'));
+    const buildKey = createHash('sha256')
+      .update(JSON.stringify([plan.revision, plan.features, plan.provider]))
+      .digest('hex');
+    const target = join(localTarget(), buildKey);
+    const cargoArgs = ['--locked', '-p', 'server', '--no-default-features', '--features', plan.features.map(feature => `server/${feature}`).join(',')];
+    if (plan.provider) cargoArgs.push('-p', plan.provider);
+    run(checkout, 'cargo', ['build', ...cargoArgs, '--target-dir', target, ...(profile === 'release' ? ['--release'] : [])], false);
+    const files = ['server', ...(plan.provider ? [plan.provider] : [])];
+    for (const file of files) cpSync(join(target, profile, file), join(staging, file), { errorOnExist: true });
+    const baseConfig = {
+      database: { backend: 'postgres' },
+      cache: plan.cache === 'memory' ? { backend: 'memory' } : { backend: 'dragonfly', url: 'rediss://cache.example.net:6379/0', password_file: '/run/secrets/spitzli-cache' },
+      event_queue: plan.queue === 'database' ? { backend: 'database' } : { backend: 'rabbitmq', queue: 'spitzli-plugin-events', uri_file: '/run/secrets/spitzli-rabbitmq' },
+      ...(plan.app_domains ? { app_domains: { dns_resolver: '127.0.0.1:53' } } : {}),
+    };
+    save(join(staging, 'cloud.yml'), baseConfig);
+    run(staging, join(staging, 'server'), ['--config', 'cloud.yml', 'check-config']);
+    save(join(staging, 'processes.json'), plan.roles);
+    const launcher = `#!/usr/bin/env bash
+set -euo pipefail
+cd -- "\$(dirname -- "\$0")"
+case "\${1:-}" in
+  api) shift; exec ./server --config cloud.yml api "\$@" ;;
+  combined) shift; exec ./server --config cloud.yml "\$@" ;;
+  provisioning) shift; exec ./server --config cloud.yml worker "\$@" ;;
+  ${plan.app_domains ? 'domain-routes) shift; exec ./server --config cloud.yml domain-route-worker "$@" ;;' : ''}
+  event-dispatcher) shift; exec ./server --config cloud.yml plugin-event-dispatcher "$@" ;;
+  event-relay) shift; exec ./server --config cloud.yml plugin-event-relay "\$@" ;;
+  ${plan.provider ? `hosting-provider) shift; exec ./${plan.provider} "$@" ;;` : ''}
+  *) echo 'Usage: ./start ROLE' >&2; exit 2 ;;
+esac
+`;
+    writeFileSync(join(staging, 'start'), launcher);
+    chmodSync(join(staging, 'start'), 0o755);
+    for (const file of ['Cargo.lock', 'LICENSE', 'NOTICE']) cpSync(join(checkout, file), join(staging, file));
+    writeFileSync(join(staging, 'dependencies.txt'), run(checkout, 'cargo', ['tree', ...cargoArgs, '-e', 'normal', '--prefix', 'indent']) + '\n');
+    save(join(staging, 'distribution.lock.json'), {
+      ...plan, build_profile: profile,
+      toolchain: run(checkout, 'rustc', ['-vV']),
+      submodules: run(checkout, 'git', ['submodule', 'status', '--recursive']).split('\n').map(line => line.trim()).filter(Boolean),
+    });
+    const entries = readdirSync(staging).sort();
+    const sums = await Promise.all(entries.map(async file => `${await checksum(join(staging!, file))}  ${file}`));
+    writeFileSync(join(staging, 'SHA256SUMS'), sums.join('\n') + '\n');
+    renameSync(staging, output);
+    staging = undefined;
+    process.stdout.write(output + '\n');
+  } finally {
+    if (staging) rmSync(staging, { recursive: true, force: true });
+    if (existsSync(checkout) && lstatSync(checkout).isDirectory()) run(root, 'git', ['worktree', 'remove', '--force', checkout]);
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+try {
+  const [command, spec, output, flag, ...rest] = process.argv.slice(2);
+  if (!spec || rest.length || (command === 'plan' && output) ||
+      (command === 'build' && (!output || (flag !== undefined && flag !== '--debug'))) ||
+      (command !== 'plan' && command !== 'build')) {
+    throw new Error('Usage: bun tools/distribution.ts plan SPEC.yml | build SPEC.yml OUTPUT [--debug]');
+  }
+  const plan = distribution(Bun.YAML.parse(await Bun.file(spec).text()));
+  if (command === 'plan') process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
+  else await build(plan, resolve(output!), flag === '--debug' ? 'debug' : 'release');
+} catch (error) {
+  process.stderr.write(`Distribution: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+}

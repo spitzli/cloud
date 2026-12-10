@@ -9,10 +9,9 @@ use wire::{
     queue::QueueMessage,
 };
 
-fn message(pending: &PendingEvent) -> QueueMessage {
+pub fn event(pending: &PendingEvent) -> Event {
     let message_id = pending.operation.to_string();
-    let topic = "spitzli.plugin.events.v1.AppProvisioned";
-    let event = Event {
+    Event {
         event_id: message_id.clone(),
         scope: Some(Scope {
             target: Some(Target::ProjectId(pending.project.to_string())),
@@ -22,20 +21,26 @@ fn message(pending: &PendingEvent) -> QueueMessage {
             nanos: 0,
         }),
         payload: Some(prost_types::Any {
-            type_url: format!("type.googleapis.com/{topic}"),
+            type_url: format!("type.googleapis.com/{TOPIC}"),
             value: AppProvisioned {
                 app_id: pending.app.to_string(),
-                operation_id: message_id.clone(),
+                operation_id: message_id,
             }
             .encode_to_vec(),
         }),
         context: Some(wire::provider_common::RequestContext {
             request_id: format!("{:032x}", pending.operation),
         }),
-    };
+    }
+}
+
+const TOPIC: &str = "spitzli.plugin.events.v1.AppProvisioned";
+
+fn message(pending: &PendingEvent) -> QueueMessage {
+    let event = event(pending);
     QueueMessage {
-        message_id,
-        topic: topic.into(),
+        message_id: event.event_id.clone(),
+        topic: TOPIC.into(),
         payload: event.encode_to_vec(),
     }
 }

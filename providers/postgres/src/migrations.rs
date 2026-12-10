@@ -210,6 +210,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "plugin_queue_messages",
         sql: include_str!("../migrations/0042_plugin_queue_messages.sql"),
     },
+    Migration {
+        version: 43,
+        name: "plugin_event_deliveries",
+        sql: include_str!("../migrations/0043_plugin_event_deliveries.sql"),
+    },
 ];
 
 impl Migration {

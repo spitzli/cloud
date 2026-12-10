@@ -1,14 +1,10 @@
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Read as _,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, fs, io::Read as _, path::Path, sync::Arc};
+#[cfg(feature = "zitadel")]
 use zitadel_identity_provider::management::ManagementConfig;
 
 use anyhow::Context as _;
 use cache_contract::{JwksCache, MemoryJwksCache};
+#[cfg(feature = "dragonfly")]
 use dragonfly_cache_provider::DragonflyJwksCache;
 use serde::Deserialize;
 use server::{
@@ -18,6 +14,9 @@ use server::{
     storage::file_config::FileStorageConfig,
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
+#[cfg(feature = "dragonfly")]
+use std::path::PathBuf;
+#[cfg(feature = "dragonfly")]
 use url::Url;
 
 #[derive(Default, Deserialize)]
@@ -28,6 +27,7 @@ pub struct Config {
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
     pub operator_identity: Option<OperatorIdentityConfig>,
+    #[cfg(feature = "zitadel")]
     pub identity_management: Option<ManagementConfig>,
     pub identity_plugins: BTreeMap<String, crate::identity_plugins::Installation>,
     pub identity_provider: crate::identity_plugins::Selection,
@@ -36,10 +36,12 @@ pub struct Config {
     pub extensions: Vec<ExtensionFiles>,
     pub builds: Option<BuildConfig>,
     pub github_console: Option<GithubConsoleConfig>,
+    #[cfg(feature = "app-domains")]
     pub app_domains: Option<spitzli_app_domains::Settings>,
     pub workload_exchange: bool,
     pub file_storage: Option<FileStorageConfig>,
     pub event_queue: Option<EventQueue>,
+    pub event_consumers: BTreeMap<String, crate::event_dispatch::Settings>,
     #[serde(rename = "plugin_events")]
     _plugin_events: Option<bool>,
 }
@@ -60,7 +62,10 @@ impl Default for Database {
 #[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventQueue {
     Database {},
-    Memory { capacity: usize },
+    Memory {
+        capacity: usize,
+    },
+    #[cfg(feature = "rabbitmq")]
     Rabbitmq(rabbitmq_queue_provider::Settings),
 }
 
@@ -68,7 +73,11 @@ pub enum EventQueue {
 #[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
 enum Cache {
     Memory {},
-    Dragonfly { url: String, password_file: PathBuf },
+    #[cfg(feature = "dragonfly")]
+    Dragonfly {
+        url: String,
+        password_file: PathBuf,
+    },
 }
 
 impl Config {
@@ -123,14 +132,20 @@ impl Config {
                 None => anyhow::anyhow!("invalid server YAML"),
             })?;
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        #[cfg(feature = "dragonfly")]
         if let Some(Cache::Dragonfly { password_file, .. }) = &mut config.cache {
             *password_file = directory.join(&*password_file);
         }
+        #[cfg(feature = "rabbitmq")]
         if let Some(EventQueue::Rabbitmq(queue)) = &mut config.event_queue {
             queue.resolve_paths(directory);
         }
+        #[cfg(feature = "zitadel")]
         if let Some(management) = &mut config.identity_management {
             management.resolve_paths(directory);
+        }
+        for consumer in config.event_consumers.values_mut() {
+            consumer.resolve_paths(directory);
         }
         for plugin in config.identity_plugins.values_mut() {
             plugin.resolve_paths(directory);
@@ -169,6 +184,7 @@ impl Config {
     pub fn jwks_cache(&self) -> anyhow::Result<Arc<dyn JwksCache>> {
         match &self.cache {
             None | Some(Cache::Memory {}) => Ok(Arc::new(MemoryJwksCache::default())),
+            #[cfg(feature = "dragonfly")]
             Some(Cache::Dragonfly { url, password_file }) => {
                 let url = dragonfly_url(url, password_file)?;
                 Ok(Arc::new(DragonflyJwksCache::new(url.as_str())?))
@@ -206,6 +222,7 @@ pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
     Ok(settings.into())
 }
 
+#[cfg(feature = "dragonfly")]
 fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
     let mut url = Url::parse(url).map_err(|_| anyhow::anyhow!("invalid cache.url"))?;
     anyhow::ensure!(
@@ -280,7 +297,9 @@ projects:
 
     #[test]
     fn config_selects_a_backend_and_rejects_unknown_fields() {
+        #[cfg(feature = "dragonfly")]
         let config: Config = yaml_serde::from_str("cache:\n  backend: dragonfly\n  url: redis://127.0.0.1:6379/0\n  password_file: cache-password").unwrap();
+        #[cfg(feature = "dragonfly")]
         assert!(matches!(config.cache, Some(Cache::Dragonfly { .. })));
         let example: Config =
             yaml_serde::from_str(include_str!("../../../cloud.example.yml")).unwrap();
@@ -305,6 +324,7 @@ projects:
             yaml_serde::from_str::<Config>("cache: {backend: memory, url: unexpected}").is_err()
         );
         assert!(yaml_serde::from_str::<Config>("cache: {backend: unknown}").is_err());
+        #[cfg(feature = "dragonfly")]
         assert!(
             dragonfly_url("redis://:inline@127.0.0.1:6379/0", Path::new("unused"))
                 .unwrap_err()

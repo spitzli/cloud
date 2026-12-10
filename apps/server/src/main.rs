@@ -18,8 +18,8 @@ use server::{
     identity::{Identity, IdentityBinding},
     storage::{CoreStore, ExtensionChange, InstallationStore, ProviderState},
     transport::{
-        accounts, app_domains, build_hooks, connect, file_areas, github_console, http, mcp,
-        mcp_delegations, rpc, socket, workload_exchange,
+        accounts, build_hooks, connect, file_areas, github_console, http, mcp, mcp_delegations,
+        rpc, socket, workload_exchange,
     },
 };
 use tokio::sync::watch;
@@ -30,6 +30,7 @@ use wire::cloud::{AppId, OperationId, ProjectId};
 use wire::hosting::Capabilities;
 
 mod config;
+mod event_dispatch;
 mod identity_plugins;
 
 const INSTANCE: &str = "reference-container-v1";
@@ -143,20 +144,23 @@ async fn main() -> anyhow::Result<()> {
             .await?;
             let organization_connector = identities.organizations(&config.identity_provider)?;
             let administration = identities.administration(&config.identity_provider)?;
+            #[cfg(feature = "zitadel")]
             anyhow::ensure!(
                 administration.is_none() || config.identity_management.is_none(),
                 "configure only one identity settings provider"
             );
-            let identity_management = config
+            #[cfg(feature = "zitadel")]
+            let administration = config
                 .identity_management
                 .map(identity_plugins::embedded_management)
-                .transpose()?;
+                .transpose()?
+                .or(administration);
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
                 operator,
                 plugins,
-                administration.or(identity_management),
+                administration,
                 organization_connector,
             )?;
             let shutdown = process_shutdown()?;
@@ -355,6 +359,17 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut config = config::Config::load(config_path.as_deref())?;
+    if command.as_deref() == Some("check-config") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH check-config"
+        );
+        config.worker_concurrency()?;
+        config.identity_issuer()?;
+        ConfiguredExtension::load_all(config.take_extensions())?;
+        return Ok(());
+    }
+    #[cfg(feature = "app-domains")]
     if command.as_deref() == Some("domain-route-worker") {
         anyhow::ensure!(
             args.next().is_none(),
@@ -386,6 +401,31 @@ async fn main() -> anyhow::Result<()> {
         )
         .await;
     }
+    #[cfg(not(feature = "app-domains"))]
+    anyhow::ensure!(
+        command.as_deref() != Some("domain-route-worker"),
+        "this build excludes app-domains"
+    );
+    if command.as_deref() == Some("plugin-event-dispatcher") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH plugin-event-dispatcher"
+        );
+        let signal = process_shutdown()?;
+        let store = spitzli_postgres::plugin_deliveries::PluginDeliveries::open(&env::var(
+            "CLOUD_EVENT_DISPATCHER_DSN",
+        )?)
+        .await?;
+        let (stop, receiver) = watch::channel(());
+        return drain_worker(
+            "plugin event dispatcher",
+            signal,
+            stop,
+            event_dispatch::run(std::mem::take(&mut config.event_consumers), store, receiver),
+            Duration::from_secs(14),
+        )
+        .await;
+    }
     if command.as_deref() == Some("plugin-event-relay") {
         anyhow::ensure!(
             args.next().is_none(),
@@ -398,6 +438,7 @@ async fn main() -> anyhow::Result<()> {
             config::EventQueue::Database {} => {
                 Box::new(spitzli_postgres::plugin_queue::PostgresQueue::open(&dsn).await?)
             }
+            #[cfg(feature = "rabbitmq")]
             config::EventQueue::Rabbitmq(settings) => {
                 Box::new(rabbitmq_queue_provider::RabbitMq::open(settings)?)
             }
@@ -662,6 +703,7 @@ async fn main() -> anyhow::Result<()> {
             || (rest_enabled && identity.as_ref().is_some_and(Identity::accounts_enabled)),
         "workload exchange requires the account REST API"
     );
+    #[cfg(feature = "app-domains")]
     let app_domains = if rest_enabled && identity.is_some() {
         match config.app_domains.take() {
             Some(settings) => Some(
@@ -737,8 +779,9 @@ async fn main() -> anyhow::Result<()> {
             if config.workload_exchange {
                 router = router.merge(workload_exchange::router(store.clone())?);
             }
+            #[cfg(feature = "app-domains")]
             if let Some(domains) = app_domains {
-                router = router.merge(app_domains::router(
+                router = router.merge(server::transport::app_domains::router(
                     store.clone(),
                     identity.clone(),
                     domains.reservations,
@@ -907,6 +950,26 @@ fn local_address(name: &str, fallback: &str) -> anyhow::Result<SocketAddr> {
 async fn configured_provider() -> anyhow::Result<Option<Box<dyn Provider>>> {
     let endpoint = env::var("CLOUD_PROVIDER_ENDPOINT").ok();
     let fixture = env::var("FIXTURE_DSN").ok();
+    if let Some(path) = env::var_os("CLOUD_EMBEDDED_KUBERNETES_CONFIG") {
+        anyhow::ensure!(
+            endpoint.is_none() && fixture.is_none(),
+            "choose one hosting provider per Core process"
+        );
+        #[cfg(feature = "kubernetes")]
+        {
+            if rustls::crypto::CryptoProvider::get_default().is_none() {
+                let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            }
+            return Ok(Some(Box::new(
+                kubernetes_provider::Kubernetes::open(std::path::Path::new(&path)).await?,
+            )));
+        }
+        #[cfg(not(feature = "kubernetes"))]
+        {
+            drop(path);
+            anyhow::bail!("this build excludes embedded Kubernetes");
+        }
+    }
     match (endpoint, fixture) {
         (Some(_), Some(_)) => anyhow::bail!("choose one provider for this installation"),
         (Some(endpoint), None) => Ok(Some(Box::new(Remote::new(

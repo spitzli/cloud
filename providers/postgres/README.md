@@ -35,3 +35,57 @@ Acknowledgement releases the payload and retains the ID, topic and SHA-256
 digest to recognize late publisher retries. Storage grows by one such record
 per distinct event. The current backend provides one competing-consumer queue
 per installation.
+
+### Deliver Core events to plugins
+
+Apply schema 43 and enable `plugin_events` in the installation configuration.
+PostgreSQL creates a delivery row for each matching live project grant in the
+same transaction as the committed outbox event. This works independently of
+whether the external event relay uses PostgreSQL, RabbitMQ or is stopped.
+The only event currently emitted is `AppProvisioned`.
+
+Create a `spitzli_event_dispatcher` NOLOGIN group, apply
+`plugin-event-dispatcher-grants.sql` as schema owner and provision a dedicated
+login in that group. Give only the dispatcher this login through
+`CLOUD_EVENT_DISPATCHER_DSN`. Subscriber processes receive only their private
+gRPC transport token, which is read from a file owned by the dispatcher user
+with permissions 0600 or 0400.
+
+```yaml
+event_consumers:
+  invoices:
+    plugin_id: example.invoices
+    version: 1.0.0
+    manifest_sha256: "<64 hex characters from the approved release>"
+    endpoint: https://invoices.internal.example
+    token_file: /run/secrets/invoices-event-token
+```
+
+Start `server --config cloud.yml plugin-event-dispatcher`. As database owner,
+grant a reviewed release explicitly for a project. The following example uses
+psql variables. Set them to the approved values before executing it.
+
+```sql
+INSERT INTO plugin_event_subscriptions (project, installation, plugin_id, version, manifest_sha256)
+SELECT id, :'installation', :'plugin_id', :'version', decode(:'digest', 'hex')
+FROM projects WHERE id = :'project_id'::bigint
+RETURNING id;
+
+UPDATE plugin_event_subscriptions SET revoked_at=clock_timestamp()
+WHERE id=:'subscription_id'::bigint AND revoked_at IS NULL;
+```
+
+Revocation cancels pending rows and fences late receipts. A call already
+admitted may finish. Regranting creates a new subscription for future events.
+On project transfer, explicitly review project-scoped grants. Existing
+subscriptions attach to the project ID. The Core installation owner manages
+these grants and reviews the destination and release together.
+
+Each attempt uses private `EventConsumer.Deliver`. A timeout, transport failure
+or retry receipt reschedules the same delivery ID with bounded backoff.
+Consumers must deduplicate effects durably using that ID. A rejection or eight
+failed attempts leaves a terminal row in `plugin_event_deliveries`. Workers
+also mark a crashed final attempt exhausted after its lease expires. Terminal
+rows are retained for operator inspection. This release has no automatic replay
+or pruning. Reconcile retained rows and review their retention in your
+installation's database operations.

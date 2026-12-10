@@ -1,0 +1,7 @@
+# Optional: pin a full Core commit in revision for repeat builds.
+hosting: kubernetes-embedded
+cache: memory
+queue: database
+app_domains: true
+zitadel: false
+files: false

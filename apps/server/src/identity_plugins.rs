@@ -267,7 +267,7 @@ fn read_manifest(path: &Path) -> anyhow::Result<PluginManifest> {
         .map_err(|error| anyhow::anyhow!("invalid plugin YAML at {:?}", error.location()))
 }
 
-fn credential(path: &Path) -> anyhow::Result<String> {
+pub(crate) fn credential(path: &Path) -> anyhow::Result<String> {
     let file = File::open(path)?;
     let metadata = file.metadata()?;
     ensure!(
@@ -280,10 +280,12 @@ fn credential(path: &Path) -> anyhow::Result<String> {
     file.take(1027).read_to_string(&mut token)?;
     let trimmed = token.trim_end_matches(['\r', '\n']).len();
     token.truncate(trimmed);
+    ensure!(token.len() <= 1024, "plugin credential exceeds 1 KiB");
     Ok(token)
 }
 
 /// Construct the deployment-selected identity adapter at the executable boundary.
+#[cfg(feature = "zitadel")]
 pub fn embedded_management(
     config: zitadel_identity_provider::management::ManagementConfig,
 ) -> anyhow::Result<IdentityManagement> {

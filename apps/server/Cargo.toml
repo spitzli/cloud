@@ -10,7 +10,11 @@ workspace = true
 
 [features]
 default = ["fixture", "postgres", "runtime-adapters"]
-runtime-adapters = ["app-domains", "dep:dragonfly-cache-provider", "dep:rabbitmq-queue-provider", "dep:zitadel-identity-provider"]
+runtime-adapters = ["app-domains", "dragonfly", "rabbitmq", "zitadel"]
+dragonfly = ["dep:dragonfly-cache-provider"]
+rabbitmq = ["dep:rabbitmq-queue-provider"]
+zitadel = ["dep:zitadel-identity-provider"]
+kubernetes = ["dep:kubernetes-provider"]
 app-domains = ["dep:spitzli-app-domains"]
 postgres = ["dep:spitzli-postgres"]
 fixture = ["provider/fixture"]
@@ -28,6 +32,7 @@ buffa = { version = "=0.9.1", features = ["json"] }
 connectrpc = { version = "=0.9.1", default-features = false, features = ["axum", "json"] }
 futures-util.workspace = true
 iam.workspace = true
+kubernetes-provider = { path = "../../providers/kubernetes", optional = true }
 jsonwebtoken = { workspace = true, features = ["use_pem"] }
 jsonschema.workspace = true
 prost.workspace = true
@@ -79,4 +84,4 @@ tokio-postgres.workspace = true
 [[bin]]
 name = "server"
 path = "src/main.rs"
-required-features = ["postgres", "runtime-adapters"]
+required-features = ["postgres"]

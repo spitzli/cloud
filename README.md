@@ -110,3 +110,34 @@ so repeating a push of identical module content reuses the same commits.
 
 
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.
+
+## Build a distribution
+
+```sh
+bun tools/distribution.ts plan distribution.example.yml
+bun tools/distribution.ts build distribution.example.yml ./target/my-distribution
+(cd target/my-distribution && sha256sum -c SHA256SUMS)
+```
+
+The builder uses a temporary checkout of the selected Core commit and its
+pinned submodules. It emits the binaries, their configuration template,
+process commands, Cargo lockfile, dependency inventory and SHA-256 checksums.
+Builds default to release mode. Use `--debug` for local verification. Set
+`revision` to the full Core SHA to require that exact checkout.
+
+The default uses PostgreSQL, memory cache and the PostgreSQL event queue.
+`hosting` can select an embedded Kubernetes adapter, a separate Kubernetes or
+Docker binary, an external hosting endpoint, or no hosting. Enable
+`app_domains` only with a hosting adapter that supports domain routes.
+For an external adapter, declare `domain_routes: true` to select the feature.
+Core checks the provider's actual advertised capability when it starts.
+The file adapter selection enables the existing File Storage prototype.
+
+Fill in `cloud.yml` and provide each process with its own database credentials
+and configuration. For embedded Kubernetes set
+`CLOUD_EMBEDDED_KUBERNETES_CONFIG` to the Kubernetes provider configuration
+path and set the matching `CLOUD_PROVIDER_INSTANCE` for API and workers.
+Use `./start combined` for API plus provisioning in one process or run
+`./start api` and `./start provisioning` independently. Domain routing and
+event workers have their own process roles. The launcher uses its bundle
+directory as its working directory. Use absolute paths for external configs.
