@@ -16,6 +16,18 @@ try {
 				'content',
 				'Spitzli Design'
 			);
+			await expect(crawlerPage.locator('meta[property="og:locale"]')).toHaveAttribute(
+				'content',
+				'en_US'
+			);
+			await expect(crawlerPage.locator('meta[property="og:description"]')).toHaveAttribute(
+				'content',
+				'Components, design tokens and guidelines for Spitzli Cloud.'
+			);
+			await expect(crawlerPage.locator('meta[name="twitter:description"]')).toHaveAttribute(
+				'content',
+				'Components, design tokens and guidelines for Spitzli Cloud.'
+			);
 			await expect(crawlerPage.locator('meta[property="og:type"]')).toHaveAttribute(
 				'content',
 				'website'
@@ -30,7 +42,7 @@ try {
 			);
 			await expect(crawlerPage.locator('meta[property="og:image"]')).toHaveAttribute(
 				'content',
-				'https://ui.spitzli.cloud/spitzli/design-og.png'
+				'https://ui.spitzli.cloud/spitzli/design-og-en.png'
 			);
 			await expect(crawlerPage.locator('meta[property="og:image:alt"]')).toHaveAttribute(
 				'content',
@@ -50,13 +62,13 @@ try {
 			);
 			await expect(crawlerPage.locator('meta[name="twitter:image"]')).toHaveAttribute(
 				'content',
-				'https://ui.spitzli.cloud/spitzli/design-og.png'
+				'https://ui.spitzli.cloud/spitzli/design-og-en.png'
 			);
 		}
 	} finally {
 		await crawler.close();
 	}
-	const image = await page.request.get(new URL('/spitzli/design-og.png', base).href);
+	const image = await page.request.get(new URL('/spitzli/design-og-en.png', base).href);
 	assert.equal(image.status(), 200);
 	assert.match(image.headers()['content-type'] ?? '', /^image\/png/);
 	const png = await image.body();

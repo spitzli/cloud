@@ -17,7 +17,7 @@
 
 <section class="rounded-xl bg-background p-8 text-foreground" aria-label="UI foundation">
 	<h1 class="mb-2 text-xl font-semibold">Spitzli Design</h1>
-	<p class="mb-6 text-sm text-muted-foreground">Bausteine für Spitzli Cloud</p>
+	<p class="mb-6 text-sm text-muted-foreground">Building blocks for Spitzli Cloud</p>
 	<Button
 		{disabled}
 		{variant}

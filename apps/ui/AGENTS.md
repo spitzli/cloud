@@ -4,6 +4,12 @@ Svelte 5 + SvelteKit 3 + Tailwind 4. Bun 1.4.3 is the package manager and
 runtime for local scripts, builds and story tests. This is tooling groundwork,
 not the finished console. Do not change the existing `packages/ui` plugin API.
 
+## Public language
+
+Use English for UI copy, documentation shown in the product, social metadata,
+image text and alternative text. Use `en_US` for Open Graph. The language of a
+conversation does not change the product language; only localize when requested.
+
 ## Shared working agreement
 
 Read the [shared contribution guide](README.md#shared-contribution-guide-humans-and-agents)

@@ -10,7 +10,7 @@ try {
 	await page.goto(new URL('./og-image.html', import.meta.url).href);
 	await page.evaluate(() => document.fonts.ready);
 	await page.screenshot({
-		path: fileURLToPath(new URL('../static/spitzli/design-og.png', import.meta.url))
+		path: fileURLToPath(new URL('../static/spitzli/design-og-en.png', import.meta.url))
 	});
 } finally {
 	await browser.close();
