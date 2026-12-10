@@ -19,12 +19,14 @@
 		"storybook": "bunx --bun --no-install storybook dev --host 127.0.0.1 -p 6006 --disable-telemetry",
 		"build-storybook": "bunx --bun --no-install storybook build --disable-telemetry",
 		"test:stories": "bunx --bun --no-install vitest run --project=storybook",
-		"test:stories:watch": "bunx --bun --no-install vitest --project=storybook"
+		"test:stories:watch": "bunx --bun --no-install vitest --project=storybook",
+		"smoke": "bun tools/smoke.ts"
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
 		"@fontsource-variable/geist": "5.3.1",
 		"@lucide/svelte": "1.89.0",
+		"@playwright/test": "1.65.2",
 		"@storybook/addon-a11y": "11.0.4",
 		"@storybook/addon-docs": "11.0.4",
 		"@storybook/addon-mcp": "11.0.4",

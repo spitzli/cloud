@@ -17,6 +17,7 @@ bun run ui:lint
 bun run ui:test                  # real Chromium interactions + axe
 bun run ui:build
 bun run ui:storybook:build       # apps/ui/storybook-static
+bun run --cwd apps/ui smoke https://ui.spitzli.cloud
 ```
 
 Install Chromium once with `cd apps/ui && bunx --no-install playwright install chromium`.
@@ -43,6 +44,9 @@ Do not add another package lock. The root Bun workspace lock is authoritative.
   replacements. Pick forms/tables libraries for an actual feature, not in advance.
 
 The upstream destructive token was darkened after axe found insufficient contrast.
+CI also starts the read-only container and checks interactions, MDX and autodocs
+in Chromium, catching failures that a successful bundle alone does not detect.
+
 Ten foundation stories cover interaction, keyboard activation, disabled state,
 light/dark and the upstream button variants. They do not prove future product
 accessibility; each new component needs its own states and checks.

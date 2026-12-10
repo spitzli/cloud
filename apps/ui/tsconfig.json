@@ -10,6 +10,7 @@
 		"prettier.config.js",
 		"eslint.config.js",
 		".storybook/**/*.ts",
-		"vitest.shims.d.ts"
+		"vitest.shims.d.ts",
+		"tools/**/*.ts"
 	]
 }
