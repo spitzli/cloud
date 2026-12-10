@@ -1,6 +1,6 @@
-<svelte:head><title>Spitzli UI workbench</title></svelte:head>
+<svelte:head><title>Spitzli Design</title></svelte:head>
 <main class="p-8">
-	<h1 class="text-xl font-semibold">Spitzli UI workbench</h1>
+	<h1 class="text-xl font-semibold">Spitzli Design</h1>
 	<p class="mt-2">
 		Component development lives in <a class="underline" href="https://ui.spitzli.cloud">
 			Storybook

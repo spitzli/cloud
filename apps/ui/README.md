@@ -1,4 +1,4 @@
-# Spitzli UI workbench
+# Spitzli Design
 
 Svelte 5, SvelteKit 3, Tailwind 4 and Storybook 11, with Bun 1.4.3. Hosted at
 <https://ui.spitzli.cloud>. This prepares UI development; the foundation stories
@@ -29,15 +29,15 @@ Do not add another package lock. The root Bun workspace lock is authoritative.
 ## Established building blocks
 
 - [shadcn-svelte](https://www.shadcn-svelte.com/docs): initialized with the
-  neutral Nova preset and one upstream button. `components.json` and the shared
+  Nova component structure and one upstream button. `components.json` and the shared
   Tailwind stylesheet are ready. Add only needed primitives with
   `bunx --no-install shadcn-svelte add <component>` from this directory.
   That upstream CLI officially supports Node, so it is intentionally not forced
   onto Bun. Bun still installs and locks dependencies.
 - [Bits UI](https://www.bits-ui.com/): shadcn's base for complex interactive
   primitives. Do not invent dialog focus management, menus or combobox behavior.
-- [Lucide](https://lucide.dev/): installed Svelte icons. Geist is self-hosted.
-  Neither the seed font nor these neutral colors finalize Spitzli branding.
+- [Lucide](https://lucide.dev/): installed Svelte icons. Stack Sans Text/Headline and the Spitzli icon are
+  reused from the existing login branding and self-hosted (font license included).
 - Official Storybook Docs, Accessibility, Vitest/Playwright and MCP addons.
   React/ReactDOM are Storybook documentation dependencies, not the app framework.
 - When the first networked stories arrive, use MSW rather than handwritten fetch
@@ -47,9 +47,18 @@ The upstream destructive token was darkened after axe found insufficient contras
 CI also starts the read-only container and checks interactions, MDX and autodocs
 in Chromium, catching failures that a successful bundle alone does not detect.
 
-Ten foundation stories cover interaction, keyboard activation, disabled state,
+Eleven foundation stories cover interaction, keyboard activation, disabled state,
 light/dark and the upstream button variants. They do not prove future product
 accessibility; each new component needs its own states and checks.
+
+## Appearance
+
+The canvas starts dark. Use the toolbar's theme menu to switch between `dark`
+and `light`; it changes the document-level theme and the full canvas background.
+Stories named Dark/Light pin their theme for reproducible checks. The manager and
+documentation use the dark Spitzli Design theme; components use the shared
+light/dark Tailwind tokens. Stack Sans, the icon and the palette come from the
+existing Spitzli login brand. Use `/ui-review` for a rendered component review.
 
 ## Shared contribution guide: humans and agents
 

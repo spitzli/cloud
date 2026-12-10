@@ -44,11 +44,12 @@
 		await expect(args.onclick).not.toHaveBeenCalled();
 	}}
 />
-<Story name="Dark" args={{ dark: true }} />
+<Story name="Dark" globals={{ theme: 'dark' }} />
+<Story name="Light" globals={{ theme: 'light' }} />
 <Story name="Outline" args={{ variant: 'outline' }} />
 <Story name="Secondary" args={{ variant: 'secondary' }} />
 <Story name="Ghost" args={{ variant: 'ghost' }} />
 <Story name="Destructive" args={{ variant: 'destructive' }} />
 <Story name="Link" args={{ variant: 'link' }} />
 
-<Story name="Dark destructive" args={{ dark: true, variant: 'destructive' }} />
+<Story name="Dark destructive" globals={{ theme: 'dark' }} args={{ variant: 'destructive' }} />

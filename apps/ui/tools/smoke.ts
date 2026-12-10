@@ -18,13 +18,26 @@ try {
 	await page.getByRole('button', { name: 'Run interaction' }).click();
 	await expect(page.getByRole('status')).toHaveText('Interactions: 2');
 
+	await expect(page.locator('html')).toHaveClass(/dark/);
+	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+
+	await page.goto(new URL('/?path=/story/stories-foundation--default', base).href);
+	await expect(page.getByRole('link', { name: 'Spitzli Design', exact: true })).toBeVisible();
+	const canvas = page.frameLocator('#storybook-preview-iframe');
+	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+	await page.getByRole('button', { name: 'Theme', exact: true }).click();
+	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+	await expect(canvas.locator('html')).not.toHaveClass(/dark/);
+	await page.getByRole('button', { name: 'Theme', exact: true }).click();
+	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+
 	await page.goto(new URL('/iframe.html?id=start-here--docs&viewMode=docs', base).href);
-	await expect(page.getByRole('heading', { name: /Spitzli UI workbench$/ })).toBeVisible();
+	await expect(page.getByRole('heading', { name: /Spitzli Design$/ })).toBeVisible();
 	await page.goto(new URL('/iframe.html?id=stories-foundation--docs&viewMode=docs', base).href);
 	await expect(page.getByRole('heading', { name: /Foundation$/ })).toBeVisible();
 	assert.deepEqual(errors, [], 'Static Storybook must not emit browser errors');
 	console.log(
-		'Static Storybook: interaction, MDX, autodocs, metadata and private MCP checks passed.'
+		'Static Storybook: interaction, MDX, autodocs, metadata, dark/light canvas, branding and private MCP checks passed.'
 	);
 } finally {
 	await browser.close();

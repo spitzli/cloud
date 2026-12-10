@@ -4,22 +4,20 @@
 	let {
 		label = 'Run interaction',
 		disabled = false,
-		dark = false,
 		variant = 'default',
 		onclick
 	}: {
 		label?: string;
 		disabled?: boolean;
-		dark?: boolean;
 		variant?: 'default' | 'outline' | 'secondary' | 'ghost' | 'destructive' | 'link';
 		onclick?: () => void;
 	} = $props();
 	let count = $state(0);
 </script>
 
-<section class:dark class="rounded-xl bg-background p-8 text-foreground" aria-label="UI foundation">
-	<h1 class="mb-2 text-xl font-semibold">Spitzli UI workbench</h1>
-	<p class="mb-6 text-sm text-muted-foreground">SvelteKit · Tailwind · shadcn-svelte</p>
+<section class="rounded-xl bg-background p-8 text-foreground" aria-label="UI foundation">
+	<h1 class="mb-2 text-xl font-semibold">Spitzli Design</h1>
+	<p class="mb-6 text-sm text-muted-foreground">Bausteine für Spitzli Cloud</p>
 	<Button
 		{disabled}
 		{variant}

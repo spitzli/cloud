@@ -24,12 +24,12 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
-		"@fontsource-variable/geist": "5.3.1",
 		"@lucide/svelte": "1.89.0",
 		"@playwright/test": "1.65.2",
 		"@storybook/addon-a11y": "11.0.4",
 		"@storybook/addon-docs": "11.0.4",
 		"@storybook/addon-mcp": "11.0.4",
+		"@storybook/addon-themes": "11.0.4",
 		"@storybook/addon-vitest": "11.0.4",
 		"@storybook/sveltekit": "11.0.4",
 		"@sveltejs/adapter-static": "4.0.1",
