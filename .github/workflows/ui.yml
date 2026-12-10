@@ -42,7 +42,7 @@ jobs:
           docker build -t spitzli-ui:check apps/ui
           docker run -d --name ui-smoke --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:8080:8080 spitzli-ui:check
           trap 'docker logs ui-smoke; docker rm -f ui-smoke' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8080/index.json -o /dev/null
+          curl --retry 10 --retry-all-errors --retry-delay 1 --fail http://127.0.0.1:8080/index.json -o /dev/null
           bun run --cwd apps/ui smoke
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
