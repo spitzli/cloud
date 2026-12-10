@@ -22,8 +22,7 @@ type Context = {
   launch(this: void, cmd: string[], extra: Settings): Promise<Child>;
   port(this: void): Promise<number>;
   until(this: void, label: string, check: () => boolean | Promise<boolean>): Promise<void>;
-  providerPort: number;
-  providerToken: string;
+  remoteProbe?: { port: number; token: string };
 };
 
 type Request = (path: string, method?: string, body?: unknown, key?: string,
@@ -225,7 +224,10 @@ export async function startDomainRoutingEvidence(ctx: Context) {
         assert.equal((await api(`${path(second)}/${b.id}/verify`,'POST',undefined,undefined,undefined,true)).status,200);
         await proveActive(neighborNamespace,second,b.id);
         await until('active second domain',async()=>await domainStatus(second,b.id,true)==='active');
-        assert.equal(await replayPublish(ctx.providerPort,ctx.providerToken,a.id,first.project,first.app),'3');
+        if (ctx.remoteProbe) {
+          const { port, token } = ctx.remoteProbe;
+          assert.equal(await replayPublish(port,token,a.id,first.project,first.app),'3');
+        }
         assert.equal(forHost(await routers()).length,1);
         assert.equal(get(namespace,'ingress',`spitzli-route-${a.id}`),'');
         restarted.kill('SIGTERM');

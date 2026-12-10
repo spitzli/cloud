@@ -800,7 +800,8 @@ try {
           createdNamespaces.push(observerNamespace);
           routing = await startDomainRoutingEvidence({
             dir, namespace, neighborNamespace, observerNamespace, instance, kube,
-            run, apply: kubeApply, launch, port, until, providerPort, providerToken: token,
+            run, apply: kubeApply, launch, port, until,
+            ...(embeddedHosting ? {} : { remoteProbe: { port: providerPort, token } }),
           });
         }
         const tokenForKube = run([...kube, '-n', namespace, 'create', 'token', instance, '--duration=10m']);
