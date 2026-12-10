@@ -4,14 +4,22 @@
   "type": "module",
   "packageManager": "bun@1.4.3",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/ui"
   ],
   "scripts": {
     "contracts:generate": "bun tools/contracts.mjs",
     "contracts:check": "bun tools/contracts.mjs --check",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 packages/client tests apps/operator/server.ts tools/sandbox.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "ui:dev": "bun run --cwd apps/ui dev",
+    "ui:check": "bun run --cwd apps/ui check",
+    "ui:lint": "bun run --cwd apps/ui lint",
+    "ui:build": "bun run --cwd apps/ui build",
+    "ui:storybook": "bun run --cwd apps/ui storybook",
+    "ui:storybook:build": "bun run --cwd apps/ui build-storybook",
+    "ui:test": "bun run --cwd apps/ui test:stories"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",

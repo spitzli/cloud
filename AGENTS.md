@@ -15,3 +15,13 @@
   customer feature. The Spitzli vault holds plans, ADRs and manual acceptance
   evidence. Run `just test-extension`, `just test-extension-sdk` and
   `just test-config` for M5 validation.
+
+## UI development
+
+- Use Svelte 5, SvelteKit, Tailwind and Bun in `apps/ui`; preserve the existing
+  `packages/ui` plugin contract.
+- Ask Claude Opus 5.5 and Gemini 4 Neon for UI architecture and release reviews.
+  Gemini Low for short reviews, Medium only when needed; report unavailable models.
+  Keep routine edits and test reruns in the main thread.
+- Prefer established libraries (shadcn-svelte/Bits UI) before custom components.
+- See `apps/ui/AGENTS.md` for Storybook commands and agent skills.

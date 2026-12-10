@@ -1,0 +1,84 @@
+name: UI workbench
+on:
+  pull_request:
+    paths: ['apps/ui/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
+  push:
+    branches: [feat/refactor]
+    paths: ['apps/ui/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  STORYBOOK_DISABLE_TELEMETRY: '1'
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6; tooling fallback
+        with:
+          node-version: '22.22.3'
+      - run: bun install --frozen-lockfile
+      - run: bunx --no-install playwright install --with-deps chromium
+        working-directory: apps/ui
+      - run: bun run ui:check
+      - run: bun run ui:lint
+      - run: bun run ui:test
+      - run: bun run ui:build
+      - run: bun run ui:storybook:build
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: storybook-${{ github.sha }}
+          path: apps/ui/storybook-static
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/refactor' && github.repository == 'spitzli/cloud'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: storybook-${{ github.sha }}
+          path: apps/ui/storybook-static
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: image
+        with:
+          context: apps/ui
+          push: true
+          platforms: linux/amd64
+          tags: ghcr.io/spitzli/cloud-ui:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/spitzli/cloud
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Public Spitzli UI Storybook
+      - name: Record published digest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: echo "Published ghcr.io/spitzli/cloud-ui@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,87 @@
+# Spitzli UI workbench
+
+Svelte 5, SvelteKit 3, Tailwind 4 and Storybook 11, with Bun 1.4.3. Hosted at
+<https://ui.spitzli.cloud>. This prepares UI development; the foundation stories
+are technical fixtures, not a finished product UI or final branding.
+
+## Development
+
+From the repository root:
+
+```sh
+bun install --frozen-lockfile
+bun run ui:storybook             # http://127.0.0.1:6006
+bun run ui:dev                   # minimal SvelteKit host
+bun run ui:check
+bun run ui:lint
+bun run ui:test                  # real Chromium interactions + axe
+bun run ui:build
+bun run ui:storybook:build       # apps/ui/storybook-static
+```
+
+Install Chromium once with `cd apps/ui && bunx --no-install playwright install chromium`.
+CI uses `--with-deps` on Ubuntu. All main commands use Bun as the runtime.
+Node 22.22.3 remains available in CI for upstream tooling compatibility.
+SvelteKit has its own TypeScript 6; the existing Core SDK keeps TypeScript 5.9.
+Do not add another package lock. The root Bun workspace lock is authoritative.
+
+## Established building blocks
+
+- [shadcn-svelte](https://www.shadcn-svelte.com/docs): initialized with the
+  neutral Nova preset and one upstream button. `components.json` and the shared
+  Tailwind stylesheet are ready. Add only needed primitives with
+  `bunx --no-install shadcn-svelte add <component>` from this directory.
+  That upstream CLI officially supports Node, so it is intentionally not forced
+  onto Bun. Bun still installs and locks dependencies.
+- [Bits UI](https://www.bits-ui.com/): shadcn's base for complex interactive
+  primitives. Do not invent dialog focus management, menus or combobox behavior.
+- [Lucide](https://lucide.dev/): installed Svelte icons. Geist is self-hosted.
+  Neither the seed font nor these neutral colors finalize Spitzli branding.
+- Official Storybook Docs, Accessibility, Vitest/Playwright and MCP addons.
+  React/ReactDOM are Storybook documentation dependencies, not the app framework.
+- When the first networked stories arrive, use MSW rather than handwritten fetch
+  replacements. Pick forms/tables libraries for an actual feature, not in advance.
+
+The upstream destructive token was darkened after axe found insufficient contrast.
+Ten foundation stories cover interaction, keyboard activation, disabled state,
+light/dark and the upstream button variants. They do not prove future product
+accessibility; each new component needs its own states and checks.
+
+## Agent DX
+
+See [AGENTS.md](AGENTS.md). Official versioned skills are installed in
+`.agents/skills` and `.claude/skills`, recorded in root `skills-lock.json`.
+From this directory:
+
+```sh
+bunx --bun --no-install storybook tools docs list
+bunx --bun --no-install storybook tools docs show --id stories-foundation
+bunx --bun --no-install storybook tools test run
+```
+
+With local Storybook running, add `http://127.0.0.1:6006/mcp` as an HTTP MCP server
+in your agent client. No global user configuration is changed by this repository.
+Published discovery: `/index.json` and `/manifests/components.json`. No live dev
+server/MCP is exposed in production. All stories, docs and fixtures are public.
+
+## Hosting and Git integration
+
+`.github/workflows/ui.yml` checks pull requests and pushes to `feat/refactor`.
+Only successful checks on that branch publish
+`ghcr.io/spitzli/cloud-ui:sha-<commit>` using the workflow's scoped package token.
+Core's dedicated updater validates the successful workflow for the branch head,
+resolves the image digest and updates only the UI deployment. No CI root SSH
+credentials. Initial GHCR package visibility must be public for anonymous pulls.
+
+The runtime image contains only the static Storybook build, serves port 8080,
+runs as UID 65532, and needs writable `/tmp` with an otherwise read-only root.
+`nginx.conf` emits JSON request logs with a response `X-Request-ID`.
+Build manually after the checks:
+
+```sh
+docker build -t spitzli-ui:manual apps/ui
+```
+
+Management cluster, HAProxy/TLS, DNS, updater and rollback are owned by the
+sibling Infra repository (`platform/ui`, `fleet/management/ui`). Website and Core
+customer workloads are separate. A failed workflow never advances the deployment.

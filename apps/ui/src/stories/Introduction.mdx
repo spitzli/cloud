@@ -1,0 +1,45 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Start here" />
+
+# Spitzli UI workbench
+
+The development foundation for Svelte 5, SvelteKit and Tailwind CSS.
+This is a technical workbench, not the finished cloud console or a final visual design.
+
+## Start locally
+
+From the repository root:
+
+```sh
+bun install --frozen-lockfile
+bun run ui:storybook
+```
+
+Storybook runs on `http://127.0.0.1:6006`. Select **Stories / Foundation** to inspect controls,
+keyboard interaction, disabled states, dark mode and accessibility.
+
+## Reuse first
+
+The seed button comes from **shadcn-svelte**, whose interactive primitives build on **Bits UI**.
+Use its registry for additional components. Tailwind tokens live in `src/routes/layout.css`
+and are shared by SvelteKit and Storybook. These neutral defaults are not final Spitzli branding.
+
+## Agent workflow
+
+The repository includes official Storybook skills for component discovery, story authoring,
+tests and UI review. Run commands from `apps/ui`:
+
+```sh
+bunx --bun --no-install storybook tools docs list
+bunx --bun --no-install storybook tools test run
+```
+
+The local MCP endpoint is `http://127.0.0.1:6006/mcp` while Storybook is running.
+The hosted site publishes component documentation and story metadata. It does not expose a dev server.
+
+## Quality gates
+
+Type checking, ESLint, Prettier, Chromium interaction tests and axe accessibility checks run in CI.
+The fixture proves the integration. Future components need their own meaningful stories and assertions.
+Use synthetic fixtures only: stories and source documentation on this site are public.
