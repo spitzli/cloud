@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { FailureCode, FailureSchema, GetAppRequestSchema } from '../packages/client/src/gen/spitzli/cloud/v1/cloud_pb';
+import { create, toBinary } from '@bufbuild/protobuf';
+import { FailureCode, GetAppRequestSchema } from '../packages/client/src/gen/spitzli/cloud/v1/cloud_pb';
+import { grpcFailure } from '../packages/client/src/grpc-error';
 import { asRecord, rpcMeta } from '../tests/client';
 import { openExtensionSocket, probeExtensionGrpc, socketEvent } from './extension-wire';
 
@@ -112,7 +113,7 @@ export async function extensionEvidence(ctx: ExtensionContext) {
     if (code === GrpcCode.INVALID_ARGUMENT) {
       const details = response['grpc-status-details-bin'];
       assert(typeof details === 'string');
-      assert.equal(fromBinary(FailureSchema, Buffer.from(details, 'base64')).code, FailureCode.INVALID_INPUT);
+      assert.equal(grpcFailure(Buffer.from(details, 'base64'))?.code, FailureCode.INVALID_INPUT);
       record(response['x-request-id'], 'grpc', 'FAILURE_CODE_INVALID_INPUT');
     }
   }

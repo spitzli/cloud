@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use axum::{
     Extension, Json, Router,
     extract::{Path, State},
@@ -13,8 +14,8 @@ use super::{
     workload_exchange::Availability,
 };
 use crate::{
-    domain::{Error, Project, Result},
-    storage::postgres::workload_identity::{BindingInput, CreateWorkloadIdentity, ResourceKind},
+    domain::{Error, Project},
+    storage::workload_identity::{BindingInput, CreateWorkloadIdentity, ResourceKind},
 };
 
 pub(super) fn router() -> Router<Accounts> {
@@ -72,7 +73,7 @@ async fn list(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     enabled: Option<Extension<Availability>>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let catalog = store
         .list_workload_identity(
@@ -89,7 +90,7 @@ async fn create_service_account(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Json(input): Json<Name>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     create(
         state,
         headers,
@@ -104,7 +105,7 @@ async fn create_provider(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Json(input): Json<Name>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     create(
         state,
         headers,
@@ -119,7 +120,7 @@ async fn create_binding(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Json(input): Json<Binding>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     create(
         state,
         headers,
@@ -140,7 +141,7 @@ async fn create(
     headers: HeaderMap,
     workspace: String,
     input: CreateWorkloadIdentity,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let created = store
@@ -157,7 +158,7 @@ async fn disable(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path((workspace, kind, id)): Path<(String, String, String)>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let kind = match kind.as_str() {
         "service-accounts" => ResourceKind::ServiceAccount,
@@ -178,7 +179,7 @@ async fn grant_project(
     headers: HeaderMap,
     Path((workspace, id)): Path<(String, String)>,
     Json(input): Json<Grant>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let binding = wire::id::parse(&id).ok_or_else(|| Error::invalid("binding"))?;
     let project = Project::parse(Some(ProjectId {
@@ -201,7 +202,7 @@ async fn revoke_project(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path((workspace, id)): Path<(String, String)>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let binding = wire::id::parse(&id).ok_or_else(|| Error::invalid("binding"))?;
     let request = request_id()?;

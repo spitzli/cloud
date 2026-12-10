@@ -12,7 +12,7 @@ use tokio::io::AsyncReadExt;
 use wire::cloud::{BuildState, OperationState};
 
 use super::{ReportTarget, render_details};
-use crate::storage::postgres::{ReportJob, ReportKind};
+use crate::storage::{ReportJob, ReportKind};
 
 const CHECK_NAME: &str = "Spitzli Build";
 const PAGE_SIZE: usize = 100;
@@ -573,5 +573,5 @@ async fn app_key(path: &Path) -> Result<EncodingKey> {
     EncodingKey::from_rsa_pem(&bytes).map_err(|_| ReportError::Key)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fixture"))]
 mod tests;

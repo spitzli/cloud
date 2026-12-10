@@ -1,5 +1,5 @@
-import { CloudError, FailureCode, operationId, projectId } from '@spitzli/cloud-client';
-import { grpcTransport } from '@spitzli/cloud-client/node';
+import { CloudError, FailureCode, operationId, projectId } from '@spitzli/cloud';
+import { grpcTransport } from '@spitzli/cloud/node';
 import { asRecord, image } from '../tests/client';
 import { apiAudience, type startIssuer } from '../tests/issuer';
 

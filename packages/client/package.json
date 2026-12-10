@@ -1,5 +1,5 @@
 {
-  "name": "@spitzli/cloud-client",
+  "name": "@spitzli/cloud",
   "version": "0.2.0",
   "type": "module",
   "license": "Apache-2.0",
@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-web": "2.3.2",
     "@grpc/grpc-js": "1.14.7",
     "ajv": "8.20.0"
   }

@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -10,7 +11,7 @@ use serde::Deserialize;
 use super::accounts::{Accounts, Cursor, request_id};
 use crate::{
     domain::{Error, Result},
-    storage::postgres::transfers::{TransferDestination, TransferSource},
+    storage::transfers::{TransferDestination, TransferSource},
 };
 
 pub(super) fn router() -> Router<Accounts> {
@@ -56,7 +57,7 @@ async fn list(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Query(cursor): Query<Cursor>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let actor = identity.account(&headers).await?;
     let transfers = store.list_transfers(&actor, cursor.after()?).await?;
     Ok(([("cache-control", "no-store")], Json(transfers)))
@@ -67,7 +68,7 @@ async fn propose_workspace(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Json(input): Json<WorkspaceProposal>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let destination_id = id(&input.destination_id, "destinationId")?;
     let destination = match input.destination_kind {
         OwnerKind::Account => TransferDestination::Account(destination_id),
@@ -87,7 +88,7 @@ async fn propose_project(
     headers: HeaderMap,
     Path(project): Path<String>,
     Json(input): Json<ProjectProposal>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     propose(
         accounts,
         headers,
@@ -102,7 +103,7 @@ async fn propose(
     headers: HeaderMap,
     source: TransferSource,
     destination: TransferDestination,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let transfer = store
@@ -123,7 +124,7 @@ async fn accept(
     State(accounts): State<Accounts>,
     headers: HeaderMap,
     Path(transfer): Path<String>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     finish(accounts, headers, &transfer, true).await
 }
 
@@ -131,7 +132,7 @@ async fn cancel(
     State(accounts): State<Accounts>,
     headers: HeaderMap,
     Path(transfer): Path<String>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     finish(accounts, headers, &transfer, false).await
 }
 
@@ -140,7 +141,7 @@ async fn finish(
     headers: HeaderMap,
     transfer: &str,
     accept: bool,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     store

@@ -1,4 +1,11 @@
-use std::{fs::File, io::Read as _, os::unix::fs::MetadataExt as _, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read as _,
+    os::unix::fs::MetadataExt as _,
+    path::Path,
+    sync::Arc,
+};
 
 use axum::{
     Json, Router,
@@ -12,50 +19,92 @@ use subtle::ConstantTimeEq as _;
 use wire::cloud::FailureCode;
 
 use crate::{
-    extension::ExtensionContract,
+    extension::{ExtensionContract, ExtensionFiles, validate},
     identity::{IdentityBinding, OperatorIdentity},
-    storage::postgres::installation_config::{InstallationConfig, SaveError, Snapshot},
+    storage::{
+        InstallationStore,
+        installation_config::{SaveError, Snapshot},
+    },
 };
 
 #[derive(Clone)]
 pub(super) struct Admin {
-    pub(super) settings: InstallationConfig,
+    pub(super) organization_connector:
+        Option<super::identity_organizations::ExternalOrganizationConnector>,
+    pub(super) settings: Arc<dyn InstallationStore>,
     credential: Option<Arc<[u8]>>,
     operator: Option<OperatorIdentity>,
-    plugin: Option<Arc<ExtensionContract>>,
+    plugins: Arc<BTreeMap<String, OperatorPlugin>>,
     pub(super) identity_management: Option<crate::identity_management::IdentityManagement>,
 }
 
+struct OperatorPlugin {
+    contract: ExtensionContract,
+    instances: BTreeSet<String>,
+}
+
 pub fn operator_router(
-    settings: InstallationConfig,
+    settings: Arc<dyn InstallationStore>,
     token_file: Option<&Path>,
     operator: Option<OperatorIdentity>,
-    plugin: Option<ExtensionContract>,
+    plugin_files: Vec<ExtensionFiles>,
     identity_management: Option<crate::identity_management::IdentityManagement>,
+    organization_connector: Option<super::identity_organizations::ExternalOrganizationConnector>,
 ) -> anyhow::Result<Router> {
     anyhow::ensure!(
         token_file.is_some() != operator.is_some(),
         "configure exactly one authentication mode: operator identity or service credential"
     );
     anyhow::ensure!(
-        identity_management.is_none() || operator.is_some(),
+        (identity_management.is_none() && organization_connector.is_none()) || operator.is_some(),
         "identity management requires operator identity authentication"
     );
     let credential = token_file.map(service_credential).transpose()?;
+    let configured = plugin_files
+        .into_iter()
+        .map(|files| {
+            let instances = if files.providers.is_empty() {
+                BTreeSet::from(["default".into()])
+            } else {
+                files
+                    .providers
+                    .into_iter()
+                    .map(|provider| provider.instance)
+                    .collect()
+            };
+            Ok(OperatorPlugin {
+                contract: validate(&files.manifest, &files.descriptors)?,
+                instances,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    ExtensionContract::validate_catalog(configured.iter().map(|plugin| &plugin.contract))?;
+    let plugins = configured
+        .into_iter()
+        .map(|plugin| (plugin.contract.namespace().to_owned(), plugin))
+        .collect();
+
     Ok(Router::new()
         .route("/v1/operator/config", get(snapshot).put(replace))
         .route(
             "/v1/operator/plugin/{instance}",
             get(plugin_snapshot).put(plugin_replace),
         )
+        .route("/v1/operator/plugins", get(plugin_catalog))
+        .route(
+            "/v1/operator/plugins/{namespace}/{instance}",
+            get(plugin_snapshot).put(plugin_replace),
+        )
         .merge(super::identity_settings::router())
+        .merge(super::identity_organizations::router())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(Admin {
             settings,
             credential,
             operator,
-            plugin: plugin.map(Arc::new),
+            plugins: Arc::new(plugins),
             identity_management,
+            organization_connector,
         }))
 }
 
@@ -93,8 +142,8 @@ pub(super) async fn authorize<'a>(
     match staff.authorize(headers).await {
         Ok(actor) => {
             tracing::debug!(
-                staff_issuer = actor.issuer,
-                staff_subject = actor.subject,
+                staff_issuer = actor.issuer(),
+                staff_subject = actor.subject(),
                 "operator identity verified"
             );
             Ok(Some(actor))
@@ -174,27 +223,110 @@ fn revision(headers: &HeaderMap) -> Option<i64> {
         .filter(|value| *value >= 0)
 }
 
+async fn plugin_catalog(State(admin): State<Admin>, headers: HeaderMap) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let mut items = Vec::new();
+    for plugin in admin.plugins.values() {
+        let contract = &plugin.contract;
+        let Some(title) = contract.settings_title() else {
+            continue;
+        };
+        for instance in &plugin.instances {
+            match admin
+                .settings
+                .plugin(contract.permission(), contract.manifest_sha256(), instance)
+                .await
+            {
+                Ok(Some(_)) => items.push(json!({
+                    "namespace": contract.namespace(), "instance": instance, "title": title,
+                    "version": contract.version(), "manifestSha256": contract.manifest_sha256(),
+                })),
+                Ok(None) => {}
+                Err(_) => {
+                    return reply(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "plugin catalog unavailable",
+                    );
+                }
+            }
+        }
+    }
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "items": items })),
+    )
+        .into_response()
+}
+
+fn plugin_target<'a>(
+    admin: &'a Admin,
+    path: &'a BTreeMap<String, String>,
+) -> Option<(&'a ExtensionContract, &'a str, bool)> {
+    let instance = path.get("instance")?.as_str();
+    if let Some(namespace) = path.get("namespace") {
+        let plugin = admin.plugins.get(namespace)?;
+        plugin
+            .instances
+            .contains(instance)
+            .then_some((&plugin.contract, instance, true))
+    } else if admin.plugins.len() == 1 {
+        Some((&admin.plugins.values().next()?.contract, instance, false))
+    } else {
+        None
+    }
+}
+
+fn plugin_tag(plugin: &ExtensionContract, instance: &str, revision: i64, scoped: bool) -> String {
+    if scoped {
+        format!("\"{}:{instance}:{revision}\"", plugin.manifest_sha256())
+    } else {
+        format!("\"{revision}\"")
+    }
+}
+
+fn plugin_versioned(
+    plugin: &ExtensionContract,
+    instance: &str,
+    scoped: bool,
+    revision: i64,
+    document: impl serde::Serialize,
+) -> Response {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+            (header::ETAG, plugin_tag(plugin, instance, revision, scoped)),
+        ],
+        Json(document),
+    )
+        .into_response()
+}
+
 async fn plugin_snapshot(
     State(admin): State<Admin>,
-    RoutePath(instance): RoutePath<String>,
+    RoutePath(path): RoutePath<BTreeMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(status) = authorize(&admin, &headers).await {
         return reply(status, "operator authentication rejected");
     }
-    let Some(plugin) = &admin.plugin else {
+    let Some((plugin, instance, scoped)) = plugin_target(&admin, &path) else {
         return reply(StatusCode::NOT_FOUND, "plugin unavailable");
     };
     match admin
         .settings
-        .plugin(plugin.permission(), plugin.manifest_sha256(), &instance)
+        .plugin(plugin.permission(), plugin.manifest_sha256(), instance)
         .await
     {
         Ok(Some(saved)) => match plugin.reference() {
-            Ok(contract) => versioned(
+            Ok(contract) => plugin_versioned(
+                plugin,
+                instance,
+                scoped,
                 saved.revision,
                 json!({
-                    "contract":contract, "revision":saved.revision, "configuration":saved.configuration,
+                    "contract": contract, "revision": saved.revision, "configuration": saved.configuration,
                 }),
             ),
             Err(_) => reply(
@@ -212,7 +344,7 @@ async fn plugin_snapshot(
 
 async fn plugin_replace(
     State(admin): State<Admin>,
-    RoutePath(instance): RoutePath<String>,
+    RoutePath(path): RoutePath<BTreeMap<String, String>>,
     headers: HeaderMap,
     Json(value): Json<Value>,
 ) -> Response {
@@ -220,14 +352,44 @@ async fn plugin_replace(
         Ok(staff) => staff,
         Err(status) => return reply(status, "operator authentication rejected"),
     };
-    let Some(plugin) = &admin.plugin else {
+    let Some((plugin, instance, scoped)) = plugin_target(&admin, &path) else {
         return reply(StatusCode::NOT_FOUND, "plugin unavailable");
     };
-    let Some(expected) = revision(&headers) else {
-        return reply(
-            StatusCode::PRECONDITION_REQUIRED,
-            "send the current quoted revision in If-Match",
-        );
+    let expected = if scoped {
+        let mut tags = headers.get_all(header::IF_MATCH).iter();
+        let Some(tag) = tags.next().and_then(|tag| tag.to_str().ok()) else {
+            return reply(
+                StatusCode::PRECONDITION_REQUIRED,
+                "send the current quoted revision in If-Match",
+            );
+        };
+        let revision = tag
+            .strip_suffix('"')
+            .and_then(|tag| tag.rsplit_once(':'))
+            .and_then(|(_, revision)| revision.parse::<i64>().ok());
+        match revision {
+            Some(revision)
+                if revision >= 0
+                    && tags.next().is_none()
+                    && tag == plugin_tag(plugin, instance, revision, true) =>
+            {
+                revision
+            }
+            _ => {
+                return reply(
+                    StatusCode::PRECONDITION_FAILED,
+                    "plugin instance, approval or revision changed",
+                );
+            }
+        }
+    } else {
+        let Some(expected) = revision(&headers) else {
+            return reply(
+                StatusCode::PRECONDITION_REQUIRED,
+                "send the current quoted revision in If-Match",
+            );
+        };
+        expected
     };
     let Ok(value) = plugin
         .configuration_message(&value)
@@ -244,7 +406,7 @@ async fn plugin_replace(
     match admin
         .settings
         .update_plugin(
-            (plugin.permission(), plugin.manifest_sha256(), &instance),
+            (plugin.permission(), plugin.manifest_sha256(), instance),
             expected,
             value,
             &request_id,
@@ -252,7 +414,7 @@ async fn plugin_replace(
         )
         .await
     {
-        Ok(saved) => versioned(saved.revision, saved),
+        Ok(saved) => plugin_versioned(plugin, instance, scoped, saved.revision, saved),
         Err(SaveError::Stale) => reply(
             StatusCode::PRECONDITION_FAILED,
             "plugin instance, approval or revision changed",

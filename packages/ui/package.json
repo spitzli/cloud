@@ -1,0 +1,12 @@
+{
+  "name": "@spitzli/ui",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles": "./src/styles.ts",
+    "./build": "./src/build.ts"
+  },
+  "files": ["src"]
+}

@@ -87,6 +87,21 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
     const knownGrpc = await grpcReply('/GetStatus');
     assert.equal(knownGrpc.status, '12');
     assert.deepEqual(knownGrpc, await grpcReply('/Unknown'));
+    const rpcHttp = async (method: string, verb: string) => {
+      const response = await fetch(ctx.origin + rpcRoot + method, {
+        method: verb, tls: { ca: ctx.ca },
+        headers: {
+          ...(apiToken ? { authorization: `Bearer ${apiToken}` } : {}),
+          ...(verb === 'POST' ? { 'content-type': 'application/json', 'connect-protocol-version': '1' } : {}),
+        },
+        ...(verb === 'POST' ? { body: `{"project":{"value":"${ctx.project}"}}` } : {}),
+      });
+      return { status: response.status, body: await response.text(), requestId: response.headers.get('x-request-id'),
+        allow: response.headers.get('allow') };
+    };
+    for (const verb of ['POST', 'GET', 'OPTIONS']) {
+      assert.deepEqual(await rpcHttp('/GetStatus', verb), await rpcHttp('/Unknown', verb));
+    }
     assert.deepEqual(await mcp(toolName, mcpToken), await mcp('example_projectstatus_v1_unknown', mcpToken));
     if (socket) {
       const concealed = await wsCall(socket, wsName);
@@ -113,6 +128,13 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
     const received = await rest('/status', ctx.token);
     assert.equal(received.status, 200);
     assert.deepEqual(asRecord(await received.json()), { status: 'ready' });
+    const connected = await fetch(ctx.origin + rpcRoot + '/GetStatus', {
+      method: 'POST', tls: { ca: ctx.ca }, headers: { authorization: `Bearer ${ctx.token}`,
+        'content-type': 'application/json', 'connect-protocol-version': '1' },
+      body: JSON.stringify({ project: { value: ctx.project } }),
+    });
+    assert.equal(connected.status, 200);
+    assert.deepEqual(await connected.json(), { status: 'ready' });
     admin('disable-provider');
     assert.equal((await rest('/status', ctx.token)).status, 503);
     await unlisted();
@@ -129,7 +151,7 @@ export async function privateExtensionEvidence(ctx: ExtensionContext) {
     ctx.services.delete(provider);
   }
   const calls = (await providerLogs).split('\n').filter(line => line.includes('project status request received'));
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert(!(await coreLogs).includes(token));
   console.log('sandbox: private extension route responses match unknown routes across all four transports');
 }

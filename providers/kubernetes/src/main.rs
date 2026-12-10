@@ -2,12 +2,12 @@ use std::{net::SocketAddr, path::Path};
 
 use anyhow::Context as _;
 use provider::Grpc;
-use wire::private::{
+use wire::hosting::{
     container_server::ContainerServer, domain_routes_server::DomainRoutesServer,
     workload_logs_server::WorkloadLogsServer,
 };
 
-mod kubernetes;
+use kubernetes_provider::Kubernetes;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -20,7 +20,7 @@ async fn main() -> anyhow::Result<()> {
     let address: SocketAddr = std::env::var("PROVIDER_LISTEN")?.parse()?;
     anyhow::ensure!(address.ip().is_loopback(), "bind the provider to loopback");
     let path = std::env::var("KUBE_PROVIDER_CONFIG")?;
-    let provider = kubernetes::Kubernetes::open(Path::new(&path)).await?;
+    let provider = Kubernetes::open(Path::new(&path)).await?;
     let token = std::env::var("PROVIDER_TOKEN")?;
     let grpc = Grpc::new(provider.clone(), &token)?;
     let logs = Grpc::new(provider.clone(), &token)?;

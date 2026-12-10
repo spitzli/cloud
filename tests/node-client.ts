@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { CloudError, FailureCode, OperationState, ResourceState } from '@spitzli/cloud-client';
+import { CloudError, FailureCode, OperationState, ResourceState } from '@spitzli/cloud';
 import { provision } from '../packages/client/examples/create';
 import { image, project, remote } from './client';
 

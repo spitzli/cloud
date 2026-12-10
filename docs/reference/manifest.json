@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "mcpVersion": "2026-07-28",
   "digestAlgorithm": "SHA-256",
-  "sourceDigest": "c1754dc46ac908e143e82371485330392d4e400626beb71a6778bca77dfc9326",
+  "sourceDigest": "91183702f835948bf3fec2080ac43f7f0b4e42d810c3feb0deb2dad54acd7c23",
   "artifacts": {
     "docs/reference/openapi.json": "44b24e950adece75eaa21e2ac36dbdeab4921e6808d45f3f2a2228b805a8dfab",
     "docs/reference/asyncapi.json": "d5442a4f992cae02d56a9fad3881d6b4159945ff2d86f8849e3e404d3213f9cc",
@@ -11,6 +11,6 @@
     "docs/reference/mcp.json": "63f2631983ca753ea133f4e61339532e71f861aee9ee200cf3872709d2972d96",
     "docs/reference/README.md": "0b169a5d6beaedcd1be7b881a39f29110fd047ec27f005e87751c5ec71d5a6c1",
     "packages/client/src/gen/catalog.ts": "781b60a2d9f35b21930dd972467be8ab6ef524794dbd20fb21fff8233abd2678",
-    "packages/client/src/gen/spitzli/cloud/v1/cloud_pb.ts": "8ad03f9deb8e4bffa1d64e483597a83d9fc277f23ca431af0eea5da94c323e79"
+    "packages/client/src/gen/spitzli/cloud/v1/cloud_pb.ts": "e24595c487930d3986e1db3a915e7c5e880890e81aa71087857daaae469e6633"
   }
 }

@@ -62,6 +62,60 @@ pub(crate) struct ReadExtension {
 struct UiContribution {
     slot: UiSlot,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view: Option<ProjectView>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all(serialize = "camelCase"))]
+struct ProjectView {
+    version: u8,
+    action_label: String,
+    fields: Vec<ProjectViewField>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectViewField {
+    field: String,
+    label: String,
+}
+
+impl ProjectView {
+    fn validate(&self, output: MessageDescriptor) -> anyhow::Result<()> {
+        ensure!(
+            self.version == 1
+                && valid_ui_text(&self.action_label)
+                && (1..=16).contains(&self.fields.len()),
+            "invalid project tool view"
+        );
+        let mut names = BTreeSet::new();
+        for field in &self.fields {
+            ensure!(
+                names.insert(field.field.as_str()) && valid_ui_text(&field.label),
+                "invalid or duplicate project tool view field"
+            );
+            ensure!(
+                output.fields().any(|output| {
+                    output.json_name() == field.field
+                        && !output.is_list()
+                        && !output.is_map()
+                        && !matches!(output.kind(), Kind::Message(_) | Kind::Bytes)
+                }),
+                "project tool view fields must name scalar Protobuf JSON response fields"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn valid_ui_text(text: &str) -> bool {
+    (1..=80).contains(&text.chars().count())
+        && text.trim() == text
+        && !text.chars().any(|character| {
+            character.is_control()
+                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -79,6 +133,37 @@ pub struct ExtensionContract {
 }
 
 impl ExtensionContract {
+    pub fn namespace(&self) -> &str {
+        &self.declaration.namespace
+    }
+
+    pub fn validate_catalog<'a>(
+        contracts: impl IntoIterator<Item = &'a Self>,
+    ) -> anyhow::Result<()> {
+        let mut namespaces = BTreeSet::new();
+        let mut tools = BTreeSet::new();
+        for contract in contracts {
+            // Project and MCP discovery inspect each extension once per request.
+            ensure!(
+                namespaces.len() < 64,
+                "configure at most 64 read extensions per listener"
+            );
+
+            ensure!(
+                namespaces.insert(contract.namespace()),
+                "duplicate extension namespace {}",
+                contract.namespace()
+            );
+            // MCP flattens dots to underscores, so separate namespaces can still collide.
+            ensure!(
+                tools.insert(contract.declaration.mcp.as_str()),
+                "duplicate extension MCP tool {}",
+                contract.declaration.mcp
+            );
+        }
+        Ok(())
+    }
+
     pub fn rpc(&self) -> &str {
         &self.declaration.rpc
     }
@@ -114,12 +199,28 @@ impl ExtensionContract {
         self.configuration.is_some()
     }
 
-    fn project_tools_title(&self) -> Option<&str> {
+    pub fn settings_title(&self) -> Option<&str> {
+        self.declaration
+            .ui
+            .iter()
+            .filter(|ui| ui.slot == UiSlot::InstallationSettings)
+            .map(|ui| ui.title.as_str())
+            .next()
+    }
+
+    pub fn version(&self) -> String {
+        self.declaration
+            .version
+            .as_deref()
+            .unwrap_or("0.1.0")
+            .to_owned()
+    }
+
+    fn project_tools_ui(&self) -> Option<&UiContribution> {
         self.declaration
             .ui
             .iter()
             .find(|contribution| contribution.slot == UiSlot::ProjectTools)
-            .map(|contribution| contribution.title.as_str())
     }
 
     pub fn compatible_successor_of(&self, previous: &Self) -> anyhow::Result<()> {
@@ -135,7 +236,11 @@ impl ExtensionContract {
                 && next.descriptor_sha256 == old.descriptor_sha256
                 && next.private == old.private
                 && next.configuration == old.configuration
-                && next.ui == old.ui,
+                && next
+                    .ui
+                    .iter()
+                    .map(|ui| (ui.slot, &ui.title))
+                    .eq(old.ui.iter().map(|ui| (ui.slot, &ui.title))),
             "this upgrade requires the same descriptor, bindings and permission"
         );
         ensure!(
@@ -240,6 +345,13 @@ pub fn validate(manifest: &Path, descriptors: &Path) -> anyhow::Result<Extension
             contribution.slot != UiSlot::InstallationSettings || configuration.is_some(),
             "installation settings UI requires a configuration descriptor"
         );
+        if let Some(view) = &contribution.view {
+            ensure!(
+                contribution.slot == UiSlot::ProjectTools,
+                "a view requires a project tools slot"
+            );
+            view.validate(method.output())?;
+        }
     }
     Ok(ExtensionContract {
         declaration: extension,
@@ -436,6 +548,51 @@ mod tests {
     use super::*;
 
     const MANIFEST: &str = include_str!("../../../examples/m5-project-status/manifest.yml");
+
+    #[test]
+    fn project_view_requires_distinct_scalar_json_fields() {
+        let extension: ReadExtension = yaml_serde::from_str(MANIFEST).unwrap();
+        let mut view = extension.ui.into_iter().find_map(|slot| slot.view).unwrap();
+        let pool = DescriptorPool::decode(wire::DESCRIPTORS).unwrap();
+        let app = pool.get_message_by_name("spitzli.cloud.v1.App").unwrap();
+
+        view.fields[0].field = "observedGeneration".into();
+        view.validate(app.clone()).unwrap();
+        view.fields.push(view.fields[0].clone());
+        assert!(view.validate(app.clone()).is_err());
+        view.fields.pop();
+
+        for invalid in ["observed_generation", "id", "missing"] {
+            view.fields[0].field = invalid.into();
+            assert!(view.validate(app.clone()).is_err(), "{invalid}");
+        }
+        view.fields[0].field = "name".into();
+        view.version = 2;
+        assert!(view.validate(app).is_err());
+    }
+
+    #[test]
+    fn catalog_rejects_duplicate_namespaces_and_flattened_tools() {
+        let pool = DescriptorPool::decode(wire::DESCRIPTORS).unwrap();
+        let method = pool.services().next().unwrap().methods().next().unwrap();
+        let make = |namespace: &str| {
+            let mut declaration: ReadExtension = yaml_serde::from_str(MANIFEST).unwrap();
+            declaration.namespace = namespace.into();
+            ExtensionContract {
+                declaration,
+                method: method.clone(),
+                manifest_sha256: "a".repeat(64),
+                configuration: None,
+            }
+        };
+        let first = make("example.projectstatus.v1");
+        let second = make("example.projectstatus.v1");
+        assert!(ExtensionContract::validate_catalog([&first, &second]).is_err());
+        let mut other = make("other.status.v1");
+        assert!(ExtensionContract::validate_catalog([&first, &other]).is_err());
+        other.declaration.mcp = "other_status_v1_status".into();
+        ExtensionContract::validate_catalog([&first, &other]).unwrap();
+    }
 
     #[test]
     fn public_grpc_names_are_literal_route_segments() {

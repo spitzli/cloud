@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::{sync::Arc, time::Duration};
 
 use axum::{
@@ -15,8 +16,8 @@ use wire::cloud::{FailureCode, ProjectId};
 use super::accounts::{request_id, workspace_id};
 use crate::{
     domain::{Error, Project, Result},
-    storage::postgres::{
-        PostgresStore,
+    storage::{
+        workload_exchange::WorkloadExchangeStore,
         workload_exchange::{ExchangeTarget, VerifiedWorkload},
     },
 };
@@ -33,15 +34,15 @@ pub struct Availability(pub bool);
 
 #[derive(Clone)]
 struct Exchange {
-    store: Arc<PostgresStore>,
+    store: Arc<dyn WorkloadExchangeStore>,
     github: Arc<github::Verifier>,
 }
 
-pub fn router(store: Arc<PostgresStore>) -> anyhow::Result<Router> {
+pub fn router(store: Arc<dyn WorkloadExchangeStore>) -> anyhow::Result<Router> {
     Ok(routes(store, github::Verifier::new()?))
 }
 
-fn routes(store: Arc<PostgresStore>, github: github::Verifier) -> Router {
+fn routes(store: Arc<dyn WorkloadExchangeStore>, github: github::Verifier) -> Router {
     Router::new()
         .route("/v1/workload-identity/token", post(exchange))
         .route("/v1/workload-identity/projects/{project}/apps", get(apps))
@@ -80,7 +81,7 @@ struct AppsQuery {
 async fn exchange(
     State(exchange): State<Exchange>,
     Json(input): Json<Assertion>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let target = ExchangeTarget {
         workspace: workspace_id(&input.workspace)?,
         provider: wire::id::parse(&input.provider).ok_or_else(|| Error::invalid("provider"))?,
@@ -96,7 +97,7 @@ async fn exchange(
         Err(error) => {
             tracing::debug!(workspace = target.workspace, provider = target.provider, binding = target.binding,
                 request_id = request, code = %error, "workload token exchange denied");
-            Err(error)
+            Err(error.into())
         }
     }
 }
@@ -156,7 +157,7 @@ async fn apps(
     headers: HeaderMap,
     Path(project): Path<String>,
     Query(query): Query<AppsQuery>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let token_hash = token_hash(&headers)?;
     let project = Project::parse(Some(ProjectId { value: project }))?;
     let after = query.after.as_deref().map_or(Ok(0), |value| {

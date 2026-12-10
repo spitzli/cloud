@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { createHash, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { OperationState, ResourceState } from '@spitzli/cloud-client';
+import { OperationState, ResourceState } from '@spitzli/cloud';
 import { provision } from '../packages/client/examples/create';
 import { apiHeaders, asRecord, hasSandbox, image, project, remote, request, setting } from './client';
 

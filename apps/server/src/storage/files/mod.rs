@@ -1,38 +1,21 @@
 //! Isolated Core file prototype. No runtime routes or worker schedules register this module.
-mod backend;
-
-pub use backend::{BackendConfig, DirectTransferConfig};
-
-use std::{
-    collections::HashMap,
-    fmt,
-    fs::File,
-    io::Read as _,
-    os::unix::fs::MetadataExt as _,
-    path::Path,
-    pin::Pin,
-    time::{Duration, SystemTime},
+pub use spitzli_file_storage::{
+    FileAction, FileAuthorizer, FileBackend, FileBody, FileCapabilities, FileId, FileRequest,
+    FileScope, SignedTransfer, Upload, UploadMode,
 };
 
-use async_trait::async_trait;
-use axum::{
-    body::Bytes,
-    http::{HeaderMap, Method},
+use crate::{
+    domain::{Error, Result},
+    identity::Actor,
 };
-use futures_util::{Stream, StreamExt};
+use futures_util::StreamExt;
+use spitzli_file_storage::SIGNED_TTL;
+use std::{collections::HashMap, time::Duration};
 use tokio::{
     sync::{Mutex, MutexGuard},
     time::Instant,
 };
-use url::Url;
 use wire::cloud::FailureCode;
-
-use self::backend::{Backend, PROXY_DRAIN, SIGNED_TTL};
-use crate::{
-    domain::{Error, Result},
-    identity::Actor,
-    storage::file_config::{FileBackend, FileStorageConfig},
-};
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_RECORDS: usize = 1024;
@@ -40,98 +23,6 @@ const MAX_PENDING_PER_PRINCIPAL: usize = 8;
 const CONFIRM_GRACE: Duration = Duration::from_secs(60);
 const CLEANUP_RETRY: Duration = Duration::from_secs(30);
 const REPLAY_RETENTION: Duration = Duration::from_secs(600);
-
-pub type FileBody = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct FileScope {
-    pub workspace: u64,
-    pub area: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FileId(u128);
-
-impl FileId {
-    pub fn parse(raw: &str) -> Result<Self> {
-        if raw.len() != 32 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Error::invalid("fileId"));
-        }
-        u128::from_str_radix(raw, 16)
-            .map(Self)
-            .map_err(|_| Error::invalid("fileId"))
-    }
-
-    fn generate() -> Result<Self> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| FailureCode::Unavailable)?;
-        Ok(Self(u128::from_be_bytes(bytes)))
-    }
-}
-
-impl fmt::Display for FileId {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{:032x}", self.0)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct FileRequest {
-    scope: FileScope,
-    id: FileId,
-}
-
-impl FileRequest {
-    pub fn new(scope: FileScope) -> Result<Self> {
-        Ok(Self {
-            scope,
-            id: FileId::generate()?,
-        })
-    }
-
-    pub fn request_id(&self) -> String {
-        self.id.to_string()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum FileAction {
-    Read,
-    Write,
-}
-
-/// A Core caller must resolve an active principal and a live, area-scoped grant.
-#[async_trait]
-pub trait FileAuthorizer: Send + Sync {
-    async fn authorize(&self, actor: &Actor, scope: FileScope, action: FileAction) -> Result<i64>;
-}
-
-#[derive(PartialEq, Eq)]
-pub struct FileCapabilities {
-    pub direct_transfer: bool,
-}
-
-#[derive(Clone)]
-pub struct SignedTransfer {
-    pub method: Method,
-    pub url: Url,
-    /// Send these with the request. Browser PUT uses a fixed-size File or Blob.
-    pub headers: HeaderMap,
-    pub expires_at: SystemTime,
-    pub content_length: Option<u64>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum UploadMode {
-    Proxy,
-    Direct,
-}
-
-pub struct Upload {
-    pub id: FileId,
-    pub put: Option<SignedTransfer>,
-    pub committed: bool,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -200,21 +91,21 @@ impl State {
     }
 }
 
-pub struct FileArea {
+pub struct FileArea<B: FileBackend> {
     scope: FileScope,
     quota: u64,
-    backend: Backend,
+    backend: B,
     auth: Box<dyn FileAuthorizer>,
     // shortcut: single-process state and bounded receipts, replace with the Core store before activation.
     state: Mutex<State>,
     reaping: Mutex<()>,
 }
 
-impl FileArea {
+impl<B: FileBackend> FileArea<B> {
     pub fn new(
         scope: FileScope,
         quota: u64,
-        config: BackendConfig<'_>,
+        backend: B,
         auth: Box<dyn FileAuthorizer>,
     ) -> Result<Self> {
         if scope.workspace == 0 || scope.area == 0 || quota == 0 {
@@ -223,78 +114,11 @@ impl FileArea {
         Ok(Self {
             scope,
             quota,
-            backend: Backend::new(config)?,
+            backend,
             auth,
             state: Mutex::default(),
             reaping: Mutex::default(),
         })
-    }
-
-    pub fn from_registry(
-        scope: FileScope,
-        quota: u64,
-        registry: &FileStorageConfig,
-        instance: &str,
-        root: &str,
-        credential_ref: &str,
-        auth: Box<dyn FileAuthorizer>,
-    ) -> Result<Self> {
-        let backend = registry
-            .placement(instance, root, credential_ref)
-            .map_err(|_| FailureCode::OfferingUnavailable)?;
-        match backend {
-            FileBackend::Sftp {
-                endpoint,
-                credentials,
-            } => {
-                let entry = credentials
-                    .get(credential_ref)
-                    .ok_or(FailureCode::OfferingUnavailable)?;
-                private_credential_file(&entry.key_file)?;
-                Self::new(
-                    scope,
-                    quota,
-                    BackendConfig::JailedSftp {
-                        endpoint,
-                        user: &entry.user,
-                        key_file: &entry.key_file,
-                        root,
-                    },
-                    auth,
-                )
-            }
-            FileBackend::S3 {
-                endpoint,
-                bucket,
-                region,
-                credentials,
-                direct_transfer_ingress_drain_seconds,
-            } => {
-                let entry = credentials
-                    .get(credential_ref)
-                    .ok_or(FailureCode::OfferingUnavailable)?;
-                let access_key = read_credential(&entry.access_key_file)?;
-                let secret_key = read_credential(&entry.secret_key_file)?;
-                let direct =
-                    direct_transfer_ingress_drain_seconds.map(|seconds| DirectTransferConfig {
-                        ingress_drain: Duration::from_secs(seconds),
-                    });
-                Self::new(
-                    scope,
-                    quota,
-                    BackendConfig::S3 {
-                        endpoint,
-                        bucket,
-                        region,
-                        root,
-                        access_key: &access_key,
-                        secret_key: &secret_key,
-                        direct,
-                    },
-                    auth,
-                )
-            }
-        }
     }
 
     pub fn capabilities(&self) -> FileCapabilities {
@@ -362,7 +186,7 @@ impl FileArea {
                     return Err(FailureCode::Unavailable.into());
                 }
                 let (put, drain) = match mode {
-                    UploadMode::Proxy => (None, PROXY_DRAIN),
+                    UploadMode::Proxy => (None, self.backend.proxy_drain()),
                     UploadMode::Direct => {
                         let drain = self
                             .backend
@@ -560,7 +384,7 @@ impl FileArea {
     }
 
     async fn reap_at(&self, request: FileRequest, now: Instant) -> Result<bool> {
-        if request.scope != self.scope {
+        if request.scope() != self.scope {
             return Err(FailureCode::Forbidden.into());
         }
         let _worker = self.reaping.try_lock().map_err(|_| FailureCode::Busy)?;
@@ -632,7 +456,7 @@ impl FileArea {
         };
         let result = async {
             actor.require_active()?;
-            if request.scope != self.scope || !actor.permits(scope) {
+            if request.scope() != self.scope || !actor.permits(scope) {
                 return Err(FailureCode::Forbidden.into());
             }
             let principal = self.auth.authorize(actor, self.scope, action).await?;
@@ -664,45 +488,15 @@ impl Audit {
 impl Drop for Audit {
     fn drop(&mut self) {
         tracing::info!(
-            request_id = %self.request.id,
-            workspace = self.request.scope.workspace,
-            area = self.request.scope.area,
+            request_id = %self.request.request_id(),
+            workspace = self.request.scope().workspace,
+            area = self.request.scope().area,
             principal = self.principal,
             operation = self.operation,
             outcome = self.outcome,
             "file access"
         );
     }
-}
-
-fn private_credential_file(path: &Path) -> Result<File> {
-    let file = File::open(path).map_err(|_| FailureCode::OfferingUnavailable)?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| FailureCode::OfferingUnavailable)?;
-    if !metadata.is_file()
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.mode() & 0o077 != 0
-    {
-        return Err(FailureCode::OfferingUnavailable.into());
-    }
-    Ok(file)
-}
-
-fn read_credential(path: &Path) -> Result<String> {
-    let mut value = String::new();
-    private_credential_file(path)?
-        .take(8193)
-        .read_to_string(&mut value)
-        .map_err(|_| FailureCode::OfferingUnavailable)?;
-    if value.len() > 8192 {
-        return Err(FailureCode::OfferingUnavailable.into());
-    }
-    let value = value.trim_end_matches(['\r', '\n']);
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(FailureCode::OfferingUnavailable.into());
-    }
-    Ok(value.to_owned())
 }
 
 #[cfg(test)]

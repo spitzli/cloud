@@ -1,0 +1,23 @@
+{
+  "name": "@spitzli/auth",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun server.ts",
+    "migrate": "bun server.ts migrate",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "1.7.30",
+    "better-auth": "1.7.30",
+    "nodemailer": "10.6.6",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.8",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
+    "playwright": "1.65.2",
+    "typescript": "5.9.3"
+  }
+}

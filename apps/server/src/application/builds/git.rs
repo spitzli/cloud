@@ -1,64 +1,13 @@
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
-};
+use std::{path::Path, process::Stdio, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::process::{Pid, Signal, geteuid, kill_process_group};
-use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
-use url::Url;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_TOKEN_BYTES: u64 = 4096;
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemoteGit {
-    url: String,
-    username: String,
-    token_file: PathBuf,
-    ca_file: Option<PathBuf>,
-}
-
-impl RemoteGit {
-    pub(super) fn url(&self) -> &str {
-        &self.url
-    }
-
-    pub(super) fn resolve_paths(&mut self, base: &Path) {
-        self.token_file = base.join(&self.token_file);
-        if let Some(ca_file) = &mut self.ca_file {
-            *ca_file = base.join(&*ca_file);
-        }
-    }
-
-    pub(super) fn validate(&mut self) -> anyhow::Result<()> {
-        let url = Url::parse(&self.url).map_err(|_| anyhow::anyhow!("invalid private Git URL"))?;
-        anyhow::ensure!(
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none()
-                && url.path() != "/",
-            "private Git requires a credential-free HTTPS repository URL",
-        );
-        anyhow::ensure!(
-            (1..=128).contains(&self.username.len())
-                && self
-                    .username
-                    .bytes()
-                    .all(|byte| byte.is_ascii_graphic() && byte != b':'),
-            "invalid private Git username",
-        );
-        self.url = url.into();
-        Ok(())
-    }
-}
-
+use spitzli_storage::builds::RemoteGit;
 pub(super) async fn fetch(
     remote: &RemoteGit,
     branch: &str,

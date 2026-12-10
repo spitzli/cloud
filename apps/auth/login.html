@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Spitzli Auth</title><script src="/login.js" defer></script></head>
+<body><main>
+<h1>Sign in to Spitzli Cloud</h1>
+<form id="send"><label>Email address <input type="email" name="email" autocomplete="email" required></label> <button>Send sign-in code</button></form>
+<form id="verify" hidden><label>Email code <input name="otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required></label> <button>Sign in</button></form>
+<p id="status" role="status"></p>
+</main></body></html>

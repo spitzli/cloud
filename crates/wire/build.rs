@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, env, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::PathBuf,
+};
 
 use prost::Message;
 use prost_types::FileDescriptorSet;
@@ -29,13 +33,105 @@ struct Watch {
 struct Binding {
     method: String,
     action: String,
-    http: String,
-    path: String,
     socket: String,
     tool: String,
     key: bool,
     description: String,
     example: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HttpConfig {
+    #[serde(rename = "type")]
+    kind: String,
+    config_version: u32,
+    http: Http,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Http {
+    rules: Vec<HttpRule>,
+}
+
+#[derive(Deserialize)]
+struct HttpRule {
+    selector: String,
+    body: Option<String>,
+    #[serde(flatten)]
+    patterns: BTreeMap<String, String>,
+}
+
+impl HttpRule {
+    fn route(&self) -> Result<(String, String, bool), Box<dyn std::error::Error>> {
+        let (verb, pattern) = self
+            .patterns
+            .first_key_value()
+            .ok_or("missing HTTP binding")?;
+        assert_eq!(
+            self.patterns.len(),
+            1,
+            "one HTTP binding required for {}",
+            self.selector
+        );
+        assert!(
+            matches!(verb.as_str(), "get" | "post" | "put" | "delete"),
+            "unsupported HTTP verb for {}",
+            self.selector
+        );
+        let has_body = matches!(verb.as_str(), "post" | "put");
+        assert_eq!(
+            self.body.as_deref(),
+            has_body.then_some("*"),
+            "unsupported HTTP body for {}",
+            self.selector
+        );
+
+        let mut path = String::new();
+        let mut fields = BTreeSet::new();
+        for segment in pattern
+            .strip_prefix('/')
+            .ok_or("HTTP binding requires an absolute path")?
+            .split('/')
+        {
+            path.push('/');
+            if let Some(field) = segment
+                .strip_prefix('{')
+                .and_then(|field| field.strip_suffix(".value}"))
+            {
+                assert!(
+                    field.starts_with(|c: char| c.is_ascii_lowercase())
+                        && field
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                        && fields.insert(field),
+                    "invalid or duplicate HTTP ID path parameter for {}",
+                    self.selector
+                );
+                // The public path carries the value of the Protobuf ID wrapper.
+                path.push('{');
+                path.push_str(field);
+                path.push('}');
+            } else {
+                assert!(
+                    !segment.is_empty()
+                        && segment
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "unsupported HTTP path segment for {}",
+                    self.selector
+                );
+                path.push_str(segment);
+            }
+        }
+        assert!(
+            fields.contains("project"),
+            "HTTP route requires a project ID for {}",
+            self.selector
+        );
+        Ok((verb.to_ascii_uppercase(), path, has_body))
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -51,17 +147,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             prost,
             &[
                 format!("{source}/spitzli/cloud/v1/cloud.proto"),
-                format!("{source}/spitzli/provider/v1/fixture.proto"),
+                format!("{source}/spitzli/provider/hosting/v1/hosting.proto"),
             ],
             &[source.to_owned()],
         )?;
     let bytes = fs::read(descriptor)?;
     pbjson_build::Builder::new()
         .register_descriptors(&bytes)?
-        .build(&[".spitzli.cloud.v1", ".spitzli.provider.v1"])?;
+        .build(&[".spitzli.cloud.v1", ".spitzli.provider.hosting.v1"])?;
+
+    // Keep the private identity contract out of the public Cloud descriptor
+    // and binding catalog.
+    let mut identity_prost = tonic_prost_build::Config::new();
+    identity_prost.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
+    tonic_prost_build::configure()
+        .file_descriptor_set_path(out.join("identity_provider.bin"))
+        .include_file("identity_modules.rs")
+        .compile_with_config(
+            identity_prost,
+            &[
+                format!("{source}/spitzli/provider/identity/v1/identity.proto"),
+                format!("{source}/spitzli/provider/common/v1/common.proto"),
+            ],
+            &[source.to_owned()],
+        )?;
+
+    let mut plugin_prost = tonic_prost_build::Config::new();
+    plugin_prost.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
+    tonic_prost_build::configure()
+        .include_file("plugin_modules.rs")
+        .extern_path(".spitzli.provider.common.v1", "crate::provider_common")
+        .compile_with_config(
+            plugin_prost,
+            &[
+                format!("{source}/spitzli/provider/queue/v1/queue.proto"),
+                format!("{source}/spitzli/plugin/events/v1/events.proto"),
+            ],
+            &[source.to_owned()],
+        )?;
 
     let path = format!("{source}/bindings.json");
     let catalog: Catalog = serde_json::from_slice(&fs::read(path)?)?;
+    let http: HttpConfig = serde_json::from_slice(&fs::read(format!("{source}/http.json"))?)?;
+    assert_eq!(http.kind, "google.api.Service");
+    assert_eq!(http.config_version, 3);
+    let mut http_rules = BTreeMap::new();
+    for rule in http.http.rules {
+        let method = rule
+            .selector
+            .strip_prefix("spitzli.cloud.v1.")
+            .ok_or("expected a Cloud HTTP selector")?;
+        assert!(
+            http_rules
+                .insert(method.to_owned(), rule.route()?)
+                .is_none(),
+            "duplicate HTTP selector {method}"
+        );
+    }
     let descriptors = FileDescriptorSet::decode(bytes.as_slice())?;
     let mut methods = std::collections::BTreeMap::new();
     for file in &descriptors.file {
@@ -90,8 +232,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let method = methods
             .remove(&binding.method)
             .ok_or("duplicate or unknown public RPC")?;
+        let (http, path, http_body) = http_rules
+            .remove(&binding.method)
+            .ok_or("missing HTTP binding")?;
         assert!(!method.server_streaming() && !method.client_streaming());
-        assert!(routes.insert((&binding.http, &binding.path)));
+        assert!(routes.insert((http.clone(), path.clone())));
         assert!(sockets.insert(binding.socket.as_str()));
         assert!(tools.insert(binding.tool.clone()));
         assert!(!binding.description.trim().is_empty() && !binding.action.is_empty());
@@ -99,27 +244,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             binding.example.is_object(),
             "examples must contain named fields"
         );
-        variants.push_str(&format!("{},\n", method.name()));
-    }
-    assert!(methods.is_empty(), "every public RPC must be bound");
-    for binding in &catalog.methods {
-        let (_, variant) = binding
-            .method
-            .split_once('.')
-            .ok_or("RPC must have a service")?;
+        let variant = method.name();
+        variants.push_str(&format!("{variant},\n"));
         let Binding {
             method,
             action,
-            http,
-            path,
             socket,
             tool,
             key,
             description,
             ..
         } = binding;
-        bindings.push_str(&format!("Binding {{ method: Method::{variant}, rpc: {method:?}, action: {action:?}, http: {http:?}, path: {path:?}, socket: {socket:?}, tool: {tool:?}, key: {key}, description: {description:?} }},\n"));
+        bindings.push_str(&format!("Binding {{ method: Method::{variant}, rpc: {method:?}, action: {action:?}, http: {http:?}, path: {path:?}, http_body: {http_body}, socket: {socket:?}, tool: {tool:?}, key: {key}, description: {description:?} }},\n"));
     }
+    assert!(methods.is_empty(), "every public RPC must be bound");
+    assert!(
+        http_rules.is_empty(),
+        "every HTTP binding must match a public unary RPC"
+    );
     fs::write(
         out.join("bindings.rs"),
         format!(

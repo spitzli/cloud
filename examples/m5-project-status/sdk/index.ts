@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import type { CallOptions, ExtensionTransport, ProjectId } from '@spitzli/cloud-client';
+import type { CallOptions, ExtensionTransport, ProjectId } from '@spitzli/cloud';
 import {
   GetStatusRequestSchema, GetStatusResponseSchema,
 } from './gen/example/projectstatus/v1/project_status_pb.js';

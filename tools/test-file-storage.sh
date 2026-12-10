@@ -3,6 +3,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+cargo test --locked -p spitzli-file-storage
 cargo test --locked -p server --features file-prototype --lib storage::files::tests
 tmp="$(mktemp -d)"
 s3="cloud-files-s3-${tmp##*.}"

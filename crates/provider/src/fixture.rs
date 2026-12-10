@@ -1,7 +1,7 @@
 use deadpool_postgres::{Manager, Pool, Runtime};
 use tokio_postgres::NoTls;
-use wire::private::{
-    Allocation, AllocationState, Capabilities, ConfigStatus, FixtureConfig, Observation,
+use wire::hosting::{
+    Allocation, AllocationState, Capabilities, ConfigStatus, HostingConfig, Observation,
     ResourceRef,
 };
 
@@ -137,7 +137,7 @@ impl Provider for Fixture {
         })
     }
 
-    fn validate(&self, config: FixtureConfig) -> Call<'_, ConfigStatus> {
+    fn validate(&self, config: HostingConfig) -> Call<'_, ConfigStatus> {
         Box::pin(async move {
             Ok(ConfigStatus {
                 valid: !config.instance.is_empty()

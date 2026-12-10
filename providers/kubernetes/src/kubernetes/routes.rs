@@ -11,7 +11,7 @@ use kube::{
 use provider::Error;
 use serde::Deserialize;
 use serde_json::json;
-use wire::private::{DomainRoute, DomainRouteObservation, DomainRouteState};
+use wire::hosting::{DomainRoute, DomainRouteObservation, DomainRouteState};
 
 use super::{Kubernetes, Target, dns_label, unavailable};
 

@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -7,14 +5,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use provider::identity::Error;
 use serde_json::{Value, json};
+use wire::identity::SettingKey;
 
 use super::installation_config::{Admin, authorize, reply};
 use crate::{
     identity::IdentityBinding,
-    identity_management::{
-        IdentityManagement, ManagementError, Selection, Setting, SettingsSnapshot,
-    },
+    identity_management::{IdentityManagement, Selection, SettingsSnapshot, valid_revision},
 };
 
 pub(super) fn router() -> Router<Admin> {
@@ -33,7 +31,7 @@ async fn staff<'a>(
     let staff = authorize(admin, headers)
         .await?
         .ok_or(StatusCode::FORBIDDEN)?;
-    if !backend(admin)?.permits(&staff) {
+    if !backend(admin)?.permits(staff.subject()) {
         return Err(StatusCode::FORBIDDEN);
     }
     Ok(staff)
@@ -46,12 +44,15 @@ fn backend(admin: &Admin) -> Result<&IdentityManagement, StatusCode> {
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-fn status(error: ManagementError) -> StatusCode {
+fn status(error: Error) -> StatusCode {
     match error {
-        ManagementError::Invalid => StatusCode::BAD_REQUEST,
-        ManagementError::NotFound => StatusCode::NOT_FOUND,
-        ManagementError::Rejected => StatusCode::UNPROCESSABLE_ENTITY,
-        ManagementError::Uncertain | ManagementError::Provider => StatusCode::BAD_GATEWAY,
+        Error::Invalid => StatusCode::BAD_REQUEST,
+        Error::NotFound | Error::Unsupported => StatusCode::NOT_FOUND,
+        Error::Forbidden => StatusCode::FORBIDDEN,
+        Error::Stale => StatusCode::PRECONDITION_FAILED,
+        Error::Conflict => StatusCode::CONFLICT,
+        Error::Rejected => StatusCode::UNPROCESSABLE_ENTITY,
+        _ => StatusCode::BAD_GATEWAY,
     }
 }
 
@@ -90,12 +91,16 @@ fn expected(headers: &HeaderMap) -> Option<&str> {
         .ok()?
         .strip_prefix('"')?
         .strip_suffix('"')
-        .filter(|value| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
+        .filter(|value| valid_revision(value))
+}
+
+fn setting(scope: String, group: String, choice: Selection) -> SettingKey {
+    SettingKey {
+        scope,
+        group,
+        locale: choice.locale.unwrap_or_default(),
+        variant: choice.variant.unwrap_or_default(),
+    }
 }
 
 async fn catalog(State(admin): State<Admin>, headers: HeaderMap) -> Response {
@@ -124,10 +129,7 @@ async fn read(
         Ok(provider) => provider,
         Err(status) => return rejected(status),
     };
-    let setting = match provider.setting(&scope, &group, &choice) {
-        Ok(setting) => setting,
-        Err(error) => return rejected(status(error)),
-    };
+    let setting = setting(scope, group, choice);
     match provider.read(&setting).await {
         Ok(snapshot) => document(snapshot),
         Err(error) => rejected(status(error)),
@@ -168,20 +170,14 @@ async fn change(
         Ok(provider) => provider,
         Err(status) => return rejected(status),
     };
-    let setting = match provider.setting(&scope, &group, &choice) {
-        Ok(setting) => setting,
-        Err(error) => return rejected(status(error)),
-    };
+    let setting = setting(scope, group, choice);
     let Some(revision) = expected(&headers) else {
         return rejected(StatusCode::PRECONDITION_REQUIRED);
     };
-    let patch = match patch
-        .as_ref()
-        .map(|value| provider.validate(&setting, value))
-        .transpose()
-    {
-        Ok(patch) => patch,
-        Err(error) => return rejected(status(error)),
+    let patch = match patch {
+        Some(Value::Object(patch)) if !patch.is_empty() => Some(patch),
+        None => None,
+        _ => return rejected(StatusCode::BAD_REQUEST),
     };
     let current = match provider.read(&setting).await {
         Ok(current) => current,
@@ -204,21 +200,26 @@ async fn change(
     let Ok(request_id) = super::accounts::request_id() else {
         return rejected(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let setting_key = setting.key();
+    let setting_key = [&setting.group, &setting.variant, &setting.locale]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("/");
     let gate = if matches!(setting_key.as_str(), "factors" | "identity-providers") {
         "login"
     } else {
         &setting_key
     };
     let intent = match &patch {
-        Some(patch) => json!({"setting":setting_key,"patch":patch}),
+        Some(patch) => json!({"setting":setting_key,"fields":patch.keys().collect::<Vec<_>>()}),
         None => json!({"setting":setting_key,"inherit":true}),
     };
     match admin
         .settings
         .begin_identity_change(
             &request_id,
-            (provider.provider_key(), setting.scope(), gate),
+            (provider.provider_key(), &setting.scope, gate),
             revision,
             &intent,
             &staff,
@@ -230,7 +231,14 @@ async fn change(
         Err(_) => return rejected(StatusCode::SERVICE_UNAVAILABLE),
     }
 
-    let (outcome, result) = apply(provider, &setting, revision, patch.as_ref()).await;
+    let result = provider
+        .change(setting.clone(), &request_id, revision, patch.as_ref())
+        .await;
+    let outcome = match &result {
+        Ok(_) => "applied",
+        Err(Error::Uncertain | Error::Unavailable) => "unknown",
+        Err(_) => "rejected",
+    };
     let new_revision = result
         .as_ref()
         .ok()
@@ -242,10 +250,10 @@ async fn change(
     tracing::info!(
         request_id,
         provider = provider.provider_key(),
-        scope = setting.scope(),
+        scope = &setting.scope,
         setting = setting_key,
-        staff_issuer = staff.issuer,
-        staff_subject = staff.subject,
+        staff_issuer = staff.issuer(),
+        staff_subject = staff.subject(),
         outcome,
         audit_completed = matches!(saved, Ok(true)),
         "identity settings change"
@@ -255,63 +263,11 @@ async fn change(
     } else {
         match result {
             Ok(snapshot) => document(snapshot),
-            Err(status) => rejected(status),
+            Err(error) => rejected(status(error)),
         }
     };
     if let Ok(value) = request_id.parse() {
         response.headers_mut().insert("x-request-id", value);
     }
     response
-}
-
-async fn apply(
-    provider: &IdentityManagement,
-    setting: &Setting<'_>,
-    revision: &str,
-    patch: Option<&serde_json::Map<String, Value>>,
-) -> (&'static str, Result<SettingsSnapshot, StatusCode>) {
-    let before = match provider.read(setting).await {
-        Ok(before) => before,
-        Err(error) => return ("rejected", Err(status(error))),
-    };
-    if before.revision != revision {
-        return ("rejected", Err(StatusCode::PRECONDITION_FAILED));
-    }
-    let written = if let Some(patch) = patch {
-        provider.write(setting, &before, patch).await
-    } else {
-        provider.reset(setting).await
-    };
-    if let Err(error) = &written
-        && matches!(
-            error,
-            ManagementError::Invalid | ManagementError::Rejected | ManagementError::NotFound
-        )
-    {
-        return (
-            "rejected",
-            Err(status(match error {
-                ManagementError::Invalid => ManagementError::Invalid,
-                ManagementError::NotFound => ManagementError::NotFound,
-                _ => ManagementError::Rejected,
-            })),
-        );
-    }
-    // A provider can commit before the connection fails. Check it once more
-    // without reissuing a write. Briefly allow the read projection to catch up.
-    for delay in [0, 100, 300] {
-        tokio::time::sleep(Duration::from_millis(delay)).await;
-        if let Ok(after) = provider.read(setting).await {
-            let agreed = match patch {
-                Some(patch) => patch
-                    .iter()
-                    .all(|(key, value)| after.settings.get(key) == Some(value)),
-                None => after.inherited,
-            };
-            if agreed {
-                return ("applied", Ok(after));
-            }
-        }
-    }
-    ("unknown", Err(StatusCode::BAD_GATEWAY))
 }

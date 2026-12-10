@@ -1,0 +1,144 @@
+pub(super) use spitzli_storage::identity_organizations::*;
+
+use super::installation_config::InstallationConfig;
+
+#[async_trait::async_trait]
+impl IdentityOrganizationStore for InstallationConfig {
+    async fn identity_organization_binding(
+        &self,
+        organization: i64,
+    ) -> anyhow::Result<Option<OrganizationBinding>> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT revision,state,provider_instance,issuer,external_id,external_name
+                 FROM public.read_identity_organization_binding($1)",
+                &[&organization],
+            )
+            .await?;
+        row.map(|row| {
+            Ok(OrganizationBinding {
+                revision: row.try_get("revision")?,
+                state: row.try_get("state")?,
+                provider_instance: row.try_get("provider_instance")?,
+                issuer: row.try_get("issuer")?,
+                external_id: row.try_get("external_id")?,
+                external_name: row.try_get("external_name")?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn begin_identity_organization_binding(
+        &self,
+        write: &BindingWrite<'_>,
+        intent: BindingIntent<'_>,
+        new_key: &str,
+    ) -> anyhow::Result<BindingDecision<PendingOrganization>> {
+        let (operation, external_id) = match intent {
+            BindingIntent::Link(id) => ("link", Some(id)),
+            BindingIntent::Provision => ("provision", None),
+            BindingIntent::Reconcile => ("reconcile", None),
+        };
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT status,provisioning_key,proposed_name,operation,target_id
+             FROM public.begin_identity_organization_binding($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                &[
+                    &write.organization,
+                    &write.revision,
+                    &write.instance,
+                    &write.issuer,
+                    &operation,
+                    &external_id,
+                    &new_key,
+                    &write.request_id,
+                    &write.actor.issuer(),
+                    &write.actor.subject(),
+                ],
+            )
+            .await?;
+        Ok(match row.try_get::<_, &str>("status")? {
+            "missing" => BindingDecision::Missing,
+            "stale" => BindingDecision::Stale,
+            "conflict" => BindingDecision::Conflict,
+            "pending" => BindingDecision::Accepted(match row.try_get::<_, &str>("operation")? {
+                "link" => PendingOrganization::Link {
+                    external_id: row.try_get("target_id")?,
+                },
+                "provision" => PendingOrganization::Provision {
+                    key: row.try_get("provisioning_key")?,
+                    name: row.try_get("proposed_name")?,
+                },
+                _ => anyhow::bail!("invalid identity organization binding operation"),
+            }),
+            _ => anyhow::bail!("invalid identity organization binding status"),
+        })
+    }
+
+    async fn finish_identity_organization_binding(
+        &self,
+        organization: i64,
+        request_id: &str,
+        result: BindingResult<'_>,
+    ) -> anyhow::Result<BindingDecision<()>> {
+        let (outcome, external_id, name) = match result {
+            BindingResult::Applied { external_id, name } => {
+                ("applied", Some(external_id), Some(name))
+            }
+            BindingResult::Rejected => ("rejected", None, None),
+            BindingResult::Unknown => ("unknown", None, None),
+        };
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.finish_identity_organization_binding($1,$2,$3,$4,$5)",
+                &[&organization, &request_id, &outcome, &external_id, &name],
+            )
+            .await?;
+        Ok(match row.try_get::<_, &str>(0)? {
+            "missing" => BindingDecision::Missing,
+            "stale" => BindingDecision::Stale,
+            "conflict" => BindingDecision::Conflict,
+            "applied" | "rejected" | "unknown" => BindingDecision::Accepted(()),
+            _ => anyhow::bail!("invalid identity organization binding result"),
+        })
+    }
+
+    async fn detach_identity_organization_binding(
+        &self,
+        write: &BindingWrite<'_>,
+    ) -> anyhow::Result<BindingDecision<()>> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.detach_identity_organization_binding($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &write.organization,
+                    &write.revision,
+                    &write.instance,
+                    &write.issuer,
+                    &write.request_id,
+                    &write.actor.issuer(),
+                    &write.actor.subject(),
+                ],
+            )
+            .await?;
+        Ok(match row.try_get::<_, &str>(0)? {
+            "missing" => BindingDecision::Missing,
+            "stale" => BindingDecision::Stale,
+            "conflict" => BindingDecision::Conflict,
+            "detached" => BindingDecision::Accepted(()),
+            _ => anyhow::bail!("invalid identity organization detach result"),
+        })
+    }
+}

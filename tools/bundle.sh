@@ -3,10 +3,12 @@ set -euo pipefail
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/contracts" "$work/packages/client" "$work/docs" target
+mkdir -p "$work/contracts" "$work/packages/client" "$work/packages/ui" "$work/examples/ui-only-plugin" "$work/docs" target
 cp -R contracts/. "$work/contracts/"
 cp -R docs/reference "$work/docs/"
 cp -R packages/client/src packages/client/examples packages/client/package.json "$work/packages/client/"
+cp -R packages/ui/src packages/ui/package.json "$work/packages/ui/"
+cp examples/ui-only-plugin/build.ts examples/ui-only-plugin/page.ts examples/ui-only-plugin/README.md "$work/examples/ui-only-plugin/"
 node_modules/.bin/tsc -p packages/client/tsconfig.build.json --outDir "$work/packages/client/dist"
 node --input-type=module - "$work/packages/client/package.json" <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,8 +22,11 @@ writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
 JS
 cp LICENSE NOTICE "$work/"
 cp LICENSE NOTICE "$work/packages/client/"
+cp LICENSE NOTICE "$work/packages/ui/"
 node_modules/.bin/buf build --path contracts/spitzli/cloud/v1 --as-file-descriptor-set -o "$work/docs/reference/cloud.bin"
-node_modules/.bin/buf build --path contracts/spitzli/provider/v1 --as-file-descriptor-set -o "$work/contracts/provider.bin"
+node_modules/.bin/buf build --path contracts/spitzli/provider/hosting/v1 --as-file-descriptor-set -o "$work/contracts/provider.bin"
+node_modules/.bin/buf build --path contracts/spitzli/provider/identity/v1 --as-file-descriptor-set -o "$work/contracts/identity-provider.bin"
+node_modules/.bin/buf build --path contracts/spitzli/provider/queue/v1 --path contracts/spitzli/plugin/control/v1 --path contracts/spitzli/plugin/events/v1 --as-file-descriptor-set -o "$work/contracts/plugin.bin"
 (
     cd "$work"
     find . -type f ! -name SHA256SUMS.tmp -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.tmp

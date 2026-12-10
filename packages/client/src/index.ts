@@ -9,6 +9,7 @@ import type { AppId, BuildId, Failure, OperationId, ProjectId } from './gen/spit
 
 export type { App, AppBuild, AppId, AppPage, BuildId, EventPage, Failure, Operation, OperationEvent, OperationId, OperationReceipt, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
 export { BuildState, FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
+export { Code, ConnectError, connectClient, type ConnectClientOptions } from './connect.js';
 
 export class CloudError extends Error {
   constructor(public readonly failure: Failure) {

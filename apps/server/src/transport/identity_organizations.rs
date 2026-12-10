@@ -1,0 +1,680 @@
+use std::{collections::BTreeSet, sync::Arc};
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use provider::identity::{self, Provider};
+use serde::Deserialize;
+use serde_json::json;
+use wire::{
+    identity::{
+        Capabilities, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization,
+        ListGroupMembersRequest, ListGroupsRequest, ListMembersRequest, ListOrganizationsRequest,
+        OrganizationRef,
+    },
+    provider_common::{PageRequest, RequestContext},
+};
+
+use super::{
+    accounts::request_id,
+    installation_config::{Admin, authorize, reply},
+};
+use crate::{
+    identity::IdentityBinding,
+    storage::identity_organizations::{
+        BindingDecision, BindingIntent, BindingResult, BindingWrite, OrganizationBinding,
+        PendingOrganization,
+    },
+};
+
+#[derive(Clone)]
+pub struct ExternalOrganizationConnector {
+    provider: Arc<dyn Provider>,
+    capabilities: Capabilities,
+    instance: String,
+    issuer: String,
+    subjects: BTreeSet<String>,
+}
+
+impl ExternalOrganizationConnector {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        capabilities: Capabilities,
+        provider_instance: String,
+        issuer: url::Url,
+        subjects: BTreeSet<String>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            capabilities.organizations,
+            "identity provider does not support organizations"
+        );
+        anyhow::ensure!(
+            (1..=64).contains(&provider_instance.len())
+                && provider_instance.as_bytes()[0].is_ascii_alphanumeric()
+                && provider_instance
+                    .bytes()
+                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-')),
+            "invalid identity organization provider instance"
+        );
+        let loopback = match issuer.host() {
+            Some(url::Host::Ipv4(address)) => address.is_loopback(),
+            Some(url::Host::Ipv6(address)) => address.is_loopback(),
+            Some(url::Host::Domain(host)) => host == "localhost",
+            None => false,
+        };
+        anyhow::ensure!(
+            (issuer.scheme() == "https" || (issuer.scheme() == "http" && loopback))
+                && issuer.host().is_some()
+                && issuer.username().is_empty()
+                && issuer.password().is_none()
+                && issuer.query().is_none()
+                && issuer.fragment().is_none()
+                && issuer.as_str().len() <= 2048,
+            "invalid identity organization issuer"
+        );
+        anyhow::ensure!(
+            !subjects.is_empty() && subjects.iter().all(|subject| valid_text(subject, 256)),
+            "invalid identity organization operator subjects"
+        );
+        Ok(Self {
+            provider,
+            capabilities,
+            instance: provider_instance,
+            issuer: issuer.to_string(),
+            subjects,
+        })
+    }
+
+    fn matches(&self, binding: &OrganizationBinding) -> bool {
+        binding.provider_instance.as_deref() == Some(&self.instance)
+            && binding.issuer.as_deref() == Some(&self.issuer)
+    }
+}
+
+pub(super) fn router() -> Router<Admin> {
+    Router::new()
+        .route(
+            "/v1/operator/identity-organizations",
+            get(external_organizations),
+        )
+        .route(
+            "/v1/operator/identity-organizations/{organization}",
+            get(binding).put(bind).delete(detach),
+        )
+        .route(
+            "/v1/operator/identity-organizations/{organization}/reconcile",
+            post(reconcile),
+        )
+        .route(
+            "/v1/operator/identity-organizations/{organization}/members",
+            get(members),
+        )
+        .route(
+            "/v1/operator/identity-organizations/{organization}/groups",
+            get(groups),
+        )
+        .route(
+            "/v1/operator/identity-organizations/{organization}/groups/{group}/members",
+            get(group_members),
+        )
+}
+
+async fn access<'a>(
+    admin: &'a Admin,
+    headers: &HeaderMap,
+) -> Result<(&'a ExternalOrganizationConnector, IdentityBinding<'a>), Response> {
+    let actor = authorize(admin, headers)
+        .await
+        .map_err(|status| reply(status, "operator authentication required"))?
+        .ok_or_else(|| reply(StatusCode::FORBIDDEN, "staff identity required"))?;
+    let connector = admin
+        .organization_connector
+        .as_ref()
+        .ok_or_else(unavailable_capability)?;
+    if !connector.subjects.contains(actor.subject()) {
+        return Err(reply(
+            StatusCode::FORBIDDEN,
+            "identity organization access denied",
+        ));
+    }
+    Ok((connector, actor))
+}
+
+async fn binding(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    access(&admin, &headers).await?;
+    let org = parse_organization(&organization)?;
+    read_binding(&admin, org).await.map(binding_response)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case", tag = "mode")]
+enum Bind {
+    Link { external_id: String },
+    Provision,
+}
+
+async fn bind(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<Bind>,
+) -> Result<Response, Response> {
+    match input {
+        Bind::Link { external_id } if valid_text(&external_id, 256) => {
+            change_binding(
+                &admin,
+                &organization,
+                &headers,
+                BindingIntent::Link(&external_id),
+            )
+            .await
+        }
+        Bind::Link { .. } => Err(reply(
+            StatusCode::BAD_REQUEST,
+            "invalid external organization id",
+        )),
+        Bind::Provision => {
+            change_binding(&admin, &organization, &headers, BindingIntent::Provision).await
+        }
+    }
+}
+
+async fn reconcile(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    change_binding(&admin, &organization, &headers, BindingIntent::Reconcile).await
+}
+
+async fn change_binding(
+    admin: &Admin,
+    organization: &str,
+    headers: &HeaderMap,
+    intent: BindingIntent<'_>,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(admin, headers).await?;
+    if matches!(intent, BindingIntent::Provision)
+        && !connector.capabilities.organization_provisioning
+    {
+        return Err(unavailable_capability());
+    }
+    let org = parse_organization(organization)?;
+    let revision = expected_revision(headers)?;
+    let request_id = request_id().map_err(|_| database_error())?;
+    let key = super::accounts::request_id().map_err(|_| database_error())?;
+    let write = BindingWrite {
+        organization: org,
+        revision,
+        instance: &connector.instance,
+        issuer: &connector.issuer,
+        request_id: &request_id,
+        actor: &actor,
+    };
+    let result = run_binding(admin, connector, &write, intent, &key).await;
+    Ok(with_correlation(
+        result.unwrap_or_else(|response| response),
+        &request_id,
+    ))
+}
+
+async fn run_binding(
+    admin: &Admin,
+    connector: &ExternalOrganizationConnector,
+    write: &BindingWrite<'_>,
+    intent: BindingIntent<'_>,
+    key: &str,
+) -> Result<Response, Response> {
+    let pending = accepted(
+        admin
+            .settings
+            .begin_identity_organization_binding(write, intent, key)
+            .await
+            .map_err(log_database_error)?,
+    )?;
+    let remote = match &pending {
+        PendingOrganization::Link { external_id } => {
+            connector
+                .provider
+                .get_organization(OrganizationRef {
+                    external_id: external_id.clone(),
+                })
+                .await
+        }
+        PendingOrganization::Provision { key, name }
+            if connector.capabilities.organization_provisioning =>
+        {
+            connector
+                .provider
+                .ensure_organization(EnsureOrganizationRequest {
+                    provisioning_key: key.clone(),
+                    name: name.clone(),
+                    context: Some(RequestContext {
+                        request_id: write.request_id.to_owned(),
+                    }),
+                })
+                .await
+        }
+        PendingOrganization::Provision { .. } => Err(identity::Error::Uncertain),
+    };
+    let (result, response) = match &remote {
+        Ok(external) if valid_external(external, &pending) => (
+            BindingResult::Applied {
+                external_id: &external.external_id,
+                name: &external.name,
+            },
+            Ok(()),
+        ),
+        Ok(_) | Err(identity::Error::Uncertain | identity::Error::Unavailable)
+            if matches!(pending, PendingOrganization::Provision { .. }) =>
+        {
+            (
+                BindingResult::Unknown,
+                Err(reply(
+                    StatusCode::BAD_GATEWAY,
+                    "organization provisioning outcome is unknown. Reconcile this binding.",
+                )),
+            )
+        }
+        Ok(_) => (
+            BindingResult::Rejected,
+            Err(reply(
+                StatusCode::BAD_GATEWAY,
+                "identity provider returned an invalid organization",
+            )),
+        ),
+        Err(error) => (BindingResult::Rejected, Err(provider_error(*error))),
+    };
+    accepted(
+        admin
+            .settings
+            .finish_identity_organization_binding(write.organization, write.request_id, result)
+            .await
+            .map_err(log_database_error)?,
+    )?;
+    tracing::info!(
+        request_id = write.request_id,
+        organization = write.organization,
+        provider_instance = write.instance,
+        staff_subject = write.actor.subject(),
+        applied = response.is_ok(),
+        "external identity organization operation completed"
+    );
+    response?;
+    let binding = read_binding(admin, write.organization).await?;
+    if binding.state != "linked" || binding.revision != write.revision + 2 {
+        return Err(binding_changed());
+    }
+    Ok(binding_response(binding))
+}
+
+async fn detach(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    let org = parse_organization(&organization)?;
+    let revision = expected_revision(&headers)?;
+    let request_id = request_id().map_err(|_| database_error())?;
+    let write = BindingWrite {
+        organization: org,
+        revision,
+        instance: &connector.instance,
+        issuer: &connector.issuer,
+        request_id: &request_id,
+        actor: &actor,
+    };
+    let response = match admin
+        .settings
+        .detach_identity_organization_binding(&write)
+        .await
+    {
+        Ok(decision) => match accepted(decision) {
+            Ok(()) => {
+                tracing::info!(
+                    request_id,
+                    organization = org,
+                    staff_subject = actor.subject(),
+                    "external identity organization detached"
+                );
+                (
+                    StatusCode::NO_CONTENT,
+                    [(header::CACHE_CONTROL, "no-store")],
+                )
+                    .into_response()
+            }
+            Err(response) => response,
+        },
+        Err(error) => log_database_error(error),
+    };
+    Ok(with_correlation(response, &request_id))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+impl Page {
+    fn request(self) -> Result<Option<PageRequest>, Response> {
+        let cursor = self.cursor.unwrap_or_default();
+        let limit = self.limit.unwrap_or(50);
+        if cursor.len() > 2048
+            || cursor.chars().any(char::is_control)
+            || !(1..=identity::MAX_PAGE_SIZE).contains(&limit)
+        {
+            return Err(reply(
+                StatusCode::BAD_REQUEST,
+                "invalid directory pagination",
+            ));
+        }
+        Ok(Some(PageRequest { cursor, limit }))
+    }
+}
+
+async fn external_organizations(
+    State(admin): State<Admin>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, _) = access(&admin, &headers).await?;
+    let result = connector
+        .provider
+        .list_organizations(ListOrganizationsRequest {
+            page: page.request()?,
+        })
+        .await
+        .map_err(provider_error)?;
+    let organizations: Vec<_> = result
+        .organizations
+        .into_iter()
+        .map(|organization| {
+            json!({
+                "external_id": organization.external_id,
+                "name": organization.name,
+                "primary_domain": organization.primary_domain,
+                "active": organization.active
+            })
+        })
+        .collect();
+    Ok(directory_response(
+        json!({"organizations": organizations, "next_cursor": result.next_cursor}),
+    ))
+}
+
+async fn members(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, _) = access(&admin, &headers).await?;
+    if !connector.capabilities.directory_members {
+        return Err(unavailable_capability());
+    }
+    let org = parse_organization(&organization)?;
+    let (organization_id, revision) = linked_id(&admin, connector, org).await?;
+    let result = connector
+        .provider
+        .list_organization_members(ListMembersRequest {
+            organization_id,
+            page: page.request()?,
+        })
+        .await
+        .map_err(provider_error)?;
+    verify_revision(&admin, org, revision).await?;
+    Ok(directory_response(
+        json!({"members": render_members(result.members), "next_cursor": result.next_cursor}),
+    ))
+}
+
+async fn groups(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, _) = access(&admin, &headers).await?;
+    if !connector.capabilities.directory_groups {
+        return Err(unavailable_capability());
+    }
+    let org = parse_organization(&organization)?;
+    let (organization_id, revision) = linked_id(&admin, connector, org).await?;
+    let result = connector
+        .provider
+        .list_organization_groups(ListGroupsRequest {
+            organization_id,
+            page: page.request()?,
+        })
+        .await
+        .map_err(provider_error)?;
+    verify_revision(&admin, org, revision).await?;
+    let groups: Vec<_> = result
+        .groups
+        .into_iter()
+        .map(|group| {
+            json!({
+                "external_id": group.external_id, "name": group.name
+            })
+        })
+        .collect();
+    Ok(directory_response(
+        json!({"groups": groups, "next_cursor": result.next_cursor}),
+    ))
+}
+
+async fn group_members(
+    State(admin): State<Admin>,
+    Path((organization, group_id)): Path<(String, String)>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, _) = access(&admin, &headers).await?;
+    if !connector.capabilities.directory_group_members {
+        return Err(unavailable_capability());
+    }
+    if !valid_text(&group_id, 256) {
+        return Err(reply(StatusCode::BAD_REQUEST, "invalid directory group id"));
+    }
+    let org = parse_organization(&organization)?;
+    let (organization_id, revision) = linked_id(&admin, connector, org).await?;
+    let result = connector
+        .provider
+        .list_group_members(ListGroupMembersRequest {
+            organization_id,
+            group_id,
+            page: page.request()?,
+        })
+        .await
+        .map_err(provider_error)?;
+    verify_revision(&admin, org, revision).await?;
+    Ok(directory_response(
+        json!({"members": render_members(result.members), "next_cursor": result.next_cursor}),
+    ))
+}
+
+fn render_members(members: Vec<DirectoryMember>) -> Vec<serde_json::Value> {
+    members
+        .into_iter()
+        .map(|member| {
+            json!({
+                "subject": member.subject,
+                "display_name": member.display_name,
+                "email": member.email,
+                "email_verified": member.email_verified,
+                "active": member.active
+            })
+        })
+        .collect()
+}
+
+async fn linked_id(
+    admin: &Admin,
+    connector: &ExternalOrganizationConnector,
+    org: i64,
+) -> Result<(String, i64), Response> {
+    let binding = read_binding(admin, org).await?;
+    if !connector.matches(&binding) || binding.state != "linked" {
+        return Err(reply(
+            StatusCode::NOT_FOUND,
+            "no organization is linked to this identity connector",
+        ));
+    }
+    let id = binding.external_id.ok_or_else(database_error)?;
+    Ok((id, binding.revision))
+}
+
+async fn verify_revision(admin: &Admin, org: i64, revision: i64) -> Result<(), Response> {
+    if read_binding(admin, org).await?.revision != revision {
+        return Err(binding_changed());
+    }
+    Ok(())
+}
+
+async fn read_binding(admin: &Admin, org: i64) -> Result<OrganizationBinding, Response> {
+    admin
+        .settings
+        .identity_organization_binding(org)
+        .await
+        .map_err(log_database_error)?
+        .ok_or_else(not_found)
+}
+
+fn parse_organization(org: &str) -> Result<i64, Response> {
+    wire::id::parse(org)
+        .ok_or_else(|| reply(StatusCode::BAD_REQUEST, "invalid cloud organization id"))
+}
+
+fn expected_revision(headers: &HeaderMap) -> Result<i64, Response> {
+    let header = headers.get(header::IF_MATCH).ok_or_else(|| {
+        reply(
+            StatusCode::PRECONDITION_REQUIRED,
+            "an If-Match header is required",
+        )
+    })?;
+    let revision = header
+        .to_str()
+        .ok()
+        .and_then(|value| value.strip_prefix('"')?.strip_suffix('"'))
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<i64>().ok());
+    revision.ok_or_else(|| {
+        reply(
+            StatusCode::BAD_REQUEST,
+            "invalid identity organization revision",
+        )
+    })
+}
+
+fn accepted<T>(decision: BindingDecision<T>) -> Result<T, Response> {
+    match decision {
+        BindingDecision::Accepted(value) => Ok(value),
+        BindingDecision::Missing => Err(not_found()),
+        BindingDecision::Stale => Err(binding_changed()),
+        BindingDecision::Conflict => Err(reply(
+            StatusCode::CONFLICT,
+            "organization binding conflicts with an existing binding, unfinished operation, or connector",
+        )),
+    }
+}
+
+fn valid_text(value: &str, limit: usize) -> bool {
+    !value.is_empty()
+        && value == value.trim()
+        && value.len() <= limit
+        && !value.chars().any(char::is_control)
+}
+
+fn valid_external(organization: &ExternalOrganization, pending: &PendingOrganization) -> bool {
+    organization.active
+        && valid_text(&organization.external_id, 256)
+        && !organization.name.trim().is_empty()
+        && organization.name.chars().count() <= 256
+        && !organization.name.chars().any(char::is_control)
+        && match pending {
+            PendingOrganization::Link { external_id } => organization.external_id == *external_id,
+            PendingOrganization::Provision { .. } => true,
+        }
+}
+
+fn not_found() -> Response {
+    reply(StatusCode::NOT_FOUND, "cloud organization not found")
+}
+
+fn unavailable_capability() -> Response {
+    reply(
+        StatusCode::NOT_FOUND,
+        "identity organization capability is unavailable",
+    )
+}
+
+fn binding_changed() -> Response {
+    reply(
+        StatusCode::PRECONDITION_FAILED,
+        "identity organization binding changed",
+    )
+}
+
+fn database_error() -> Response {
+    reply(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "identity organization storage unavailable",
+    )
+}
+
+fn log_database_error(error: anyhow::Error) -> Response {
+    tracing::error!(%error, "identity organization database operation failed");
+    database_error()
+}
+
+fn provider_error(error: identity::Error) -> Response {
+    let (status, message) = match error {
+        identity::Error::Invalid => (
+            StatusCode::BAD_REQUEST,
+            "identity provider rejected the request",
+        ),
+        identity::Error::NotFound => (StatusCode::NOT_FOUND, "external directory item not found"),
+        identity::Error::Conflict | identity::Error::Stale => {
+            (StatusCode::CONFLICT, "external organization conflict")
+        }
+        identity::Error::Unsupported => return unavailable_capability(),
+        _ => (
+            StatusCode::BAD_GATEWAY,
+            "identity organization provider unavailable",
+        ),
+    };
+    reply(status, message)
+}
+
+fn binding_response(binding: OrganizationBinding) -> Response {
+    (
+        [
+            (header::ETAG, format!("\"{}\"", binding.revision)),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        Json(binding),
+    )
+        .into_response()
+}
+
+fn directory_response(body: serde_json::Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+fn with_correlation(mut response: Response, request_id: &str) -> Response {
+    if let Ok(value) = HeaderValue::from_str(request_id) {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    response
+}

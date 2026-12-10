@@ -1,0 +1,166 @@
+syntax = "proto3";
+
+// Contracts for external identity administration and directory providers.
+package spitzli.provider.identity.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+// Private, deployment-selected control-plane provider. Modules may implement
+// independent capabilities. This service does not issue Cloud identities or
+// permissions, and never receives a customer or Staff access token.
+service IdentityProvider {
+  // Identify the provider contract, trusted issuer, and available capabilities.
+  rpc Describe(DescribeRequest) returns (Description);
+  // List supported setting groups, scopes, fields, and available choices.
+  rpc Catalog(CatalogRequest) returns (.spitzli.provider.identity.v1.Catalog);
+  // Return the current value and revision of a setting in the requested scope.
+  rpc ReadSetting(SettingKey) returns (SettingSnapshot);
+  // Apply or reset a setting after verifying its expected revision.
+  rpc ChangeSetting(ChangeSettingRequest) returns (SettingSnapshot);
+  // Return a page of organizations accessible to the configured provider.
+  rpc ListOrganizations(ListOrganizationsRequest) returns (OrganizationPage);
+  // Read one organization using the provider-issued external ID.
+  rpc GetOrganization(OrganizationRef) returns (ExternalOrganization);
+  // Provision an organization idempotently using the supplied provisioning key.
+  rpc EnsureOrganization(EnsureOrganizationRequest) returns (ExternalOrganization);
+  // Read a directory account by its immutable provider-issued subject.
+  rpc GetAccount(AccountRef) returns (DirectoryMember);
+  // Return a page of directory members in the requested organization.
+  rpc ListOrganizationMembers(ListMembersRequest) returns (MemberPage);
+  // Return a page of groups when the provider supports group discovery.
+  rpc ListOrganizationGroups(ListGroupsRequest) returns (GroupPage);
+  // Return a page of members of a group in the requested organization.
+  rpc ListGroupMembers(ListGroupMembersRequest) returns (MemberPage);
+}
+
+message DescribeRequest {}
+
+message Description {
+  // Exact contract name, spitzli.provider.identity.v1.IdentityProvider.
+  string contract = 1;
+  string name = 2;
+  // Canonical issuer for OIDC authentication. Core accepts it only when it
+  // matches the issuer independently trusted by the installation.
+  string oidc_issuer = 3;
+  Capabilities capabilities = 4;
+}
+
+message Capabilities {
+  bool authentication = 1;
+  bool administration = 2;
+  bool organizations = 3;
+  bool organization_provisioning = 4;
+  bool directory_members = 5;
+  bool directory_groups = 6;
+  bool directory_group_members = 7;
+  bool directory_accounts = 8;
+}
+
+message CatalogRequest {}
+
+message Catalog {
+  // A bounded JSON object describing supported settings and scopes. Must not
+  // include secrets, raw provider credentials, or executable content.
+  bytes json = 1;
+}
+
+message SettingKey {
+  string scope = 1;
+  string group = 2;
+  string locale = 3;
+  string variant = 4;
+}
+
+message SettingSnapshot {
+  // A bounded JSON object with the filtered settings, allowed fields, source,
+  // and a lower-case SHA-256 hex revision. No provider credentials or secrets.
+  bytes json = 1;
+}
+
+message ChangeSettingRequest {
+  SettingKey key = 1;
+  // Lower-case hexadecimal request ID issued by Core for correlation.
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Same revision as in the last read snapshot. The provider rechecks it
+  // before performing the change.
+  string expected_revision = 3;
+  bytes patch_json = 4;
+  // Reset to the provider default. A reset carries no patch.
+  bool reset = 5;
+}
+
+message ListOrganizationsRequest {
+  spitzli.provider.common.v1.PageRequest page = 1;
+}
+
+message OrganizationRef {
+  string external_id = 1;
+}
+
+message ExternalOrganization {
+  string external_id = 1;
+  string name = 2;
+  string primary_domain = 3;
+  bool active = 4;
+}
+
+message OrganizationPage {
+  repeated ExternalOrganization organizations = 1;
+  string next_cursor = 2;
+}
+
+message EnsureOrganizationRequest {
+  // A stable, deployment-approved key for this operation. The provider must
+  // return the same external ID for repeats of the same key and name. An
+  // unrelated organization with the same display name never satisfies this
+  // request. A key used with a different name returns ALREADY_EXISTS. An
+  // ambiguous mutation returns ABORTED; the caller can reconcile only with
+  // the same key. Changing request_id does not change the idempotency key.
+  string provisioning_key = 1;
+  string name = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+}
+
+message ListMembersRequest {
+  string organization_id = 1;
+  spitzli.provider.common.v1.PageRequest page = 2;
+}
+
+message AccountRef {
+  // Provider-issued, immutable OIDC subject.
+  string subject = 1;
+}
+
+message DirectoryMember {
+  string subject = 1;
+  string display_name = 2;
+  string email = 3;
+  bool email_verified = 4;
+  bool active = 5;
+}
+
+message MemberPage {
+  repeated DirectoryMember members = 1;
+  string next_cursor = 2;
+}
+
+message ListGroupsRequest {
+  string organization_id = 1;
+  spitzli.provider.common.v1.PageRequest page = 2;
+}
+
+message DirectoryGroup {
+  string external_id = 1;
+  string name = 2;
+}
+
+message GroupPage {
+  repeated DirectoryGroup groups = 1;
+  string next_cursor = 2;
+}
+
+message ListGroupMembersRequest {
+  string organization_id = 1;
+  string group_id = 2;
+  spitzli.provider.common.v1.PageRequest page = 3;
+}

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appId, CloudError, FailureCode, operationId, OperationState, projectId, ResourceState } from '@spitzli/cloud-client';
+import { appId, CloudError, FailureCode, operationId, OperationState, projectId, ResourceState } from '@spitzli/cloud';
 import { apiHeaders, asRecord, hasSandbox, image, mcp, project, remote, request, result, rpcMeta, setting, tool } from './client';
 
 const testMode = () => setting('TEST_MODE');

@@ -1,4 +1,4 @@
-import { client, projectId, type ProjectId, type Transport } from '@spitzli/cloud-client';
+import { client, projectId, type ProjectId, type Transport } from '@spitzli/cloud';
 
 export async function provision(transport: Transport, project: ProjectId, idempotencyKey: string, signal?: AbortSignal) {
   const cloud = client(transport);

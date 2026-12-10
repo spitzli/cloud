@@ -2,6 +2,9 @@
 
 - Start Spitzli Cloud tasks with the `spitzli-vault` skill
   (`/home/newt/.codex/skills/spitzli-vault/SKILL.md`), when available.
+- For API contracts, SDK exports, generation, packaging or transport changes,
+  use `spitzli-sdk-maintenance`
+  (`.agents/skills/spitzli-sdk-maintenance/SKILL.md`).
 - Choose review models by the size of the task. For smaller questions, use one
   of GPT-6.2 Astra, Claude Opus 5.5 or Claude Fable when a second opinion helps.
   For especially important decisions, ask all three independently, especially

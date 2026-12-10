@@ -1,3 +1,6 @@
+use spitzli_postgres::{
+    PostgresBuildQueue, PostgresGithubReports, PostgresJobStore, PostgresStore, migrate,
+};
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::{
@@ -10,31 +13,38 @@ use axum::{
 use provider::{Provider, Remote};
 use server::{
     application::{api::Api, worker, workload_logs::WorkloadLogs},
-    domain::{App, Error, Operation, Project},
+    domain::{App, Operation, Project},
     extension::{self, ConfiguredExtension, Dispatcher},
     identity::{Identity, IdentityBinding},
-    storage::postgres::{
-        ExtensionChange, PostgresBuildQueue, PostgresGithubReports, PostgresJobStore,
-        PostgresStore, ProviderState, migrate,
-    },
+    storage::{CoreStore, ExtensionChange, InstallationStore, ProviderState},
     transport::{
-        accounts, app_domains, build_hooks, file_areas, github_console, grpc::Grpc, http, mcp,
-        mcp_delegations, socket, workload_exchange,
+        accounts, app_domains, build_hooks, connect, file_areas, github_console, http, mcp,
+        mcp_delegations, rpc, socket, workload_exchange,
     },
 };
 use tokio::sync::watch;
 use tracing_subscriber::{
     Layer as _, filter::Targets, layer::SubscriberExt as _, util::SubscriberInitExt as _,
 };
-use wire::cloud::{
-    AppId, OperationId, ProjectId, apps_server::AppsServer, operations_server::OperationsServer,
-};
-use wire::private::Capabilities;
+use wire::cloud::{AppId, OperationId, ProjectId};
+use wire::hosting::Capabilities;
 
 mod config;
+mod identity_plugins;
 
 const INSTANCE: &str = "reference-container-v1";
 const SOCKET_CAPACITY: u32 = 128;
+
+fn connect_extensions(
+    config: &mut config::Config,
+    store: &Arc<dyn CoreStore>,
+) -> anyhow::Result<Arc<[Arc<Dispatcher>]>> {
+    ConfiguredExtension::load_all(config.take_extensions())?
+        .into_iter()
+        .map(|extension| extension.connect(store.clone()))
+        .collect::<anyhow::Result<Vec<_>>>()
+        .map(Arc::from)
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -87,21 +97,21 @@ async fn main() -> anyhow::Result<()> {
     if command.as_deref() == Some("queue-metrics") {
         anyhow::ensure!(args.next().is_none(), "usage: server queue-metrics");
         let snapshot =
-            server::storage::postgres::queue_metrics::snapshot(&env::var("CLOUD_METRICS_DSN")?)
-                .await?;
+            spitzli_postgres::queue_metrics::snapshot(&env::var("CLOUD_METRICS_DSN")?).await?;
         print!("{snapshot}");
         return Ok(());
     }
     if matches!(command.as_deref(), Some("config-import" | "config-serve")) {
-        use server::storage::postgres::installation_config::InstallationConfig;
+        use spitzli_postgres::installation_config::InstallationConfig;
 
         anyhow::ensure!(
             args.next().is_none(),
             "installation configuration commands take no positional arguments"
         );
         let allowed_hosts = env::var("CLOUD_CONFIG_STORAGE_HOSTS").unwrap_or_default();
-        let settings =
-            InstallationConfig::open(&env::var("CLOUD_CONFIG_DSN")?, &allowed_hosts).await?;
+        let settings: Arc<dyn InstallationStore> = Arc::new(
+            InstallationConfig::open(&env::var("CLOUD_CONFIG_DSN")?, &allowed_hosts).await?,
+        );
         if command.as_deref() == Some("config-import") {
             let path = config_path
                 .as_deref()
@@ -115,7 +125,8 @@ async fn main() -> anyhow::Result<()> {
         } else {
             let bind = local_address("CLOUD_CONFIG_LISTEN", "127.0.0.1:8090")?;
             let token = env::var_os("CLOUD_CONFIG_TOKEN_FILE").map(PathBuf::from);
-            let config = config::Config::load(config_path.as_deref())?;
+            let mut config = config::Config::load(config_path.as_deref())?;
+            let plugins = config.take_extensions();
             let operator = config
                 .operator_identity
                 .map(|profile| {
@@ -125,20 +136,28 @@ async fn main() -> anyhow::Result<()> {
                     )
                 })
                 .transpose()?;
-            let plugin = config
-                .extension
-                .map(|files| extension::validate(&files.manifest, &files.descriptors))
-                .transpose()?;
+            let identities = identity_plugins::Registry::open(
+                &config.identity_plugins,
+                config.identity_provider.operator_plugins(),
+            )
+            .await?;
+            let organization_connector = identities.organizations(&config.identity_provider)?;
+            let administration = identities.administration(&config.identity_provider)?;
+            anyhow::ensure!(
+                administration.is_none() || config.identity_management.is_none(),
+                "configure only one identity settings provider"
+            );
             let identity_management = config
                 .identity_management
-                .map(server::identity_management::IdentityManagement::open)
+                .map(identity_plugins::embedded_management)
                 .transpose()?;
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
                 operator,
-                plugin,
-                identity_management,
+                plugins,
+                administration.or(identity_management),
+                organization_connector,
             )?;
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -159,9 +178,8 @@ async fn main() -> anyhow::Result<()> {
         command.as_deref(),
         Some("register-file-area" | "register-file-area-for")
     ) {
-        use server::storage::postgres::file_areas::{
-            FileAreaRegistration, FileAreaTarget, register_area,
-        };
+        use spitzli_postgres::file_areas::register_area;
+        use spitzli_storage::file_areas::{FileAreaRegistration, FileAreaTarget};
 
         let input: Vec<_> = args.collect();
         let for_purpose = command.as_deref() == Some("register-file-area-for");
@@ -248,9 +266,10 @@ async fn main() -> anyhow::Result<()> {
         let [subject, quota] = input.as_slice() else {
             anyhow::bail!("usage: server bootstrap SUBJECT QUOTA");
         };
+        let issuer = config::Config::load(config_path.as_deref())?.required_identity_issuer()?;
         let project = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
             .await?
-            .bootstrap_project(&env::var("CLOUD_ISSUER")?, subject, quota.parse()?)
+            .bootstrap_project(&issuer, subject, quota.parse()?)
             .await?;
         println!("{project}");
         return Ok(());
@@ -320,7 +339,7 @@ async fn main() -> anyhow::Result<()> {
             value: project.clone(),
         }))?;
         let app = App::parse(Some(AppId { value: app.clone() }))?;
-        let issuer = env::var("CLOUD_ISSUER")?;
+        let issuer = config::Config::load(config_path.as_deref())?.required_identity_issuer()?;
         let identity = IdentityBinding::new(&issuer, subject)?;
         let admin = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?).await?;
         if verb.ends_with("build-logs") {
@@ -346,32 +365,54 @@ async fn main() -> anyhow::Result<()> {
         })?;
         let signal = process_shutdown()?;
         let instance = provider_instance()?;
-        let provider = configured_provider()
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("domain-route-worker requires a configured provider"))?;
-        let caps = provider_capabilities(&*provider).await?;
         anyhow::ensure!(
-            caps.is_some_and(|caps| caps.domain_routes),
-            "provider has no verified domain route capability"
+            domains.mode == spitzli_app_domains::Mode::Routing,
+            "domain-route-worker requires app_domains routing mode"
         );
-        let store = server::storage::postgres::domain_routes::PostgresDomainRoutes::open(
-            &env::var("CLOUD_WORKER_DSN")?,
-        )
+        let provider = configured_provider().await?.map(Arc::from);
+        let domains =
+            spitzli_app_domains::Plugin::bind(domains, &instance, provider.as_ref()).await?;
+        let store = spitzli_postgres::domain_routes::PostgresDomainRoutes::open(&env::var(
+            "CLOUD_WORKER_DSN",
+        )?)
         .await?;
-        let proof = server::application::domain_proof::DomainProof::new(domains.dns_resolver)?;
         let (stop, receiver) = watch::channel(());
         return drain_worker(
             "domain routes",
             signal,
             stop,
-            server::application::domain_routing::run(
-                store,
-                instance,
-                Arc::from(provider),
-                proof,
-                receiver,
-            ),
+            domains.run(store, receiver),
             Duration::from_secs(12),
+        )
+        .await;
+    }
+    if command.as_deref() == Some("plugin-event-relay") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH plugin-event-relay"
+        );
+        let queue = config.durable_event_queue()?;
+        let dsn = env::var("CLOUD_EVENT_RELAY_DSN")?;
+        let relay = spitzli_postgres::plugin_events::PostgresPluginEvents::open(&dsn).await?;
+        let broker: Box<dyn provider::queue::Queue> = match queue {
+            config::EventQueue::Database {} => {
+                Box::new(spitzli_postgres::plugin_queue::PostgresQueue::open(&dsn).await?)
+            }
+            config::EventQueue::Rabbitmq(settings) => {
+                Box::new(rabbitmq_queue_provider::RabbitMq::open(settings)?)
+            }
+            config::EventQueue::Memory { .. } => {
+                unreachable!("durable_event_queue validated the backend")
+            }
+        };
+        let signal = process_shutdown()?;
+        let (stop, receiver) = watch::channel(());
+        return drain_worker(
+            "plugin event relay",
+            signal,
+            stop,
+            server::application::plugin_events::run(relay, broker, receiver),
+            Duration::from_secs(14),
         )
         .await;
     }
@@ -401,11 +442,28 @@ async fn main() -> anyhow::Result<()> {
         .await;
     }
     if command.as_deref() == Some("extension") {
-        let files = config
-            .extension
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("configure extension in --config PATH"))?;
-        let extension = ConfiguredExtension::load(files)?;
+        let extensions = ConfiguredExtension::load_all(config.take_extensions())?;
+        let selection =
+            if args.next_if(|argument| argument == "--namespace").is_some() {
+                Some(args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--namespace requires an extension namespace")
+                })?)
+            } else {
+                None
+            };
+        let extension = match selection {
+            Some(namespace) => extensions
+                .into_iter()
+                .find(|extension| extension.namespace() == namespace)
+                .ok_or_else(|| anyhow::anyhow!("extension namespace is not configured"))?,
+            None => {
+                let [extension]: [ConfiguredExtension; 1] =
+                    extensions.try_into().map_err(|_| {
+                        anyhow::anyhow!("configure one extension or select --namespace NAMESPACE")
+                    })?;
+                extension
+            }
+        };
         let input: Vec<_> = args.collect();
         let input: Vec<_> = input.iter().map(String::as_str).collect();
         let issuer;
@@ -439,7 +497,7 @@ async fn main() -> anyhow::Result<()> {
             ["retire-version"] => ExtensionChange::RetireRevision,
             ["restore-version"] => ExtensionChange::RestoreRevision,
             [verb @ ("grant" | "revoke"), project, subject] => {
-                issuer = env::var("CLOUD_ISSUER")?;
+                issuer = config.required_identity_issuer()?;
                 ExtensionChange::Grant {
                     project: Project::parse(Some(ProjectId {
                         value: (*project).to_owned(),
@@ -449,7 +507,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             _ => anyhow::bail!(
-                "usage: server --config PATH extension install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
+                "usage: server --config PATH extension [--namespace NAMESPACE] install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
             ),
         };
         PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
@@ -506,8 +564,15 @@ async fn main() -> anyhow::Result<()> {
         .await;
     }
     let cache = config.jwks_cache()?;
-    let identity = match env::var("CLOUD_ISSUER") {
-        Ok(issuer) => Some(Identity::new_with_accounts(
+    let identities = identity_plugins::Registry::open(
+        &config.identity_plugins,
+        config.identity_provider.login.as_deref(),
+    )
+    .await?;
+    identities.check_login(&config.identity_provider)?;
+    let issuer = config.identity_issuer()?;
+    let identity = match issuer {
+        Some(issuer) => Some(Identity::new_with_accounts(
             issuer,
             env::var("CLOUD_API_AUDIENCE")?,
             env::var("CLOUD_MCP_AUDIENCE")?,
@@ -519,10 +584,12 @@ async fn main() -> anyhow::Result<()> {
                 .map(|settings| settings.client_id.clone()),
             config.operator_identity.as_ref(),
         )?),
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
+        None => None,
     };
-    anyhow::ensure!(config.accounts.is_none(), "accounts requires CLOUD_ISSUER");
+    anyhow::ensure!(
+        config.accounts.is_none(),
+        "accounts requires a configured identity issuer"
+    );
     anyhow::ensure!(
         config.mcp_delegations.is_none()
             || identity.as_ref().is_some_and(Identity::accounts_enabled),
@@ -568,7 +635,7 @@ async fn main() -> anyhow::Result<()> {
     let offering = (env::var("CLOUD_PROVIDER_DRAIN").as_deref() != Ok("1")
         && (provider.is_some() || fixture_stdio))
         .then(|| instance.clone());
-    let store = Arc::new(
+    let store: Arc<dyn CoreStore> = Arc::new(
         PostgresStore::open(&dsn, offering)
             .await?
             .with_replica_limit(max_replicas)
@@ -576,17 +643,14 @@ async fn main() -> anyhow::Result<()> {
             .with_build_sources(build_sources),
     );
     if stdio {
-        let identity =
-            identity.ok_or_else(|| anyhow::anyhow!("mcp-stdio requires CLOUD_ISSUER"))?;
-        let extension = config
-            .extension
-            .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
-            .transpose()?;
+        let identity = identity
+            .ok_or_else(|| anyhow::anyhow!("mcp-stdio requires a configured identity issuer"))?;
+        let extensions = connect_extensions(&mut config, &store)?;
         return mcp::stdio_session(
             Api::new(store),
             identity,
             &env::var("CLOUD_MCP_TOKEN")?,
-            extension,
+            extensions,
         )
         .await;
     }
@@ -598,6 +662,16 @@ async fn main() -> anyhow::Result<()> {
             || (rest_enabled && identity.as_ref().is_some_and(Identity::accounts_enabled)),
         "workload exchange requires the account REST API"
     );
+    let app_domains = if rest_enabled && identity.is_some() {
+        match config.app_domains.take() {
+            Some(settings) => Some(
+                spitzli_app_domains::Plugin::bind(settings, &instance, provider.as_ref()).await?,
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
     let signal = process_shutdown()?;
     let (stop, receiver) = watch::channel(());
     let logs = provider
@@ -625,12 +699,16 @@ async fn main() -> anyhow::Result<()> {
     let mut router = Router::new()
         .route(
             "/healthz",
-            get(|State(store): State<Arc<PostgresStore>>| async move {
-                store.healthy().await.map(|()| "ok")
+            get(|State(store): State<Arc<dyn CoreStore>>| async move {
+                store
+                    .healthy()
+                    .await
+                    .map(|()| "ok")
+                    .map_err(http::HttpError::from)
             }),
         )
         .with_state(store.clone());
-    let mut grpc_server = None;
+    let mut rpc_router = None;
     let socket_connections = Arc::new(tokio::sync::Semaphore::new(SOCKET_CAPACITY as usize));
     if let Some(identity) = identity {
         let origin = env::var("CLOUD_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{listen}"));
@@ -640,10 +718,7 @@ async fn main() -> anyhow::Result<()> {
             "CLOUD_PUBLIC_ORIGIN must be the exact public origin"
         );
         let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
-        let extension: Option<Arc<Dispatcher>> = config
-            .extension
-            .map(|files| ConfiguredExtension::load(files)?.connect(store.clone()))
-            .transpose()?;
+        let extensions = connect_extensions(&mut config, &store)?;
         let api = Api::new(store.clone());
         if let Some(delegations) = config.mcp_delegations {
             anyhow::ensure!(rest_enabled, "MCP delegations require the account REST API");
@@ -662,11 +737,11 @@ async fn main() -> anyhow::Result<()> {
             if config.workload_exchange {
                 router = router.merge(workload_exchange::router(store.clone())?);
             }
-            if let Some(domains) = config.app_domains {
+            if let Some(domains) = app_domains {
                 router = router.merge(app_domains::router(
                     store.clone(),
                     identity.clone(),
-                    app_domains::AppDomains::new(domains.allow_site, domains.dns_resolver)?,
+                    domains.reservations,
                 ));
             }
             router = router
@@ -683,11 +758,11 @@ async fn main() -> anyhow::Result<()> {
             if let Some(logs) = logs.clone() {
                 router = router.merge(http::workload_logs_router(logs, identity.clone()));
             }
-            if let Some(extension) = &extension {
+            for extension in extensions.iter() {
                 router = router.merge(extension.clone().rest_router(identity.clone()));
             }
             router = router.merge(extension::project_tools_router(
-                extension.clone(),
+                extensions.clone(),
                 identity.clone(),
             ));
         }
@@ -696,7 +771,7 @@ async fn main() -> anyhow::Result<()> {
                 store,
                 identity.clone(),
                 origin.clone(),
-                extension.clone(),
+                extensions.clone(),
                 logs,
                 receiver.clone(),
                 socket_connections.clone(),
@@ -706,38 +781,43 @@ async fn main() -> anyhow::Result<()> {
                 identity.clone(),
                 origin,
                 authority,
-                extension.clone(),
+                extensions.clone(),
             )?);
-        if grpc_enabled {
-            let grpc_listen = local_address("CLOUD_GRPC_LISTEN", "127.0.0.1:8081")?;
-            let listener = tokio::net::TcpListener::bind(grpc_listen).await?;
-            let grpc = Grpc {
-                api,
-                identity: identity.clone(),
-                stop: receiver.clone(),
-            };
-            let routes = tonic::service::Routes::new(
-                AppsServer::new(grpc.clone()).max_decoding_message_size(16_384),
-            )
-            .add_service(OperationsServer::new(grpc).max_decoding_message_size(16_384));
-            let routes = match extension {
-                Some(extension) => extension.grpc_routes(identity, routes),
-                None => routes,
-            };
-            grpc_server = Some((listener, routes));
+        let mut routes = connect::router(api, identity.clone(), receiver.clone());
+        for extension in extensions.iter() {
+            routes = routes.merge(extension.clone().rpc_router(identity.clone()));
         }
+        rpc_router = Some(routes.fallback(rpc::unknown_procedure).layer(
+            middleware::from_fn_with_state(
+                rpc::Admission {
+                    slots: Arc::new(tokio::sync::Semaphore::new(64)),
+                    grpc_enabled,
+                },
+                rpc::admit,
+            ),
+        ));
     }
-    let grpc_stop = receiver.clone();
+    // Ordinary HTTP handlers keep their timeout and admission policy. RPCs
+    // use connect-rust limits and emit errors in the caller's protocol.
+    let mut router = router.layer(middleware::from_fn_with_state(
+        Arc::new(tokio::sync::Semaphore::new(64)),
+        admit_http,
+    ));
+    let legacy_rpc = if let Some(routes) = rpc_router {
+        router = router.merge(routes.clone());
+        if grpc_enabled {
+            let address = local_address("CLOUD_GRPC_LISTEN", "127.0.0.1:8081")?;
+            (address != listen).then_some((address, routes))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let rpc_stop = receiver.clone();
     let grpc = async move {
-        if let Some((listener, routes)) = grpc_server {
-            tonic::transport::Server::builder()
-                .concurrency_limit_per_connection(32)
-                .add_routes(routes)
-                .serve_with_incoming_shutdown(
-                    tokio_stream::wrappers::TcpListenerStream::new(listener),
-                    wait_for_shutdown(grpc_stop),
-                )
-                .await?;
+        if let Some((address, routes)) = legacy_rpc {
+            serve_http(address, routes, rpc_stop).await?;
         }
         Ok::<(), anyhow::Error>(())
     };
@@ -795,10 +875,6 @@ async fn serve_http(
     stop: watch::Receiver<()>,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let router = router.layer(middleware::from_fn_with_state(
-        Arc::new(tokio::sync::Semaphore::new(64)),
-        admit_http,
-    ));
     axum::serve(listener, router)
         .with_graceful_shutdown(wait_for_shutdown(stop))
         .await
@@ -809,7 +885,8 @@ async fn admit_http(
     request: Request,
     next: Next,
 ) -> Response {
-    let unavailable = || Error::from(wire::cloud::FailureCode::Unavailable).into_response();
+    let unavailable =
+        || http::HttpError::from(wire::cloud::FailureCode::Unavailable).into_response();
     let Ok(_permit) = capacity.try_acquire() else {
         return unavailable();
     };
@@ -873,11 +950,8 @@ fn provider_instance() -> anyhow::Result<String> {
     Ok(instance)
 }
 
-async fn sync_config_file(
-    settings: server::storage::postgres::installation_config::InstallationConfig,
-    path: PathBuf,
-) {
-    use server::storage::postgres::installation_config::SaveError;
+async fn sync_config_file(settings: Arc<dyn InstallationStore>, path: PathBuf) {
+    use spitzli_storage::installation_config::SaveError;
 
     let mut timer = tokio::time::interval(Duration::from_secs(2));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

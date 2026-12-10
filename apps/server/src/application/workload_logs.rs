@@ -8,13 +8,13 @@ use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use wire::{
     cloud::{AppId, FailureCode, ProjectId},
-    private::{LogChannel, RuntimeLogRecord, RuntimeLogRequest},
+    hosting::{LogChannel, RuntimeLogRecord, RuntimeLogRequest},
 };
 
 use crate::{
     domain::{App, Error, Project, Result},
     identity::Actor,
-    storage::postgres::{LogTarget, PostgresStore},
+    storage::{LogAccessStore, LogTarget},
 };
 
 pub const FOLLOW: &str = "apps.logs.v1.follow";
@@ -30,7 +30,7 @@ pub struct LogInput {
 
 #[derive(Clone)]
 pub struct WorkloadLogs {
-    store: Arc<PostgresStore>,
+    store: Arc<dyn LogAccessStore>,
     instance: Arc<str>,
     provider: Arc<dyn Provider>,
     lanes: Arc<Semaphore>,
@@ -81,7 +81,11 @@ pub struct History {
 }
 
 impl WorkloadLogs {
-    pub fn new(store: Arc<PostgresStore>, instance: String, provider: Arc<dyn Provider>) -> Self {
+    pub fn new(
+        store: Arc<dyn LogAccessStore>,
+        instance: String,
+        provider: Arc<dyn Provider>,
+    ) -> Self {
         Self {
             store,
             instance: instance.into(),
@@ -97,7 +101,7 @@ impl WorkloadLogs {
         follow: bool,
         socket: Option<&[u8; 32]>,
     ) -> Result<Read> {
-        use crate::storage::postgres::StreamSlot;
+        use crate::storage::StreamSlot;
 
         let project = Project::parse(Some(input.project))?;
         let app = App::parse(Some(input.app))?;

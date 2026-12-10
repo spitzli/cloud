@@ -3,7 +3,7 @@ use std::{
     fs::OpenOptions,
     io::Write as _,
     os::unix::fs::OpenOptionsExt as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,6 +14,11 @@ use std::{
 use futures_util::{TryStreamExt, stream};
 
 use super::*;
+use async_trait::async_trait;
+use axum::{body::Bytes, http::Method};
+use opendal_file_provider::{BackendConfig, DirectTransferConfig, OpenDalBackend};
+use spitzli_file_storage::config::FileStorageConfig;
+use url::Url;
 
 const AREA: FileScope = FileScope {
     workspace: 7,
@@ -26,6 +31,83 @@ const OTHER: FileScope = FileScope {
 const CONSOLE: &str = "https://console.fixture.example";
 
 struct Grants(Arc<AtomicBool>);
+
+// A provider-independent implementation exercises the file service through its port.
+struct CleanupBackend(Arc<AtomicBool>);
+
+#[async_trait]
+impl FileBackend for CleanupBackend {
+    type WritePermit = ();
+
+    fn proxy_drain(&self) -> Duration {
+        Duration::from_secs(120)
+    }
+    fn ingress_drain(&self) -> Option<Duration> {
+        None
+    }
+    fn write_permit(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn sign_put(&self, _: FileId, _: u64) -> Result<SignedTransfer> {
+        Err(FailureCode::OfferingUnavailable.into())
+    }
+    async fn sign_get(&self, _: FileId) -> Result<SignedTransfer> {
+        Err(FailureCode::OfferingUnavailable.into())
+    }
+    async fn size(&self, _: FileId) -> Result<u64> {
+        Err(FailureCode::NotFound.into())
+    }
+    async fn delete(&self, _: FileId) -> Result<()> {
+        if self.0.load(Ordering::Relaxed) {
+            Err(FailureCode::Unavailable.into())
+        } else {
+            Ok(())
+        }
+    }
+    async fn read(&self, _: FileId) -> Result<FileBody> {
+        Err(FailureCode::NotFound.into())
+    }
+    async fn write(&self, _: (), _: FileId, _: u64, _: FileBody) -> Result<()> {
+        Err(FailureCode::Unavailable.into())
+    }
+}
+
+#[tokio::test]
+async fn backend_failure_keeps_quota_until_cleanup_succeeds() {
+    let failing = Arc::new(AtomicBool::new(true));
+    let area = FileArea::new(
+        AREA,
+        4,
+        CleanupBackend(failing.clone()),
+        Box::new(Grants(Arc::new(AtomicBool::new(true)))),
+    )
+    .unwrap();
+    let a = actor(1);
+    let upload = area
+        .begin(&a, request(AREA), "first", 4, UploadMode::Proxy)
+        .await
+        .unwrap();
+    area.abort(&a, request(AREA), upload.id).await.unwrap();
+    let now = Instant::now() + SIGNED_TTL + area.backend.proxy_drain();
+    expect_code(
+        area.reap_at(request(AREA), now).await,
+        FailureCode::Unavailable,
+    );
+    expect_code(
+        area.begin(&a, request(AREA), "second", 4, UploadMode::Proxy)
+            .await,
+        FailureCode::QuotaExhausted,
+    );
+    failing.store(false, Ordering::Relaxed);
+    assert!(
+        area.reap_at(request(AREA), now + CLEANUP_RETRY)
+            .await
+            .unwrap()
+    );
+    area.begin(&a, request(AREA), "second", 4, UploadMode::Proxy)
+        .await
+        .unwrap();
+}
 
 struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -128,12 +210,13 @@ async fn fixture_iam_scope_and_atomic_quota() {
     let area = FileArea::new(
         AREA,
         4,
-        BackendConfig::JailedSftp {
+        OpenDalBackend::new(BackendConfig::JailedSftp {
             endpoint: "127.0.0.1",
             user: "fixture",
             key_file: std::path::Path::new("/fixture"),
             root: "/files",
-        },
+        })
+        .unwrap(),
         Box::new(Grants(allowed.clone())),
     )
     .unwrap();
@@ -242,13 +325,10 @@ async fn s3_direct_and_proxy() {
         let mut registry: FileStorageConfig = yaml_serde::from_str(&config.to_string()).unwrap();
         registry.resolve_paths(directory.path()).unwrap();
         let root = format!("/primary/{}-{}", scope.workspace, scope.area);
-        FileArea::from_registry(
+        FileArea::new(
             scope,
             14,
-            &registry,
-            "test-s3",
-            &root,
-            "file-key",
+            OpenDalBackend::from_registry(&registry, "test-s3", &root, "file-key").unwrap(),
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()
@@ -574,13 +654,10 @@ async fn sftp_streams_and_jail() {
         }}});
         let mut registry: FileStorageConfig = yaml_serde::from_str(&config.to_string()).unwrap();
         registry.resolve_paths(Path::new("/")).unwrap();
-        FileArea::from_registry(
+        FileArea::new(
             scope,
             2 * 1024 * 1024,
-            &registry,
-            "test-sftp",
-            "/files",
-            "file-key",
+            OpenDalBackend::from_registry(&registry, "test-sftp", "/files", "file-key").unwrap(),
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()
@@ -595,15 +672,33 @@ async fn sftp_streams_and_jail() {
     let wrong_account = make_area(OTHER, &good, "fixtureb", &key_file);
     assert!(!area.capabilities().direct_transfer);
     expect_code(
-        wrong_host.backend.size(FileId(11)).await,
+        wrong_host
+            .backend
+            .size(FileId::parse("0000000000000000000000000000000b").unwrap())
+            .await,
         FailureCode::ProviderFailed,
     );
-    assert_eq!(other.backend.size(FileId(10)).await.unwrap(), 7);
+    assert_eq!(
+        other
+            .backend
+            .size(FileId::parse("0000000000000000000000000000000a").unwrap())
+            .await
+            .unwrap(),
+        7
+    );
     expect_code(
-        wrong_account.backend.size(FileId(10)).await,
+        wrong_account
+            .backend
+            .size(FileId::parse("0000000000000000000000000000000a").unwrap())
+            .await,
         FailureCode::ProviderFailed,
     );
-    expect_code(area.backend.size(FileId(10)).await, FailureCode::NotFound);
+    expect_code(
+        area.backend
+            .size(FileId::parse("0000000000000000000000000000000a").unwrap())
+            .await,
+        FailureCode::NotFound,
+    );
 
     let upload = area
         .begin(&a, req(), "upload", 512 * 1024, UploadMode::Proxy)
@@ -667,9 +762,12 @@ async fn sftp_streams_and_jail() {
         FailureCode::NotFound,
     );
     assert!(
-        area.reap_at(req(), Instant::now() + SIGNED_TTL + PROXY_DRAIN)
-            .await
-            .unwrap()
+        area.reap_at(
+            req(),
+            Instant::now() + SIGNED_TTL + area.backend.proxy_drain()
+        )
+        .await
+        .unwrap()
     );
     expect_code(area.backend.size(partial.id).await, FailureCode::NotFound);
     let busy = area
@@ -690,9 +788,12 @@ async fn sftp_streams_and_jail() {
         FailureCode::StaleGeneration,
     );
     assert!(
-        area.reap_at(req(), Instant::now() + SIGNED_TTL + PROXY_DRAIN)
-            .await
-            .unwrap()
+        area.reap_at(
+            req(),
+            Instant::now() + SIGNED_TTL + area.backend.proxy_drain()
+        )
+        .await
+        .unwrap()
     );
     expect_code(area.backend.size(busy.id).await, FailureCode::NotFound);
     expect_code(

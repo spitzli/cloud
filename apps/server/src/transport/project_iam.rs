@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -10,7 +11,7 @@ use serde::Deserialize;
 use super::accounts::{Accounts, request_id};
 use crate::{
     domain::{Error, Result},
-    storage::postgres::project_iam::ProjectRole,
+    storage::project_iam::ProjectRole,
 };
 
 pub(super) fn router() -> Router<Accounts> {
@@ -43,7 +44,7 @@ async fn list(
     headers: HeaderMap,
     Path(project): Path<String>,
     Query(cursor): Query<Cursor>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let after = cursor
         .after
@@ -60,7 +61,7 @@ async fn assign(
     headers: HeaderMap,
     Path((project, principal)): Path<(String, String)>,
     Json(input): Json<Assignment>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     change(accounts, headers, project, principal, Some(input.role)).await
 }
 
@@ -68,7 +69,7 @@ async fn revoke(
     State(accounts): State<Accounts>,
     headers: HeaderMap,
     Path((project, principal)): Path<(String, String)>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     change(accounts, headers, project, principal, None).await
 }
 
@@ -78,7 +79,7 @@ async fn change(
     project: String,
     principal: String,
     role: Option<ProjectRole>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request_id = request_id()?;
     store

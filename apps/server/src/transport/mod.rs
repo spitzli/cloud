@@ -1,16 +1,19 @@
 pub mod accounts;
+#[cfg(feature = "app-domains")]
 pub mod app_domains;
 pub mod build_hooks;
+pub mod connect;
 pub mod file_areas;
 pub mod github_console;
-pub mod grpc;
 pub mod http;
+pub mod identity_organizations;
 mod identity_settings;
 pub mod installation_config;
 pub mod mcp;
 pub mod mcp_delegations;
 mod organizations;
 mod project_iam;
+pub mod rpc;
 pub mod socket;
 mod transfers;
 pub mod workload_exchange;

@@ -1,3 +1,10 @@
+use spitzli_postgres::{
+    PostgresBuildQueue, PostgresGithubReports, PostgresJobStore, PostgresStore,
+};
+use spitzli_storage::{
+    app_builds::{BuildQueue, BuildStore},
+    github_reports::ReportStore,
+};
 use std::{process::Command, sync::Arc};
 
 use axum::{
@@ -15,11 +22,8 @@ use crate::{
     domain::{App, Build, Change, Key, Project},
     identity::Actor,
     storage::{
-        ControlStore,
-        postgres::{
-            PostgresBuildQueue, PostgresGithubReports, PostgresJobStore, PostgresStore,
-            WebhookDelivery, github_console::ConsoleFlow,
-        },
+        ControlStore, WebhookDelivery,
+        github_console::{ConsoleFlow, GithubConsoleStore},
     },
 };
 

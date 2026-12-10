@@ -4,8 +4,8 @@ use deadpool_postgres::{Manager, Pool, Runtime};
 use provider::{Call, Error, Provider};
 use tokio::task::JoinSet;
 use tokio_postgres::{NoTls, Row};
-use wire::private::{
-    Allocation, AllocationState, Capabilities, ConfigStatus, FixtureConfig, Observation,
+use wire::hosting::{
+    Allocation, AllocationState, Capabilities, ConfigStatus, HostingConfig, Observation,
     ResourceRef,
 };
 
@@ -420,7 +420,7 @@ impl Provider for Docker {
         })
     }
 
-    fn validate(&self, config: FixtureConfig) -> Call<'_, ConfigStatus> {
+    fn validate(&self, config: HostingConfig) -> Call<'_, ConfigStatus> {
         Box::pin(async move {
             Ok(ConfigStatus {
                 valid: config.instance == self.instance
@@ -448,7 +448,7 @@ impl Provider for Docker {
         })
     }
 
-    fn logs(&self, input: wire::private::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
+    fn logs(&self, input: wire::hosting::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
         Box::pin(async move {
             let resource = wire::id::parse(&input.resource).ok_or(Error::Invalid)?;
             if input.generation == 0

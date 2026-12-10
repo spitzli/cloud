@@ -1,0 +1,37 @@
+{
+  "name": "spitzli-plugin-ui-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && bun build-artifacts.ts",
+    "start": "bun run build && bun server.ts",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun browser-evidence.ts",
+    "bench": "bun run build && bun benchmark.ts"
+  },
+  "dependencies": {
+    "@luigi-project/container": "1.8.0",
+    "@module-federation/runtime": "2.9.7",
+    "piral-base": "1.13.0",
+    "piral-core": "1.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "7.18.7",
+    "single-spa": "6.0.3",
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@module-federation/vite": "1.26.0",
+    "@opentelemetry/api": "1.9.0",
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/bun": "1.4.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.65.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}

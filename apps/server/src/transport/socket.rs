@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -32,26 +33,26 @@ use crate::{
     domain::{Error, Project, Result},
     extension::Dispatcher,
     identity::{Actor, Identity},
-    storage::postgres::{PostgresStore, StreamSlot},
+    storage::{CoreStore, StreamSlot, socket_sessions::SocketSessionStore},
 };
 
 #[derive(Clone)]
 struct Socket {
     api: Api,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
     logs: Option<WorkloadLogs>,
     identity: Identity,
     origin: Arc<str>,
-    store: Arc<PostgresStore>,
+    store: Arc<dyn SocketSessionStore>,
     connections: Arc<tokio::sync::Semaphore>,
     stop: watch::Receiver<()>,
 }
 
 pub fn router(
-    store: Arc<PostgresStore>,
+    store: Arc<dyn CoreStore>,
     identity: Identity,
     origin: String,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
     logs: Option<WorkloadLogs>,
     stop: watch::Receiver<()>,
     connections: Arc<tokio::sync::Semaphore>,
@@ -61,7 +62,7 @@ pub fn router(
         .route("/v1/socket", get(upgrade))
         .with_state(Socket {
             api: Api::new(store.clone()),
-            extension,
+            extensions,
             logs,
             identity,
             origin: origin.into(),
@@ -86,7 +87,7 @@ fn check_origin(socket: &Socket, headers: &HeaderMap) -> Result<()> {
 async fn ticket(
     State(socket): State<Socket>,
     headers: HeaderMap,
-) -> Result<impl axum::response::IntoResponse> {
+) -> HttpResult<impl axum::response::IntoResponse> {
     check_origin(&socket, &headers)?;
     let actor = socket.identity.header(&headers, false).await?;
     let mut random = [0; 32];
@@ -110,7 +111,7 @@ async fn upgrade(
     State(socket): State<Socket>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     check_origin(&socket, &headers)?;
     let protocols = headers
         .get(header::SEC_WEBSOCKET_PROTOCOL)
@@ -121,7 +122,7 @@ async fn upgrade(
         .map(str::trim)
         .any(|protocol| protocol == WEBSOCKET_PROTOCOL)
     {
-        return Err(Error::invalid("subprotocol"));
+        return Err(Error::invalid("subprotocol").into());
     }
     let ticket = protocols
         .split(',')
@@ -147,16 +148,16 @@ async fn upgrade(
         .write_buffer_size(0)
         .max_write_buffer_size(64 * 1024)
         .on_failed_upgrade(move |_| {
-            tokio::spawn(async move { release_session(&failed_store, &hash).await });
+            tokio::spawn(async move { release_session(failed_store.as_ref(), &hash).await });
         })
         .on_upgrade(move |stream| async move {
             let _permit = permit;
             session(socket.clone(), hash, actor, stream).await;
-            release_session(&socket.store, &hash).await;
+            release_session(socket.store.as_ref(), &hash).await;
         }))
 }
 
-async fn release_session(store: &PostgresStore, hash: &[u8; 32]) {
+async fn release_session(store: &dyn SocketSessionStore, hash: &[u8; 32]) {
     if !matches!(
         tokio::time::timeout(Duration::from_secs(2), store.close_socket_session(hash)).await,
         Ok(Ok(()))
@@ -188,7 +189,7 @@ async fn write(stream: &mut WebSocket, message: Message) -> bool {
 async fn session(socket: Socket, hash: [u8; 32], actor: Actor, mut stream: WebSocket) {
     let Socket {
         api,
-        extension,
+        extensions,
         logs,
         store,
         mut stop,
@@ -224,8 +225,8 @@ async fn session(socket: Socket, hash: [u8; 32], actor: Actor, mut stream: WebSo
                             continue;
                         };
                         if command.id.is_empty() || command.id.len() > 64 { break; }
-                        let dispatch = async { if let Some(extension) = &extension
-                            && command.operation == extension.socket_operation() {
+                        let dispatch = async { if let Some(extension) = extensions.iter()
+                            .find(|extension| command.operation == extension.socket_operation()) {
                             if extension.conceals_from(Some(&actor)).await {
                                 (Err(FailureCode::NotFound.into()), None)
                             } else {

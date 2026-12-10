@@ -7,8 +7,8 @@ use tonic::{
     Request, Response, Status,
     transport::{Channel, Endpoint},
 };
-use wire::private::{
-    Allocation, Capabilities, ConfigStatus, DomainRoute, DomainRouteObservation, FixtureConfig,
+use wire::hosting::{
+    Allocation, Capabilities, ConfigStatus, DomainRoute, DomainRouteObservation, HostingConfig,
     InspectRequest, Observation, ResourceRef, RuntimeLogRecord, RuntimeLogRequest,
     container_client::ContainerClient, container_server::Container,
     domain_routes_client::DomainRoutesClient, domain_routes_server::DomainRoutes,
@@ -17,9 +17,15 @@ use wire::private::{
 
 #[cfg(feature = "fixture")]
 pub mod fixture;
+pub mod identity;
+pub mod queue;
+pub mod registry;
 
-pub const CONTRACT: &str = "spitzli.provider.v1.Container";
-pub const PROJECT_SCOPED_CONTRACT: &str = "spitzli.provider.v1.Container/project-scoped";
+/// Release of the hosting client adapter. Remote capabilities are negotiated separately.
+pub const HOSTING_MANIFEST: &str = include_str!("../hosting.yml");
+
+pub const CONTRACT: &str = "spitzli.provider.hosting.v1.Container";
+pub const PROJECT_SCOPED_CONTRACT: &str = "spitzli.provider.hosting.v1.Container/project-scoped";
 pub const MAX_REPLICAS: u32 = 10;
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 pub const LOG_FOLLOW_TIMEOUT: Duration = Duration::from_secs(300);
@@ -42,7 +48,7 @@ pub type Call<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a
 
 pub trait Provider: Send + Sync + 'static {
     fn inspect(&self) -> Call<'_, Capabilities>;
-    fn validate(&self, config: FixtureConfig) -> Call<'_, ConfigStatus>;
+    fn validate(&self, config: HostingConfig) -> Call<'_, ConfigStatus>;
     fn ensure(&self, input: Allocation) -> Call<'_, Observation>;
     fn observe(&self, input: ResourceRef) -> Call<'_, Observation>;
     fn delete(&self, input: Allocation) -> Call<'_, Observation>;
@@ -129,7 +135,7 @@ impl Provider for Remote {
         })
     }
 
-    remote!(validate, validate_config, FixtureConfig, ConfigStatus);
+    remote!(validate, validate_config, HostingConfig, ConfigStatus);
     remote!(ensure, ensure, Allocation, Observation);
     remote!(observe, observe, ResourceRef, Observation);
     remote!(delete, delete, Allocation, Observation);
@@ -222,7 +228,7 @@ impl<P: Provider> Container for Grpc<P> {
 
     async fn validate_config(
         &self,
-        request: Request<FixtureConfig>,
+        request: Request<HostingConfig>,
     ) -> Result<Response<ConfigStatus>, Status> {
         let input = self.authenticated(request).map_err(|status| *status)?;
         self.provider

@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+// Transport envelope for durable plugin event publication.
+package spitzli.provider.queue.v1;
+
+// Durable transport envelope. A publisher reports success after its broker
+// confirms acceptance. Retries reuse the same message identifier.
+message QueueMessage {
+  // Stable delivery key for consumer-side deduplication.
+  string message_id = 1;
+  // Event topic. Core uses the qualified Protobuf message name.
+  string topic = 2;
+  // Encoded event whose descriptor is identified by the topic.
+  bytes payload = 3;
+}

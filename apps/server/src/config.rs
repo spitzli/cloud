@@ -1,19 +1,20 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::Read as _,
-    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
 };
+use zitadel_identity_provider::management::ManagementConfig;
 
 use anyhow::Context as _;
+use cache_contract::{JwksCache, MemoryJwksCache};
+use dragonfly_cache_provider::DragonflyJwksCache;
 use serde::Deserialize;
 use server::{
     application::builds::BuildConfig,
-    cache::{DragonflyJwksCache, JwksCache, MemoryJwksCache},
     extension::ExtensionFiles,
     identity::{AccountIdentityConfig, OperatorIdentityConfig},
-    identity_management::ManagementConfig,
     storage::file_config::FileStorageConfig,
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
@@ -22,26 +23,45 @@ use url::Url;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub database: Database,
     cache: Option<Cache>,
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
     pub operator_identity: Option<OperatorIdentityConfig>,
     pub identity_management: Option<ManagementConfig>,
+    pub identity_plugins: BTreeMap<String, crate::identity_plugins::Installation>,
+    pub identity_provider: crate::identity_plugins::Selection,
     pub mcp_delegations: Option<McpDelegationConfig>,
     pub extension: Option<ExtensionFiles>,
+    pub extensions: Vec<ExtensionFiles>,
     pub builds: Option<BuildConfig>,
     pub github_console: Option<GithubConsoleConfig>,
-    pub app_domains: Option<AppDomainsConfig>,
+    pub app_domains: Option<spitzli_app_domains::Settings>,
     pub workload_exchange: bool,
     pub file_storage: Option<FileStorageConfig>,
+    pub event_queue: Option<EventQueue>,
+    #[serde(rename = "plugin_events")]
+    _plugin_events: Option<bool>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AppDomainsConfig {
-    pub dns_resolver: SocketAddr,
-    #[serde(default)]
-    pub allow_site: bool,
+#[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Database {
+    Postgres {},
+}
+
+impl Default for Database {
+    fn default() -> Self {
+        Self::Postgres {}
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EventQueue {
+    Database {},
+    Memory { capacity: usize },
+    Rabbitmq(rabbitmq_queue_provider::Settings),
 }
 
 #[derive(Deserialize)]
@@ -52,6 +72,32 @@ enum Cache {
 }
 
 impl Config {
+    pub fn take_extensions(&mut self) -> Vec<ExtensionFiles> {
+        self.extension
+            .take()
+            .into_iter()
+            .chain(std::mem::take(&mut self.extensions))
+            .collect()
+    }
+
+    pub fn identity_issuer(&self) -> anyhow::Result<Option<String>> {
+        crate::identity_plugins::configured_issuer(&self.identity_plugins, &self.identity_provider)
+    }
+
+    pub fn required_identity_issuer(&self) -> anyhow::Result<String> {
+        self.identity_issuer()?
+            .context("configure an identity issuer")
+    }
+
+    pub fn durable_event_queue(self) -> anyhow::Result<EventQueue> {
+        let queue = self.event_queue.unwrap_or(EventQueue::Database {});
+        anyhow::ensure!(
+            !matches!(queue, EventQueue::Memory { .. }),
+            "plugin-event-relay requires durable delivery; select database or rabbitmq"
+        );
+        Ok(queue)
+    }
+
     pub fn worker_concurrency(&self) -> anyhow::Result<usize> {
         let concurrency = self.worker_concurrency.unwrap_or(1);
         anyhow::ensure!(
@@ -80,10 +126,16 @@ impl Config {
         if let Some(Cache::Dragonfly { password_file, .. }) = &mut config.cache {
             *password_file = directory.join(&*password_file);
         }
+        if let Some(EventQueue::Rabbitmq(queue)) = &mut config.event_queue {
+            queue.resolve_paths(directory);
+        }
         if let Some(management) = &mut config.identity_management {
             management.resolve_paths(directory);
         }
-        if let Some(extension) = &mut config.extension {
+        for plugin in config.identity_plugins.values_mut() {
+            plugin.resolve_paths(directory);
+        }
+        for extension in config.extension.iter_mut().chain(&mut config.extensions) {
             extension.manifest = directory.join(&extension.manifest);
             extension.descriptors = directory.join(&extension.descriptors);
             if let Some(token_file) = &mut extension.provider_token_file {
@@ -104,6 +156,12 @@ impl Config {
         }
         if let Some(storage) = &mut config.file_storage {
             storage.resolve_paths(directory)?;
+        }
+        if let Some(EventQueue::Memory { capacity }) = config.event_queue.as_ref() {
+            anyhow::ensure!(
+                (1..=65536).contains(capacity),
+                "event_queue memory capacity must be 1–65536"
+            );
         }
         Ok(config)
     }
@@ -132,7 +190,7 @@ pub fn read_seed(path: &Path) -> anyhow::Result<Vec<u8>> {
 }
 
 pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
-    use server::storage::postgres::installation_config::SECTIONS;
+    use server::storage::installation_config::SECTIONS;
 
     yaml_serde::from_slice::<Config>(bytes).map_err(|_| anyhow::anyhow!("invalid server YAML"))?;
     let input: serde_json::Value = yaml_serde::from_slice(bytes)
@@ -205,9 +263,38 @@ projects:
     }
 
     #[test]
+    fn durable_relay_defaults_to_database_and_rejects_transient_handoff() {
+        assert!(matches!(
+            Config::default().durable_event_queue().unwrap(),
+            EventQueue::Database {}
+        ));
+        let local: Config =
+            yaml_serde::from_str("event_queue: {backend: memory, capacity: 128}").unwrap();
+        assert!(local.durable_event_queue().is_err());
+        assert!(
+            yaml_serde::from_str::<Config>("event_queue: {backend: database, uri: ignored}")
+                .is_err()
+        );
+        assert!(yaml_serde::from_str::<Config>("event_queue: {backend: unknown}").is_err());
+    }
+
+    #[test]
     fn config_selects_a_backend_and_rejects_unknown_fields() {
         let config: Config = yaml_serde::from_str("cache:\n  backend: dragonfly\n  url: redis://127.0.0.1:6379/0\n  password_file: cache-password").unwrap();
         assert!(matches!(config.cache, Some(Cache::Dragonfly { .. })));
+        let example: Config =
+            yaml_serde::from_str(include_str!("../../../cloud.example.yml")).unwrap();
+        assert!(matches!(example.cache, Some(Cache::Memory {})));
+        assert!(matches!(example.database, Database::Postgres {}));
+        assert!(yaml_serde::from_str::<Config>("database: {backend: unavailable}").is_err());
+        assert!(
+            yaml_serde::from_str::<Config>("database: {backend: postgres, password: unsafe}")
+                .is_err()
+        );
+
+        assert!(matches!(example.event_queue, Some(EventQueue::Database {})));
+        assert_eq!(example.worker_concurrency().unwrap(), 1);
+
         assert!(
             yaml_serde::from_str::<Config>("{}")
                 .unwrap()

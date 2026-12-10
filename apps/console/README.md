@@ -7,8 +7,8 @@ its OIDC session in an authenticated, encrypted, host-only cookie. Session
 cookies expire with the access token and have a maximum lifetime of one hour.
 
 Run the service behind an HTTPS reverse proxy. Keep the listener on loopback.
-Provide a JSON configuration file with the exact Console, Core and OIDC
-origins, a public OIDC client, the requested scopes and a private file
+Provide a JSON configuration file with the exact Console and Core origins,
+the exact OIDC issuer URL, a public OIDC client, the requested scopes and a private file
 containing a 32-byte random key encoded as 64 lowercase hexadecimal characters.
 
 ```json
@@ -29,6 +29,9 @@ and configure authorization code with S256 PKCE. The issued JWT access token
 must contain the API audience configured in Core. Give the Console service
 user ownership of the session key file with mode `0600`. Keep OAuth callback
 query strings and cookies out of reverse-proxy and request logs.
+An issuer URL can include a realm path, for example
+`https://auth.example.com/realms/customers`. Discovery must declare the exact
+issuer and keep the authorization and token endpoints on its origin.
 
 ```sh
 bun apps/console/server.ts /etc/spitzli/console.json
@@ -39,11 +42,23 @@ bun apps/console/server.ts /etc/spitzli/console.json
 Signed-in users open `/projects/{project}/tools`. The Console lists the
 extension contributions that Core returns from
 `GET /v1/projects/{project_id}/extensions`. Core lists a tool only when the
-caller could invoke it in that project. **Abfragen** sends the extension's
-REST read with the user's session and shows the fields of the response.
-Each listing, tool page and call is authorized again in Core. An
-unavailable or revoked tool answers 404. The Console renders declarative
-contributions only and never loads plugin code.
+caller could invoke it in that project. A project tool declares
+a versioned `view` in its [extension manifest](../../examples/m5-project-status/manifest.yml).
+A view names up to 16 scalar Protobuf JSON response fields and an action
+label. Core validates the view against the approved release's response
+descriptor. The Console renders its labels and values as text with native
+controls.
+
+**Abfragen** pins the read to the manifest digest shown when the tool was
+opened. Core checks authorization before the provider call and again
+before releasing the pinned result. A revoked tool answers 404 in the
+Console and a stale page asks the user to reload. Pending browser reads
+are aborted on navigation. Core's request ID correlates the Console and
+provider logs without recording results.
+
+Run `just test-config` for the Chromium and Core permission checks. Run
+`just test-extension-sdk` for in-flight revocation, provider drain and the
+browser release rollback.
 
 ## Public API reference
 
@@ -59,10 +74,13 @@ browser URLs. Use a test address such as `lea@example.test`, enter the code from
 the inbox and open the personal workspace. The demo discards its data when it
 stops. Build the local Login V2 image first if the command reports it missing.
 
-Add the following `accounts` section to the Console JSON file. Use the
-immutable Zitadel ID of `Cloud` and a dedicated public account client with
-JWT access tokens, S256 PKCE and the exact callback
+Configure `accounts.clientId` and `accounts.scopes` for a dedicated public
+account client with JWT access tokens, S256 PKCE and the exact callback
 `https://console.example.com/api/account/callback`.
+Include `openid` and `email` in the scopes to enable account sign-in.
+
+For Zitadel self-service sign-up, set `registrationOrganization` to the
+immutable organization ID of `Cloud`:
 
 ```json
 {
@@ -80,8 +98,28 @@ Verified customers and explicitly allowed Staff can use the same sign-in
 page. Keep the top-level API client's `scopes` free of a fixed organization
 so both can open apps from the Console. Verify the Cloud and Staff profiles
 in Core before enabling both.
-Enable the `accounts` profile in Core's YAML
-and verify mail delivery and the return to Console before exposing sign-up.
+
+For another OIDC provider, leave out `registrationOrganization`. This enables
+sign-in for existing accounts. To opt in to registration, set `registration`
+to an object with optional supplemental `scopes` and `prompt`. The Console sends
+`prompt=create` by default. Set `prompt` to `false` if your provider selects its
+sign-up flow through the configured scopes instead. For example:
+
+```json
+{
+  "accounts": {
+    "clientId": "ACCOUNT_CLIENT_ID",
+    "scopes": "openid email profile",
+    "registration": { "scopes": "onboarding:new", "prompt": false }
+  }
+}
+```
+
+The provider must support the configured sign-up flow and scopes. Set
+`registration` to `false` to disable sign-up even when a legacy Zitadel
+organization ID is configured. Enable the account profile and the trusted
+registration policy in Core before exposing sign-up. Verify mail delivery and
+the return to Console with the selected provider.
 
 ## GitHub repository verification
 
@@ -112,3 +150,67 @@ separate permission.
 
 Run `bun test apps/console/server.test.ts` for the Console flow and
 `just test-api` for database and permission coverage.
+
+## UI-only plugins
+
+The `project_tools` slot accepts host-rendered links and independently built
+plugin pages. Build the bundled example and calculate its manifest checksum:
+
+```sh
+bun examples/ui-only-plugin/build.ts /etc/spitzli/plugins/release-checklist
+sha256sum /etc/spitzli/plugins/release-checklist/manifest.json
+```
+
+Set `uiPlugins` in the Console JSON file. Project IDs in this setting are
+explicit deployment approvals for this release. The reader also needs current
+`apps.read` in Core.
+
+```json
+{
+  "origin": "https://plugins.example.net",
+  "releases": [
+    {
+      "manifest": "plugins/release-checklist/manifest.json",
+      "sha256": "<the approved manifest checksum>",
+      "projects": ["123456789"]
+    }
+  ]
+}
+```
+
+Use a dedicated registrable site for the plugin host, separate from the
+Console and authentication cookies. Put the plugin host behind its own HTTPS
+reverse proxy. Preserve the request's public host when proxying to
+`127.0.0.1:8098`. The plugin host configuration contains the Console origin,
+its local listen port, and the same `uiPlugins` object, with paths resolved
+relative to that configuration file.
+
+```sh
+bun apps/console/plugin-host.ts /etc/spitzli/plugin-host.json
+```
+
+The `@spitzli/ui` builder packages a single HTML document. Release approval
+pins both the manifest and the document. The loader requires the exact
+approved library version, document structure and stylesheet. The sandbox
+isolates each document from the Console and from other frames' storage.
+Assets contain public static code. Leave out project data and credentials.
+The Console rechecks access and the release digest before sending the
+authorized project context through the plugin's private MessagePort.
+
+Change rollout configuration and reload both processes to approve, update or
+remove a UI-only release. The wider manifest, lifecycle/configuration and
+event delivery definitions live under `contracts/spitzli/plugin`. The running
+Console supports the strict UI-only manifest profile and its project slot.
+
+## Multiple extension releases
+
+Core accepts an `extensions` list of approved manifest/descriptor/provider
+configurations. Configure the same catalog on each API replica. It validates
+namespace and MCP-name collisions before binding a listener. PostgreSQL
+continues to decide which revisions, providers and grants are enabled.
+
+The operator panel lists configured approved instances at `/plugins`.
+Settings are addressed by namespace and instance, with an ETag that also pins
+the manifest digest. Keep a previous catalog available for deployment rollback.
+During a rolling change, a page pinned to another release asks the user to
+reload. Retirement of the previous revision fails closed across replicas.

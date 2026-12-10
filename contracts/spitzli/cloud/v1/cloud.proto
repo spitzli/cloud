@@ -1,5 +1,6 @@
 syntax = "proto3";
 
+// Public app, build, and long-running operation APIs for Spitzli Cloud.
 package spitzli.cloud.v1;
 
 // Project, app and operation IDs use positive signed 64-bit decimal strings.
@@ -157,8 +158,10 @@ message EventPage {
   uint32 cursor = 2;
   bool terminal = 3;
 }
+// Manage apps and builds within an authorized Spitzli Cloud project.
 service Apps {
-  // Reserve quota and submit a desired app. A successful response is an operation receipt.
+  // Reserve quota and submit an app for provisioning. The receipt identifies
+  // the operation to follow. Send an idempotency-key to safely retry.
   rpc CreateApp(CreateAppRequest) returns (OperationReceipt);
   // Read the desired and last observed state of an app in the caller's project.
   rpc GetApp(GetAppRequest) returns (App);
@@ -170,13 +173,16 @@ service Apps {
   rpc DeleteApp(DeleteAppRequest) returns (OperationReceipt);
   // Record a build for an exact commit. A successful build queues a conditional image update.
   rpc QueueAppBuild(QueueAppBuildRequest) returns (AppBuild);
+  // Read the recorded state and result of a build belonging to the app.
   rpc GetAppBuild(GetAppBuildRequest) returns (AppBuild);
 }
+// Read asynchronous operation status and follow its durable event stream.
 service Operations {
   // Read progress or the durable terminal result of a previously accepted operation.
   rpc GetOperation(GetOperationRequest) returns (Operation);
   // Read up to 32 ordered events strictly after the supplied per-operation cursor.
   rpc ListEvents(ListEventsRequest) returns (EventPage);
-  // Stream the same authorized events as ListEvents until the operation is terminal.
+  // Stream authorized operation events until the operation is terminal.
+  // Reconnect using the last cursor the client has processed.
   rpc WatchEvents(ListEventsRequest) returns (stream OperationEvent);
 }

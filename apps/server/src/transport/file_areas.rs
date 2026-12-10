@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::sync::Arc;
 
 use axum::{
@@ -9,14 +10,10 @@ use axum::{
 };
 use serde::Deserialize;
 
-use super::accounts::{Accounts, request_id, workspace_id};
-use crate::{
-    domain::{Error, Result},
-    identity::Identity,
-    storage::postgres::PostgresStore,
-};
+use super::accounts::{request_id, workspace_id};
+use crate::{domain::Error, identity::Identity, storage::file_areas::FileAreaStore};
 
-pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
+pub fn router(store: Arc<dyn FileAreaStore>, identity: Identity) -> Router {
     Router::new()
         .route("/v1/account/workspaces/{workspace}/file-areas", get(list))
         .route(
@@ -33,11 +30,11 @@ struct Cursor {
 }
 
 async fn list(
-    State((store, identity)): State<Accounts>,
+    State((store, identity)): State<(Arc<dyn FileAreaStore>, Identity)>,
     Path(workspace): Path<String>,
     headers: HeaderMap,
     query: std::result::Result<Query<Cursor>, QueryRejection>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let after = query.after.as_deref().map_or(Ok(0), |value| {
@@ -57,10 +54,10 @@ async fn list(
 }
 
 async fn detail(
-    State((store, identity)): State<Accounts>,
+    State((store, identity)): State<(Arc<dyn FileAreaStore>, Identity)>,
     Path((workspace, area)): Path<(String, String)>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let area = wire::id::parse(&area).ok_or_else(|| Error::invalid("area"))?;
     let request = request_id()?;

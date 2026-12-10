@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -19,7 +20,7 @@ use wire::cloud::{AppId, FailureCode, ProjectId};
 use crate::{
     domain::{App, Error, Project, Result},
     identity::Identity,
-    storage::postgres::{PostgresStore, github_console::ConsoleFlow},
+    storage::{github_console::ConsoleFlow, github_console::GithubConsoleStore},
 };
 
 use super::build_hooks::read_secret;
@@ -39,7 +40,7 @@ impl GithubConsoleConfig {
 }
 
 struct GithubConsole {
-    store: Arc<PostgresStore>,
+    store: Arc<dyn GithubConsoleStore>,
     identity: Identity,
     client: Client,
     config: GithubConsoleConfig,
@@ -80,7 +81,7 @@ fn no_cache<T>(value: T) -> NotCached<T> {
 }
 
 pub fn router(
-    store: Arc<PostgresStore>,
+    store: Arc<dyn GithubConsoleStore>,
     identity: Identity,
     config: GithubConsoleConfig,
 ) -> anyhow::Result<Router> {
@@ -140,7 +141,7 @@ async fn status(
     State(github): State<Arc<GithubConsole>>,
     RoutePath((project, app)): RoutePath<(String, String)>,
     headers: HeaderMap,
-) -> Result<NotCached<LinkState>> {
+) -> HttpResult<NotCached<LinkState>> {
     let actor = github.identity.header(&headers, false).await?;
     let (project, app) = parse_ids(project, app)?;
     let (linked, repository_id) = github
@@ -158,7 +159,7 @@ async fn begin(
     RoutePath((project, app)): RoutePath<(String, String)>,
     headers: HeaderMap,
     Json(input): Json<Begin>,
-) -> Result<NotCached<Authorization>> {
+) -> HttpResult<NotCached<Authorization>> {
     let actor = github.identity.header(&headers, false).await?;
     let (project, app) = parse_ids(project, app)?;
     let session_hash = opaque_hash(&input.session, "session")?;
@@ -200,7 +201,7 @@ async fn complete(
     RoutePath((project, app)): RoutePath<(String, String)>,
     headers: HeaderMap,
     Json(input): Json<Complete>,
-) -> Result<NotCached<LinkState>> {
+) -> HttpResult<NotCached<LinkState>> {
     let actor = github.identity.header(&headers, false).await?;
     let (project, app) = parse_ids(project, app)?;
     let session_hash = opaque_hash(&input.session, "session")?;
@@ -208,7 +209,7 @@ async fn complete(
     if !(1..=256).contains(&input.code.len())
         || !input.code.bytes().all(|byte| byte.is_ascii_alphanumeric())
     {
-        return Err(Error::invalid("code"));
+        return Err(Error::invalid("code").into());
     }
     let target = github
         .store
@@ -238,7 +239,7 @@ async fn complete(
     .unwrap_or_else(|_| Err(FailureCode::Unavailable.into()));
     if let Err(error) = verified {
         tracing::warn!(project=project.0, app=app.0, request_id, code = %error, "GitHub Console authorization failed");
-        return Err(error);
+        return Err(error.into());
     }
     github
         .store
@@ -254,7 +255,7 @@ async fn unlink(
     State(github): State<Arc<GithubConsole>>,
     RoutePath((project, app)): RoutePath<(String, String)>,
     headers: HeaderMap,
-) -> Result<StatusCode> {
+) -> HttpResult<StatusCode> {
     let actor = github.identity.header(&headers, false).await?;
     let (project, app) = parse_ids(project, app)?;
     let target = github

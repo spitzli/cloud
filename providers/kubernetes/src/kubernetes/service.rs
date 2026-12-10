@@ -120,7 +120,7 @@ impl Target<'_> {
 
 pub(super) fn deployed_http(
     deployment: &Deployment,
-) -> Result<Option<wire::private::AppHttp>, Error> {
+) -> Result<Option<wire::hosting::AppHttp>, Error> {
     let template = &deployment.spec.as_ref().ok_or(Error::Unavailable)?.template;
     let labels = template
         .metadata
@@ -180,7 +180,7 @@ pub(super) fn deployed_http(
     {
         return Err(Error::Unavailable);
     }
-    Ok(Some(wire::private::AppHttp {
+    Ok(Some(wire::hosting::AppHttp {
         port,
         readiness_path,
     }))

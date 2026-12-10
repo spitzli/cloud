@@ -1,3 +1,4 @@
+use spitzli_postgres::PostgresStore;
 use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -14,7 +15,7 @@ use tower::ServiceExt as _;
 use super::*;
 use crate::{
     application::api::Api, cache::MemoryJwksCache, identity::Identity,
-    storage::postgres::workload_identity::GITHUB_ISSUER,
+    storage::workload_identity::GITHUB_ISSUER,
 };
 
 struct TestGithub {

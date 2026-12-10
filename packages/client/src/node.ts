@@ -1,16 +1,14 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import { credentials, Client, Metadata, type ServiceError } from '@grpc/grpc-js';
 import { CloudError, type CallOptions, type ExtensionBinding, type ExtensionTransport, type Transport, type WatchInput, type OperationEvent } from './index.js';
-import { FailureSchema, ListEventsRequestSchema, OperationEventSchema } from './gen/spitzli/cloud/v1/cloud_pb.js';
+import { grpcFailure } from './grpc-error.js';
+import { ListEventsRequestSchema, OperationEventSchema } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
 function domainError(error: ServiceError): Error {
   const details = error.metadata.get('grpc-status-details-bin')[0];
   if (details instanceof Uint8Array) {
-    try {
-      return new CloudError(fromBinary(FailureSchema, details));
-    } catch {
-      return error;
-    }
+    const failure = grpcFailure(details, error.details);
+    if (failure) return new CloudError(failure);
   }
   return error;
 }

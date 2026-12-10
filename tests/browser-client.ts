@@ -1,5 +1,5 @@
-import { client, projectId, CloudError, FailureCode, type OperationEvent } from '@spitzli/cloud-client';
-import { connectBrowser } from '@spitzli/cloud-client/browser';
+import { client, projectId, CloudError, FailureCode, type OperationEvent } from '@spitzli/cloud';
+import { connectBrowser } from '@spitzli/cloud/browser';
 
 export async function provisionInBrowser(base: string, token: string, projectValue: string, key: string, image: string) {
   const project = projectId(projectValue);

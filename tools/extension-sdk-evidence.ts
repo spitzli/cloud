@@ -20,10 +20,10 @@ export async function extensionSdkEvidence(ctx: ExtensionContext, archive: strin
   writeFileSync(resolve(work, 'package.json'), JSON.stringify({
     type: 'module',
     dependencies: {
-      '@spitzli/cloud-client': 'file:./core/packages/client',
+      '@spitzli/cloud': 'file:./core/packages/client',
       '@spitzli/project-status-client': 'file:./extension/packages/project-status-client',
     },
-    overrides: { '@spitzli/cloud-client': `file:${resolve(core, 'packages/client')}` },
+    overrides: { '@spitzli/cloud': `file:${resolve(core, 'packages/client')}` },
   }));
   const install = Bun.spawnSync(['bun', 'install', '--offline', '--ignore-scripts'], { cwd: work, stderr: 'inherit' });
   assert.equal(install.exitCode, 0);
@@ -32,8 +32,8 @@ export async function extensionSdkEvidence(ctx: ExtensionContext, archive: strin
   writeFileSync(node, `
     import { strict as assert } from 'node:assert';
     import { readFileSync } from 'node:fs';
-    import { projectId } from '@spitzli/cloud-client';
-    import { grpcTransport } from '@spitzli/cloud-client/node';
+    import { projectId } from '@spitzli/cloud';
+    import { grpcTransport } from '@spitzli/cloud/node';
     import { projectStatus } from '@spitzli/project-status-client';
     const transport = grpcTransport({ target: process.env.TEST_GRPC_TLS,
       rootCertificate: readFileSync(process.env.TEST_CA), accessToken: () => process.env.TEST_TOKEN });
@@ -49,8 +49,8 @@ export async function extensionSdkEvidence(ctx: ExtensionContext, archive: strin
 
   const browserScript = resolve(work, 'browser.ts');
   writeFileSync(browserScript, `
-    import { projectId } from '@spitzli/cloud-client';
-    import { connectBrowser } from '@spitzli/cloud-client/browser';
+    import { projectId } from '@spitzli/cloud';
+    import { connectBrowser } from '@spitzli/cloud/browser';
     import { projectStatus } from '@spitzli/project-status-client';
     async function readProject(token: string, project: string) {
       const transport = await connectBrowser(token);

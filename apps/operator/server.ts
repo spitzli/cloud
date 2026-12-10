@@ -10,10 +10,41 @@ const SESSION = "__Host-spitzli-operator-session";
 type Login = { state: string; verifier: string; docs?: boolean; expires: number };
 type Session = { accessToken: string; csrf: string; expires: number };
 type Configuration = { revision: number; settings: Record<string, unknown> };
-type Plugin = { revision: number; title: string; fields: Field[]; configuration: Record<string, unknown> };
+type Plugin = { revision: number; etag: string; title: string; fields: Field[]; configuration: Record<string, unknown> };
 type Field = { name: string; kind: "string" | "boolean" | "integer" | "number" | "enum" | "other"; options?: string[] };
 
 const INSTANCE = /^\/plugins\/([a-z0-9][a-z0-9_-]{0,63})$/;
+const SCOPED_PLUGIN = /^\/plugins\/([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9]*)\/([a-z0-9][a-z0-9_-]{0,63})$/;
+
+type PluginTarget = { namespace?: string; instance: string };
+
+function pluginTarget(path: string): PluginTarget | undefined {
+  const match = SCOPED_PLUGIN.exec(path);
+  if (match?.[1] && match[1].length <= 100 && match[2]) return { namespace: match[1], instance: match[2] };
+  const instance = INSTANCE.exec(path)?.[1];
+  if (instance) return { instance };
+}
+
+function pluginPath({ namespace, instance }: PluginTarget) {
+  return namespace ? `/plugins/${namespace}/${instance}` : `/plugins/${instance}`;
+}
+
+function pluginList(value: unknown): Response {
+  const items = record(value).items;
+  if (!Array.isArray(items)) return statusPage(503);
+  const links = items.map(record).flatMap(({ namespace, instance, title, version }) => {
+    if (typeof namespace !== "string" || typeof instance !== "string" ||
+        typeof title !== "string" || typeof version !== "string") return [];
+    const path = pluginPath({ namespace, instance });
+    return pluginTarget(path)?.namespace === namespace
+      ? [`<li><a href="${e(path)}">${e(title)}</a> · ${e(instance)} · ${e(version)}</li>`]
+      : [];
+  });
+  return page("Plugins", `<nav><a href="/setup">Zur Installation</a></nav><section>${
+    links.length ? `<ul>${links.join("")}</ul>` : "<p>Es sind keine Plugin-Einstellungen freigegeben.</p>"
+  }</section>`);
+}
+
 
 const identityStyles = `
 main:has(.identity-layout){width:min(1120px,calc(100% - 32px))}
@@ -65,16 +96,22 @@ function fieldsOf(schema: Record<string, unknown>, message: string): Field[] {
   });
 }
 
-function pluginOf(data: Record<string, unknown>, etag: string | null): Plugin | undefined {
+function pluginOf(data: Record<string, unknown>, etag: string | null, target: PluginTarget): Plugin | undefined {
   const revision = data.revision;
   const contract = record(data.contract);
   const configuration = record(contract.configuration);
   const slot = Array.isArray(contract.ui) ? contract.ui.map(record).find(item => item.slot === "installation_settings") : undefined;
-  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 || etag !== `"${revision}"`) {
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
     throw new Error("invalid plugin configuration revision");
   }
+  const digest = contract.manifestSha256;
+  if (target.namespace && (contract.namespace !== target.namespace || typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))) {
+    throw new Error("invalid plugin configuration release");
+  }
+  const expected = target.namespace ? `"${String(digest)}:${target.instance}:${revision}"` : `"${revision}"`;
+  if (etag !== expected) throw new Error("invalid plugin configuration revision");
   if (!slot || typeof slot.title !== "string" || typeof configuration.message !== "string") return;
-  return { revision, title: slot.title, fields: fieldsOf(record(configuration.schema), configuration.message), configuration: record(data.configuration) };
+  return { revision, etag, title: slot.title, fields: fieldsOf(record(configuration.schema), configuration.message), configuration: record(data.configuration) };
 }
 
 function input(field: Field, value: unknown): string {
@@ -97,11 +134,12 @@ function input(field: Field, value: unknown): string {
   }
 }
 
-function pluginView(instance: string, plugin: Plugin, session: Session): Response {
+function pluginView(target: PluginTarget, plugin: Plugin, session: Session): Response {
+  const { instance } = target;
   return page(plugin.title, `
-    <nav><a href="/setup">Zur Installation</a></nav>
+    <nav><a href="/plugins">Zu den Plugins</a></nav>
     <section><dl><dt>Provider-Instanz</dt><dd><code>${e(instance)}</code></dd><dt>Revision</dt><dd>${plugin.revision}</dd></dl>
-    <form method="post" action="/plugins/${e(instance)}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">
+    <form method="post" action="${e(pluginPath(target))}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">${target.namespace ? `<input type="hidden" name="etag" value="${e(plugin.etag)}">` : ""}
       ${plugin.fields.map(field => input(field, plugin.configuration[field.name])).join("")}
       <p class="notice">Nur nicht geheime Einstellungen. Zugangsdaten bleiben in der Deployment-Konfiguration.</p>
       <button type="submit">Einstellungen speichern</button>
@@ -157,7 +195,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a>${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/plugins">Plugins</a>${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -185,22 +223,23 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
     });
   }
 
-  function pluginConfiguration(session: Pick<Session, "accessToken">, instance: string, value?: object, revision?: number) {
-    return fetcher(`${config.coreOrigin}/v1/operator/plugin/${instance}`, {
+  function pluginConfiguration(session: Pick<Session, "accessToken">, target: PluginTarget, value?: object, etag?: string) {
+    const path = target.namespace ? pluginPath(target) : `/plugin/${target.instance}`;
+    return fetcher(`${config.coreOrigin}/v1/operator${path}`, {
       method: value ? "PUT" : "GET",
       redirect: "error", signal: AbortSignal.timeout(6000),
       headers: {
         authorization: `Bearer ${session.accessToken}`, accept: "application/json",
-        ...(value ? { "content-type": "application/json", "if-match": `"${revision}"` } : {}),
+        ...(value && etag ? { "content-type": "application/json", "if-match": etag } : {}),
       },
       ...(value ? { body: JSON.stringify(value) } : {}),
     });
   }
 
-  async function plugin(session: Session, instance: string): Promise<Plugin | number> {
-    const response = await pluginConfiguration(session, instance);
+  async function plugin(session: Session, target: PluginTarget): Promise<Plugin | number> {
+    const response = await pluginConfiguration(session, target);
     if (!response.ok) return response.status;
-    return pluginOf(record(await response.json()), response.headers.get("etag")) ?? 404;
+    return pluginOf(record(await response.json()), response.headers.get("etag"), target) ?? 404;
   }
 
   async function snapshot(response: Response): Promise<Configuration> {
@@ -273,17 +312,25 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
           const response = await configuration(session);
           if (!response.ok) return statusPage(response.status);
           const current = await snapshot(response);
-          const settings = await plugin(session, "default").catch(() => undefined);
+          const settings = await plugin(session, { instance: "default" }).catch(() => undefined);
           return wizard(current, session, typeof settings === "object" ? settings.title : undefined);
         }
-        const instance = INSTANCE.exec(path)?.[1];
-        if (instance) {
+        if (path === "/plugins") {
           if (!session) return redirect("/");
-          const settings = await plugin(session, instance);
-          return typeof settings === "number" ? statusPage(settings) : pluginView(instance, settings, session);
+          const response = await fetcher(`${config.coreOrigin}/v1/operator/plugins`, {
+            headers: { authorization: `Bearer ${session.accessToken}` },
+            redirect: "error", signal: AbortSignal.timeout(6000),
+          });
+          return response.ok ? pluginList(await response.json()) : statusPage(response.status);
+        }
+        const target = pluginTarget(path);
+        if (target) {
+          if (!session) return redirect("/");
+          const settings = await plugin(session, target);
+          return typeof settings === "number" ? statusPage(settings) : pluginView(target, settings, session);
         }
       }
-      const pluginInstance = request.method === "POST" ? INSTANCE.exec(path)?.[1] : undefined;
+      const pluginInstance = request.method === "POST" ? pluginTarget(path) : undefined;
       if (request.method === "POST" && (path === "/setup" || path === "/logout" || pluginInstance)) {
         if (!session || request.headers.get("origin") !== config.origin) return statusPage(403);
         const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
@@ -300,10 +347,11 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (pluginInstance) {
           const current = await plugin(session, pluginInstance);
           if (typeof current === "number") return statusPage(current);
-          if (Number(displayedRevision) !== current.revision) return statusPage(412);
+          if (Number(displayedRevision) !== current.revision ||
+              (pluginInstance.namespace && (form.getAll("etag").length !== 1 || form.get("etag") !== current.etag))) return statusPage(412);
           const value = submitted(current, form);
           if (!value) return statusPage(400);
-          const saved = await pluginConfiguration(session, pluginInstance, value, current.revision);
+          const saved = await pluginConfiguration(session, pluginInstance, value, current.etag);
           return saved.ok ? redirect(path) : statusPage(saved.status);
         }
         const existing = await configuration(session);

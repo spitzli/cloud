@@ -1,12 +1,43 @@
 # Spitzli Cloud
 
-Greenfield Rust control plane for app lifecycle operations. The local sandbox exercises native gRPC, REST, WebSocket and MCP against the same PostgreSQL state. Provider execution uses a native fixture or a separate gRPC process with its own PostgreSQL state. The first handoff uses synthetic resources.
+Greenfield Rust control plane for app lifecycle operations. The local sandbox exercises Connect, native gRPC, REST, WebSocket and MCP against the same PostgreSQL state. Provider execution uses a native fixture or a separate gRPC process with its own PostgreSQL state. The first handoff uses synthetic resources.
+
+## Backend composition
+
+The server library consumes domain and storage contracts from `crates/domain`
+and `crates/storage`. PostgreSQL queries, connection pools, migrations and RLS
+live in `providers/postgres`. Cache contracts live in `crates/cache`, with
+Dragonfly in `providers/dragonfly`. File backend/configuration contracts live in
+`crates/file-storage`, with S3/SFTP and signing in `providers/opendal`.
+
+The executable's composition root selects the adapters. Application services
+and HTTP/RPC handlers use storage interfaces. The server library builds with
+`cargo check -p server --lib --no-default-features`. The shipped executable
+uses `postgres,runtime-adapters`; `fixture` adds the disposable provider.
+Docker and Kubernetes expose provider libraries and standalone executables.
+
+Configure `app_domains` to activate the
+[App Domains plugin](https://github.com/cloud-plugin/app-domains), pinned as
+the `plugins/app-domains` Git submodule.
+The API and `domain-route-worker` bind its hosting dependency to the active
+provider instance. An optional `hosting_instance` pins that installation. The
+plugin checks the hosting v1 contract and the provider’s live `domain_routes`
+capability at startup. The browser demo uses `mode: reservations_only` to
+exercise hostname claims and DNS proofs with the fixture hosting provider.
+
+The simple profile uses `database.backend: postgres`, a memory issuer-key cache
+and a durable database event queue. RabbitMQ and Dragonfly remain selectable.
+`providers/memory-queue` supplies bounded transient delivery within one process;
+the durable outbox relay requires the database or RabbitMQ queue.
+The optional [Spitzli Auth customer profile](apps/auth/README.md) provides
+Better Auth OIDC login by email code and matching Core/Console configuration.
 
 ## Quick start
 
 Requirements are Docker on Linux, Rust 1.98.1, Bun 1.4.3, Node 22+, PostgreSQL client tools, OpenSSL and Just.
 
 ```sh
+git submodule update --init --recursive
 bun install --frozen-lockfile
 bunx --no-install playwright install --only-shell chromium
 just check
@@ -33,6 +64,26 @@ curl --cacert "$TEST_CA" -D - -X POST "$TEST_ORIGIN/v1/projects/$TEST_PROJECT/ap
 
 Follow the `Location` response header with the same bearer token. Retry a lost create response with the same key and intent. The browser SDK gets a one-use ticket from the same origin. A WebSocket subscription resumes from its last processed operation cursor.
 
+The public Cloud RPCs use Connect-Rust on the HTTP listener. The same
+procedure paths support Connect, native gRPC and binary gRPC-Web. The
+`CLOUD_GRPC_LISTEN` address, when separate, serves the same RPC router
+for existing clients. `CLOUD_GRPC_DISABLED=1` disables the compatibility
+listener and the gRPC protocols on the HTTP listener. Connect stays
+available on the HTTP listener.
+
+```sh
+curl --cacert "$TEST_CA" -sS "$TEST_ORIGIN/spitzli.cloud.v1.Apps/ListApps" \
+  -H "Authorization: Bearer $TEST_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data "{\"project\":{\"value\":\"$TEST_PROJECT\"}}"
+```
+
+Import `connectClient` from `@spitzli/cloud` in browsers or servers with `fetch`.
+The REST bindings for Cloud RPCs in `contracts/http.json` use the Google
+HTTP service configuration format. The same rules generate Axum route
+bindings and the OpenAPI paths. Axum also serves WebSockets, webhooks and
+HTTP-specific APIs. Providers continue to use an independent gRPC service.
+
 - [TypeScript create and wait example](packages/client/examples/create.ts)
 - [Public API reference](https://docs.spitzli.cloud/api-reference)
 - [Generated contracts](docs/reference/README.md)
@@ -41,6 +92,21 @@ Follow the `Location` response header with the same bearer token. Retry a lost c
 The Spitzli vault holds project plans, architecture decisions, operations notes
 and acceptance evidence.
 
-Plugin authors start from [spitzli/cloud-plugin-template](https://github.com/spitzli/cloud-plugin-template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
+Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugin/template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
+
+The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
+
+Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. `just buf-public-push` publishes them through an authorized Buf session.
+
+The Core repository is the source of truth for the Protobuf files. Buf serves
+the published modules and pinned dependencies for consumers. Keep RPC
+documentation in leading comments immediately above each declaration so
+Buf can attach the description to the method.
+
+The Buf publish workflow is restricted to `main` and schema-related changes.
+Set the `BUF_TOKEN` GitHub Actions secret to a limited-access Buf token
+that can publish the Spitzli modules. The publisher uses a stable source URL
+so repeating a push of identical module content reuses the same commits.
+
 
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.

@@ -8,7 +8,7 @@ use std::{
 use crate::{
     domain::{Error, Project, Result},
     identity::{Actor, Identity},
-    storage::postgres::{ExtensionBinding, PostgresStore, ProviderBinding},
+    storage::{ExtensionBinding, ProviderBinding, extensions::ExtensionStore},
 };
 use anyhow::{Context, ensure};
 use axum::{
@@ -34,7 +34,7 @@ use wire::cloud::{FailureCode, ProjectId};
 
 use super::{ExtensionContract, ExtensionFiles, ExtensionProviderFiles, read_bounded, validate};
 
-mod grpc;
+mod rpc;
 
 const MAX_MESSAGE_BYTES: usize = 16_384;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(3);
@@ -118,6 +118,22 @@ impl ConfiguredProvider {
 }
 
 impl ConfiguredExtension {
+    pub fn load_all(files: Vec<ExtensionFiles>) -> anyhow::Result<Vec<Self>> {
+        let mut extensions = files
+            .into_iter()
+            .map(Self::load)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        ExtensionContract::validate_catalog(
+            extensions.iter().map(|extension| &extension.contract),
+        )?;
+        extensions.sort_by(|first, second| first.namespace().cmp(second.namespace()));
+        Ok(extensions)
+    }
+
+    pub fn namespace(&self) -> &str {
+        self.contract.namespace()
+    }
+
     pub fn load(files: ExtensionFiles) -> anyhow::Result<Self> {
         let providers = match (
             files.provider_endpoint,
@@ -182,7 +198,7 @@ impl ConfiguredExtension {
         self.contract.compatible_successor_of(previous)
     }
 
-    pub fn connect(self, store: Arc<PostgresStore>) -> anyhow::Result<Arc<Dispatcher>> {
+    pub fn connect(self, store: Arc<dyn ExtensionStore>) -> anyhow::Result<Arc<Dispatcher>> {
         let providers = self
             .providers
             .iter()
@@ -206,12 +222,35 @@ struct Ingress {
     dispatcher: Arc<Dispatcher>,
 }
 
+fn pinned_release(headers: &HeaderMap) -> Result<Option<&str>> {
+    let mut values = headers.get_all(header::IF_MATCH).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let digest = value
+        .to_str()
+        .ok()
+        .and_then(|value| value.strip_prefix('"'))
+        .and_then(|value| value.strip_suffix('"'))
+        .filter(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .ok_or_else(|| Error::invalid("if-match"))?;
+    if values.next().is_some() {
+        return Err(Error::invalid("if-match"));
+    }
+    Ok(Some(digest))
+}
+
 async fn rest(
     State(rest): State<Ingress>,
     Path(project): Path<String>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-) -> Result<Response> {
+) -> crate::transport::http::HttpResult<Response> {
     let actor = rest.identity.header(&headers, false).await;
     if rest.dispatcher.conceals_from(actor.as_ref().ok()).await {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -224,7 +263,12 @@ async fn rest(
         }
         let project = Project::parse(Some(ProjectId { value: project }))?;
         rest.dispatcher
-            .invoke(&actor, project, &invocation.request_id)
+            .invoke(
+                &actor,
+                project,
+                &invocation.request_id,
+                pinned_release(&headers)?,
+            )
             .await
     }
     .instrument(invocation.span.clone())
@@ -238,7 +282,10 @@ async fn rest(
     );
     let mut response = match result {
         Ok(output) => Json(output).into_response(),
-        Err(error) => error.into_response(),
+        Err(error) if error.code == FailureCode::InvalidInput && error.field == Some("release") => {
+            StatusCode::PRECONDITION_FAILED.into_response()
+        }
+        Err(error) => crate::transport::http::HttpError(error).into_response(),
     };
     response
         .headers_mut()
@@ -250,16 +297,16 @@ async fn rest(
 #[derive(Clone)]
 struct ProjectTools {
     identity: Identity,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
 }
 
 /// Mounted with or without an installed extension, so its presence reveals nothing.
-pub fn project_tools_router(extension: Option<Arc<Dispatcher>>, identity: Identity) -> Router {
+pub fn project_tools_router(extensions: Arc<[Arc<Dispatcher>]>, identity: Identity) -> Router {
     Router::new()
         .route("/v1/projects/{project_id}/extensions", get(project_tools))
         .with_state(ProjectTools {
             identity,
-            extension,
+            extensions,
         })
 }
 
@@ -268,17 +315,17 @@ async fn project_tools(
     Path(project): Path<String>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-) -> Result<Response> {
+) -> crate::transport::http::HttpResult<Response> {
     let actor = tools.identity.header(&headers, false).await?;
     if uri.query().is_some() {
-        return Err(Error::invalid("query"));
+        return Err(Error::invalid("query").into());
     }
     let project = Project::parse(Some(ProjectId { value: project }))?;
     let mut items = Vec::new();
-    if let Some(extension) = &tools.extension
-        && let Some(item) = extension.project_tool(&actor, project).await?
-    {
-        items.push(item);
+    for extension in tools.extensions.iter() {
+        if let Some(item) = extension.project_tool(&actor, project).await? {
+            items.push(item);
+        }
     }
     let mut response = Json(serde_json::json!({ "items": items })).into_response();
     response
@@ -289,7 +336,7 @@ async fn project_tools(
 
 pub struct Dispatcher {
     extension: ConfiguredExtension,
-    store: Arc<PostgresStore>,
+    store: Arc<dyn ExtensionStore>,
     providers: Vec<RemoteProvider>,
     rpc: PathAndQuery,
     tool: Tool,
@@ -365,7 +412,9 @@ impl Dispatcher {
             let input = DynamicMessage::deserialize(self.extension.contract.method.input(), input)
                 .map_err(|_| Error::invalid("input"))?;
             let project = project_from_message(input)?;
-            let output = self.invoke(actor, project, &invocation.request_id).await?;
+            let output = self
+                .invoke(actor, project, &invocation.request_id, None)
+                .await?;
             serde_json::to_value(output).map_err(|_| FailureCode::Unavailable.into())
         }
         .instrument(invocation.span.clone())
@@ -383,7 +432,7 @@ impl Dispatcher {
     /// Lists this extension as a project tool only when the same Core checks as an invocation pass.
     async fn project_tool(&self, actor: &Actor, project: Project) -> Result<Option<Value>> {
         let contract = &self.extension.contract;
-        let Some(title) = contract.project_tools_title() else {
+        let Some(ui) = contract.project_tools_ui() else {
             return Ok(None);
         };
         let invocation = Invocation::new()?;
@@ -416,13 +465,22 @@ impl Dispatcher {
             }
         };
         invocation.log(self, "discovery", if listed { "ok" } else { "hidden" });
-        Ok(listed.then(|| {
-            serde_json::json!({
-                "namespace": contract.declaration.namespace,
-                "title": title,
-                "path": contract.declaration.rest.replace("{project_id}", &project.wire().value),
-            })
-        }))
+        if !listed {
+            return Ok(None);
+        }
+        let mut tool = serde_json::json!({
+            "namespace": contract.declaration.namespace,
+            "title": ui.title,
+            "path": contract.declaration.rest.replace("{project_id}", &project.wire().value),
+        });
+        if let Some(view) = &ui.view {
+            tool["view"] = serde_json::json!(view);
+            tool["release"] = serde_json::json!({
+                "manifestSha256": contract.manifest_sha256(),
+                "version": contract.declaration.version().map_err(|_| FailureCode::Unavailable)?.to_string(),
+            });
+        }
+        Ok(Some(tool))
     }
 
     pub fn rest_router(self: Arc<Self>, identity: Identity) -> Router {
@@ -439,18 +497,23 @@ impl Dispatcher {
         actor: &Actor,
         project: Project,
         request_id: &str,
+        release: Option<&str>,
     ) -> Result<DynamicMessage> {
         tracing::Span::current().record("project", tracing::field::display(project.wire().value));
+        let providers = self.provider_bindings();
         let (index, configuration) = self
             .store
             .authorize_extension(
                 actor,
                 project,
                 self.extension.binding(),
-                &self.provider_bindings(),
+                &providers,
                 self.extension.contract.has_configuration(),
             )
             .await?;
+        if release.is_some_and(|digest| digest != self.extension.contract.manifest_sha256()) {
+            return Err(Error::invalid("release"));
+        }
         let provider = self.providers.get(index).ok_or(FailureCode::Unavailable)?;
         tracing::Span::current().record(
             "provider",
@@ -465,10 +528,10 @@ impl Dispatcher {
         let Kind::Message(project_type) = field.kind() else {
             return Err(FailureCode::Unavailable.into());
         };
-        let project =
+        let project_message =
             DynamicMessage::decode(project_type, project.wire().encode_to_vec().as_slice())
                 .map_err(|_| FailureCode::Unavailable)?;
-        input.set_field(&field, prost_reflect::Value::Message(project));
+        input.set_field(&field, prost_reflect::Value::Message(project_message));
 
         let mut request = Request::new(input);
         request.set_timeout(PROVIDER_TIMEOUT);
@@ -479,11 +542,11 @@ impl Dispatcher {
             "x-request-id",
             request_id.parse().map_err(|_| FailureCode::Unavailable)?,
         );
-        if let Some(configuration) = configuration {
+        if let Some(configuration) = &configuration {
             let bytes = self
                 .extension
                 .contract
-                .configuration_message(&configuration)
+                .configuration_message(&configuration.configuration)
                 .map_err(|_| FailureCode::Unavailable)?
                 .encode_to_vec();
             request.metadata_mut().insert_bin(
@@ -513,6 +576,27 @@ impl Dispatcher {
         let output = response.into_inner();
         if output.encoded_len() > MAX_MESSAGE_BYTES {
             return Err(FailureCode::Unavailable.into());
+        }
+        // A provider reply must still be authorized when its result leaves Core.
+        if release.is_some() {
+            let current = self
+                .store
+                .authorize_extension(
+                    actor,
+                    project,
+                    self.extension.binding(),
+                    &providers,
+                    self.extension.contract.has_configuration(),
+                )
+                .await?;
+            if current != (index, configuration) {
+                return Err(Error::invalid("release"));
+            }
+        } else {
+            // A provider drain may finish an admitted read, but cannot preserve a revoked grant.
+            self.store
+                .reauthorize_extension(actor, project, self.extension.binding())
+                .await?;
         }
         Ok(output)
     }

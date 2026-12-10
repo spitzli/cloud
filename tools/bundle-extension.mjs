@@ -26,7 +26,7 @@ try {
   run('tar', ['-xzf', resolve('target/spitzli-cloud-contracts.tar.gz'), '-C', core]);
   const base = JSON.parse(readFileSync(join(core, 'packages/client/package.json'), 'utf8'));
   writeFileSync(join(work, 'package.json'), JSON.stringify({ type: 'module', dependencies: {
-    '@spitzli/cloud-client': 'file:./core/packages/client',
+    '@spitzli/cloud': 'file:./core/packages/client',
     '@bufbuild/protobuf': base.dependencies['@bufbuild/protobuf'],
   } }));
   run('bun', ['install', '--offline', '--ignore-scripts'], work);
@@ -38,15 +38,15 @@ try {
   const generatedSource = readFileSync(generated, 'utf8');
   const importPath = '"../../../spitzli/cloud/v1/cloud_pb"';
   if (!generatedSource.includes(importPath)) throw new Error('Generated import of the Core contract is missing');
-  writeFileSync(generated, generatedSource.replaceAll(importPath, '"@spitzli/cloud-client/proto"'));
+  writeFileSync(generated, generatedSource.replaceAll(importPath, '"@spitzli/cloud/proto"'));
   cpSync(`${project}/sdk/index.ts`, join(source, 'index.ts'));
   const binding = { rpc: reference.rpc, socket: reference.websocket, input: reference.mcp.inputSchema, output: reference.mcp.outputSchema };
-  writeFileSync(join(source, 'binding.ts'), `import type { ExtensionBinding } from '@spitzli/cloud-client';\nexport const binding = ${JSON.stringify(binding, null, 2)} as const satisfies ExtensionBinding;\n`);
+  writeFileSync(join(source, 'binding.ts'), `import type { ExtensionBinding } from '@spitzli/cloud';\nexport const binding = ${JSON.stringify(binding, null, 2)} as const satisfies ExtensionBinding;\n`);
   run(binary('tsc'), ['--strict', '--module', 'NodeNext', '--target', 'ES2022', '--skipLibCheck', '--declaration', '--rootDir', source, '--outDir', join(pkg, 'dist'), join(source, 'index.ts')], work);
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({
     name: '@spitzli/project-status-client', version: reference.version, type: 'module', license: 'Apache-2.0',
     exports: { '.': { types: './dist/index.d.ts', default: './dist/index.js' } },
-    peerDependencies: { '@spitzli/cloud-client': `^${base.version}` },
+    peerDependencies: { '@spitzli/cloud': `^${base.version}` },
     dependencies: { '@bufbuild/protobuf': base.dependencies['@bufbuild/protobuf'] },
   }, null, 2) + '\n');
   for (const file of ['LICENSE', 'NOTICE']) cpSync(file, join(pkg, file));

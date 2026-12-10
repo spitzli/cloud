@@ -1,0 +1,91 @@
+use crate::Result;
+use std::time::{SystemTime, UNIX_EPOCH};
+use url::Url;
+use wire::cloud::FailureCode;
+#[derive(Clone)]
+pub struct Actor {
+    pub issuer: String,
+    pub subject: String,
+    pub expiry: u64,
+    pub scopes: Option<Vec<String>>,
+    pub mcp_token_hash: Option<[u8; 32]>,
+}
+
+impl Actor {
+    pub fn require_active(&self) -> Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| FailureCode::Unavailable)?;
+        if now.as_secs() >= self.expiry {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        Ok(())
+    }
+
+    pub fn permits(&self, action: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.iter().any(|scope| scope == action))
+    }
+}
+
+pub struct IdentityBinding<'a> {
+    issuer: &'a str,
+    subject: &'a str,
+}
+
+impl<'a> IdentityBinding<'a> {
+    pub fn issuer(&self) -> &'a str {
+        self.issuer
+    }
+    pub fn subject(&self) -> &'a str {
+        self.subject
+    }
+
+    pub fn new(issuer: &'a str, subject: &'a str) -> anyhow::Result<Self> {
+        validate_issuer(issuer)?;
+        anyhow::ensure!(
+            (1..=256).contains(&subject.len()),
+            "invalid identity subject"
+        );
+        Ok(Self { issuer, subject })
+    }
+}
+
+pub struct AccountActor {
+    actor: Actor,
+    email: Option<String>,
+}
+
+impl AccountActor {
+    pub fn new(actor: Actor, verified_email: Option<String>) -> Self {
+        Self {
+            actor,
+            email: verified_email,
+        }
+    }
+    pub fn actor(&self) -> &Actor {
+        &self.actor
+    }
+
+    pub fn email(&self) -> Option<&str> {
+        self.email.as_deref()
+    }
+}
+
+pub fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
+    let url = Url::parse(issuer)?;
+    anyhow::ensure!(
+        allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
+        "issuer requires HTTPS or loopback HTTP"
+    );
+    Ok(())
+}
+
+pub fn allowed_url(url: &Url) -> bool {
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && (url.scheme() == "https"
+            || (url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))))
+}

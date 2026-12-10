@@ -90,7 +90,7 @@ export async function startDemoUi(ctx: DemoContext) {
     };
     const config = {
       accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
-      app_domains: { dns_resolver: dns.address, allow_site: true },
+      app_domains: { mode: 'reservations_only', dns_resolver: dns.address, allow_site: true },
       file_storage: {
         backends: {
           'demo-box': {

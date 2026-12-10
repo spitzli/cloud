@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spitzli:contracts:plugin:manifest:v1:plugin",
+  "title": "Spitzli plugin release envelope",
+  "description": "Shared release definition for independently versioned backend or frontend components. The first Console implementation admits the narrower UI-only profile. Core must validate release approval, installed dependencies, schemas and capability grants before admitting a component.",
+  "$comment": "Approval also checks unique IDs and aliases, resolves every local reference, verifies requested scope and capability semantics, and validates SemVer ranges.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version"],
+  "anyOf": [
+    { "required": ["backend"], "properties": { "backend": true } },
+    { "required": ["contributions"], "properties": { "contributions": true } }
+  ],
+  "dependentRequired": {
+    "contributions": ["uiLibrary"],
+    "actions": ["backend"],
+    "subscriptions": ["backend"]
+  },
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+    "version": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/version" },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "core": { "$ref": "#/$defs/versionRange" },
+        "console": { "$ref": "#/$defs/versionRange" }
+      }
+    },
+    "backend": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/backendComponent" }
+    },
+    "uiLibrary": {
+      "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/version",
+      "description": "Exact approved version of @spitzli/ui used by the release."
+    },
+    "contributions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/contribution" },
+          { "$ref": "#/$defs/actionContribution" },
+          { "$ref": "#/$defs/settingsContribution" }
+        ]
+      }
+    },
+    "slots": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/slot" }
+    },
+    "requires": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/requirement" }
+    },
+    "permissions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/permissionIntent" }
+    },
+    "settings": { "$ref": "#/$defs/settings" },
+    "actions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "subscriptions": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/subscription" }
+    }
+  },
+  "$defs": {
+    "versionRange": { "type": "string", "minLength": 1, "maxLength": 128, "description": "SemVer range checked by the host." },
+    "backendKind": { "enum": ["identity", "hosting", "queue", "support", "payment", "billing", "extension"] },
+    "contract": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+      "description": "Fully qualified Protobuf service or message name without a leading dot."
+    },
+    "capability": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(?:\\.[a-z][a-z0-9_-]*)*$"
+    },
+    "backendComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "service", "artifact", "descriptor", "capabilities"],
+      "properties": {
+        "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+        "kind": { "$ref": "#/$defs/backendKind" },
+        "service": { "$ref": "#/$defs/contract" },
+        "artifact": { "$ref": "#/$defs/backendArtifact" },
+        "descriptor": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact" },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capability" }
+        }
+      }
+    },
+    "backendArtifact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "binary"],
+          "properties": {
+            "kind": { "const": "binary" },
+            "binary": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "image"],
+          "properties": {
+            "kind": { "const": "oci" },
+            "image": {
+              "type": "string",
+              "maxLength": 512,
+              "pattern": "^[a-z0-9][a-z0-9._:/-]+@sha256:[a-f0-9]{64}$"
+            }
+          }
+        }
+      ]
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["installation", "kind", "version"],
+      "properties": {
+        "installation": {
+          "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id",
+          "description": "Dependency alias that the operator binds to an installed provider."
+        },
+        "kind": { "anyOf": [{ "$ref": "#/$defs/backendKind" }, { "const": "ui" }] },
+        "version": { "$ref": "#/$defs/versionRange" },
+        "capability": { "$ref": "#/$defs/capability" }
+      }
+    },
+    "permissionIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capability", "scope"],
+      "properties": {
+        "capability": { "$ref": "#/$defs/capability" },
+        "scope": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "contextSchema", "accepts"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)+$",
+          "description": "Fully qualified slot ID. Its prefix must match the publishing plugin's ID."
+        },
+        "scope": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" },
+        "contextSchema": {
+          "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact",
+          "description": "Trusted, digest-pinned JSON Schema for context the host may disclose into the slot."
+        },
+        "accepts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["link", "page", "action", "settings"] }
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "component", "method", "capability", "scope", "effect"],
+      "properties": {
+        "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+        "component": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+        "method": { "$ref": "#/$defs/contract", "description": "Unary method in the component's approved descriptor." },
+        "capability": { "$ref": "#/$defs/capability" },
+        "scope": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" },
+        "effect": { "enum": ["read", "write"], "description": "A write is admitted separately and audited by Core." }
+      }
+    },
+    "actionContribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slot", "type", "title", "action"],
+      "properties": {
+        "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+        "slot": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/slotId" },
+        "type": { "const": "action" },
+        "title": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/title" },
+        "action": {
+          "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id",
+          "description": "An action declared by the same release."
+        }
+      }
+    },
+    "settingsContribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slot", "type", "title", "scope"],
+      "properties": {
+        "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
+        "slot": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/slotId" },
+        "type": { "const": "settings" },
+        "title": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/title" },
+        "scope": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "descriptor", "message", "scopes"],
+      "properties": {
+        "schemaVersion": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+        "descriptor": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact" },
+        "message": { "$ref": "#/$defs/contract" },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" }
+        },
+        "secretSlots": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" }
+        }
+      }
+    },
+    "subscription": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "scope", "component"],
+      "properties": {
+        "topic": { "$ref": "#/$defs/contract", "description": "Fully qualified event payload type including its major version." },
+        "scope": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/scope" },
+        "component": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" }
+      }
+    }
+  }
+}

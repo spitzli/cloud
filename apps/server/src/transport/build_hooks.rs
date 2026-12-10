@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path as FilePath,
@@ -17,21 +18,21 @@ use tokio::io::AsyncReadExt;
 use wire::cloud::{AppId, BuildId, FailureCode, ProjectId};
 
 use crate::{
-    domain::{App, Build, Error, Project, Result},
+    domain::{App, Build, Error, Project},
     identity::Identity,
-    storage::postgres::{PostgresStore, WebhookDelivery},
+    storage::{WebhookDelivery, app_builds::BuildStore, build_logs::BuildLogStore},
 };
 
 mod github;
 mod gitlab;
 
-pub fn webhook_router(store: Arc<PostgresStore>) -> Router {
+pub fn webhook_router(store: Arc<dyn BuildStore>) -> Router {
     Router::new()
         .route("/v1/webhooks/{integration}/{project}", post(receive))
         .with_state(store)
 }
 
-pub fn logs_router(store: Arc<PostgresStore>, identity: Identity) -> Router {
+pub fn logs_router(store: Arc<dyn BuildLogStore>, identity: Identity) -> Router {
     Router::new()
         .route(
             "/v1/projects/{project}/apps/{app}/builds/{build}/logs",
@@ -48,10 +49,10 @@ struct Push<'a> {
 }
 
 async fn receive(
-    State(store): State<Arc<PostgresStore>>,
+    State(store): State<Arc<dyn BuildStore>>,
     Path((integration, project)): Path<(String, String)>,
     request: Request<Body>,
-) -> Result<StatusCode> {
+) -> HttpResult<StatusCode> {
     let project = Project::parse(Some(ProjectId { value: project }))?;
     let config = store
         .webhook(project, &integration)
@@ -60,7 +61,7 @@ async fn receive(
     if single_header(&parts.headers, "content-type").and_then(|value| value.split(';').next())
         != Some("application/json")
     {
-        return Err(Error::invalid("contentType"));
+        return Err(Error::invalid("contentType").into());
     }
     let bytes =
         match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, 1024 * 1024)).await {
@@ -90,7 +91,7 @@ async fn receive(
         return Ok(StatusCode::NO_CONTENT);
     }
     if !provider::validate_commit(&push.commit) || push.commit.bytes().all(|byte| byte == b'0') {
-        return Err(Error::invalid("commit"));
+        return Err(Error::invalid("commit").into());
     }
     let app = App::parse(Some(AppId {
         value: config.settings.app.clone(),
@@ -144,10 +145,10 @@ pub(super) async fn read_secret(path: &FilePath) -> Option<Vec<u8>> {
 }
 
 async fn build_logs(
-    State((store, identity)): State<(Arc<PostgresStore>, Identity)>,
+    State((store, identity)): State<(Arc<dyn BuildLogStore>, Identity)>,
     Path((project, app, build)): Path<(String, String, String)>,
     headers: axum::http::HeaderMap,
-) -> Result<impl axum::response::IntoResponse> {
+) -> HttpResult<impl axum::response::IntoResponse> {
     let actor = identity.header(&headers, false).await?;
     let project = Project::parse(Some(ProjectId { value: project }))?;
     let app = App::parse(Some(AppId { value: app }))?;

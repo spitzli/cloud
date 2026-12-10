@@ -1,3 +1,5 @@
+import { UI_STYLES } from "@spitzli/ui/styles";
+
 export function escaping(value: string | number): string {
   return String(value).replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -30,7 +32,8 @@ export function fail(status: number, account = false): Response {
 }
 
 export const stylesheet = `
-:root{color-scheme:dark;--bg:#101819;--panel:#172223;--text:#eaf3f1;--muted:#a9bdba;--border:#304644;--accent:#65dec9;font:16px/1.5 system-ui,sans-serif}
+${UI_STYLES}
+:root{--bg:var(--spitzli-bg);--panel:var(--spitzli-panel);--text:var(--spitzli-text);--muted:var(--spitzli-muted);--border:var(--spitzli-border);--accent:var(--spitzli-accent)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
 header{border-bottom:1px solid var(--border);padding:16px 24px}header a{color:var(--text);font-weight:700}
 main{width:min(650px,calc(100% - 32px));margin:56px auto}h1{font-size:clamp(1.75rem,4vw,2.4rem);line-height:1.15;margin:0 0 16px}
@@ -41,6 +44,9 @@ input{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--b
 button{color:#102321;background:var(--accent);border:0;border-radius:6px;padding:10px 15px;font:inherit;font-weight:650;cursor:pointer}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .notice{color:var(--muted)}nav{display:flex;gap:16px;flex-wrap:wrap}
+main:has(.plugin-frame){width:min(980px,calc(100% - 32px))}
+.plugin-frame{display:block;width:100%;height:min(75vh,720px);min-height:320px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+#plugin-status{margin:12px 0;color:var(--muted)}
 main:has(.account-page){width:min(900px,calc(100% - 32px))}
 .account-page nav{align-items:center}.account-page h2{margin:0 0 16px}.account-page h3{margin:20px 0 12px}
 .account-page ul{padding-inline-start:20px}.account-page li{margin-block:8px;overflow-wrap:anywhere}
@@ -56,13 +62,17 @@ select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
 .account-page .secondary{color:var(--text);background:var(--panel);border:1px solid var(--border)}
 `;
 
-export function page(title: string, html: string, status = 200): Response {
-  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · Spitzli Cloud</title><link rel="stylesheet" href="/console.css"></head><body><header><a href="/">Spitzli Cloud</a></header><main><h1>${escaping(title)}</h1>${html}</main></body></html>`, {
+export function page(title: string, html: string, status = 200, options: { frameOrigin?: string; projectTool?: true } = {}): Response {
+  const script = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
+    : options.projectTool ? '<script src="/project-tool.js" defer></script>' : "";
+  const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
+    + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
+  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · Spitzli Cloud</title><link rel="stylesheet" href="/console.css">${script}</head><body><header><a href="/">Spitzli Cloud</a></header><main><h1>${escaping(title)}</h1>${html}</main></body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "Content-Security-Policy": `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
       "Referrer-Policy": status < 400 ? "same-origin" : "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },

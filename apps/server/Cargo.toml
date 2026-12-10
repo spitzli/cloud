@@ -9,31 +9,38 @@ license.workspace = true
 workspace = true
 
 [features]
-default = ["fixture"]
+default = ["fixture", "postgres", "runtime-adapters"]
+runtime-adapters = ["app-domains", "dep:dragonfly-cache-provider", "dep:rabbitmq-queue-provider", "dep:zitadel-identity-provider"]
+app-domains = ["dep:spitzli-app-domains"]
+postgres = ["dep:spitzli-postgres"]
 fixture = ["provider/fixture"]
-file-prototype = ["dep:opendal", "dep:opendal-http-transport-reqwest", "dep:reqsign-aws-v4", "dep:reqsign-core"]
+file-prototype = ["spitzli-file-storage/prototype", "dep:opendal-file-provider"]
 
 [dependencies]
+spitzli-app-domains = { path = "../../plugins/app-domains", optional = true }
+spitzli-file-storage.workspace = true
+opendal-file-provider = { path = "../../providers/opendal", optional = true }
 anyhow.workspace = true
 async-stream.workspace = true
 async-trait.workspace = true
 axum.workspace = true
-deadpool-postgres.workspace = true
+buffa = { version = "=0.9.1", features = ["json"] }
+connectrpc = { version = "=0.9.1", default-features = false, features = ["axum", "json"] }
 futures-util.workspace = true
 iam.workspace = true
-maylily.workspace = true
-opendal = { version = "=0.58.2", default-features = false, features = ["services-s3", "services-sftp"], optional = true }
-opendal-http-transport-reqwest = { version = "=0.58.2", default-features = false, optional = true }
-reqsign-aws-v4 = { version = "3.2", default-features = false, optional = true }
-reqsign-core = { version = "3.3", default-features = false, optional = true }
 jsonwebtoken = { workspace = true, features = ["use_pem"] }
 jsonschema.workspace = true
 prost.workspace = true
 prost-reflect.workspace = true
 prost-types.workspace = true
 provider.workspace = true
+rabbitmq-queue-provider = { path = "../../providers/rabbitmq", optional = true }
 reqwest.workspace = true
-redis.workspace = true
+cache-contract.workspace = true
+dragonfly-cache-provider = { path = "../../providers/dragonfly", optional = true }
+spitzli-domain.workspace = true
+spitzli-storage.workspace = true
+spitzli-postgres = { path = "../../providers/postgres", optional = true }
 rustls.workspace = true
 rustix = { version = "1", features = ["process"] }
 rmcp.workspace = true
@@ -46,7 +53,6 @@ yaml_serde.workspace = true
 thiserror.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["process", "io-util", "fs"] }
-tokio-postgres = { workspace = true, features = ["with-serde_json-1"] }
 tokio-stream.workspace = true
 tonic.workspace = true
 tower.workspace = true
@@ -55,7 +61,22 @@ tracing-subscriber.workspace = true
 base64.workspace = true
 getrandom.workspace = true
 hex = "0.4"
+http-body = "1"
 hmac = "0.12"
-hickory-resolver = { version = "0.26.3", default-features = false, features = ["tokio"] }
 url = { workspace = true, features = ["serde"] }
 wire.workspace = true
+zitadel-identity-provider = { path = "../../providers/zitadel", optional = true }
+
+[build-dependencies]
+connectrpc-build = "=0.9.0"
+wire.workspace = true
+
+[dev-dependencies]
+spitzli-file-storage = { workspace = true, features = ["fixture"] }
+spitzli-postgres = { path = "../../providers/postgres", features = ["test-support"] }
+tokio-postgres.workspace = true
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+required-features = ["postgres", "runtime-adapters"]

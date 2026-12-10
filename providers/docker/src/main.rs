@@ -1,10 +1,9 @@
 use std::net::SocketAddr;
 
 use provider::Grpc;
-use wire::private::{container_server::ContainerServer, workload_logs_server::WorkloadLogsServer};
+use wire::hosting::{container_server::ContainerServer, workload_logs_server::WorkloadLogsServer};
 
-mod docker;
-mod engine;
+use docker_provider::Docker;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -13,7 +12,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let address: SocketAddr = std::env::var("PROVIDER_LISTEN")?.parse()?;
     anyhow::ensure!(address.ip().is_loopback(), "bind the provider to loopback");
-    let provider = docker::Docker::open(
+    let provider = Docker::open(
         &std::env::var("DOCKER_PROVIDER_DSN")?,
         &std::env::var("DOCKER_PROVIDER_SOCKET")?,
         std::env::var("DOCKER_PROVIDER_INSTANCE")?,

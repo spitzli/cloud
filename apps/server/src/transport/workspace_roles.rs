@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,7 +12,7 @@ use serde_json::json;
 use super::accounts::{Accounts, request_id, workspace_id};
 use crate::{
     domain::{Error, Result},
-    storage::postgres::workspace_roles::{RoleAssignment, RoleDefinition},
+    storage::workspace_roles::{RoleAssignment, RoleDefinition},
 };
 
 pub(super) fn router() -> Router<Accounts> {
@@ -80,7 +81,7 @@ async fn list(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Query(cursor): Query<Cursor>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let after = cursor
         .after
@@ -97,7 +98,7 @@ async fn create(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     Json(input): Json<Definition>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let role = store
@@ -116,7 +117,7 @@ async fn update(
     headers: HeaderMap,
     Path((workspace, role)): Path<(String, String)>,
     Json(input): Json<Update>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let revision = store
@@ -140,7 +141,7 @@ async fn disable(
     headers: HeaderMap,
     Path((workspace, role)): Path<(String, String)>,
     Query(query): Query<Revision>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     store
@@ -161,7 +162,7 @@ async fn assign(
     headers: HeaderMap,
     Path((workspace, principal)): Path<(String, String)>,
     Json(input): Json<Assignment>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     store

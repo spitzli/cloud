@@ -26,7 +26,7 @@ use wire::{BINDINGS, MCP_VERSION, Method, VERSION, cloud};
 
 use crate::{
     application::api::Api,
-    domain::{Error, Result},
+    domain::Error,
     extension::Dispatcher,
     identity::{Actor, Identity},
 };
@@ -41,7 +41,7 @@ struct Catalog {
 #[derive(Clone)]
 struct Mcp {
     api: Api,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
     identity: Identity,
     origin: Arc<str>,
     host: Arc<str>,
@@ -52,7 +52,7 @@ struct Mcp {
 #[derive(Clone)]
 struct Handler {
     api: Api,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
     actor: Actor,
     tools: Arc<Vec<ToolSchema>>,
 }
@@ -92,14 +92,14 @@ pub fn router(
     identity: Identity,
     origin: String,
     host: String,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
 ) -> anyhow::Result<Router> {
     Ok(Router::new()
         .route("/mcp", any(http))
         .route("/.well-known/oauth-protected-resource/mcp", get(metadata))
         .with_state(Mcp {
             api,
-            extension,
+            extensions,
             identity,
             origin: origin.into(),
             host: host.into(),
@@ -123,11 +123,14 @@ async fn metadata(State(state): State<Mcp>) -> Json<Value> {
     }))
 }
 
-async fn http(State(state): State<Mcp>, request: Request<Body>) -> Result<Response> {
+async fn http(
+    State(state): State<Mcp>,
+    request: Request<Body>,
+) -> crate::transport::http::HttpResult<Response> {
     let actor = match state.identity.header(request.headers(), true).await {
         Ok(actor) => actor,
         Err(error) if error.code == cloud::FailureCode::Unauthenticated => {
-            let mut response = error.into_response();
+            let mut response = super::http::HttpError(error).into_response();
             let challenge = HeaderValue::from_str(&format!(
                 "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
                 state.origin,
@@ -138,12 +141,12 @@ async fn http(State(state): State<Mcp>, request: Request<Body>) -> Result<Respon
                 .insert(header::WWW_AUTHENTICATE, challenge);
             return Ok(response);
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     state.api.validate_mcp_actor(&actor).await?;
     let handler = Handler {
         api: state.api,
-        extension: state.extension,
+        extensions: state.extensions,
         actor,
         tools: state.tools,
     };
@@ -170,7 +173,7 @@ pub async fn stdio_session(
     api: Api,
     identity: Identity,
     token: &str,
-    extension: Option<Arc<Dispatcher>>,
+    extensions: Arc<[Arc<Dispatcher>]>,
 ) -> anyhow::Result<()> {
     let actor = identity
         .bearer(Some(&format!("Bearer {token}")), true)
@@ -178,7 +181,7 @@ pub async fn stdio_session(
     api.validate_mcp_actor(&actor).await?;
     let handler = Handler {
         api,
-        extension,
+        extensions,
         actor,
         tools: load_tools()?,
     };
@@ -227,10 +230,10 @@ impl ServerHandler for Handler {
                 tools.push(tool.clone());
             }
         }
-        if let Some(extension) = &self.extension
-            && extension.discover(&self.actor).await.map_err(mcp_error)?
-        {
-            tools.push(extension.tool().clone());
+        for extension in self.extensions.iter() {
+            if extension.discover(&self.actor).await.map_err(mcp_error)? {
+                tools.push(extension.tool().clone());
+            }
         }
         Ok(ListToolsResult::with_all_items(tools))
     }
@@ -241,9 +244,9 @@ impl ServerHandler for Handler {
             .find(|schema| schema.tool.name == name)
             .map(|schema| schema.tool.clone())
             .or_else(|| {
-                self.extension
-                    .as_ref()
-                    .filter(|extension| {
+                self.extensions
+                    .iter()
+                    .find(|extension| {
                         !extension.is_private()
                             && extension.tool().name == name
                             && self.actor.permits(extension.action())
@@ -257,8 +260,10 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
-        if let Some(extension) = &self.extension
-            && extension.tool().name == request.name
+        if let Some(extension) = self
+            .extensions
+            .iter()
+            .find(|extension| extension.tool().name == request.name)
         {
             if extension.conceals_from(Some(&self.actor)).await {
                 return Err(ErrorData::invalid_params("Unknown tool", None));

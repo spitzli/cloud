@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -100,7 +101,7 @@ async fn list(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Query(cursor): Query<Cursor>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store.organizations(&actor, cursor.after()?).await?,
@@ -111,7 +112,7 @@ async fn read(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path(org): Path<String>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
@@ -124,7 +125,7 @@ async fn create(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Json(body): Json<Create>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let org = store
@@ -138,7 +139,7 @@ async fn update(
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(body): Json<Update>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let org = store
@@ -157,7 +158,7 @@ async fn archive(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path(org): Path<String>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     store
@@ -171,7 +172,7 @@ async fn list_workspaces(
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
@@ -185,7 +186,7 @@ async fn create_workspace(
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(body): Json<NewWorkspace>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     make_workspace(
         store,
         identity,
@@ -200,17 +201,17 @@ pub(super) async fn create_personal_workspace(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Json(body): Json<NewWorkspace>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     make_workspace(store, identity, headers, None, body).await
 }
 
 async fn make_workspace(
-    store: std::sync::Arc<crate::storage::postgres::PostgresStore>,
+    store: std::sync::Arc<dyn crate::storage::AccountStore>,
     identity: crate::identity::Identity,
     headers: HeaderMap,
     org: Option<i64>,
     body: NewWorkspace,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let workspace = store
@@ -228,7 +229,7 @@ async fn members(
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
@@ -242,7 +243,7 @@ async fn change_member(
     headers: HeaderMap,
     Path((org, principal)): Path<(String, String)>,
     Json(body): Json<MemberRole>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     store
@@ -261,7 +262,7 @@ async fn remove_member(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path((org, principal)): Path<(String, String)>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     store
@@ -281,7 +282,7 @@ async fn invitations(
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
@@ -295,7 +296,7 @@ async fn invite(
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(body): Json<Invitation>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let invitation = store
@@ -318,7 +319,7 @@ async fn revoke_invite(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path((org, invitation)): Path<(String, String)>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     store
@@ -336,7 +337,7 @@ async fn accept(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Json(body): Json<Accept>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     let correlation = request_id()?;
     let org = store

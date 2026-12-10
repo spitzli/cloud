@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, apiAudience, type startIssuer } from '../tests/issuer';
 import { testOnboarding, testProjectTools } from './onboarding-evidence';
-import { pluginBrowserEvidence } from './plugin-ui-browser';
+import { testIdentityOrganizations } from './identity-organization-evidence';
+import { pluginBrowserEvidence, pluginMicrofrontendEvidence } from './plugin-ui-browser';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -87,7 +88,11 @@ export async function testInstallationConfig(ctx: Context) {
          bound_file_destinations(),read_extension_configuration(text,text,text),
          save_extension_configuration(text,text,text,bigint,jsonb,text),
          begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
-         finish_identity_settings_change(text,text,text) TO sandbox_config`);
+         finish_identity_settings_change(text,text,text),
+         read_identity_organization_binding(bigint),
+         begin_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text),
+         finish_identity_organization_binding(bigint,text,text,text,text),
+         detach_identity_organization_binding(bigint,bigint,text,text,text,text,text) TO sandbox_config`);
   const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
   const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
   const file = resolve(dir, 'configuration-seed.yml');
@@ -221,8 +226,45 @@ export async function testInstallationConfig(ctx: Context) {
   assert.equal(asRecord(retained.settings).worker_concurrency, 2);
   assert.equal(sql('SELECT count(*) FROM installation_config_audit'), '3');
 
-  await launch([server, '--config', file, 'api'], {
-    ...base, CLOUD_HTTP_LISTEN: `127.0.0.1:${corePort}`, CLOUD_GRPC_DISABLED: '1',
+  const loginPort = await port();
+  const loginTokenFile = resolve(dir, 'identity-login-grpc.token');
+  const loginConfig = resolve(dir, 'identity-login-grpc.yml');
+  writeFileSync(loginTokenFile, randomBytes(32).toString('hex'), { mode: 0o600 });
+  writeFileSync(loginConfig, JSON.stringify({
+    listen: `127.0.0.1:${loginPort}`, issuer: issuer.origin, token_file: loginTokenFile,
+  }), { mode: 0o600 });
+  await launch([resolve('target/debug/zitadel-identity-provider'), '--config', loginConfig], {});
+  await until('login-only identity provider', async () => {
+    const connection = await Bun.connect({
+      hostname: '127.0.0.1', port: loginPort, socket: { data() {} },
+    }).catch(() => undefined);
+    connection?.end();
+    return connection !== undefined;
+  });
+  const baseManifest = resolve('providers/zitadel/plugin.yml');
+  const loginManifest = resolve(dir, 'identity-login-manifest.yml');
+  writeFileSync(loginManifest, `${await Bun.file(baseManifest).text()}requires:
+  - installation: issuer
+    kind: identity
+    version: ^0.1
+    capability: oidc
+`);
+  const loginInstallation = {
+    endpoint: `http://127.0.0.1:${loginPort}`, issuer: issuer.origin, token_file: loginTokenFile,
+  };
+  const apiFile = resolve(dir, 'plugin-login-core.yml');
+  writeFileSync(apiFile, JSON.stringify({
+    ...asRecord(await Bun.file(file).json()),
+    identity_plugins: {
+      'bootstrap-issuer': { ...loginInstallation, manifest: baseManifest },
+      'customer-login': { ...loginInstallation, manifest: loginManifest, dependencies: { issuer: 'bootstrap-issuer' } },
+    },
+    identity_provider: { login: 'customer-login' },
+  }), { mode: 0o600 });
+  const apiEnvironment = { ...base };
+  delete apiEnvironment.CLOUD_ISSUER;
+  await launch([server, '--config', apiFile, 'api'], {
+    ...apiEnvironment, CLOUD_HTTP_LISTEN: `127.0.0.1:${corePort}`, CLOUD_GRPC_DISABLED: '1',
   });
   const core = `http://127.0.0.1:${corePort}`;
   await until('plugin API', async () => (await fetch(core + '/healthz')).ok);
@@ -234,6 +276,15 @@ export async function testInstallationConfig(ctx: Context) {
   const described = asRecord(asRecord(await plugin.json()).contract);
   assert(Array.isArray(described.ui) && described.ui.length === 2);
   assert(asRecord(described.configuration).message === 'example.projectstatus.v1.ProjectStatusConfiguration');
+  const scopedPath = '/v1/operator/plugins/example.projectstatus.v1/default';
+  const scoped = await asStaff(staffToken, scopedPath);
+  assert.equal(scoped.status, 200);
+  assert.match(scoped.headers.get('etag') ?? '', /^"[a-f0-9]{64}:default:0"$/);
+  const catalog = await asStaff(staffToken, '/v1/operator/plugins');
+  assert.equal(catalog.status, 200);
+  assert.equal((asRecord(await catalog.json()).items as unknown[]).length, 1);
+  assert.equal((await asStaff(staffToken, '/v1/operator/plugins/example.unknown.v1/default')).status, 404);
+  assert.equal((await asStaff(staffToken, scopedPath, { statusLabel: 'invalid' }, '"0"')).status, 412);
   assert.equal((await operator(pluginPath, { unexpected: 'invalid' }, '"0"')).status, 400);
   assert.equal((await asStaff(staffToken,pluginPath, { statusLabel: 'configured' }, '"0"')).status, 200);
   assert.equal((await operator(pluginPath, { statusLabel: 'stale' }, '"0"')).status, 412);
@@ -302,7 +353,12 @@ export async function testInstallationConfig(ctx: Context) {
     { ...base, CLOUD_ADMIN_DSN: adminDsn });
   const toolsOf = async (project: string, token: string) => asRecord(await (await fetch(`${core}/v1/projects/${project}/extensions`,
     { headers: { authorization: `Bearer ${token}` } })).json()).items;
-  assert.deepEqual(await toolsOf(ctx.project, ctx.userToken), [{ namespace: 'example.projectstatus.v1', title: 'Project status', path: extensionPath }]);
+  const manifestSha256 = createHash('sha256').update(await Bun.file('examples/m5-project-status/manifest.yml').bytes()).digest('hex');
+  assert.deepEqual(await toolsOf(ctx.project, ctx.userToken), [{
+    namespace: 'example.projectstatus.v1', title: 'Project status', path: extensionPath,
+    release: { manifestSha256, version: '0.1.1' },
+    view: { version: 1, actionLabel: 'Abfragen', fields: [{ field: 'status', label: 'Status' }] },
+  }]);
   assert.deepEqual(await toolsOf(ctx.neighbor, ctx.userToken), []);
   assert.deepEqual(await toolsOf(ctx.project, outsider), []);
   assert.equal((await fetch(`${core}/v1/projects/${ctx.project}/extensions`)).status, 401);
@@ -312,8 +368,23 @@ export async function testInstallationConfig(ctx: Context) {
     member: ctx.userToken, outsider, grant: extensionGrant });
   await pluginBrowserEvidence({ issuer: issuer.origin, core, operatorOrigin, project: ctx.project, neighbor: ctx.neighbor,
     staff: staffToken, staffClient, staffAudience, member: ctx.userToken, outsider, product: productToken,
-    identityOrganization: organization });
+    identityOrganization: organization, grant: extensionGrant });
   assert.equal(sql(`SELECT count(*) FROM extension_configuration_audit WHERE staff_issuer='${issuer.origin}' AND staff_subject='${staffSubject}'`),'3');
+  await pluginMicrofrontendEvidence({
+    dir, issuer: issuer.origin, core, project: ctx.project, neighbor: ctx.neighbor, member: ctx.userToken, outsider,
+    revoke() {
+      const roles = sql(`WITH removed AS (DELETE FROM project_roles WHERE project=${ctx.project} RETURNING *)
+        SELECT COALESCE(json_agg(removed), '[]'::json) FROM removed`);
+      return () => { sql(`INSERT INTO project_roles SELECT * FROM json_populate_recordset(NULL::project_roles, '${roles.replaceAll("'", "''")}')`); };
+    },
+  });
+  const otherStaff = issuer.userInfoToken('other-directory-staff', staffAudience, { azp: staffClient }, {
+    email_verified: true, [homeClaim]: staffOrganization,
+  });
+  await testIdentityOrganizations({ dir, server, database: configDsn.href,
+    operatorIdentity: { ...staffIdentity, subjects: [staffSubject, 'other-directory-staff'] },
+    staff: staffToken, otherStaff, customer: customerToken, storageHosts: 'box.example.test,objects.example.test',
+    sql, launch, port, until });
   issuer.revokeUserInfo(staffToken);
   assert.equal((await asStaff(staffToken)).status,401);
   assert.equal((await staffPage('/docs/openapi.json')).status, 401);

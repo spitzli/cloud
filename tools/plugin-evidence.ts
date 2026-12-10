@@ -55,8 +55,9 @@ export async function testPlugin(ctx: Context) {
   await until('plugin provider', async () => (first = await call(ctx.project, member)).status === 200);
   const before = await first!.text();
   console.log(`sandbox: ${contract.namespace} answered ${before}`);
-  assert.equal((await call(ctx.project)).status, 401);
-  assert.equal((await call(ctx.project, outsider)).status, 403);
+  const hidden = contract.private === true;
+  assert.equal((await call(ctx.project)).status, hidden ? 404 : 401);
+  assert.equal((await call(ctx.project, outsider)).status, hidden ? 404 : 403);
   assert.equal((await call(ctx.neighbor, member)).status, 403);
   const tools = asRecord(await (await fetch(`${core}/v1/projects/${ctx.project}/extensions`,
     { headers: { authorization: `Bearer ${member}` } })).json()).items;

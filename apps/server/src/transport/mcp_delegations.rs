@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::{
     path::{Path as FilePath, PathBuf},
     sync::Arc,
@@ -18,8 +19,8 @@ use super::build_hooks::read_secret;
 use crate::{
     domain::{Error, Result},
     identity::{Actor, Identity},
-    storage::postgres::{
-        PostgresStore,
+    storage::{
+        mcp_delegations::DelegationStore,
         mcp_delegations::{MAX_PROJECTS, READ},
     },
 };
@@ -40,7 +41,7 @@ impl McpDelegationConfig {
 }
 
 struct Delegations {
-    store: Arc<PostgresStore>,
+    store: Arc<dyn DelegationStore>,
     identity: Identity,
     client_id: String,
     login_key: [u8; 32],
@@ -48,7 +49,7 @@ struct Delegations {
 }
 
 pub async fn router(
-    store: Arc<PostgresStore>,
+    store: Arc<dyn DelegationStore>,
     identity: Identity,
     config: McpDelegationConfig,
 ) -> anyhow::Result<Router> {
@@ -168,7 +169,7 @@ async fn projects(
     State(state): State<Arc<Delegations>>,
     headers: HeaderMap,
     Json(query): Json<ProjectQuery>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     bridge(&headers, &state.login_key)?;
     let actor = state.login_actor(query.subject)?;
     let after = query
@@ -185,7 +186,7 @@ async fn register(
     State(state): State<Arc<Delegations>>,
     headers: HeaderMap,
     Json(input): Json<Register>,
-) -> Result<StatusCode> {
+) -> HttpResult<StatusCode> {
     bridge(&headers, &state.login_key)?;
     let actor = state.login_actor(input.subject)?;
     if !(1..=MAX_PROJECTS).contains(&input.projects.len())
@@ -195,7 +196,7 @@ async fn register(
             .strip_prefix("V2_")
             .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
     {
-        return Err(Error::invalid("delegation"));
+        return Err(Error::invalid("delegation").into());
     }
     let mut projects = input
         .projects
@@ -222,7 +223,7 @@ async fn activate(
     State(state): State<Arc<Delegations>>,
     headers: HeaderMap,
     Json(input): Json<Activate>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     bridge(&headers, &state.token_key)?;
     let actor = state
         .identity
@@ -247,7 +248,7 @@ async fn list(
     State(state): State<Arc<Delegations>>,
     headers: HeaderMap,
     Query(cursor): Query<Cursor>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let actor = state.identity.account(&headers).await?;
     let after = cursor
         .after
@@ -263,7 +264,7 @@ async fn revoke(
     State(state): State<Arc<Delegations>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<StatusCode> {
+) -> HttpResult<StatusCode> {
     let actor = state.identity.account(&headers).await?;
     state
         .store

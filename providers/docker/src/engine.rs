@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 use provider::{Error, LOG_FOLLOW_TIMEOUT, LOG_MESSAGE_LIMIT, LogStream};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde::Deserialize;
-use wire::private::{LogChannel, RuntimeLogRecord};
+use wire::hosting::{LogChannel, RuntimeLogRecord};
 
 const BASE: &str = "http://docker/v1.44";
 const OWNER: &str = "io.spitzli.provider";

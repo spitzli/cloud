@@ -8,6 +8,12 @@ contracts-check:
     bun run contracts:check
     if [[ -n "${CLOUD_CONTRACT_BASELINE:-}" ]]; then node_modules/.bin/buf breaking --against "$CLOUD_CONTRACT_BASELINE"; fi
 
+buf-public-check:
+    bash tools/buf-public-modules.sh
+
+buf-public-push:
+    bash tools/buf-public-modules.sh publish
+
 docs-check:
     bun tools/docs-check.mjs
 
@@ -17,8 +23,8 @@ check: contracts-check docs-check
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo test --locked --workspace
     cargo test --locked -p maylily --all-features
-    cargo build --locked -p server --no-default-features --target-dir target/minimal
-    cargo tree --locked -p server --no-default-features -e features -i provider
+    cargo build --locked -p server --no-default-features --features postgres,runtime-adapters --target-dir target/minimal
+    cargo tree --locked -p server --no-default-features --features postgres,runtime-adapters -e features -i provider
     bun run typecheck
     bun run lint
     bun test
@@ -35,6 +41,10 @@ test-zitadel: extension-descriptor
     cargo build --locked -p server
     cargo build --locked -p m5-project-status-provider
     bun tools/sandbox.ts zitadel
+
+test-identity-zitadel:
+    cargo build --locked -p server
+    bun tools/sandbox.ts identity-zitadel
 
 demo:
     cargo build --locked -p server
@@ -53,7 +63,7 @@ demo-console:
     bun tools/sandbox.ts demo-console
 
 baseline:
-    cargo build --locked -p server --no-default-features --target-dir target/minimal
+    cargo build --locked -p server --no-default-features --features postgres,runtime-adapters --target-dir target/minimal
     bun tools/sandbox.ts baseline
 
 bundle: contracts-check docs-check
@@ -62,6 +72,14 @@ bundle: contracts-check docs-check
 test-docker:
     cargo build --locked --workspace
     bun tools/sandbox.ts docker
+
+test-database-queue:
+    cargo build --locked -p server
+    bun tools/sandbox.ts database-queue
+
+test-rabbitmq:
+    cargo build --locked -p server
+    bun tools/sandbox.ts rabbitmq
 
 test-dragonfly:
     cargo build --locked -p server
@@ -96,7 +114,7 @@ test-extension: extension-descriptor
     bun tools/sandbox.ts extension-private
 
 test-config: extension-descriptor
-    cargo build --locked -p server -p m5-project-status-provider
+    cargo build --locked -p server -p m5-project-status-provider -p zitadel-identity-provider
     bun tools/sandbox.ts installation-config
 
 # Validate, install, configure and call a plugin from a separate checkout, such as spitzli/cloud-plugin-template.

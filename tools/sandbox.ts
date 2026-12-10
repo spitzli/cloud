@@ -16,7 +16,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin', 'rabbitmq', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
 const sustainedLanes = sustainedBenchmark ? Number(process.argv[3] ?? 1) : undefined;
@@ -82,7 +82,10 @@ async function stop() {
   for (const service of services) service.kill('SIGTERM');
   await Promise.all([...services].map(service => service.exited));
   await issuer.stop();
-  if (zitadelStarted) run(['docker', 'stop', '-t', '3', zitadel], {}, true);
+  if (zitadelStarted) {
+    if (mode === 'identity-zitadel') run(['docker', 'rm', '-f', '-v', zitadel], {}, true);
+    else run(['docker', 'stop', '-t', '3', zitadel], {}, true);
+  }
   if (proxyStarted) run(['docker', 'stop', '-t', '1', proxy], {}, true);
   if (dbStarted) run(['docker', 'stop', '-t', '1', pg], {}, true);
   if (daemonStarted) run(['docker', 'rm', '-f', '-v', daemon], {}, true);
@@ -228,7 +231,7 @@ try {
       startupMs, samples: samples.length, errors: 0,
       healthMs: { p50: ordered[49], p95: ordered[94], p99: ordered[98] },
     }));
-  } else if (mode === 'zitadel' || mode === 'demo-console') {
+  } else if (mode === 'zitadel' || mode === 'demo-console' || mode === 'identity-zitadel') {
     await zitadelEvidence(issuer);
   } else {
     const project = run([server, 'bootstrap', 'developer-a', '64'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
@@ -257,7 +260,14 @@ try {
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
       tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (mode === 'installation-config') {
+    if (mode === 'rabbitmq' || mode === 'database-queue') {
+      const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
+      await (mode === 'rabbitmq' ? testRabbitMq : testDatabaseQueue)({
+        dir, server, project, token: test.TEST_TOKEN, publicOrigin, ca: await Bun.file(trust).text(),
+        adminDsn, settings: { ...base, ...fixture }, run, launch, port, until,
+      });
+      log(mode === 'rabbitmq' ? 'RabbitMQ confirmed a real AppProvisioned event after broker outage' : 'PostgreSQL accepted a durable AppProvisioned event with the default queue');
+    } else if (mode === 'installation-config') {
       const { testInstallationConfig } = await import('./installation-config-evidence');
       await testInstallationConfig({
         dir, server, project, neighbor, base, adminDsn, issuer, userToken: test.TEST_TOKEN, port, run, launch, until,
@@ -394,6 +404,7 @@ try {
       await ready();
       await launch(['bun', 'test', 'tests/conformance.test.ts'], { ...test, TEST_MODE: 'native' }, true);
       await launch(['bun', 'test', 'tests/sdk.test.ts', '-t', 'Chromium'], { ...test, TEST_MODE: 'native' }, true);
+      await launch(['bun', 'test', 'tests/sdk-connect.test.ts'], { ...test, TEST_MODE: 'native', TEST_CONNECT: '1' }, true);
       await stopChild(core);
 
       const providerCommand = [resolve('target/debug/remote-provider')];
@@ -466,21 +477,35 @@ try {
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
         '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations',
         '-c', 'CREATE DATABASE cloud_forge_migrations', '-c', 'CREATE DATABASE cloud_owner_migrations']);
+      const relayPassword = randomBytes(24).toString('hex');
+      const consumerPassword = randomBytes(24).toString('hex');
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
         CREATE ROLE sandbox_builder_group NOLOGIN IN ROLE spitzli_builder;
         CREATE ROLE sandbox_api_mixed LOGIN PASSWORD '${apiPassword}' IN ROLE spitzli_api, spitzli_builder;
         CREATE ROLE sandbox_worker_mixed LOGIN PASSWORD '${workerPassword}' IN ROLE spitzli_worker, sandbox_builder_group;
+        CREATE ROLE spitzli_event_relay NOLOGIN;
+        CREATE ROLE spitzli_queue_consumer NOLOGIN;
+        CREATE ROLE sandbox_queue_relay LOGIN PASSWORD '${relayPassword}' IN ROLE spitzli_event_relay;
+        CREATE ROLE sandbox_queue_consumer LOGIN PASSWORD '${consumerPassword}' IN ROLE spitzli_queue_consumer;
       `]);
       const { CLOUD_DSN, CLOUD_WORKER_DSN } = runtimeDatabase(adminDsn);
+      const queueRelay = new URL(CLOUD_DSN);
+      queueRelay.username = 'sandbox_queue_relay';
+      queueRelay.password = relayPassword;
+      const queueConsumer = new URL(CLOUD_WORKER_DSN);
+      queueConsumer.username = 'sandbox_queue_consumer';
+      queueConsumer.password = consumerPassword;
       const mixedApi = new URL(CLOUD_DSN);
       mixedApi.username = 'sandbox_api_mixed';
       const mixedWorker = new URL(CLOUD_WORKER_DSN);
       mixedWorker.username = 'sandbox_worker_mixed';
-      await launch(['cargo', 'test', '--locked', '-p', 'server', '--', '--ignored', '--test-threads=1'], {
+      await launch(['cargo', 'test', '--locked', '-p', 'server', '-p', 'spitzli-postgres', '--', '--ignored', '--test-threads=1'], {
         ...test, ...remoteConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored`,
         CLOUD_ADMIN_DSN: adminDsn,
         CLOUD_MIXED_API_DSN: mixedApi.href,
         CLOUD_MIXED_WORKER_DSN: mixedWorker.href,
+        CLOUD_EVENT_RELAY_DSN: queueRelay.href,
+        CLOUD_QUEUE_CONSUMER_DSN: queueConsumer.href,
         CLOUD_CLOCK_DSN: `${dbAuthority}/cloud_clock`,
         CLOUD_MIGRATIONS_DSN: `${dbAuthority}/cloud_migrations`,
         CLOUD_EXTENSION_MIGRATIONS_DSN: `${dbAuthority}/cloud_extension_migrations`,
@@ -1589,7 +1614,8 @@ try {
     const patPath = resolve(dir, 'setup.pat');
     const hosts = resolve(dir, 'zitadel-hosts');
     writeFileSync(hosts, '127.0.0.1 localhost\n');
-    run(['docker', 'network', 'create', network]);
+    const subnet = env.SPITZLI_SANDBOX_ZITADEL_SUBNET;
+    run(['docker', 'network', 'create', ...(subnet ? ['--subnet', subnet] : []), network]);
     networkCreated = true;
     run(['docker', 'network', 'connect', '--alias', 'database', network, pg]);
     run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE zitadel']);
@@ -1608,10 +1634,10 @@ try {
         ZITADEL_DEFAULTINSTANCE_DOMAINPOLICY_SMTPSENDERADDRESSMATCHESINSTANCEDOMAIN: 'false',
       }),
     };
-    run(['docker', 'run', '--detach', '--rm', '--name', zitadel, '--network', network, '-p', `127.0.0.1:${zitadelPort}:8080`, '--user', String(process.getuid?.() ?? 1000),
+    run(['docker', 'run', '--detach', ...(mode === 'identity-zitadel' ? [] : ['--rm']), '--name', zitadel, '--network', network, '-p', `127.0.0.1:${zitadelPort}:8080`, '--user', String(process.getuid?.() ?? 1000),
       '--mount', `type=bind,source=${dir},target=/sandbox`,
       '--mount', `type=bind,source=${hosts},target=/etc/hosts,readonly`, ...Object.keys(config).flatMap(name => ['-e', name]),
-      env.SPITZLI_MCP_LOGIN_SERVER || loginPort !== undefined ? 'ghcr.io/zitadel/zitadel:v4.21.0' : 'ghcr.io/zitadel/zitadel:v4.15.0',
+      env.SPITZLI_MCP_LOGIN_SERVER || loginPort !== undefined || mode === 'identity-zitadel' ? 'ghcr.io/zitadel/zitadel:v4.21.0' : 'ghcr.io/zitadel/zitadel:v4.15.0',
       'start-from-init', '--init-projections', '--masterkeyFromEnv', '--tlsMode', 'disabled',
       '--externalDomain', '127.0.0.1', '--externalPort', String(zitadelPort), '--port', '8080',
     ], config);
@@ -1653,6 +1679,31 @@ try {
       log(`Registration demo: ${demo.origin}/`);
       log(`Local test mailbox: ${demo.mailbox}/`);
       await new Promise<void>(() => {});
+      return;
+    }
+    if (mode === 'identity-zitadel') {
+      const account = await field(await admin('/v2/users/human', 'POST', {
+        username: 'identity-fixture', profile: { givenName: 'Identity', familyName: 'Fixture' },
+        email: { email: 'identity-fixture@example.invalid', isVerified: true },
+        password: { password: `Z!${randomBytes(16).toString('hex')}`, changeRequired: false },
+      }), 'userId');
+      const body = await (await admin(`/v2/users/${account}`, 'GET')).json() as {
+        user?: { details?: { resourceOwner?: string } };
+      };
+      const home = body.user?.details?.resourceOwner;
+      if (!home) throw new Error('Disposable identity fixture organization missing');
+      const privatePat = resolve(dir, 'identity-fixture.token');
+      writeFileSync(privatePat, credential, { mode: 0o600 });
+      const test = Bun.spawn(['cargo', 'test', '--locked', '-p', 'zitadel-identity-provider', '--test', 'zitadel', '--', '--ignored'], {
+        env: {
+          ...env,
+          SPITZLI_IDENTITY_FIXTURE_ORIGIN: issuer, SPITZLI_IDENTITY_FIXTURE_ACCOUNT: account,
+          SPITZLI_IDENTITY_FIXTURE_HOME: home, SPITZLI_IDENTITY_FIXTURE_TOKEN_FILE: privatePat,
+        },
+        stdout: 'inherit', stderr: 'inherit',
+      });
+      services.add(test);
+      if (await test.exited !== 0) throw new Error('Real Zitadel provider tests failed');
       return;
     }
     const audience = await field(await admin('/management/v1/projects', 'POST', { name: 'Cloud API' }), 'id');

@@ -1,4 +1,8 @@
-import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
+import { Code, ConnectError, connectClient } from "@spitzli/cloud";
+import { BuildState, BuildStateSchema, FailureCodeSchema, type AppBuild } from "@spitzli/cloud/proto";
+import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
+import { browserBridge, pluginTarget, pluginPage, contributionLinks } from "./plugin-view.js";
+import { declaredTool, declaredValues, projectToolScript, releaseDigest, toolView, type Tool } from "./plugin-tool.js";
 import { accountManagement } from "./account-management.js";
 import { escaping as e, fail, go, id, page, stylesheet } from "./view.js";
 
@@ -15,7 +19,6 @@ const TOOLS_PATH = /^\/projects\/([1-9][0-9]{0,18})\/tools(?:\/([a-z][a-z0-9_]{0
 
 type Target = { project: string; app: string; action?: string; build?: string };
 type Tools = { project: string; namespace?: string };
-type Tool = { namespace: string; title: string; path: string };
 type Session = { id: string; accessToken: string; expires: number };
 type Login = { state: string; verifier: string; next: string; expires: number };
 type GithubLink = { state: string; session: string; project: string; app: string; expires: number };
@@ -44,7 +47,8 @@ function toolsOf(path: string): Tools | undefined {
 
 function displayPath(path: string): boolean {
   const target = targetOf(path);
-  return Boolean(target && (!target.action || target.action === "github" || target.build)) || Boolean(toolsOf(path));
+  return Boolean(target && (!target.action || target.action === "github" || target.build))
+    || Boolean(toolsOf(path)) || Boolean(pluginTarget(path)?.context === false);
 }
 
 function signIn(next: string): Response {
@@ -55,17 +59,11 @@ function appView(name: string, target: Target): Response {
   return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><a href="/projects/${target.project}/tools">Projekt-Tools</a><form method="post" action="/logout"><button type="submit">Abmelden</button></form></nav></section>`);
 }
 
-function toolsView(project: string, tools: Tool[]): Response {
-  const list = tools.length === 0
+function toolsView(project: string, tools: Tool[], contributions: string): Response {
+  const list = tools.length === 0 && !contributions
     ? "<p>Für dieses Projekt sind keine Tools für dein Konto freigegeben.</p>"
-    : `<ul>${tools.map(tool => `<li><a href="/projects/${project}/tools/${e(tool.namespace)}">${e(tool.title)}</a></li>`).join("")}</ul>`;
+    : `<ul>${tools.map(tool => `<li><a href="/projects/${project}/tools/${e(tool.namespace)}">${e(tool.title)}</a></li>`).join("")}${contributions}</ul>`;
   return page("Projekt-Tools", `<section><dl><dt>Projekt</dt><dd><code>${e(project)}</code></dd></dl>${list}</section>`);
-}
-
-function toolView(project: string, tool: Tool, result?: Record<string, unknown>): Response {
-  const rows = result ? `<dl>${Object.entries(result).map(([key, value]) =>
-    `<dt>${e(key)}</dt><dd><code>${e(typeof value === "string" ? value : JSON.stringify(value))}</code></dd>`).join("")}</dl>` : "";
-  return page(tool.title, `<a href="/projects/${project}/tools">Zu den Projekt-Tools</a><section><dl><dt>Projekt</dt><dd><code>${e(project)}</code></dd><dt>Erweiterung</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="/projects/${project}/tools/${e(tool.namespace)}"><button type="submit">${result ? "Erneut abfragen" : "Abfragen"}</button></form></section>`);
 }
 
 function githubView(target: Target, link: { linked: boolean; repositoryId: string }): Response {
@@ -74,29 +72,35 @@ function githubView(target: Target, link: { linked: boolean; repositoryId: strin
   return page("GitHub-Verbindung", `<a href="${path}">Zur App</a><section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`);
 }
 
-type BuildInfo = {
-  state: string;
-  commit: string;
-  image?: string;
-  failure?: { code: string };
-  operation?: { value: string };
-};
-
-function buildView(target: Target, build: BuildInfo): Response {
-  const states: Record<string, string> = {
-    BUILD_STATE_QUEUED: "In der Warteschlange",
-    BUILD_STATE_RUNNING: "Läuft",
-    BUILD_STATE_DEPLOYMENT_QUEUED: "Image gebaut, Rollout eingeplant",
-    BUILD_STATE_FAILED: "Fehlgeschlagen",
+function buildView(target: Target, build: AppBuild): Response {
+  const states: Partial<Record<BuildState, string>> = {
+    [BuildState.QUEUED]: "In der Warteschlange",
+    [BuildState.RUNNING]: "Läuft",
+    [BuildState.DEPLOYMENT_QUEUED]: "Image gebaut, Rollout eingeplant",
+    [BuildState.FAILED]: "Fehlgeschlagen",
   };
   const details = [
-    ["Status", states[build.state] ?? build.state],
+    ["Status", states[build.state] ?? BuildStateSchema.value[build.state]?.name],
     ["Commit", build.commit],
     ["Image", build.image],
     ["Rollout-Vorgang", build.operation?.value],
-    ["Fehler", build.failure?.code],
+    ["Fehler", build.failure && FailureCodeSchema.value[build.failure.code]?.name],
   ].filter((row): row is [string, string] => typeof row[1] === "string");
   return page("Build", `<a href="${appPath(target)}">Zur App</a><section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`);
+}
+
+function rpcFailure(error: unknown, path?: string): Response {
+  if (!(error instanceof ConnectError)) return fail(503);
+  switch (error.code) {
+    case Code.InvalidArgument: return fail(400);
+    case Code.Unauthenticated: return path ? signIn(path) : fail(401);
+    case Code.PermissionDenied: return fail(403);
+    case Code.NotFound: return fail(404);
+    case Code.AlreadyExists:
+    case Code.ResourceExhausted:
+    case Code.FailedPrecondition: return fail(409);
+    default: return fail(503);
+  }
 }
 
 export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
@@ -105,11 +109,27 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
   const accountFlow = config.accounts
     ? authorizationCode({ issuer: config.issuer, ...config.accounts }, fetcher, `${config.origin}/api/account/callback`)
     : undefined;
-  function core(session: AccountSession, path: string, method = "GET", data?: object): Promise<Response> {
+  const registration = config.accounts && accountRegistration(config.accounts);
+  const rpc = connectClient(config.coreOrigin, {
+    defaultTimeoutMs: 9000,
+    fetch(input, init) {
+      if (typeof input !== "string") throw new TypeError("Expected a Core RPC URL");
+      return fetcher(input, init);
+    },
+  });
+  const rpcHeaders = (session: Session) => ({ authorization: `Bearer ${session.accessToken}` });
+  const rpcApp = (session: Session, target: Target) =>
+    rpc.apps.getApp({ project: { value: target.project }, app: { value: target.app } }, { headers: rpcHeaders(session) });
+
+  function core(session: AccountSession, path: string, method = "GET", data?: object, requestId?: string,
+    read?: { release: string; signal: AbortSignal }): Promise<Response> {
     const headers = new Headers({ Authorization: `Bearer ${session.accessToken}`, Accept: "application/json" });
     if (data) headers.set("Content-Type", "application/json");
+    if (requestId) headers.set("X-Request-Id", requestId);
+    if (read) headers.set("If-Match", `"${read.release}"`);
+    const deadline = AbortSignal.timeout(9000);
     return fetcher(`${config.coreOrigin}${path}`, {
-      redirect: "error", signal: AbortSignal.timeout(9000), method, headers,
+      redirect: "error", signal: read ? AbortSignal.any([deadline, read.signal]) : deadline, method, headers,
       ...(data ? { body: JSON.stringify(data) } : {}),
     });
   }
@@ -118,22 +138,91 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
   async function listTools(session: Session, project: string): Promise<Tool[] | number> {
     const response = await core(session, `/v1/projects/${project}/extensions`);
     if (!response.ok) return response.status;
-    const data = await response.json() as { items?: Partial<Tool>[] };
-    return (data.items ?? []).filter((tool): tool is Tool =>
-      typeof tool.namespace === "string" && typeof tool.title === "string" && typeof tool.path === "string" &&
-      tool.path.startsWith(`/v1/projects/${project}/extensions/${tool.namespace}/`));
+    const data = await response.json() as { items?: unknown[] };
+    return (data.items ?? []).map(tool => declaredTool(tool, project)).filter(tool => tool !== undefined);
   }
 
-  async function tools(request: Request, session: Session, path: string, target: Tools): Promise<Response> {
+  async function projectAccess(session: Session, project: string, requestId?: string): Promise<Response> {
+    const response = await core(session, `/v1/projects/${project}/apps?pageSize=1`, "GET", undefined, requestId);
+    await response.body?.cancel();
+    return response;
+  }
+
+  async function openPlugin(session: Session, url: URL, target: NonNullable<ReturnType<typeof pluginTarget>>): Promise<Response> {
+    const registry = config.uiPlugins;
+    const contribution = registry?.forProject(target.project).find(item =>
+      item.plugin === target.plugin && item.id === target.contribution);
+    if (!contribution || contribution.type !== "page" || !registry?.origin) return fail(404);
+    if (target.context && (url.searchParams.size !== 1 || url.searchParams.get("release") !== contribution.releaseDigest)) return fail(404);
+    const requestId = random();
+    const allowed = await projectAccess(session, target.project, requestId);
+    console.info(JSON.stringify({
+      event: target.context ? "ui_plugin_context" : "ui_plugin_open",
+      requestId, project: target.project, plugin: target.plugin, contribution: target.contribution,
+      release: contribution.releaseDigest, coreStatus: allowed.status,
+    }));
+    if (!allowed.ok) {
+      if (allowed.status === 401 && !target.context) return signIn(url.pathname);
+      const response = fail(allowed.status === 403 ? 404 : allowed.status);
+      response.headers.set("X-Request-Id", requestId);
+      return response;
+    }
+    if (target.context) {
+      return Response.json({ type: "spitzli.ui.context", version: 1, project: { id: target.project } }, {
+        headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Request-Id": requestId },
+      });
+    }
+    const response = pluginPage(target.project, contribution, url.pathname, config.origin, registry.origin);
+    response.headers.set("X-Request-Id", requestId);
+    return response;
+  }
+
+  async function tools(request: Request, session: Session, url: URL, target: Tools): Promise<Response> {
+    const path = url.pathname;
+    const json = request.headers.get("accept") === "application/json";
     const listed = await listTools(session, target.project);
-    if (typeof listed === "number") return listed === 401 ? signIn(path) : fail(listed);
-    if (!target.namespace) return request.method === "GET" ? toolsView(target.project, listed) : fail(405);
+    if (typeof listed === "number") return listed === 401 && !json ? signIn(path) : fail(listed);
+    if (!target.namespace) {
+      if (request.method !== "GET") return fail(405);
+      const contributions = config.uiPlugins?.forProject(target.project) ?? [];
+      if (contributions.length) {
+        const allowed = await projectAccess(session, target.project);
+        if (allowed.status === 401) return signIn(path);
+        if (allowed.ok) return toolsView(target.project, listed, contributionLinks(target.project, contributions));
+      }
+      return toolsView(target.project, listed, "");
+    }
     const tool = listed.find(item => item.namespace === target.namespace);
     if (!tool) return fail(404);
     if (request.method === "GET") return toolView(target.project, tool);
-    const response = await core(session, tool.path);
-    if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
-    return toolView(target.project, tool, await response.json() as Record<string, unknown>);
+    if (!tool.view) {
+      const response = await core(session, tool.path);
+      if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
+      return toolView(target.project, tool, await response.json() as Record<string, unknown>);
+    }
+    const [release] = url.searchParams.getAll("release");
+    if (url.searchParams.size !== 1 || !release || !releaseDigest(release)) return fail(400);
+    if (release !== tool.release.manifestSha256) return fail(409);
+    const response = await core(session, tool.path, "GET", undefined, undefined, { release, signal: request.signal });
+    const requestId = response.headers.get("x-request-id");
+    const correlated = requestId && /^[a-f0-9]{32}$/.test(requestId) ? requestId : undefined;
+    console.info(JSON.stringify({
+      event: "project_tool_read", requestId: correlated, project: target.project,
+      namespace: tool.namespace, release, coreStatus: response.status,
+    }));
+    let output: Response;
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 401 && !json) return signIn(path);
+      output = fail(response.status === 412 ? 409 : response.status);
+    } else {
+      const result = await response.json() as Record<string, unknown>;
+      output = json ? Response.json({ values: declaredValues(tool.view, result) }, {
+        headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+      }) : toolView(target.project, tool, result);
+    }
+    if (correlated) output.headers.set("X-Request-Id", correlated);
+    return output;
   }
 
   async function beginLogin(url: URL): Promise<Response> {
@@ -150,21 +239,29 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return fail(400);
     const target = targetOf(login.next);
     const toolTarget = toolsOf(login.next);
-    if ((!target && !toolTarget) || !displayPath(login.next)) return fail(400);
+    const plugin = pluginTarget(login.next);
+    if ((!target && !toolTarget && !plugin) || !displayPath(login.next)) return fail(400);
     const token = await productFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
     const session = { id: random(), ...token };
-    const allowed = await core(session, target ? coreAppPath(target) : `/v1/projects/${toolTarget?.project}/extensions`);
-    if (!allowed.ok) return fail(allowed.status);
+    if (target) {
+      try {
+        await rpcApp(session, target);
+      } catch (error) {
+        return rpcFailure(error);
+      }
+    } else {
+      const allowed = plugin ? await projectAccess(session, plugin.project)
+        : await core(session, `/v1/projects/${toolTarget?.project}/extensions`);
+      if (!allowed.ok) return fail(allowed.status);
+    }
     return go(login.next, clearCookie(LOGIN), clearCookie(GITHUB_LINK), sealCookie(config, SESSION, session, session.expires));
   }
 
   async function beginAccount(register: boolean): Promise<Response> {
-    if (!config.accounts || !accountFlow) return fail(404);
-    const scope = register
-      ? `${config.accounts.scopes} urn:zitadel:iam:org:id:${config.accounts.registrationOrganization}`
-      : config.accounts.scopes;
-    const login = await accountFlow.begin(scope, register ? "create" : undefined);
+    if (!accountFlow || (register && !registration)) return fail(404);
+    const signUp = register ? registration : undefined;
+    const login = await accountFlow.begin(signUp?.scopes, signUp?.prompt);
     return go(login.destination, sealCookie(config, ACCOUNT_LOGIN, {
       state: login.state, verifier: login.verifier, register,
     }, now() + 600));
@@ -176,6 +273,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     const code = url.searchParams.get("code") ?? "";
     const state = url.searchParams.get("state") ?? "";
     if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return fail(400);
+    if (login.register && !registration) return fail(404);
     const token = await accountFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
     const assured = await core(token, login.register ? "/v1/account/register" : "/v1/account/personal-workspace", "POST");
@@ -234,10 +332,19 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
       if (request.method === "GET") {
         if (path === "/docs") return Response.redirect(PUBLIC_DOCS, 308);
         if (path === "/docs/openapi.json") return Response.redirect(PUBLIC_OPENAPI, 308);
+        if (path === "/plugin-bridge.js" && config.uiPlugins?.origin) {
+          return new Response(browserBridge, {
+            headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+          });
+        }
+        if (path === "/project-tool.js") return new Response(projectToolScript, {
+          headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+        });
         if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });
         if (path === "/") {
-          const account = accountFlow ? '<a href="/register">Konto erstellen</a><a href="/account">Mein Konto</a>' : "";
-          return page("App öffnen", `<nav>${account}<a href="${PUBLIC_DOCS}">API-Referenz</a></nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
+          const signUp = registration ? '<a href="/register">Konto erstellen</a>' : "";
+          const account = accountFlow ? '<a href="/account">Mein Konto</a>' : "";
+          return page("App öffnen", `<nav>${signUp}${account}<a href="${PUBLIC_DOCS}">API-Referenz</a></nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");
@@ -257,12 +364,20 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
           (apiPath, method, data) => core(account, apiPath, method, data),
           () => go("/account/sign-in", clearCookie(ACCOUNT_SESSION)));
       }
+      const plugin = pluginTarget(path);
+      if (plugin) {
+        if (request.method !== "GET") return fail(405);
+        if (plugin.context && request.headers.get("sec-fetch-site") !== "same-origin") return fail(404);
+        if (!session) return plugin.context ? fail(401) : signIn(path);
+        return await openPlugin(session, url, plugin);
+      }
       const toolTarget = toolsOf(path);
       if (toolTarget) {
         if (request.method !== "GET" && request.method !== "POST") return fail(405);
         if (request.method === "POST" && request.headers.get("origin") !== config.origin) return fail(403);
-        if (!session) return signIn(request.method === "GET" ? path : `/projects/${toolTarget.project}/tools`);
-        return await tools(request, session, path, toolTarget);
+        if (!session) return request.headers.get("accept") === "application/json" ? fail(401)
+          : signIn(request.method === "GET" ? path : `/projects/${toolTarget.project}/tools`);
+        return await tools(request, session, url, toolTarget);
       }
       const target = targetOf(path);
       if (!target) return fail(404);
@@ -287,15 +402,18 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         }
         return githubView(target, await response.json() as { linked: boolean; repositoryId: string });
       }
-      if (target.build) {
-        const response = await core(session, `${coreAppPath(target)}/builds/${target.build}`);
-        if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
-        return buildView(target, await response.json() as BuildInfo);
+      try {
+        if (target.build) {
+          const build = await rpc.apps.getAppBuild({
+            project: { value: target.project }, app: { value: target.app }, build: { value: target.build },
+          }, { headers: rpcHeaders(session) });
+          return buildView(target, build);
+        }
+        const app = await rpcApp(session, target);
+        return appView(app.name || "App", target);
+      } catch (error) {
+        return rpcFailure(error, path);
       }
-      const response = await core(session, coreAppPath(target));
-      if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
-      const app = await response.json() as { name?: string };
-      return appView(app.name || "App", target);
     } catch {
       return fail(503);
     }

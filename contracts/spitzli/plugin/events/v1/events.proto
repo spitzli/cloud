@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+// Durable Core events and the contract for authorized plugin subscribers.
+package spitzli.plugin.events.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "spitzli/plugin/control/v1/control.proto";
+import "spitzli/provider/common/v1/common.proto";
+
+// Private consumer RPC. Core selects a declared, active, authorized
+// subscription and calls its authenticated backend component. Admission never
+// relies on IDs, scope, credentials or capabilities supplied by a browser.
+service EventConsumer {
+  // Offer one authorized event for durable acceptance, retry, or rejection.
+  rpc Deliver(DeliverEventRequest) returns (DeliveryReceipt);
+}
+
+message Event {
+  // Stable across all deliveries of this event. Core persists the event with
+  // its source state change before any subscriber receives a delivery.
+  string event_id = 1;
+  spitzli.plugin.control.v1.Scope scope = 2;
+  google.protobuf.Timestamp occurred_at = 3;
+  // Bounded, approved payload type identified by Any.type_url. Excludes
+  // credentials, session material and data outside the declared scope.
+  google.protobuf.Any payload = 4;
+  spitzli.provider.common.v1.RequestContext context = 5;
+}
+
+message DeliverEventRequest {
+  // Stable across retries to this subscription and revision. Consumers use
+  // this to deduplicate before performing any non-idempotent effects.
+  string delivery_id = 1;
+  string installation_id = 2;
+  spitzli.plugin.control.v1.ReleaseRef release = 3;
+  uint32 attempt = 4;
+  Event event = 5;
+}
+
+enum DeliveryDisposition {
+  DELIVERY_DISPOSITION_UNSPECIFIED = 0;
+  DELIVERY_DISPOSITION_ACKNOWLEDGED = 1;
+  DELIVERY_DISPOSITION_RETRY = 2;
+  DELIVERY_DISPOSITION_REJECTED = 3;
+}
+
+message DeliveryReceipt {
+  // Acknowledge only after durably accepting the event. Delivery is at least
+  // once and has no ordering guarantee. Core retries ambiguous and retryable
+  // outcomes on a bounded schedule. Rejections and exhausted retries become
+  // auditable failures. Core rechecks release and grants before each attempt.
+  DeliveryDisposition disposition = 1;
+  google.protobuf.Duration retry_after = 2;
+}
+
+// Emitted by Core after the initial app allocation reaches Ready and the
+// authoritative operation is committed. Changes to an existing app have
+// their own event types.
+message AppProvisioned {
+  string app_id = 1;
+  string operation_id = 2;
+}

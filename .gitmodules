@@ -1,0 +1,3 @@
+[submodule "plugins/app-domains"]
+	path = plugins/app-domains
+	url = https://github.com/cloud-plugin/app-domains.git

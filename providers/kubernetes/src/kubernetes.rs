@@ -17,8 +17,8 @@ use kube::{
 use provider::{Call, Error, Provider};
 use serde::Deserialize;
 use serde_json::json;
-use wire::private::{
-    Allocation, AllocationState, Capabilities, ConfigStatus, FixtureConfig, Observation,
+use wire::hosting::{
+    Allocation, AllocationState, Capabilities, ConfigStatus, HostingConfig, Observation,
     ResourceRef,
 };
 
@@ -532,7 +532,7 @@ impl Provider for Kubernetes {
         })
     }
 
-    fn validate(&self, config: FixtureConfig) -> Call<'_, ConfigStatus> {
+    fn validate(&self, config: HostingConfig) -> Call<'_, ConfigStatus> {
         Box::pin(async move {
             Ok(ConfigStatus {
                 valid: config.instance == self.settings.instance,
@@ -566,14 +566,14 @@ impl Provider for Kubernetes {
         Box::pin(self.apply(input, true))
     }
 
-    fn logs(&self, input: wire::private::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
+    fn logs(&self, input: wire::hosting::RuntimeLogRequest) -> Call<'_, provider::LogStream> {
         Box::pin(self.runtime_logs(input))
     }
 
     fn domain_route(
         &self,
-        input: wire::private::DomainRoute,
-    ) -> Call<'_, wire::private::DomainRouteObservation> {
+        input: wire::hosting::DomainRoute,
+    ) -> Call<'_, wire::hosting::DomainRouteObservation> {
         Box::pin(async move { self.reconcile_route(input).await })
     }
 }

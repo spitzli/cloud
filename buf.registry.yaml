@@ -1,0 +1,39 @@
+version: v2
+modules:
+  - path: contracts
+    name: buf.build/spitzli/cloud
+    includes:
+      - contracts/spitzli/cloud/v1
+  - path: contracts
+    name: buf.build/spitzli/common
+    includes:
+      - contracts/spitzli/provider/common/v1
+  - path: contracts
+    name: buf.build/spitzli/hosting
+    includes:
+      - contracts/spitzli/provider/hosting/v1
+  - path: contracts
+    name: buf.build/spitzli/identity
+    includes:
+      - contracts/spitzli/provider/identity/v1
+  - path: contracts
+    name: buf.build/spitzli/queue
+    includes:
+      - contracts/spitzli/provider/queue/v1
+  - path: contracts
+    name: buf.build/spitzli/control
+    includes:
+      - contracts/spitzli/plugin/control/v1
+  - path: contracts
+    name: buf.build/spitzli/events
+    includes:
+      - contracts/spitzli/plugin/events/v1
+lint:
+  use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC]
+  except:
+    - RPC_REQUEST_STANDARD_NAME
+    - RPC_RESPONSE_STANDARD_NAME
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - SERVICE_SUFFIX
+breaking:
+  use: [FILE]

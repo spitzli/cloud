@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createConsole } from '../apps/console/server';
+import { createPluginHost } from '../apps/console/plugin-host';
+import { loadUiPlugins } from '../apps/console/plugin-registry';
 import { createOperator } from '../apps/operator/server';
 import type { Fetch } from '../apps/console/auth';
 
@@ -18,16 +21,17 @@ type Context = {
   outsider: string;
   product: string;
   identityOrganization?: string;
+  grant(this: void, enabled: boolean): void;
 };
 
 // Serves the real operator panel and Console on localhost so Chromium sends genuine Origin headers and __Host- cookies.
-function serve(create: (origin: string, fetcher: Fetch) => (request: Request) => Promise<Response>, issuer: string, token: () => string) {
+function serve(create: (origin: string, fetcher: Fetch) => (request: Request) => Promise<Response>, issuer: string, token: () => string, forward: Fetch = fetch) {
   const fetcher: Fetch = (url, init) => {
     if (url === `${issuer}/.well-known/openid-configuration`) {
       return Promise.resolve(Response.json({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` }));
     }
     if (url === `${issuer}/token`) return Promise.resolve(Response.json({ token_type: 'Bearer', access_token: token(), expires_in: 300 }));
-    return fetch(url, init);
+    return forward(url, init);
   };
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => handler(request) });
   const origin = `http://localhost:${server.port}`;
@@ -107,11 +111,54 @@ export async function pluginBrowserEvidence(ctx: Context) {
     await heading(member.page, 'Projekt-Tools');
     await member.page.getByRole('link', { name: 'Project status' }).click();
     await heading(member.page, 'Project status');
-    await member.page.getByRole('button', { name: 'Abfragen' }).click();
+    const action = member.page.getByRole('button', { name: 'Abfragen' });
+    const successfulRead = member.page.waitForResponse(response => response.url().includes('?release=') && response.ok());
+    await action.click();
+    assert.match((await successfulRead).headers()['x-request-id'] ?? '', /^[a-f0-9]{32}$/);
     await member.page.getByText('browser-label', { exact: true }).waitFor();
     await shot(member.page, 'console-project-tool');
-    await member.page.goto(`${customer.origin}/projects/${ctx.neighbor}/tools`);
-    await member.page.getByText('keine Tools', { exact: false }).waitFor();
+
+    ctx.grant(false);
+    try {
+      const deniedRead = member.page.waitForResponse(response => response.url().includes('?release=') && response.status() === 404);
+      await action.click();
+      await deniedRead;
+      await member.page.getByText('Zugriff oder Release hat sich geändert. Lade die Seite neu.').waitFor();
+      assert.equal(await member.page.getByText('browser-label', { exact: true }).count(), 0);
+      assert.equal(await action.isDisabled(), true);
+    } finally {
+      ctx.grant(true);
+    }
+
+    await member.page.reload();
+    await heading(member.page, 'Project status');
+    const pending = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    await member.page.route(url => url.searchParams.has('release'), async route => {
+      try {
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        pending.resolve();
+        await deliver.promise;
+        // The real Core responded for the old project. Its page has since been closed.
+        await route.fulfill({ response }).catch(() => undefined);
+        finished.resolve();
+      } catch (error) {
+        pending.reject(error);
+        finished.reject(error);
+      }
+    }, { times: 1 });
+    try {
+      await action.click();
+      await pending.promise;
+      await member.page.goto(`${customer.origin}/projects/${ctx.neighbor}/tools`);
+      await member.page.getByText('keine Tools', { exact: false }).waitFor();
+    } finally {
+      deliver.resolve();
+    }
+    await finished.promise;
+    assert.equal(await member.page.getByText('browser-label', { exact: true }).count(), 0);
 
     consoleToken = ctx.outsider;
     const outsider = await session();
@@ -120,9 +167,139 @@ export async function pluginBrowserEvidence(ctx: Context) {
     const hidden = await outsider.page.goto(`${customer.origin}/projects/${ctx.project}/tools/example.projectstatus.v1`);
     assert.equal(hidden?.status(), 404);
     await heading(outsider.page, 'Seite nicht gefunden');
-    console.log('sandbox: browser checks passed for plugin settings, stale revision, denied staff, project tool and cross-workspace denial');
+    console.log('sandbox: declarative Core tool passed Chrome project navigation, open-tab grant revocation and cross-workspace denial');
   } finally {
     await browser?.close();
     await Promise.all([operator.stop(), customer.stop()]);
+  }
+}
+
+export async function projectToolRollbackEvidence(ctx: {
+  issuer: string;
+  token: string;
+  project: string;
+  current: string;
+  restore: string;
+  ca: string;
+  retire(this: void): void;
+}) {
+  let active = ctx.current;
+  const customer = serve((origin, fetcher) => createConsole({
+    bind: '127.0.0.1', port: 0, key: randomBytes(32), origin, issuer: ctx.issuer,
+    coreOrigin: ctx.current, clientId: 'fixture-product-client', scopes: 'openid',
+  }, fetcher), ctx.issuer, () => ctx.token, (raw, init) => {
+    const url = new URL(raw);
+    assert.equal(url.origin, ctx.current);
+    return fetch(active + url.pathname + url.search, { ...init, tls: { ca: ctx.ca } });
+  });
+  let browser: Browser | undefined;
+  try {
+    browser = await chromium.launch({ args: ['--no-sandbox'] });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7500);
+    await page.goto(`${customer.origin}/projects/${ctx.project}/tools/example.projectstatus.v1`);
+    await page.getByText('0.1.2', { exact: true }).waitFor();
+    const previous = page.getByRole('button', { name: 'Status aktualisieren' });
+    await previous.click();
+    await page.getByText('standby', { exact: true }).waitFor();
+
+    ctx.retire();
+    active = ctx.restore;
+    const stale = page.waitForResponse(response => response.url().includes('?release=') && response.status() === 409);
+    await previous.click();
+    await stale;
+    await page.getByText('Zugriff oder Release hat sich geändert. Lade die Seite neu.').waitFor();
+    assert.equal(await page.getByText('standby', { exact: true }).count(), 0);
+
+    await page.reload();
+    await page.getByText('0.1.1', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Abfragen' }).click();
+    await page.getByText('standby', { exact: true }).waitFor();
+    console.log('sandbox: Chrome hid stale release results and invoked the restored project tool through Core');
+  } finally {
+    await browser?.close();
+    await customer.stop();
+  }
+}
+
+export async function pluginMicrofrontendEvidence(ctx: Pick<Context, 'issuer' | 'core' | 'project' | 'neighbor' | 'member' | 'outsider'> & {
+  dir: string;
+  revoke(this: void): () => void;
+}) {
+  const bundle = resolve(ctx.dir, 'ui-only-plugin');
+  assert.equal(Bun.spawnSync([process.execPath, 'examples/ui-only-plugin/build.ts', bundle], { stderr: 'inherit' }).exitCode, 0);
+  const manifest = resolve(bundle, 'manifest.json');
+  const bytes = await Bun.file(manifest).bytes();
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  let render: (request: Request) => Response = () => new Response(null, { status: 404 });
+  const assets = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => render(request) });
+  const pluginOrigin = `http://127.0.0.1:${assets.port}`;
+  let token = ctx.member;
+  const customer = serve((origin, fetcher) => {
+    const registry = loadUiPlugins({ origin: pluginOrigin, releases: [{ manifest, sha256, projects: [ctx.project, ctx.neighbor] }] }, ctx.dir, origin);
+    assert(registry);
+    render = createPluginHost(registry, origin);
+    return createConsole({
+      issuer: ctx.issuer, bind: '127.0.0.1', port: 0, key: randomBytes(32),
+      origin, coreOrigin: ctx.core, clientId: 'fixture-product-client', scopes: 'openid', uiPlugins: registry,
+    }, fetcher);
+  }, ctx.issuer, () => token);
+  let browser: Browser | undefined;
+  let restore = () => {};
+  try {
+    browser = await chromium.launch({ args: ['--no-sandbox'] });
+    const suffix = '/tools/ui/example.release-checklist/release-checklist';
+    const target = `${customer.origin}/projects/${ctx.project}${suffix}`;
+    const signIn = async () => {
+      const session = await browser!.newContext();
+      const page = await session.newPage();
+      page.setDefaultTimeout(7500);
+      await page.goto(`${customer.origin}/projects/${ctx.project}/tools`);
+      await page.getByRole('heading', { name: 'Projekt-Tools' }).waitFor();
+      return page;
+    };
+    const member = await signIn();
+    await member.getByRole('link', { name: 'Release checklist' }).click();
+    const frame = member.frameLocator('#plugin-frame');
+    await frame.getByText('Current project connected.', { exact: true }).waitFor();
+    assert.equal(await member.locator('#plugin-frame').getAttribute('sandbox'), 'allow-scripts');
+    const storageAccessible = await frame.locator('html').evaluate(() => {
+      try { return typeof localStorage.length === 'number'; } catch { return false; }
+    });
+    assert.equal(storageAccessible, false);
+    await frame.getByRole('checkbox', { name: 'Check the deployment configuration' }).check();
+    await frame.getByText('1 of 3 complete', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'Reset checklist' }).click();
+    await frame.getByText('0 of 3 complete', { exact: true }).waitFor();
+    const src = await member.locator('#plugin-frame').getAttribute('src');
+    assert(src);
+    const artifact = await fetch(src);
+    assert.equal(artifact.status, 200);
+    assert.equal(artifact.headers.get('set-cookie'), null);
+    assert.match(artifact.headers.get('content-security-policy') ?? '', /connect-src 'none'.*sandbox allow-scripts$/);
+    assert.equal((await fetch(new URL(src).origin + new URL(src).pathname)).status, 404);
+    const stale = await member.evaluate(async () =>
+      (await fetch(location.pathname + '/context?release=' + '0'.repeat(64))).status);
+    assert.equal(stale, 404);
+    assert.equal((await member.goto(`${customer.origin}/projects/${ctx.neighbor}${suffix}`))?.status(), 404);
+
+    token = ctx.outsider;
+    const outsider = await signIn();
+    assert.equal(await outsider.getByRole('link', { name: 'Release checklist' }).count(), 0);
+    assert.equal((await outsider.goto(target))?.status(), 404);
+
+    await member.route(url => url.href.startsWith(`${target}/context?release=`), async route => {
+      restore = ctx.revoke();
+      await route.continue();
+    }, { times: 1 });
+    await member.goto(target);
+    await member.getByText('Plugin-Zugriff konnte nicht bestätigt werden.', { exact: true }).waitFor();
+    assert.equal(await member.locator('#plugin-frame').count(), 0);
+    assert.equal((await member.goto(target))?.status(), 404);
+    console.log('sandbox: UI-only plugin built, framed with opaque origin, scoped, interactive, and denied after Core revoke before handshake');
+  } finally {
+    restore();
+    await browser?.close();
+    await Promise.all([customer.stop(), assets.stop(true)]);
   }
 }

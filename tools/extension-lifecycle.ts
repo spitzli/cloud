@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import type { ExtensionContext } from './extension-evidence';
+import { projectToolRollbackEvidence } from './plugin-ui-browser';
 
 export async function extensionLifecycle(ctx: ExtensionContext, port: () => Promise<number>,
   until: (label: string, check: () => boolean | Promise<boolean>) => Promise<void>) {
@@ -13,8 +14,8 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
   const descriptor = resolve('target/m5-project-status.bin');
   const manifest = resolve('examples/m5-project-status/manifest.yml');
   const config = resolve(ctx.dir, 'extension-lifecycle.yml');
-  const nextManifest = resolve(ctx.dir, 'extension-0.1.1.yml');
-  const nextConfig = resolve(ctx.dir, 'extension-0.1.1-config.yml');
+  const nextManifest = resolve(ctx.dir, 'extension-0.1.2.yml');
+  const nextConfig = resolve(ctx.dir, 'extension-0.1.2-config.yml');
   const providers = [['default', ctx.providerPort], ['standby', standbyPort]] as const;
   const credentials = providers.map(() => randomBytes(32).toString('hex'));
   const stanzas = providers.map(([instance, port], index) => {
@@ -25,7 +26,11 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
     return { instance, endpoint: `http://127.0.0.1:${port}`, token_file };
   });
   const contents = await Bun.file(manifest).text();
-  writeFileSync(nextManifest, `${contents}version: 0.1.1\n`);
+  const successor = contents.replace(/^version: 0\.1\.1$/m, 'version: 0.1.2').replace('action_label: Abfragen', 'action_label: Status aktualisieren');
+  assert.notEqual(successor, contents);
+  writeFileSync(nextManifest, successor);
+  const oldRelease = createHash('sha256').update(contents).digest('hex');
+  const nextRelease = createHash('sha256').update(successor).digest('hex');
   const configure = (path: string, manifest: string) => writeFileSync(path, JSON.stringify({
     extension: { manifest, descriptors: descriptor, providers: stanzas },
   }));
@@ -72,10 +77,17 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
       },
     };
   }
-  function request(origin: string) {
+  function request(origin: string, release?: string) {
+    const headers = new Headers({ authorization: `Bearer ${ctx.token}` });
+    if (release) headers.set('If-Match', `"${release}"`);
     return fetch(`${origin}/v1/projects/${ctx.project}/extensions/example.projectstatus.v1/status`, {
-      tls: { ca: ctx.ca }, headers: { authorization: `Bearer ${ctx.token}` },
+      tls: { ca: ctx.ca }, headers,
     });
+  }
+
+  async function stale(response: Response) {
+    assert.equal(response.status, 412);
+    assert.equal(await response.text(), '');
   }
   async function check(response: Response, status: number, value: string) {
     assert.equal(response.status, status);
@@ -105,14 +117,26 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
   assert(primary && standby);
   const before = watch([ctx.server, '--config', config], ctx.base);
   await ctx.ready();
+  const received = () => primary.text().split('\n').filter(line => line.includes('project status read')).length;
+  await stale(await request(ctx.origin, nextRelease));
+  assert.equal(received(), 0, 'a stale pin reached the provider');
+  const revoked = request(ctx.origin, oldRelease);
+  await until('admitted pinned extension read', () => received() === 1);
+  admin(config, 'revoke', ctx.project, 'developer-a');
+  const denied = await check(await revoked, 403, 'FAILURE_CODE_FORBIDDEN');
+  assert(primary.text().includes(denied), 'revocation response did not correlate with the provider read');
+  admin(config, 'grant', ctx.project, 'developer-a');
+
   const inFlight = request(ctx.origin);
-  await until('admitted primary extension read', () => primary.text().includes('project status read'));
+  const pinnedDrain = request(ctx.origin, oldRelease);
+  await until('admitted two primary extension reads', () => received() === 3);
   admin(config, 'drain-provider', 'default');
   const moved = await check(await request(ctx.origin), 200, 'standby');
   admin(config, 'remove-provider', 'default');
   const finished = await check(await inFlight, 200, 'default');
+  await stale(await pinnedDrain);
   await until('provider correlation across drain', () => standby.text().includes(moved) && primary.text().includes(finished));
-  assert.equal(primary.text().split('\n').filter(line => line.includes('project status request received')).length, 1);
+  assert.equal(primary.text().split('\n').filter(line => line.includes('project status request received')).length, 3);
   if (ctx.env.SPITZLI_EXTENSION_SDK_ARCHIVE) {
     const { extensionSdkEvidence } = await import('./extension-sdk-evidence');
     await extensionSdkEvidence(ctx, ctx.env.SPITZLI_EXTENSION_SDK_ARCHIVE);
@@ -125,14 +149,20 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
   await check(await request(nextOrigin), 403, 'FAILURE_CODE_FORBIDDEN');
   const incompatible = resolve(ctx.dir, 'extension-incompatible.yml');
   const incompatibleConfig = resolve(ctx.dir, 'extension-incompatible-config.yml');
-  writeFileSync(incompatible, `${contents.replace('example_projectstatus_v1_status', 'example_projectstatus_v1_incompatible')}version: 0.1.1\n`);
+  writeFileSync(incompatible, successor.replace('example_projectstatus_v1_status', 'example_projectstatus_v1_incompatible'));
   configure(incompatibleConfig, incompatible);
   reject(incompatibleConfig, 'same descriptor, bindings and permission', 'upgrade', manifest, descriptor);
   admin(nextConfig, 'upgrade', manifest, descriptor);
   admin(nextConfig, 'upgrade', manifest, descriptor);
-  await check(await request(nextOrigin), 200, 'standby');
-  await check(await request(ctx.origin), 200, 'standby');
-  admin(nextConfig, 'retire-version');
+  await check(await request(nextOrigin, nextRelease), 200, 'standby');
+  await stale(await request(nextOrigin, oldRelease));
+  await check(await request(ctx.origin, oldRelease), 200, 'standby');
+  const issuer = ctx.base.CLOUD_ISSUER;
+  assert(issuer);
+  await projectToolRollbackEvidence({
+    issuer, token: ctx.token, project: ctx.project, current: nextOrigin, restore: ctx.origin, ca: ctx.ca,
+    retire: () => { admin(nextConfig, 'retire-version'); },
+  });
   await check(await request(nextOrigin), 403, 'FAILURE_CODE_FORBIDDEN');
   await check(await request(ctx.origin), 200, 'standby');
   reject(nextConfig, 'restore it explicitly', 'upgrade', manifest, descriptor);
@@ -151,7 +181,7 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
 
   const audit = db(`SELECT event || ':' || coalesce(provider_instance, '') FROM extension_audit WHERE id>${auditCursor} ORDER BY id`);
   assert.deepEqual(audit.split('\n'), [
-    'provider_added:standby', 'provider_enabled:standby', 'granted:', 'provider_draining:default',
+    'provider_added:standby', 'provider_enabled:standby', 'granted:', 'revoked:', 'granted:', 'provider_draining:default',
     'provider_removed:default', 'revision_approved:', 'revision_retired:', 'revision_restored:', 'revision_retired:',
     'revision_restored:', 'revision_retired:', 'revoked:',
   ]);
@@ -160,4 +190,6 @@ export async function extensionLifecycle(ctx: ExtensionContext, port: () => Prom
   assert(logs[0].includes(moved) && logs[0].includes(finished));
   assert.equal(ctx.run(['sha256sum', ctx.server]), binary);
   console.log('sandbox: second extension provider, live drain, safe removal, compatible upgrade and rollback passed with the same Core binary');
+  const { extensionCatalogEvidence } = await import('./extension-catalog-evidence');
+  await extensionCatalogEvidence(ctx, port, until);
 }

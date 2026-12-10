@@ -2,7 +2,7 @@ use futures_util::{StreamExt, io::AsyncBufReadExt, stream::select_all};
 use k8s_openapi::{api::apps::v1::ReplicaSet, apimachinery::pkg::apis::meta::v1::ObjectMeta};
 use kube::{Client, api::LogParams};
 use sha2::{Digest, Sha256};
-use wire::private::{LogChannel, RuntimeLogRecord, RuntimeLogRequest};
+use wire::hosting::{LogChannel, RuntimeLogRecord, RuntimeLogRequest};
 
 use super::*;
 

@@ -19,7 +19,7 @@ use crate::{
         api::Api,
         workload_logs::{LogInput, WorkloadLogs},
     },
-    domain::{Error, Result},
+    domain::Error,
     identity::Identity,
 };
 
@@ -64,7 +64,7 @@ async fn workload_log_history(
     Path((project, app)): Path<(String, String)>,
     headers: HeaderMap,
     query: std::result::Result<Query<LogQuery>, axum::extract::rejection::QueryRejection>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let actor = identity.header(&headers, false).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let result = logs
@@ -86,23 +86,20 @@ async fn invoke(
     Path(path): Path<BTreeMap<String, String>>,
     Query(query): Query<BTreeMap<String, String>>,
     request: Request<Body>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let (parts, body) = request.into_parts();
     let actor = rest.identity.header(&parts.headers, false).await?;
     let key = parts
         .headers
         .get("idempotency-key")
         .and_then(|key| key.to_str().ok());
-    let mut input = if matches!(
-        binding.method,
-        Method::CreateApp | Method::UpdateApp | Method::QueueAppBuild
-    ) {
+    let mut input = if binding.http_body {
         let media = parts
             .headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok());
         if media.and_then(|value| value.split(';').next()) != Some("application/json") {
-            return Err(Error::invalid("contentType"));
+            return Err(Error::invalid("contentType").into());
         }
         let bytes = to_bytes(body, 16_384)
             .await
@@ -119,7 +116,7 @@ async fn invoke(
         .ok_or_else(|| Error::invalid("project"))?;
     for (field, value) in path {
         if input.insert(field, json!({"value": value})).is_some() {
-            return Err(Error::invalid("pathIdentity"));
+            return Err(Error::invalid("pathIdentity").into());
         }
     }
     if matches!(
@@ -139,7 +136,7 @@ async fn invoke(
                 .insert("expectedGeneration".into(), json!(value))
                 .is_some()
         {
-            return Err(Error::invalid("expectedGeneration"));
+            return Err(Error::invalid("expectedGeneration").into());
         }
     }
     for (field, value) in query {
@@ -153,7 +150,7 @@ async fn invoke(
                     .parse::<u32>()
                     .map_err(|_| Error::invalid("pageSize"))?
             ),
-            _ => return Err(Error::invalid("query")),
+            _ => return Err(Error::invalid("query").into()),
         };
         input.insert(field, value);
     }
@@ -200,10 +197,25 @@ async fn invoke(
     Ok(response)
 }
 
-impl IntoResponse for Error {
+pub type HttpResult<T> = std::result::Result<T, HttpError>;
+
+#[derive(Debug)]
+pub struct HttpError(pub Error);
+
+impl From<Error> for HttpError {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+impl From<FailureCode> for HttpError {
+    fn from(code: FailureCode) -> Self {
+        Self(code.into())
+    }
+}
+impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         use FailureCode::*;
-        let status = match self.code {
+        let status = match self.0.code {
             Unauthenticated => StatusCode::UNAUTHORIZED,
             Forbidden => StatusCode::FORBIDDEN,
             InvalidInput | CursorInvalid => StatusCode::BAD_REQUEST,
@@ -220,7 +232,7 @@ impl IntoResponse for Error {
                 "type": "about:blank",
                 "title": status.canonical_reason().unwrap_or("Request failed"),
                 "status": status.as_u16(),
-                "failure": self.wire()
+                "failure": self.0.wire()
             })),
         )
             .into_response();

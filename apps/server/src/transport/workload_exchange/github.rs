@@ -15,7 +15,7 @@ use wire::cloud::FailureCode;
 use crate::{
     cache::{JWKS_TTL, JwksCache, MemoryJwksCache},
     domain::Result,
-    storage::postgres::workload_identity::{GITHUB_ISSUER, github_id},
+    storage::workload_identity::{GITHUB_ISSUER, github_id},
 };
 
 const JWKS_URL: &str = "https://token.actions.githubusercontent.com/.well-known/jwks";

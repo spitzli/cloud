@@ -3,11 +3,9 @@ use crate::{
     application::api::Api,
     domain::{Operation, Project},
     identity::Actor,
-    storage::{
-        ControlStore,
-        postgres::{PostgresJobStore, PostgresStore},
-    },
+    storage::ControlStore,
 };
+use spitzli_postgres::{PostgresJobStore, PostgresStore};
 use wire::cloud as w;
 
 #[tokio::test]
@@ -217,14 +215,14 @@ struct FaultyFixture {
 }
 
 impl Provider for FaultyFixture {
-    fn inspect(&self) -> provider::Call<'_, wire::private::Capabilities> {
+    fn inspect(&self) -> provider::Call<'_, wire::hosting::Capabilities> {
         self.fixture.inspect()
     }
 
     fn validate(
         &self,
-        config: wire::private::FixtureConfig,
-    ) -> provider::Call<'_, wire::private::ConfigStatus> {
+        config: wire::hosting::HostingConfig,
+    ) -> provider::Call<'_, wire::hosting::ConfigStatus> {
         self.fixture.validate(config)
     }
 
@@ -278,7 +276,7 @@ impl Provider for FaultyFixture {
 
     fn logs(
         &self,
-        input: wire::private::RuntimeLogRequest,
+        input: wire::hosting::RuntimeLogRequest,
     ) -> provider::Call<'_, provider::LogStream> {
         Box::pin(async move {
             if input.project != self.project {
@@ -301,7 +299,7 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     use tokio_stream::wrappers::TcpListenerStream;
-    use wire::private::{
+    use wire::hosting::{
         container_server::ContainerServer, workload_logs_server::WorkloadLogsServer,
     };
 
@@ -484,7 +482,7 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
 #[tokio::test]
 #[ignore = "requires native and remote fixtures in the disposable sandbox"]
 async fn private_provider_conformance() -> anyhow::Result<()> {
-    use wire::private::{FixtureConfig, ResourceRef};
+    use wire::hosting::{HostingConfig, ResourceRef};
 
     let native = provider::fixture::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
     let remote = provider::Remote::new(
@@ -506,14 +504,14 @@ async fn private_provider_conformance() -> anyhow::Result<()> {
         let capabilities = provider.inspect().await?;
         assert_eq!(capabilities.contract, provider::CONTRACT);
         assert_eq!(capabilities.max_replicas, provider::MAX_REPLICAS);
-        let config = FixtureConfig {
+        let config = HostingConfig {
             instance: "test-instance".into(),
             database_secret_ref: "env:FIXTURE_DSN".into(),
         };
         assert!(provider.validate(config.clone()).await?.valid);
         assert!(
             !provider
-                .validate(FixtureConfig {
+                .validate(HostingConfig {
                     database_secret_ref: "missing-reference".into(),
                     ..config
                 })

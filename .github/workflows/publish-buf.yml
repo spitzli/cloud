@@ -1,0 +1,42 @@
+name: Publish Protobuf contracts
+on:
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**/*.proto"
+      - buf.yaml
+      - buf.registry.yaml
+      - tools/buf-public-modules.sh
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-buf
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
+        with:
+          version: "1.76.0"
+          setup_only: true
+      - name: Validate and publish public Buf modules
+        env:
+          BUF_BIN: buf
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+        run: |
+          if [ -z "$BUF_TOKEN" ]; then
+            echo "::error::Configure the BUF_TOKEN repository secret with write access to the Spitzli Buf modules."
+            exit 1
+          fi
+          bash tools/buf-public-modules.sh publish

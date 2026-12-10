@@ -17,48 +17,8 @@ use crate::{
     domain::{Error, Result},
 };
 
-#[derive(Clone)]
-pub struct Actor {
-    pub issuer: String,
-    pub subject: String,
-    pub expiry: u64,
-    pub scopes: Option<Vec<String>>,
-    pub(crate) mcp_token_hash: Option<[u8; 32]>,
-}
-
-impl Actor {
-    pub fn require_active(&self) -> Result<()> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| FailureCode::Unavailable)?;
-        if now.as_secs() >= self.expiry {
-            return Err(FailureCode::Unauthenticated.into());
-        }
-        Ok(())
-    }
-
-    pub fn permits(&self, action: &str) -> bool {
-        self.scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.iter().any(|scope| scope == action))
-    }
-}
-
-pub struct IdentityBinding<'a> {
-    pub(crate) issuer: &'a str,
-    pub(crate) subject: &'a str,
-}
-
-impl<'a> IdentityBinding<'a> {
-    pub fn new(issuer: &'a str, subject: &'a str) -> anyhow::Result<Self> {
-        validate_issuer(issuer)?;
-        anyhow::ensure!(
-            (1..=256).contains(&subject.len()),
-            "invalid identity subject"
-        );
-        Ok(Self { issuer, subject })
-    }
-}
+pub use spitzli_domain::identity::{AccountActor, Actor, IdentityBinding};
+use spitzli_domain::identity::{allowed_url, validate_issuer};
 
 #[derive(Clone)]
 pub struct Identity(Arc<ProductIdentity>);
@@ -146,21 +106,6 @@ pub struct AccountIdentityConfig {
     required_userinfo_claim: Option<UserInfoClaim>,
     #[serde(default)]
     self_service_registration: bool,
-}
-
-pub(crate) struct AccountActor {
-    actor: Actor,
-    email: Option<String>,
-}
-
-impl AccountActor {
-    pub(crate) fn actor(&self) -> &Actor {
-        &self.actor
-    }
-
-    pub(crate) fn email(&self) -> Option<&str> {
-        self.email.as_deref()
-    }
 }
 
 struct ProductIdentity {
@@ -401,10 +346,7 @@ impl Identity {
             mcp_token_hash: None,
         };
         actor.require_active()?;
-        Ok(AccountActor {
-            actor,
-            email: info.email,
-        })
+        Ok(AccountActor::new(actor, info.email))
     }
 
     async fn verify_token(&self, token: &str, audience: &str) -> Result<Claims> {
@@ -483,10 +425,8 @@ impl OperatorIdentity {
         if now.as_secs() >= claims.exp {
             return Err(FailureCode::Unauthenticated.into());
         }
-        Ok(IdentityBinding {
-            issuer: &staff.verifier.issuer,
-            subject,
-        })
+        IdentityBinding::new(&staff.verifier.issuer, subject)
+            .map_err(|_| FailureCode::Unauthenticated.into())
     }
 }
 
@@ -666,21 +606,4 @@ async fn read_json<T: serde::de::DeserializeOwned>(mut response: reqwest::Respon
         body.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&body).map_err(|_| FailureCode::Unavailable.into())
-}
-
-fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
-    let url = Url::parse(issuer)?;
-    anyhow::ensure!(
-        allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
-        "issuer requires HTTPS or loopback HTTP"
-    );
-    Ok(())
-}
-
-fn allowed_url(url: &Url) -> bool {
-    url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
-        && (url.scheme() == "https"
-            || (url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))))
 }

@@ -46,7 +46,7 @@ async function replayPublish(port: number, token: string, assignment: string, pr
       client.once('error', reject);
       const request = client.request({
         ':method': 'POST',
-        ':path': '/spitzli.provider.v1.DomainRoutes/ReconcileDomainRoute',
+        ':path': '/spitzli.provider.hosting.v1.DomainRoutes/ReconcileDomainRoute',
         authorization: `Bearer ${token}`,
         'content-type': 'application/grpc+proto',
         te: 'trailers',

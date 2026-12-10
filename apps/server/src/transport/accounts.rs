@@ -1,3 +1,4 @@
+use super::http::HttpResult;
 use std::sync::Arc;
 
 use axum::{
@@ -13,12 +14,12 @@ use wire::cloud::FailureCode;
 use crate::{
     domain::{Error, Result},
     identity::{AccountActor, Identity},
-    storage::postgres::{PostgresStore, workspace_roles::RoleAssignment},
+    storage::{AccountStore, workspace_roles::RoleAssignment},
 };
 
-pub(super) type Accounts = (Arc<PostgresStore>, Identity);
+pub(super) type Accounts = (Arc<dyn AccountStore>, Identity);
 
-pub fn router(store: Arc<PostgresStore>, identity: Identity) -> Router {
+pub fn router(store: Arc<dyn AccountStore>, identity: Identity) -> Router {
     Router::new()
         .route("/v1/account/personal-workspace", post(ensure))
         .route("/v1/account/register", post(register))
@@ -67,20 +68,26 @@ impl Cursor {
     }
 }
 
-async fn ensure(State((store, identity)): State<Accounts>, headers: HeaderMap) -> Result<Response> {
+async fn ensure(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
     let account = identity.account(&headers).await?;
-    ensure_workspace(&store, &account).await
+    ensure_workspace(store.as_ref(), &account).await
 }
 
 async fn register(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let account = identity.registration_account(&headers).await?;
-    ensure_workspace(&store, &account).await
+    ensure_workspace(store.as_ref(), &account).await
 }
 
-async fn ensure_workspace(store: &PostgresStore, account: &AccountActor) -> Result<Response> {
+async fn ensure_workspace(
+    store: &dyn AccountStore,
+    account: &AccountActor,
+) -> HttpResult<Response> {
     let request_id = request_id()?;
     let workspace = store
         .ensure_personal_workspace(account, &request_id)
@@ -126,7 +133,7 @@ async fn create_project(
     Path(workspace): Path<String>,
     headers: HeaderMap,
     Json(project): Json<NewProject>,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let account = identity.account(&headers).await?;
     let correlation = request_id()?;
     let project = store
@@ -156,7 +163,7 @@ async fn workspace(
     State((store, identity)): State<Accounts>,
     Path(workspace): Path<String>,
     headers: HeaderMap,
-) -> Result<Response> {
+) -> HttpResult<Response> {
     let account = identity.account(&headers).await?;
     let workspace = store
         .account_workspace(&account, workspace_id(&workspace)?)
@@ -169,7 +176,7 @@ async fn invite(
     Path(workspace): Path<String>,
     headers: HeaderMap,
     Json(invite): Json<Invite>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let invitation = store
@@ -195,7 +202,7 @@ async fn accept_invitation(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Json(redeem): Json<Redeem>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let joined = store
@@ -215,7 +222,7 @@ async fn members(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let page = store
@@ -228,7 +235,7 @@ async fn revoke_member(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     Path((workspace, principal)): Path<(String, String)>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let request = request_id()?;
     let principal = wire::id::parse(&principal).ok_or_else(|| Error::invalid("principal"))?;
@@ -248,7 +255,7 @@ async fn list(
     State((store, identity)): State<Accounts>,
     headers: HeaderMap,
     query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let page = store
@@ -262,7 +269,7 @@ async fn projects(
     headers: HeaderMap,
     Path(workspace): Path<String>,
     query: std::result::Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
-) -> Result<impl IntoResponse> {
+) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let workspace = wire::id::parse(&workspace).ok_or_else(|| Error::invalid("workspace"))?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;

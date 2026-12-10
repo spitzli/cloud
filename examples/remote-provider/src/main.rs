@@ -1,5 +1,5 @@
 use provider::{Grpc, fixture::Fixture};
-use wire::private::container_server::ContainerServer;
+use wire::hosting::container_server::ContainerServer;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

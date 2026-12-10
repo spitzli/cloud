@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { loadUiPlugins, type UiPluginRegistry } from "./plugin-registry.js";
 
 export type ConsoleConfig = {
   origin: string;
@@ -12,12 +13,14 @@ export type ConsoleConfig = {
   port: number;
   key: Buffer;
   accounts?: AccountSignInConfig;
+  uiPlugins?: UiPluginRegistry;
 };
 
 export type AccountSignInConfig = {
   clientId: string;
   scopes: string;
-  registrationOrganization: string;
+  registrationOrganization?: string;
+  registration?: false | { scopes?: string; prompt?: "create" | false };
 };
 
 export function exactOrigin(input: string, allowLoopback: boolean): string {
@@ -27,6 +30,40 @@ export function exactOrigin(input: string, allowLoopback: boolean): string {
     throw new Error("Expected an exact HTTPS origin or an explicitly allowed loopback origin");
   }
   return input;
+}
+
+function exactIssuer(input: string): string {
+  const url = new URL(input);
+  exactOrigin(url.origin, true);
+  if (input !== url.origin + url.pathname && !(url.pathname === "/" && input === url.origin)) {
+    throw new Error("Expected a canonical OIDC issuer URL");
+  }
+  return input;
+}
+
+export function accountRegistration(account: AccountSignInConfig): { scopes: string; prompt?: "create" } | undefined {
+  if (account.registration === false) return;
+  if (account.registration) {
+    const scopes = account.registration.scopes;
+    return {
+      scopes: scopes ? `${account.scopes} ${scopes}` : account.scopes,
+      prompt: account.registration.prompt === false ? undefined : "create",
+    };
+  }
+  if (account.registrationOrganization) {
+    return { scopes: `${account.scopes} urn:zitadel:iam:org:id:${account.registrationOrganization}`, prompt: "create" };
+  }
+}
+
+function validRegistration(value: unknown): value is AccountSignInConfig["registration"] {
+  if (value === undefined || value === false) return true;
+  if (typeof value !== "object" || !value || Array.isArray(value)) return false;
+  const { scopes, prompt } = value as Record<string, unknown>;
+  // RFC 6749 scope tokens allow printable ASCII except double quotes and backslashes.
+  return Object.keys(value).every(key => key === "scopes" || key === "prompt")
+    && (prompt === undefined || prompt === false || prompt === "create")
+    && (scopes === undefined || (typeof scopes === "string" && scopes.trim() === scopes
+      && /^[!#-\x5b\x5d-~]+(?: [!#-\x5b\x5d-~]+)*$/.test(scopes)));
 }
 
 export function loadConfig(file: string): ConsoleConfig {
@@ -55,15 +92,21 @@ export function loadConfig(file: string): ConsoleConfig {
       || typeof account.scopes !== "string" || !account.scopes.split(/\s+/).includes("openid")
       || !account.scopes.split(/\s+/).includes("email")
       || account.scopes.split(/\s+/).some(scope => scope.startsWith("urn:zitadel:iam:org:id:") || scope.startsWith("urn:zitadel:iam:org:domain:"))
-      || typeof account.registrationOrganization !== "string" || !/^[1-9][0-9]{0,19}$/.test(account.registrationOrganization)) {
+      || (account.registrationOrganization !== undefined && (typeof account.registrationOrganization !== "string"
+        || !/^[1-9][0-9]{0,19}$/.test(account.registrationOrganization)))
+      || !validRegistration(account.registration)
+      || (account.registrationOrganization !== undefined && typeof account.registration === "object")) {
       throw new Error("Invalid dedicated Console account identity profile");
     }
-    accounts = { clientId: account.clientId, scopes: account.scopes, registrationOrganization: account.registrationOrganization };
+    accounts = { clientId: account.clientId, scopes: account.scopes,
+      registrationOrganization: account.registrationOrganization, registration: account.registration };
   }
+  const origin = exactOrigin(required("origin"), false);
   return {
-    origin: exactOrigin(required("origin"), false),
+    origin,
+    uiPlugins: loadUiPlugins(input.uiPlugins, dirname(file), origin),
     coreOrigin: exactOrigin(required("coreOrigin"), true),
-    issuer: exactOrigin(required("issuer"), true),
+    issuer: exactIssuer(required("issuer")),
     clientId: required("clientId"),
     scopes: required("scopes"),
     bind, port, accounts,
@@ -121,10 +164,11 @@ export function openCookie<T extends { expires: number }>(
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export function discovery(config: Pick<ConsoleConfig, "issuer">, fetcher: Fetch) {
+  const issuerOrigin = new URL(config.issuer).origin;
   let cached: { value: { authorize: string; token: string }; expires: number } | undefined;
   return async () => {
     if (cached && cached.expires > now()) return cached.value;
-    const response = await fetcher(`${config.issuer}/.well-known/openid-configuration`, {
+    const response = await fetcher(`${config.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, {
       redirect: "error", signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) throw new Error("Console issuer discovery failed");
@@ -132,7 +176,7 @@ export function discovery(config: Pick<ConsoleConfig, "issuer">, fetcher: Fetch)
     if (meta.issuer !== config.issuer) throw new Error("Console issuer mismatch");
     for (const endpoint of [meta.authorization_endpoint, meta.token_endpoint]) {
       const url = new URL(endpoint);
-      if (url.origin !== config.issuer || url.username || url.password || url.search || url.hash) {
+      if (url.origin !== issuerOrigin || url.username || url.password || url.search || url.hash) {
         throw new Error("Unexpected Console issuer endpoint");
       }
     }

@@ -1,6 +1,122 @@
 import { expect, test } from "bun:test";
-import { challenge, type ConsoleConfig, type Fetch } from "./auth.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js";
 import { createConsole } from "./server.js";
+import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
+
+test("Account sign-in supports an OIDC issuer path with signup disabled by default", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "spitzli-console-oidc-"));
+  try {
+    const file = join(directory, "console.json");
+    writeFileSync(join(directory, "key"), "1".repeat(64), { mode: 0o600 });
+    const settings = {
+      origin: "https://console.example", coreOrigin: "https://core.example",
+      issuer: "https://login.example/realms/customers", clientId: "console-product",
+      scopes: "openid api.read", sessionKeyFile: "key",
+      accounts: { clientId: "console-account", scopes: "openid email" },
+    };
+    writeFileSync(file, JSON.stringify(settings));
+    const config = loadConfig(file);
+    const authorize = `${settings.issuer}/protocol/openid-connect/auth`;
+    const token = `${settings.issuer}/protocol/openid-connect/token`;
+    const calls: string[] = [];
+    let verifierChallenge = "";
+    const fetcher: Fetch = (url, init) => {
+      calls.push(url);
+      if (url === `${settings.issuer}/.well-known/openid-configuration`) {
+        return Promise.resolve(Response.json({ issuer: settings.issuer, authorization_endpoint: authorize, token_endpoint: token }));
+      }
+      if (url === token) {
+        const body = init?.body as URLSearchParams;
+        expect(body.get("client_id")).toBe(settings.accounts.clientId);
+        expect(challenge(body.get("code_verifier")!)).toBe(verifierChallenge);
+        return Promise.resolve(Response.json({ access_token: "account-token", token_type: "Bearer", expires_in: 300 }));
+      }
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer account-token");
+      return Promise.resolve(Response.json({ workspace: "1" }));
+    };
+    const console = createConsole(config, fetcher);
+    expect(await (await console(new Request(`${config.origin}/`))).text()).not.toContain('href="/register"');
+    expect((await console(new Request(`${config.origin}/register`))).status).toBe(404);
+    expect(calls).toEqual([]);
+    const kickoff = await console(new Request(`${config.origin}/account/sign-in?scope=attacker&organization=attacker`));
+    const destination = new URL(kickoff.headers.get("location")!);
+    expect(destination.origin + destination.pathname).toBe(authorize);
+    expect(destination.searchParams.get("scope")).toBe("openid email");
+    expect(destination.searchParams.get("prompt")).toBeNull();
+    expect(destination.searchParams.get("code_challenge_method")).toBe("S256");
+    verifierChallenge = destination.searchParams.get("code_challenge")!;
+    const proof = kickoff.headers.getSetCookie()[0]!.split(";")[0]!;
+    const callback = await console(new Request(`${config.origin}/api/account/callback?code=c&state=${destination.searchParams.get("state")}`, {
+      headers: { cookie: proof },
+    }));
+    expect(callback.headers.get("location")).toBe("/account");
+    expect(calls).toEqual([`${settings.issuer}/.well-known/openid-configuration`, token, `${config.coreOrigin}/v1/account/personal-workspace`]);
+
+    const wrongRealm = createConsole(config, () => Promise.resolve(Response.json({
+      issuer: "https://login.example/realms/other", authorization_endpoint: authorize, token_endpoint: token,
+    })));
+    expect((await wrongRealm(new Request(`${config.origin}/account/sign-in`))).status).toBe(503);
+
+    const wrongOrigin = createConsole(config, () => Promise.resolve(Response.json({
+      issuer: settings.issuer, authorization_endpoint: authorize, token_endpoint: "https://other.example/token",
+    })));
+    expect((await wrongOrigin(new Request(`${config.origin}/account/sign-in`))).status).toBe(503);
+
+    writeFileSync(file, JSON.stringify({ ...settings, accounts: {
+      ...settings.accounts, registration: { scopes: "register\n" },
+    } }));
+    expect(() => loadConfig(file)).toThrow("Invalid dedicated Console account identity profile");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("Signup uses only trusted provider settings and disabling it closes pending callbacks", async () => {
+  const config: ConsoleConfig = {
+    origin: "https://console.example", issuer: "https://login.example", coreOrigin: "https://core.example",
+    clientId: "product-console", scopes: "openid", key: Buffer.alloc(32, 4), bind: "127.0.0.1", port: 3000,
+    accounts: { clientId: "account-console", scopes: "openid email", registration: { scopes: "onboarding:new", prompt: false } },
+  };
+  const calls: string[] = [];
+  const fetcher: Fetch = url => {
+    calls.push(url);
+    if (url.endsWith("/.well-known/openid-configuration")) return Promise.resolve(Response.json({ issuer: config.issuer,
+      authorization_endpoint: `${config.issuer}/authorize`, token_endpoint: `${config.issuer}/token` }));
+    if (url.endsWith("/token")) return Promise.resolve(Response.json({ access_token: "account-token", token_type: "Bearer", expires_in: 300 }));
+    return Promise.resolve(Response.json({ workspace: "1" }));
+  };
+  const console = createConsole(config, fetcher);
+  expect(await (await console(new Request(`${config.origin}/`))).text()).toContain('href="/register"');
+  const kickoff = await console(new Request(`${config.origin}/register?scope=attacker&prompt=attacker`));
+  const destination = new URL(kickoff.headers.get("location")!);
+  expect(destination.searchParams.get("scope")).toBe("openid email onboarding:new");
+  expect(destination.searchParams.get("prompt")).toBeNull();
+  const proof = kickoff.headers.getSetCookie()[0]!.split(";")[0]!;
+  const response = await console(new Request(`${config.origin}/api/account/callback?code=c&state=${destination.searchParams.get("state")}`, {
+    headers: { cookie: proof },
+  }));
+  expect(response.headers.get("location")).toBe("/account");
+  expect(calls.at(-1)).toBe(`${config.coreOrigin}/v1/account/register`);
+
+  const legacyAccounts = { clientId: "account-console", scopes: "openid email", registrationOrganization: "123" };
+  const legacy = createConsole({ ...config, accounts: legacyAccounts }, fetcher);
+  const legacyKickoff = await legacy(new Request(`${config.origin}/register`));
+  const legacyDestination = new URL(legacyKickoff.headers.get("location")!);
+  expect(legacyDestination.searchParams.get("scope")).toBe("openid email urn:zitadel:iam:org:id:123");
+  expect(legacyDestination.searchParams.get("prompt")).toBe("create");
+
+  const disabled = createConsole({ ...config, accounts: { ...legacyAccounts, registration: false } }, fetcher);
+  calls.length = 0;
+  expect((await disabled(new Request(`${config.origin}/register`))).status).toBe(404);
+  expect((await disabled(new Request(`${config.origin}/api/account/callback?code=c&state=${destination.searchParams.get("state")}`, {
+    headers: { cookie: proof },
+  }))).status).toBe(404);
+  expect(calls).toEqual([]);
+});
 
 test("Console authenticates with PKCE and confirms the repository using the same browser session", async () => {
   const config: ConsoleConfig = {
@@ -15,6 +131,8 @@ test("Console authenticates with PKCE and confirms the repository using the same
   };
   const path = "/projects/1/apps/2";
   const corePath = `${config.coreOrigin}/v1${path}`;
+  const rpcApp = `${config.coreOrigin}/spitzli.cloud.v1.Apps/GetApp`;
+  const rpcBuild = `${config.coreOrigin}/spitzli.cloud.v1.Apps/GetAppBuild`;
   const authorize = `${config.issuer}/oauth/v2/authorize`;
   const tokenEndpoint = `${config.issuer}/oauth/v2/token`;
   const state = "a".repeat(43);
@@ -22,6 +140,8 @@ test("Console authenticates with PKCE and confirms the repository using the same
   let loginChallenge = "";
   let exchanges = 0;
   let linked = false;
+  let appError: { code: string; status: number } | undefined;
+  const rpcCalls: string[] = [];
 
   const fetcher: Fetch = async (url, init) => {
     if (url === `${config.issuer}/.well-known/openid-configuration`) {
@@ -34,7 +154,20 @@ test("Console authenticates with PKCE and confirms the repository using the same
       return Response.json({ access_token: "oidc-test-token", token_type: "Bearer", expires_in: 300 });
     }
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer oidc-test-token");
-    if (url === corePath) return Response.json({ name: "<test fixture>" });
+    if (url === rpcApp || url === rpcBuild) {
+      expect(init?.method).toBe("POST");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("content-type")).toBe("application/json");
+      expect(headers.get("connect-protocol-version")).toBe("1");
+      expect(headers.get("connect-timeout-ms")).toBe("9000");
+      expect(JSON.parse(await new Response(init?.body).text()) as object).toEqual({
+        project: { value: "1" }, app: { value: "2" }, ...(url === rpcBuild ? { build: { value: "3" } } : {}),
+      });
+      rpcCalls.push(url);
+      if (url === rpcBuild) return Response.json({ state: "BUILD_STATE_DEPLOYMENT_QUEUED", commit: "a".repeat(40) });
+      if (appError) return Response.json({ code: appError.code, message: "private details" }, { status: appError.status });
+      return Response.json({ name: "<test fixture>" });
+    }
     if (url === `${corePath}/github-connection/authorize`) {
       stateSession = JSON.parse(String(init?.body)).session;
       expect(stateSession).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -53,7 +186,6 @@ test("Console authenticates with PKCE and confirms the repository using the same
       }
       return Response.json({ linked, repositoryId: "789" });
     }
-    if (url === `${corePath}/builds/3`) return Response.json({ state: "BUILD_STATE_DEPLOYMENT_QUEUED", commit: "a".repeat(40) });
     return new Response(null, { status: 403 });
   };
 
@@ -85,6 +217,23 @@ test("Console authenticates with PKCE and confirms the repository using the same
   expect(await (await local(`${path}/builds/3`, { headers: { Cookie: sessionCookie } })).text()).toContain("Image gebaut, Rollout eingeplant");
   expect(await (await local(path, { headers: { Cookie: sessionCookie } })).text()).toContain("&lt;test fixture&gt;");
   expect((await local("/projects/5/apps/2/github", { headers: { Cookie: sessionCookie } })).status).toBe(403);
+  expect(rpcCalls).toEqual([rpcApp, rpcBuild, rpcApp]);
+
+  appError = { code: "unauthenticated", status: 401 };
+  const expired = await local(path, { headers: { Cookie: sessionCookie } });
+  expect(expired.headers.get("location")).toBe(`/login?next=${encodeURIComponent(path)}`);
+  appError = { code: "permission_denied", status: 403 };
+  const denied = await local(path, { headers: { Cookie: sessionCookie } });
+  expect(denied.status).toBe(403);
+  expect(await denied.text()).not.toContain("private details");
+  const retry = await local(`/login?next=${path}`);
+  const retryUrl = new URL(retry.headers.get("location")!);
+  loginChallenge = retryUrl.searchParams.get("code_challenge")!;
+  const deniedCallback = await local(`/api/auth/callback?code=login-code&state=${retryUrl.searchParams.get("state")}`, {
+    headers: { Cookie: cookie(retry, "__Host-spitzli-login") },
+  });
+  expect(deniedCallback.status).toBe(403);
+  expect(deniedCallback.headers.getSetCookie().some((item) => item.startsWith("__Host-spitzli-session="))).toBe(false);
 });
 
 test("Console lists only Core-confirmed project tools and escapes their results", async () => {
@@ -131,6 +280,28 @@ test("Console lists only Core-confirmed project tools and escapes their results"
   expect(html).toContain("<dt>count</dt><dd><code>2</code></dd>");
   expect(calls.filter(path => path === tool)).toHaveLength(1);
   expect((await open("/projects/1/tools/acme.notes.v1", { method: "DELETE" })).status).toBe(405);
+});
+
+test("Declarative tools render bounded text from the approved view", async () => {
+  const descriptor = {
+    namespace: "acme.status.v1", title: "Status", path: "/v1/projects/1/extensions/acme.status.v1/status",
+    release: { version: "0.1.1", manifestSha256: "a".repeat(64) },
+    view: { version: 1, actionLabel: "<Load>", fields: [{ field: "status", label: "<Status>" }] },
+  };
+  const declared = declaredTool(descriptor, "1");
+  if (!declared?.view) throw new Error("Missing declarative tool");
+
+  expect(declaredTool(descriptor, "2")).toBeUndefined();
+  expect(declaredTool({ ...descriptor, path: descriptor.path + "/../../accounts" }, "1")).toBeUndefined();
+  expect(declaredValues(declared.view, { status: { unsafe: true } })).toEqual(["—"]);
+  const page = toolView("1", declared, { status: "<img src=x>", privateValue: "ignored" });
+  expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+  const html = await page.text();
+  expect(html).toContain("&lt;img src=x&gt;");
+  expect(html).toContain("&lt;Status&gt;");
+  expect(html).toContain("&lt;Load&gt;");
+  expect(html).not.toContain("privateValue");
+  expect(html).not.toContain("ignored");
 });
 
 test("Account management uses scoped routes and keeps invitation credentials out of redirects", async () => {

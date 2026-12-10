@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin",
+  "title": "Spitzli UI-only plugin release",
+  "description": "Closed profile accepted by the Console. Deployment configuration separately approves the manifest digest and authorizes individual projects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "version", "uiLibrary", "contributions"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "version": { "$ref": "#/$defs/version" },
+    "uiLibrary": { "const": "0.1.0", "description": "Required version of the @spitzli/ui package." },
+    "contributions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "$comment": "Runtime checks that contribution IDs are unique inside the release and validates every artifact's canonical path and content.",
+      "items": {
+        "allOf": [
+          { "$ref": "#/$defs/contribution" },
+          { "type": "object", "properties": { "slot": { "const": "project_tools" } } }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$" },
+    "version": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "scope": { "enum": ["installation", "organization", "workspace", "project", "app"] },
+    "relativePath": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$"
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "sha256"],
+      "properties": {
+        "entry": { "$ref": "#/$defs/relativePath" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "slotId": { "type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9_]*(?:[.-][a-z0-9_]+)*$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069])\\S(?:[\\s\\S]*\\S)?$" },
+    "contribution": {
+      "type": "object",
+      "required": ["id", "slot", "type", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "slot": { "$ref": "#/$defs/slotId" },
+        "type": { "enum": ["link", "page"] },
+        "title": { "$ref": "#/$defs/title" }
+      },
+      "oneOf": [
+        {
+          "required": ["href"],
+          "properties": {
+            "type": { "const": "link" },
+            "href": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https://[^/@?#\\s]+(?:[/?#]|$)",
+              "description": "HTTPS URL whose parsed authority has no credentials."
+            }
+          }
+        },
+        {
+          "required": ["artifact"],
+          "properties": {
+            "type": { "const": "page" },
+            "artifact": {
+              "allOf": [
+                { "$ref": "#/$defs/artifact" },
+                { "type": "object", "properties": { "entry": { "type": "string", "pattern": "\\.html$" } } }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}

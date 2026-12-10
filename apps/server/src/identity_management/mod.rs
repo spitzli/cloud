@@ -1,516 +1,126 @@
-mod catalog;
-mod zitadel;
+use std::{collections::BTreeSet, sync::Arc};
 
-use std::{
-    collections::BTreeSet,
-    io::Read as _,
-    path::{Path, PathBuf},
-    time::Duration,
+use provider::identity::{Error, MAX_JSON_BYTES, Provider};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use wire::{
+    identity::{ChangeSettingRequest, SettingKey, SettingSnapshot},
+    provider_common::RequestContext,
 };
 
-use reqwest::{Client, Method, StatusCode, header::HeaderValue};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use url::Url;
-
-use catalog::{Field, GROUPS, Group, Kind, Variant, fields};
-
-#[derive(Deserialize)]
-#[serde(tag = "provider", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManagementConfig {
-    Zitadel {
-        origin: Url,
-        token_file: PathBuf,
-        subjects: BTreeSet<String>,
-        organization_ids: Option<Vec<String>>,
-        #[serde(default)]
-        allow_instance_settings: bool,
-        #[serde(default)]
-        login_redirect_origins: Vec<Url>,
-    },
-}
-
-impl ManagementConfig {
-    pub fn resolve_paths(&mut self, directory: &Path) {
-        let Self::Zitadel { token_file, .. } = self;
-        *token_file = directory.join(&*token_file);
-    }
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub locale: Option<String>,
+    pub variant: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct IdentityManagement {
-    origin: Url,
-    token: HeaderValue,
-    client: Client,
+    provider: Arc<dyn Provider>,
+    provider_key: String,
     subjects: BTreeSet<String>,
-    organization_ids: Option<Vec<String>>,
-    allow_instance_settings: bool,
-    login_redirect_origins: Vec<Url>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ManagementError {
-    Invalid,
-    NotFound,
-    Provider,
-    Rejected,
-    Uncertain,
-}
-
-type Result<T> = std::result::Result<T, ManagementError>;
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Selection {
-    pub(crate) locale: Option<String>,
-    pub(crate) variant: Option<String>,
-}
-
-pub(crate) struct Setting<'a> {
-    scope: &'a str,
-    group: &'static Group,
-    locale: Option<&'a str>,
-    variant: Option<&'static Variant>,
-}
-
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct SettingsSnapshot {
-    pub(crate) revision: String,
-    pub(crate) settings: Map<String, Value>,
-    pub(crate) inherited: bool,
-    pub(crate) can_reset: bool,
-    fields: &'static [Field],
-    label: &'static str,
-    #[serde(skip)]
-    provider_reference: Value,
+    pub revision: String,
+    pub settings: Map<String, Value>,
+    pub inherited: bool,
+    pub can_reset: bool,
+    fields: Vec<Value>,
+    label: String,
 }
 
-impl<'a> Setting<'a> {
-    pub(crate) fn scope(&self) -> &'a str {
-        self.scope
-    }
-
-    pub(crate) fn key(&self) -> String {
-        [Some(self.group.id), self.variant.map(|v| v.id), self.locale]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("/")
-    }
-
-    fn org(&self) -> Option<&str> {
-        (self.scope != "instance").then_some(self.scope)
-    }
-
-    fn fields(&self) -> &'static [Field] {
-        fields(self.group, self.variant)
-    }
+pub(crate) fn valid_revision(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && !id.starts_with('0')
-        && id.len() <= 32
-        && id.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn valid_locale(locale: &str) -> bool {
-    (2..=35).contains(&locale.len())
-        && locale
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+fn decode(snapshot: SettingSnapshot) -> Result<SettingsSnapshot, Error> {
+    if snapshot.json.len() > MAX_JSON_BYTES {
+        return Err(Error::Unavailable);
+    }
+    let body: SettingsSnapshot =
+        serde_json::from_slice(&snapshot.json).map_err(|_| Error::Unavailable)?;
+    if !valid_revision(&body.revision) {
+        return Err(Error::Unavailable);
+    }
+    Ok(body)
 }
 
 impl IdentityManagement {
-    pub fn open(config: ManagementConfig) -> anyhow::Result<Self> {
-        let ManagementConfig::Zitadel {
-            origin,
-            token_file,
-            subjects,
-            organization_ids,
-            allow_instance_settings,
-            login_redirect_origins,
-        } = config;
-        anyhow::ensure!(
-            (origin.scheme() == "https"
-                || (origin.scheme() == "http"
-                    && matches!(origin.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))))
-                && origin.path() == "/"
-                && origin.host().is_some()
-                && origin.username().is_empty()
-                && origin.password().is_none()
-                && origin.query().is_none()
-                && origin.fragment().is_none(),
-            "identity management requires a bare HTTPS origin or a loopback test origin"
-        );
-        anyhow::ensure!(
-            organization_ids
-                .as_ref()
-                .is_none_or(|ids| ids.iter().all(|id| valid_id(id))),
-            "invalid identity management organization ID"
-        );
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        provider_key: String,
+        subjects: BTreeSet<String>,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !subjects.is_empty()
                 && subjects
                     .iter()
                     .all(|subject| (1..=256).contains(&subject.len())
                         && !subject.chars().any(char::is_control)),
-            "identity management needs an explicit staff subject allowlist"
+            "identity management requires an explicit staff subject allowlist"
         );
-        anyhow::ensure!(
-            login_redirect_origins
-                .iter()
-                .all(|value| value.scheme() == "https"
-                    && value.host().is_some()
-                    && value.path() == "/"
-                    && value.query().is_none()
-                    && value.fragment().is_none()
-                    && value.username().is_empty()
-                    && value.password().is_none()),
-            "identity management redirect origins must be bare HTTPS origins"
-        );
-        let file = std::fs::File::open(token_file)?;
-        let metadata = file.metadata()?;
-        use std::os::unix::fs::MetadataExt as _;
-        anyhow::ensure!(
-            metadata.is_file()
-                && metadata.uid() == rustix::process::geteuid().as_raw()
-                && metadata.mode() & 0o077 == 0,
-            "identity management token file must be private and owned by the service user"
-        );
-        let mut secret = String::new();
-        file.take(4097).read_to_string(&mut secret)?;
-        let secret = secret.trim_end_matches(['\r', '\n']);
-        anyhow::ensure!(
-            (32..=4096).contains(&secret.len()) && secret.bytes().all(|b| b.is_ascii_graphic()),
-            "invalid identity management token file"
-        );
-        let mut token = HeaderValue::from_str(&format!("Bearer {secret}"))?;
-        token.set_sensitive(true);
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
-            .no_proxy()
-            .build()?;
         Ok(Self {
-            origin,
-            token,
-            client,
+            provider,
+            provider_key,
             subjects,
-            organization_ids,
-            allow_instance_settings,
-            login_redirect_origins,
         })
     }
 
-    pub(crate) fn permits(&self, staff: &crate::identity::IdentityBinding<'_>) -> bool {
-        self.subjects.contains(staff.subject)
+    pub(crate) fn permits(&self, subject: &str) -> bool {
+        self.subjects.contains(subject)
     }
 
     pub(crate) fn provider_key(&self) -> &str {
-        self.origin.as_str()
+        &self.provider_key
     }
 
-    pub(crate) fn setting<'a>(
+    pub(crate) async fn catalog(&self) -> Result<Value, Error> {
+        let data = self.provider.catalog().await?.json;
+        if data.len() > MAX_JSON_BYTES {
+            return Err(Error::Unavailable);
+        }
+        let object: Map<String, Value> =
+            serde_json::from_slice(&data).map_err(|_| Error::Unavailable)?;
+        Ok(Value::Object(object))
+    }
+
+    pub(crate) async fn read(&self, setting: &SettingKey) -> Result<SettingsSnapshot, Error> {
+        decode(self.provider.read_setting(setting.clone()).await?)
+    }
+
+    pub(crate) async fn change(
         &self,
-        scope: &'a str,
-        group: &str,
-        choice: &'a Selection,
-    ) -> Result<Setting<'a>> {
-        if scope == "instance" && !self.allow_instance_settings {
-            return Err(ManagementError::NotFound);
+        setting: SettingKey,
+        request_id: &str,
+        revision: &str,
+        patch: Option<&Map<String, Value>>,
+    ) -> Result<SettingsSnapshot, Error> {
+        let patch_json = patch
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(|_| Error::Invalid)?
+            .unwrap_or_default();
+        if patch_json.len() > MAX_JSON_BYTES {
+            return Err(Error::Invalid);
         }
-        if scope != "instance" && (!valid_id(scope) || !self.organization_allowed(scope)) {
-            return Err(ManagementError::NotFound);
-        }
-        let group = GROUPS
-            .iter()
-            .find(|item| item.id == group)
-            .ok_or(ManagementError::NotFound)?;
-        if group.instance_only && scope != "instance" {
-            return Err(ManagementError::NotFound);
-        }
-        let locale = choice.locale.as_deref();
-        if locale.is_some() != group.locale || locale.is_some_and(|value| !valid_locale(value)) {
-            return Err(ManagementError::Invalid);
-        }
-        let variant = match (choice.variant.as_deref(), group.variants.is_empty()) {
-            (None, true) => None,
-            (Some(id), false) => Some(
-                group
-                    .variants
-                    .iter()
-                    .find(|item| item.id == id)
-                    .ok_or(ManagementError::Invalid)?,
-            ),
-            _ => return Err(ManagementError::Invalid),
-        };
-        Ok(Setting {
-            scope,
-            group,
-            locale,
-            variant,
-        })
-    }
-
-    fn organization_allowed(&self, id: &str) -> bool {
-        self.organization_ids
-            .as_ref()
-            .is_none_or(|ids| ids.iter().any(|allowed| allowed == id))
-    }
-
-    async fn request(
-        &self,
-        method: Method,
-        path: &str,
-        org: Option<&str>,
-        body: Option<&Value>,
-    ) -> Result<Value> {
-        let url = self
-            .origin
-            .join(path)
-            .map_err(|_| ManagementError::Provider)?;
-        let mutation = method != Method::GET;
-        let failed = || {
-            if mutation {
-                ManagementError::Uncertain
-            } else {
-                ManagementError::Provider
-            }
-        };
-        let mut request = self
-            .client
-            .request(method, url)
-            .header(reqwest::header::AUTHORIZATION, self.token.clone())
-            .header(reqwest::header::ACCEPT, "application/json");
-        if let Some(org) = org {
-            request = request.header("x-zitadel-orgid", org);
-        }
-        if path.starts_with("/zitadel.") {
-            request = request.header("Connect-Protocol-Version", "1");
-        }
-        if let Some(body) = body {
-            request = request.json(body);
-        }
-        let mut response = request.send().await.map_err(|_| failed())?;
-        let status = response.status();
-        if status == StatusCode::NOT_FOUND {
-            return Err(ManagementError::NotFound);
-        }
-        if !status.is_success() {
-            return Err(if matches!(status.as_u16(), 400 | 409 | 412 | 422) {
-                ManagementError::Rejected
-            } else if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
-                failed()
-            } else {
-                ManagementError::Provider
-            });
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
-            if bytes.len() + chunk.len() > 256 * 1024 {
-                return Err(failed());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        if bytes.is_empty() {
-            return Ok(json!({}));
-        }
-        serde_json::from_slice(&bytes).map_err(|_| failed())
-    }
-
-    pub(crate) fn validate(
-        &self,
-        setting: &Setting<'_>,
-        patch: &Value,
-    ) -> Result<Map<String, Value>> {
-        let source = patch.as_object().ok_or(ManagementError::Invalid)?;
-        if source.is_empty() {
-            return Err(ManagementError::Invalid);
-        }
-        let mut result = Map::new();
-        for (key, value) in source {
-            let field = setting
-                .fields()
-                .iter()
-                .find(|f| f.key == key)
-                .ok_or(ManagementError::Invalid)?;
-            result.insert(key.clone(), valid_value(field, value)?);
-        }
-        for key in ["defaultRedirectUri", "loginV2BaseUri"] {
-            if let Some(value) = result
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-            {
-                let origin = Url::parse(value)
-                    .map_err(|_| ManagementError::Invalid)?
-                    .origin();
-                if origin != self.origin.origin()
-                    && !self
-                        .login_redirect_origins
-                        .iter()
-                        .any(|allowed| origin == allowed.origin())
-                {
-                    return Err(ManagementError::Invalid);
-                }
-            }
-        }
-        if setting.group.api == catalog::Api::DefaultOrganization
-            && !result["organization"]
-                .as_str()
-                .is_some_and(|id| valid_id(id) && self.organization_allowed(id))
-        {
-            return Err(ManagementError::Invalid);
-        }
-        if setting.group.api == catalog::Api::DefaultLanguage
-            && !result["language"].as_str().is_some_and(valid_locale)
-        {
-            return Err(ManagementError::Invalid);
-        }
-        Ok(result)
-    }
-}
-
-fn valid_value(field: &Field, value: &Value) -> Result<Value> {
-    let invalid = || ManagementError::Invalid;
-    match field.kind {
-        Kind::Boolean if value.is_boolean() => Ok(value.clone()),
-        Kind::Number => {
-            let number = value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
-                .and_then(|v| u32::try_from(v).ok())
-                .ok_or_else(invalid)?;
-            Ok(json!(number))
-        }
-        Kind::Translations
-            if value
-                .as_object()
-                .is_some_and(|v| v.iter().all(|(k, v)| translation(k, v, 0))) =>
-        {
-            Ok(value.clone())
-        }
-        Kind::List => {
-            let list = value.as_array().ok_or_else(invalid)?;
-            if list.len() > 100
-                || !list.iter().all(|v| {
-                    v.as_str()
-                        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 512)
-                })
-            {
-                return Err(invalid());
-            }
-            let mut list = list.clone();
-            list.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-            list.dedup();
-            Ok(json!(list))
-        }
-        Kind::Text if value.as_str().is_some_and(|s| s.len() <= 40_000) => Ok(value.clone()),
-        Kind::Choices if value.as_str().is_some_and(|s| field.choices.contains(&s)) => {
-            Ok(value.clone())
-        }
-        Kind::Color
-            if value.as_str().is_some_and(|s| {
-                s.is_empty()
-                    || (s.starts_with('#')
-                        && matches!(s.len(), 4 | 7 | 9)
-                        && s[1..].bytes().all(|b| b.is_ascii_hexdigit()))
-            }) =>
-        {
-            Ok(value.clone())
-        }
-        Kind::Url
-            if value.as_str().is_some_and(|s| {
-                s.is_empty()
-                    || (s.len() <= 2048
-                        && Url::parse(s).is_ok_and(|url| {
-                            matches!(url.scheme(), "http" | "https")
-                                && url.host().is_some()
-                                && url.username().is_empty()
-                                && url.password().is_none()
-                        }))
-            }) =>
-        {
-            Ok(value.clone())
-        }
-        Kind::Duration if value.as_str().is_some_and(valid_duration) => Ok(value.clone()),
-        _ => Err(invalid()),
-    }
-}
-
-fn valid_duration(value: &str) -> bool {
-    let Some(value) = value.strip_suffix('s') else {
-        return false;
-    };
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, "0"));
-    !whole.is_empty()
-        && whole.len() <= 10
-        && whole.bytes().all(|b| b.is_ascii_digit())
-        && (1..=9).contains(&fraction.len())
-        && fraction.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn translation(key: &str, value: &Value, depth: u8) -> bool {
-    !matches!(key, "__proto__" | "prototype" | "constructor")
-        && key.len() <= 100
-        && depth < 8
-        && (value.as_str().is_some_and(|s| s.len() <= 4000)
-            || value.as_object().is_some_and(|v| {
-                v.iter()
-                    .all(|(key, value)| translation(key, value, depth + 1))
-            }))
-}
-
-fn default_value(field: &Field) -> Value {
-    match field.kind {
-        Kind::Boolean => json!(false),
-        Kind::Number => json!(0),
-        Kind::Duration => json!("0s"),
-        Kind::List => json!([]),
-        Kind::Choices => json!(field.choices[0]),
-        Kind::Translations => json!({}),
-        Kind::Text | Kind::Url | Kind::Color => json!(""),
-    }
-}
-
-fn snapshot(
-    setting: &Setting<'_>,
-    values: &Value,
-    inherited: bool,
-    can_reset: bool,
-    version: &Value,
-) -> SettingsSnapshot {
-    let settings = setting
-        .fields()
-        .iter()
-        .map(|field| {
-            let value = values
-                .get(field.key)
-                .and_then(|value| valid_value(field, value).ok())
-                .unwrap_or_else(|| default_value(field));
-            (field.key.to_owned(), value)
-        })
-        .collect();
-    let revision = hex::encode(Sha256::digest(
-        serde_json::to_vec(&json!([
-            setting.scope,
-            setting.key(),
-            settings,
-            inherited,
-            version
-        ]))
-        .expect("JSON is serializable"),
-    ));
-    SettingsSnapshot {
-        revision,
-        settings,
-        inherited,
-        can_reset,
-        fields: setting.fields(),
-        label: setting.group.title,
-        provider_reference: Value::Null,
+        let snapshot = self
+            .provider
+            .change_setting(ChangeSettingRequest {
+                key: Some(setting),
+                context: Some(RequestContext {
+                    request_id: request_id.into(),
+                }),
+                expected_revision: revision.into(),
+                patch_json,
+                reset: patch.is_none(),
+            })
+            .await?;
+        decode(snapshot).map_err(|_| Error::Uncertain)
     }
 }

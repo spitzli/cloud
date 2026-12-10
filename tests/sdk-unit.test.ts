@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fromJsonString } from '@bufbuild/protobuf';
-import { CloudError, appId, client, operationId, projectId, type Transport } from '@spitzli/cloud-client';
+import { CloudError, appId, client, operationId, projectId, type Transport } from '@spitzli/cloud';
 
 const id = '9223372036854775807';
 const project = projectId(id);

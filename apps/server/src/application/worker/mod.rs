@@ -8,7 +8,7 @@ use tokio::{sync::watch, task::JoinSet};
 use tracing::Instrument as _;
 use wire::{
     cloud::{FailureCode, OperationState, ResourceState},
-    private::{Allocation, AllocationState, Observation, ResourceRef},
+    hosting::{Allocation, AllocationState, Observation, ResourceRef},
 };
 
 use crate::{

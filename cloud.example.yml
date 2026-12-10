@@ -1,8 +1,17 @@
+# Durable Core state and job queues use this distribution's PostgreSQL adapter.
+# Bootstrap DSNs remain role-specific secrets.
+database:
+  backend: postgres
+
 # Concurrent provisioning lanes in one worker process. Defaults to 1.
 worker_concurrency: 1
 # Opt in after qualifying the account profile and a staging GitHub Actions exchange.
 # workload_exchange: true
+# The app-domains plugin binds to the selected hosting instance. Routing requires
+# its live domain_routes capability. reservations_only enables claims and TXT checks.
 # app_domains:
+#   mode: routing
+#   hosting_instance: eu-hosting  # Optional pin matching CLOUD_PROVIDER_INSTANCE.
 #   dns_resolver: "127.0.0.1:53"
 #   allow_site: false
 # file_storage:
@@ -33,7 +42,47 @@ worker_concurrency: 1
 # For managed PostgreSQL settings, import with config-import or start
 # config-serve with --config. Use single-component secret references such
 # as area-box-ssh-key in managed file_storage fields.
+# Standard local installation uses PostgreSQL-backed durable job queues.
+# Supply the database roles/DSNs at bootstrap; no database password default.
+# Provisioning/build queues are part of the selected storage adapter.
+# Local issuer-key caching needs no separate service.
 cache:
-  backend: dragonfly
-  url: redis://127.0.0.1:6379/0
-  password_file: /run/secrets/dragonfly-password
+  backend: memory
+
+# Durable plugin-event handoff defaults to the configured PostgreSQL backend.
+# Start plugin-event-relay with its dedicated CLOUD_EVENT_RELAY_DSN.
+event_queue:
+  backend: database
+
+# Optional shared issuer-key cache:
+# cache:
+#   backend: dragonfly
+#   url: redis://127.0.0.1:6379/0
+#   password_file: /run/secrets/dragonfly-password
+
+# Optional trusted identity provider. The same installation may serve all
+# three independent roles. The Operator API also requires operator_identity.
+# identity_plugins:
+#   login:
+#     manifest: providers/zitadel/plugin.yml
+#     endpoint: https://zitadel-plugin.internal.example.com:8443
+#     token_file: /run/secrets/identity-provider-grpc
+#     issuer: https://auth.example.com
+# identity_provider:
+#   login: login
+#   administration:
+#     plugin: login
+#     subjects: ["10000001"]
+#   organizations:
+#     plugin: login
+#     subjects: ["10000001"]
+
+# RabbitMQ is an optional event transport. Durable job queues already use PostgreSQL.
+# RabbitMQ publishes Core plugin events from a PostgreSQL outbox.
+# Import plugin_events through config-import or set it in the operator API.
+# plugin_events: true
+# Configure the broker connection in the plugin-event-relay process.
+# event_queue:
+#   backend: rabbitmq
+#   queue: spitzli-plugin-events
+#   uri_file: /run/secrets/rabbitmq-amqp-uri

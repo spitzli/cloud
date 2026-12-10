@@ -21,6 +21,8 @@
     "apps/console/**/*.ts",
     "apps/operator/**/*.ts",
     "packages/client/**/*.ts",
+    "packages/ui/**/*.ts",
+    "examples/ui-only-plugin/**/*.ts",
     "tests/**/*.ts",
     "tools/sandbox.ts"
   ]

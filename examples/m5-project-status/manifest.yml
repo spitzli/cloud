@@ -1,4 +1,5 @@
 namespace: example.projectstatus.v1
+version: 0.1.1
 descriptor_sha256: 0429e9f8bd89e67b96ae2c7fd077c2f3174584d6de10cd18c464e60ab1769328
 rpc: /example.projectstatus.v1.ProjectStatus/GetStatus
 permission: example.projectstatus.v1.status.read
@@ -11,3 +12,9 @@ ui:
     title: Project status
   - slot: project_tools
     title: Project status
+    view:
+      version: 1
+      action_label: Abfragen
+      fields:
+        - field: status
+          label: Status

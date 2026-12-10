@@ -11,7 +11,7 @@
     "contracts:generate": "bun tools/contracts.mjs",
     "contracts:check": "bun tools/contracts.mjs --check",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --max-warnings 0 packages/client tests apps/operator/server.ts tools/sandbox.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
+    "lint": "eslint --max-warnings 0 packages/client packages/ui examples/ui-only-plugin apps/console/plugin-*.ts tests apps/operator/server.ts tools/sandbox.ts tools/rabbitmq-evidence.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/identity-organization-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
     "test": "bun test",
     "ui:dev": "bun run --cwd apps/ui dev",
     "ui:check": "bun run --cwd apps/ui check",
@@ -27,17 +27,20 @@
     "@bufbuild/buf": "1.76.0",
     "@bufbuild/protobuf": "2.17.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
-    "@spitzli/cloud-client": "workspace:*",
+    "@grpc/grpc-js": "1.14.7",
     "@types/bun": "1.3.8",
     "@types/node": "24.10.13",
     "ajv": "8.20.0",
     "eslint": "9.39.4",
+    "eslint-plugin-storybook": "11.0.4",
     "playwright": "1.65.2",
     "stripe": "23.2.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.56.1"
   },
   "dependencies": {
-    "@scalar/api-reference": "1.87.1"
+    "@scalar/api-reference": "1.87.1",
+    "@spitzli/cloud": "workspace:*",
+    "@spitzli/ui": "workspace:*"
   }
 }

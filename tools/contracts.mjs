@@ -8,14 +8,58 @@ import { dirname, join, relative } from 'node:path';
 
 const check = process.argv.includes('--check');
 const work = mkdtempSync(join(tmpdir(), 'spitzli-contracts-'));
-const catalog = JSON.parse(readFileSync('contracts/bindings.json', 'utf8'));
+const bindingsSource = readFileSync('contracts/bindings.json');
+const httpSource = readFileSync('contracts/http.json');
+const catalog = JSON.parse(bindingsSource);
+const httpConfig = JSON.parse(httpSource);
 const buf = (args) => execFileSync('node_modules/.bin/buf', args, { stdio: 'inherit' });
 const outputs = new Map();
 const put = (path, data) => outputs.set(path, typeof data === 'string' ? data : JSON.stringify(data, null, 2) + '\n');
 
 try {
+  if (httpConfig.type !== 'google.api.Service' || httpConfig.config_version !== 3) {
+    throw new Error('Unsupported HTTP service configuration');
+  }
+  const httpRoutes = new Map();
+  const routePaths = new Set();
+  for (const { selector, body, ...patterns } of httpConfig.http.rules) {
+    const method = /^spitzli\.cloud\.v1\.(\w+\.\w+)$/.exec(selector)?.[1];
+    const entries = Object.entries(patterns);
+    const [[verb, pattern] = []] = entries;
+    const httpBody = verb === 'post' || verb === 'put';
+    if (!method || httpRoutes.has(method) || entries.length !== 1
+        || !['get', 'post', 'put', 'delete'].includes(verb) || body !== (httpBody ? '*' : undefined)
+        || typeof pattern !== 'string' || !pattern.startsWith('/')) {
+      throw new Error(`Invalid HTTP binding ${selector}`);
+    }
+    const fields = new Set();
+    const path = '/' + pattern.slice(1).split('/').map(segment => {
+      if (/^[a-z0-9-]+$/.test(segment)) return segment;
+      const field = /^\{([a-z][a-z0-9_]*)\.value\}$/.exec(segment)?.[1];
+      if (!field || fields.has(field)) throw new Error(`Invalid HTTP path parameter in ${selector}`);
+      fields.add(field);
+      return `{${field}}`;
+    }).join('/');
+    const route = `${verb} ${path}`;
+    if (!fields.has('project') || routePaths.has(route)) throw new Error(`Invalid HTTP path for ${selector}`);
+    routePaths.add(route);
+    httpRoutes.set(method, { http: verb.toUpperCase(), path, httpBody });
+  }
+  const bodyMethods = new Set();
+  catalog.methods = catalog.methods.map(({ method, action, ...binding }) => {
+    if ('http' in binding || 'path' in binding) throw new Error(`Duplicate HTTP mapping for ${method}`);
+    const route = httpRoutes.get(method);
+    if (!route) throw new Error(`Missing HTTP binding for ${method}`);
+    httpRoutes.delete(method);
+    const { http, path, httpBody } = route;
+    if (httpBody) bodyMethods.add(method);
+    return { method, action, http, path, ...binding };
+  });
+  if (httpRoutes.size !== 0) throw new Error('HTTP rules must match public unary RPCs');
+
   buf(['lint']);
-  buf(['build', '--as-file-descriptor-set', '-o', join(work, 'contracts.bin')]);
+  buf(['build', '--path', 'contracts/spitzli/cloud/v1', '--path', 'contracts/spitzli/provider/hosting/v1',
+    '--as-file-descriptor-set', '-o', join(work, 'contracts.bin')]);
   const descriptor = readFileSync(join(work, 'contracts.bin'));
   const files = fromBinary(FileDescriptorSetSchema, descriptor).file;
   const file = files.find(item => item.package === 'spitzli.cloud.v1');
@@ -122,7 +166,7 @@ try {
       }
     };
     if (binding.key) route.responses[success].headers = { Location: { schema: { type: 'string' } } };
-    if (binding.http === 'PUT' || binding.http === 'POST') {
+    if (bodyMethods.has(binding.method)) {
       const body = Object.fromEntries(Object.entries(input.properties).filter(([field]) => !pathFields.includes(field) && field !== 'expectedGeneration'));
       route.requestBody = { required: true, content: { 'application/json': { schema: {
         ...input, properties: body, required: input.required.filter(key => key in body),
@@ -199,7 +243,7 @@ try {
   }
   collect(generated);
   const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
-  const sourceDigest = createHash('sha256').update(descriptor).update(readFileSync('contracts/bindings.json')).digest('hex');
+  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).digest('hex');
   put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
   for (const [path,data] of outputs) {
     if (check) {

@@ -98,6 +98,7 @@ export async function testOnboarding(ctx: Context) {
   const privateSpec = await spec.text();
   assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), [
     '/v1/operator/config', '/v1/operator/identity', '/v1/operator/identity/{scope}/{group}', '/v1/operator/plugin/{instance}',
+    '/v1/operator/plugins/{namespace}/{instance}', '/v1/operator/plugins',
   ]);
   assert(!privateSpec.includes(ctx.operatorToken) && !privateSpec.includes(ctx.operatorOrigin));
   const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));
@@ -235,21 +236,29 @@ export async function testProjectTools(ctx: ToolsContext) {
   const listing = await member(tools);
   assert.equal(listing.status, 200);
   assert.match(await listing.text(), /href="\/projects\/[0-9]+\/tools\/example\.projectstatus\.v1">Project status<\/a>/);
-  assert.match(await (await member(tool)).text(), /<button type="submit">Abfragen<\/button>/);
-  assert.equal((await member(tool, 'POST', 'https://outside.fixture.test')).status, 403);
-  const invoked = await member(tool, 'POST');
+  const page = await (await member(tool)).text();
+  assert.match(page, /<button type="submit">Abfragen<\/button>/);
+  const release = /action="[^"]+\?release=([a-f0-9]{64})"/.exec(page)?.[1];
+  assert(release);
+  const pinned = `${tool}?release=${release}`;
+  assert.equal((await member(pinned, 'POST', 'https://outside.fixture.test')).status, 403);
+  assert.equal((await member(tool, 'POST')).status, 400);
+  assert.equal((await member(`${pinned}&release=${release}`, 'POST')).status, 400);
+  assert.equal((await member(`${tool}?release=${'0'.repeat(64)}`, 'POST')).status, 409);
+  const invoked = await member(pinned, 'POST');
   assert.equal(invoked.status, 200);
-  assert.match(await invoked.text(), /<dt>status<\/dt><dd><code>operator-panel<\/code><\/dd>/);
+  assert.match(invoked.headers.get('x-request-id') ?? '', /^[a-f0-9]{32}$/);
+  assert.match(await invoked.text(), /<dt>Status<\/dt><dd data-tool-value>operator-panel<\/dd>/);
   assert.match(await (await member(`/projects/${ctx.neighbor}/tools`)).text(), /keine Tools/);
   assert.equal((await member(`/projects/${ctx.neighbor}/tools/example.projectstatus.v1`)).status, 404);
   assert.equal((await member(`/projects/${ctx.neighbor}/tools/example.projectstatus.v1`, 'POST')).status, 404);
   assert.equal((await member(`${tools}/example.unknown.v1`)).status, 404);
   const outsider = await signIn(ctx.outsider, tools);
   assert.match(await (await outsider(tools)).text(), /keine Tools/);
-  assert.equal((await outsider(tool, 'POST')).status, 404);
+  assert.equal((await outsider(pinned, 'POST')).status, 404);
   ctx.grant(false);
   assert.match(await (await member(tools)).text(), /keine Tools/);
-  assert.equal((await member(tool, 'POST')).status, 404);
+  assert.equal((await member(pinned, 'POST')).status, 404);
   ctx.grant(true);
-  assert.equal((await member(tool, 'POST')).status, 200);
+  assert.equal((await member(pinned, 'POST')).status, 200);
 }

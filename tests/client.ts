@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { client, projectId } from '@spitzli/cloud-client';
-import { grpcTransport } from '@spitzli/cloud-client/node';
+import { client, projectId } from '@spitzli/cloud';
+import { grpcTransport } from '@spitzli/cloud/node';
 
 export function setting(name: string) {
   const value = process.env[name];

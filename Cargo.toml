@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
+members = ["plugins/app-domains", "providers/memory-queue", "crates/file-storage", "providers/opendal", "crates/cache", "providers/dragonfly", "crates/domain", "crates/storage", "providers/postgres", "apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "providers/zitadel", "providers/rabbitmq", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,7 +17,7 @@ async-stream = "0.3"
 async-trait = "0.1"
 base64 = "0.22"
 getrandom = "0.4"
-axum = { version = "0.8.9", features = ["ws"] }
+axum = { version = "0.8.9", features = ["ws", "http2"] }
 cedar-policy = { version = "=4.15.0", default-features = false }
 deadpool-postgres = "0.14.2"
 futures-util = "0.3"
@@ -51,3 +51,7 @@ iam = { path = "crates/iam" }
 maylily = { path = "crates/maylily" }
 wire = { path = "crates/wire" }
 provider = { path = "crates/provider", default-features = false }
+cache-contract = { path = "crates/cache" }
+spitzli-domain = { path = "crates/domain" }
+spitzli-storage = { path = "crates/storage" }
+spitzli-file-storage = { path = "crates/file-storage" }
