@@ -1,4 +1,4 @@
-# UI workbench
+# Spitzli Design
 
 Svelte 5 + SvelteKit 3 + Tailwind 4. Bun 1.4.3 is the package manager and
 runtime for local scripts, builds and story tests. This is tooling groundwork,

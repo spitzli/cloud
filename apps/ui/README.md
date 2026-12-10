@@ -2,7 +2,7 @@
 
 Svelte 5, SvelteKit 3, Tailwind 4 and Storybook 11, with Bun 1.4.3. Hosted at
 <https://ui.spitzli.cloud>. This prepares UI development; the foundation stories
-are technical fixtures, not a finished product UI or final branding.
+are technical fixtures, not a finished product UI. The workbench uses existing Spitzli branding.
 
 ## Development
 
