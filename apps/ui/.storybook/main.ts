@@ -17,8 +17,7 @@ export default defineMain({
 		getAbsolutePath('@storybook/addon-mcp'),
 		getAbsolutePath('@storybook/addon-vitest'),
 		getAbsolutePath('@storybook/addon-a11y'),
-		getAbsolutePath('@storybook/addon-docs'),
-		getAbsolutePath('@storybook/addon-themes')
+		getAbsolutePath('@storybook/addon-docs')
 	],
 	framework: getAbsolutePath('@storybook/sveltekit')
 });

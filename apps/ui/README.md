@@ -53,8 +53,8 @@ accessibility; each new component needs its own states and checks.
 
 ## Appearance
 
-The canvas starts dark. Use the toolbar's theme menu to switch between `dark`
-and `light`; it changes the document-level theme and the full canvas background.
+The canvas starts dark. The toolbar button shows the theme it switches to:
+**Light** on a dark canvas and **Dark** on a light canvas.
 Stories named Dark/Light pin their theme for reproducible checks. The manager and
 documentation use the dark Spitzli Design theme; components use the shared
 light/dark Tailwind tokens. Stack Sans, the icon and the palette come from the
