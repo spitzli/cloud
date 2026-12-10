@@ -127,6 +127,19 @@ in your agent client. No global user configuration is changed by this repository
 Published discovery: `/index.json` and `/manifests/components.json`. No live dev
 server/MCP is exposed in production. All stories, docs and fixtures are public.
 
+## Link previews
+
+Storybook's manager and direct story iframe, plus the SvelteKit host, include
+static Open Graph and Twitter Card tags. Links share the Spitzli Design title,
+description and a branded 1200×630 PNG. The canonical URL is the workbench root;
+individual stories currently share the same card.
+
+The image source is `tools/og-image.html`. Regenerate after changing its copy or
+branding with `bun run --cwd apps/ui og:render` (Chromium required). Commit the
+result at `static/spitzli/design-og.png`. Keep the metadata in both Storybook
+head files and `src/app.html` consistent. CI verifies metadata without JavaScript
+and checks the image response and PNG dimensions.
+
 ## Hosting and Git integration
 
 `.github/workflows/ui.yml` checks pull requests and pushes to `feat/refactor`.
