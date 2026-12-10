@@ -51,10 +51,60 @@ Ten foundation stories cover interaction, keyboard activation, disabled state,
 light/dark and the upstream button variants. They do not prove future product
 accessibility; each new component needs its own states and checks.
 
+## Shared contribution guide: humans and agents
+
+Humans and agents use the same workflow and acceptance criteria.
+[AGENTS.md](AGENTS.md) adds agent-specific commands.
+
+1. Inspect existing stories and component APIs. Reuse local components first,
+   then check shadcn-svelte/Bits UI. Explain new dependencies or custom primitives.
+2. Define relevant states in stories: variants, disabled/loading, empty/error
+   and success. Keep fixtures deterministic and synthetic. Use MSW when the
+   first networked stories are introduced.
+3. Use Svelte 5 runes and typed props. Reusable components belong in
+   `src/lib/components`, upstream primitives in `src/lib/components/ui`, routes
+   in `src/routes`. Colocate future component stories with their components;
+   `src/stories/Foundation` is only the integration fixture.
+4. Use shared semantic Tailwind tokens from `src/routes/layout.css`. Check light
+   and dark appearance, narrow viewports, keyboard navigation, focus and accessible
+   names. Reuse library focus/ARIA behavior. Axe complements manual checks.
+5. For component/runtime changes, run the five root commands `ui:check`,
+   `ui:lint`, `ui:test`, `ui:build` and `ui:storybook:build`. Documentation-only
+   changes need formatting/link checks; CI still gates publication. Serving and
+   deployment changes also need the container smoke test.
+6. In the PR or handoff, include what changed, affected story IDs/links, checks
+   actually run and remaining limitations. Architecture/release decisions get
+   Claude Opus 5.5 and Gemini 4 Neon reviews; routine edits do not need another
+   model review. Record unavailable reviewers honestly.
+
+A component change is ready when its relevant states are documented, interactions
+have meaningful assertions, accessibility checks pass, and human review covers
+keyboard use and responsive behavior. Never silence a failing check to ship.
+Keep component code, stories, tokens and usage guidance in the same change.
+
+Use feature branches/PRs for collaborative changes. `feat/refactor` is currently
+the published integration branch: pushes start CI and can update the public
+workbench. Do not mix unrelated Core changes into UI commits or alter the existing
+`packages/ui` plugin API as part of routine UI work.
+
+Editor recommendations live in this directory's `.vscode` (open `apps/ui` as an
+editor folder): Svelte, ESLint, Prettier and Tailwind CSS.
+
 ## Agent DX
 
 See [AGENTS.md](AGENTS.md). Official versioned skills are installed in
 `.agents/skills` and `.claude/skills`, recorded in root `skills-lock.json`.
+Available skills (invoke by name in a compatible agent, or open their `SKILL.md`):
+
+| Skill                | Purpose                                                   |
+| -------------------- | --------------------------------------------------------- |
+| `/component-docs`    | Find existing components, props and usage before editing. |
+| `/write-stories`     | Author stories using this project's current conventions.  |
+| `/test-stories`      | Run story interactions and accessibility checks.          |
+| `/ui-review`         | Create a rendered review of components and their states.  |
+| `/storybook-setup`   | Maintain the installed Storybook setup.                   |
+| `/storybook-upgrade` | Upgrade Storybook and its conventions deliberately.       |
+
 From this directory:
 
 ```sh

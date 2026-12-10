@@ -4,6 +4,13 @@ Svelte 5 + SvelteKit 3 + Tailwind 4. Bun 1.4.3 is the package manager and
 runtime for local scripts, builds and story tests. This is tooling groundwork,
 not the finished console. Do not change the existing `packages/ui` plugin API.
 
+## Shared working agreement
+
+Read the [shared contribution guide](README.md#shared-contribution-guide-humans-and-agents)
+before UI work. It defines component placement, reuse, states, accessibility,
+checks and handoffs for humans and agents. Do not maintain a conflicting second
+definition of done. Report only checks and reviews that actually ran.
+
 ## Reuse and tests
 
 - Start with the installed Storybook `component-docs` and `write-stories` skills
