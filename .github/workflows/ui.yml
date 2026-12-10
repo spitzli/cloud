@@ -4,7 +4,6 @@ on:
     paths: ['apps/ui/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
   push:
     branches: [feat/refactor]
-    paths: ['apps/ui/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
   workflow_dispatch:
 
 permissions:
@@ -73,6 +72,7 @@ jobs:
           context: apps/ui
           push: true
           platforms: linux/amd64
+          provenance: false
           tags: ghcr.io/spitzli/cloud-ui:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/spitzli/cloud
