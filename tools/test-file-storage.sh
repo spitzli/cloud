@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 cargo test --locked -p spitzli-file-storage
-cargo test --locked -p server --features file-prototype --lib storage::files::tests
+cargo test --locked -p server --features file-storage --lib storage::files::tests
 tmp="$(mktemp -d)"
 s3="cloud-files-s3-${tmp##*.}"
 sftp="cloud-files-sftp-${tmp##*.}"
@@ -100,4 +100,6 @@ for attempt in {1..40}; do
     if [[ "$attempt" = 40 ]]; then docker logs "$sftp"; exit 1; fi
     sleep 0.25
 done
-cargo test --locked -p server --features file-prototype --lib storage::files::tests -- --ignored
+cargo test --locked -p server --features file-storage --lib storage::files::tests -- --ignored
+cargo build --locked -p server -p spitzli-cli --features server/file-storage,spitzli-file-storage/fixture
+bun tools/sandbox.ts file-objects

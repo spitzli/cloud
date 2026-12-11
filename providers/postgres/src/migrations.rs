@@ -220,6 +220,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "deploy_trace_context",
         sql: include_str!("../migrations/0044_deploy_trace_context.sql"),
     },
+    Migration {
+        version: 45,
+        name: "file_objects",
+        sql: include_str!("../migrations/0045_file_objects.sql"),
+    },
 ];
 
 impl Migration {

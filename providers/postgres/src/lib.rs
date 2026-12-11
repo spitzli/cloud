@@ -10,6 +10,8 @@ use wire::cloud as w;
 
 pub(crate) mod app_domains;
 pub mod file_areas;
+mod file_objects;
+pub use file_objects::PostgresFileCleanup;
 pub(crate) mod mcp_delegations;
 pub(crate) mod organizations;
 pub(crate) mod project_iam;

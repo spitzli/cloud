@@ -4317,14 +4317,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "prost",
  "semver",
  "serde",
  "serde_json",
  "subtle",
  "thiserror",
  "tokio",
+ "tokio-postgres",
  "tokio-stream",
  "tonic",
+ "tracing",
  "wire",
  "yaml_serde",
 ]
@@ -5353,6 +5356,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "percent-encoding",
  "prost",
  "prost-reflect",
  "prost-types",
@@ -5730,12 +5734,16 @@ dependencies = [
  "axum",
  "cache",
  "dragonfly-cache-provider",
+ "rustix",
  "spitzli-memory-cache",
  "subtle",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
  "tracing",
+ "wire",
+ "zeroize",
 ]
 
 [[package]]

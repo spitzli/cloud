@@ -57,7 +57,7 @@ function distribution(input: unknown) {
   if (cache === 'dragonfly') features.push('dragonfly');
   if (queue === 'rabbitmq') features.push('rabbitmq');
   if (zitadel) features.push('zitadel');
-  if (files) features.push('file-prototype');
+  if (files) features.push('file-storage');
   if (hosting === 'kubernetes-embedded') features.push('kubernetes');
   const provider = hosting === 'docker-remote' ? 'docker-provider' : hosting === 'kubernetes-remote' ? 'kubernetes-provider' : null;
   const roles = [
@@ -66,6 +66,7 @@ function distribution(input: unknown) {
     ...(domains ? [{ name: 'domain-routes', command: ['server', 'domain-route-worker'], replicas: 1 }] : []),
     { name: 'event-dispatcher', command: ['server', 'plugin-event-dispatcher'], replicas: 0 },
     { name: 'event-relay', command: ['server', 'plugin-event-relay'], replicas: 0 },
+    ...(files ? [{ name: 'file-cleanup', command: ['server', 'file-cleanup-worker'], replicas: 1 }] : []),
     ...(provider ? [{ name: 'hosting-provider', command: [provider], replicas: 1 }] : []),
   ];
   return { revision, hosting, cache, queue, app_domains: domains, domain_routes: hosting.startsWith('kubernetes-') || externalRoutes, zitadel, files, features, provider, roles };
@@ -112,6 +113,7 @@ async function build(plan: ReturnType<typeof distribution>, output: string, prof
       cache: plan.cache === 'memory' ? { backend: 'memory' } : { backend: 'dragonfly', url: 'rediss://cache.example.net:6379/0', password_file: '/run/secrets/spitzli-cache', integrity_key_file: '/run/secrets/jwks-cache-integrity-key' },
       event_queue: plan.queue === 'database' ? { backend: 'database' } : { backend: 'rabbitmq', queue: 'spitzli-plugin-events', uri_file: '/run/secrets/spitzli-rabbitmq' },
       ...(plan.app_domains ? { app_domains: { dns_resolver: '127.0.0.1:53' } } : {}),
+      ...(plan.files ? { file_secret_dir: '/run/secrets/spitzli-files' } : {}),
     };
     save(join(staging, 'cloud.yml'), baseConfig);
     run(staging, join(staging, 'server'), ['--config', 'cloud.yml', 'check-config']);
@@ -125,6 +127,7 @@ case "\${1:-}" in
   provisioning) shift; exec ./server --config cloud.yml worker "\$@" ;;
   ${plan.app_domains ? 'domain-routes) shift; exec ./server --config cloud.yml domain-route-worker "$@" ;;' : ''}
   event-dispatcher) shift; exec ./server --config cloud.yml plugin-event-dispatcher "$@" ;;
+  ${plan.files ? 'file-cleanup) shift; exec ./server --config cloud.yml file-cleanup-worker "$@" ;;' : ''}
   event-relay) shift; exec ./server --config cloud.yml plugin-event-relay "\$@" ;;
   ${plan.provider ? `hosting-provider) shift; exec ./${plan.provider} "$@" ;;` : ''}
   *) echo 'Usage: ./start ROLE' >&2; exit 2 ;;

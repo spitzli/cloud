@@ -1,4 +1,4 @@
-#[cfg(feature = "file-prototype")]
+#[cfg(all(test, feature = "file-storage"))]
 pub mod files;
 pub use spitzli_storage::*;
 pub use spitzli_storage::{

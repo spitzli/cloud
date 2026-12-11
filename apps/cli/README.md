@@ -82,10 +82,10 @@ issuer requires an explicit `--issuer`, `--client-id` and `--endpoint`.
 
 ## Provider-backed commands
 
-Standard command groups follow public Core contracts. A future `spitzli storage`
-group will use Core's Storage API. The installed backend implements the private
-provider interface. Storage areas currently have an account REST API. The storage
-command group will land with its public RPC contract and equivalent authorization.
+Standard command groups follow public Core contracts. The
+[`spitzli storage` commands](#workspace-file-storage) use the account HTTP
+API for workspace files. The configured S3 or SFTP provider handles the
+bytes behind Core.
 
 The extension integration test uses a hidden diagnostic subcommand to verify
 release pinning and authorization through Core against Project Status. It does
@@ -126,3 +126,25 @@ Use `--output json` when parsing responses in scripts.
 
 See the [generated command reference](../../docs/reference/cli.md) and each
 command's `--help` for the available flags.
+
+## Workspace file storage
+
+Storage commands use the account HTTP API. Select a saved account whose access
+token Core accepts for account requests, or pass its access token in a private
+`--token-file` with an explicit `--endpoint`. Supply the workspace and file
+area for every command. File IDs come from upload receipts and list results.
+
+```sh
+spitzli storage upload --workspace 12 --area 34 --idempotency-key invoice-2026-12 invoice.pdf
+spitzli storage list --workspace 12 --area 34
+spitzli storage get --workspace 12 --area 34 "$FILE_ID"
+spitzli storage download --workspace 12 --area 34 "$FILE_ID" invoice-copy.pdf
+spitzli storage delete --workspace 12 --area 34 "$FILE_ID"
+```
+
+Upload accepts regular files from 1 byte to 64 MiB. It stages a private
+temporary copy while computing SHA-256. Retry with the same idempotency key and
+file contents after an uncertain upload. Use `--name` to override the local
+filename. Downloads verify the length and SHA-256 before publishing a new file
+at the chosen destination. List accepts `--after` with the previous page's
+`nextCursor`. All five commands also appear in the TUI command palette.

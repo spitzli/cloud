@@ -17,7 +17,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'plugin', 'rabbitmq', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
 const embeddedHosting = process.env.SPITZLI_TEST_EMBEDDED_KUBERNETES === '1' && mode === 'domain-routing';
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
@@ -270,6 +270,10 @@ try {
         adminDsn, settings: { ...base, ...fixture }, run, launch, port, until,
       });
       log(mode === 'rabbitmq' ? 'RabbitMQ confirmed a real AppProvisioned event after broker outage' : 'PostgreSQL accepted a durable AppProvisioned event with the default queue');
+    } else if (mode === 'file-objects') {
+      const { testFileObjects } = await import('./file-objects-evidence');
+      await testFileObjects({ dir, server, base, adminDsn, issuer, port, run, launch, until });
+      log('S3 and SFTP File API passed upload, replay, restart, tenant isolation, quota and cleanup');
     } else if (mode === 'installation-config') {
       const { testInstallationConfig } = await import('./installation-config-evidence');
       await testInstallationConfig({

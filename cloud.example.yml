@@ -54,6 +54,10 @@ cache:
 event_queue:
   backend: database
 
+# Enable the workspace File API for managed areas with a file-storage build.
+# Mount the same private area credentials in the API and file cleanup worker.
+# file_secret_dir: /run/secrets/spitzli-files
+
 # Optional shared issuer-key cache:
 # cache:
 #   backend: dragonfly

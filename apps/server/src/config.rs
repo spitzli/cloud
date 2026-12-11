@@ -1,7 +1,13 @@
 #[cfg(feature = "dragonfly")]
 mod jwks_cache;
 
-use std::{collections::BTreeMap, fs, io::Read as _, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read as _,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 #[cfg(feature = "zitadel")]
 use zitadel_identity_provider::management::ManagementConfig;
 
@@ -18,8 +24,6 @@ use server::{
 };
 use spitzli_file_storage::config::FileStorageConfig;
 use spitzli_memory_cache::MemoryCache;
-#[cfg(feature = "dragonfly")]
-use std::path::PathBuf;
 #[cfg(feature = "dragonfly")]
 use url::Url;
 
@@ -45,6 +49,7 @@ pub struct Config {
     pub app_domains: Option<spitzli_app_domains::Settings>,
     pub workload_exchange: bool,
     pub file_storage: Option<FileStorageConfig>,
+    pub file_secret_dir: Option<PathBuf>,
     pub event_queue: Option<EventQueue>,
     pub event_consumers: BTreeMap<String, crate::event_dispatch::Settings>,
     #[serde(rename = "plugin_events")]
@@ -183,6 +188,15 @@ impl Config {
         }
         if let Some(storage) = &mut config.file_storage {
             storage.resolve_paths(directory)?;
+        }
+        if let Some(secret_dir) = &mut config.file_secret_dir {
+            anyhow::ensure!(
+                cfg!(feature = "file-storage"),
+                "file_secret_dir requires the file-storage feature"
+            );
+            *secret_dir =
+                fs::canonicalize(directory.join(&*secret_dir)).context("open file_secret_dir")?;
+            anyhow::ensure!(secret_dir.is_dir(), "file_secret_dir must be a directory");
         }
         if let Some(EventQueue::Memory { capacity }) = config.event_queue.as_ref() {
             anyhow::ensure!(

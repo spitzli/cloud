@@ -16,6 +16,8 @@ use wire::hosting::{
 };
 
 pub mod identity;
+#[cfg(feature = "plugin-jobs")]
+pub mod jobs;
 pub mod queue;
 pub mod registry;
 

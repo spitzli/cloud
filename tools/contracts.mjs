@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { filePaths, fileSchemas } from './file-storage-reference.mjs';
 import { dirname, join, relative } from 'node:path';
 
 const check = process.argv.includes('--check');
@@ -221,7 +222,7 @@ try {
   };
 
   const info = { title: 'Spitzli Cloud', version: catalog.version };
-  put('docs/reference/openapi.json', { openapi: '3.1.1', info, paths, security: [{ bearer: [] }], components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } } });
+  put('docs/reference/openapi.json', { openapi: '3.1.1', info, paths: { ...paths, ...filePaths }, security: [{ bearer: [] }], components: { schemas: fileSchemas, securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } } });
   const messages = Object.fromEntries(Object.entries(channels).flatMap(([method, group]) => Object.entries(group).map(([key,value]) => [`${method}_${key}`, value])));
   put('docs/reference/asyncapi.json', { asyncapi: '3.0.0', info,
     channels: { socket: { address: '/v1/socket', messages, 'x-subprotocol': catalog.websocketProtocol } },
@@ -264,7 +265,7 @@ try {
   }
   collect(generated);
   const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
-  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).update(cliSource).digest('hex');
+  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).update(cliSource).update(JSON.stringify({ filePaths, fileSchemas })).digest('hex');
   put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
   put('apps/cli/contracts/cli.json', cliSource.toString());
   put('apps/cli/contracts/bindings.json', bindingsSource.toString());

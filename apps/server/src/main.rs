@@ -364,6 +364,33 @@ async fn run() -> anyhow::Result<()> {
         ConfiguredExtension::load_all(config.take_extensions())?;
         return Ok(());
     }
+    if command.as_deref() == Some("file-cleanup-worker") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH file-cleanup-worker"
+        );
+        #[cfg(not(feature = "file-storage"))]
+        anyhow::bail!("file-cleanup-worker requires the file-storage feature");
+        #[cfg(feature = "file-storage")]
+        {
+            let secrets = config
+                .file_secret_dir
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("file-cleanup-worker requires file_secret_dir"))?;
+            let store =
+                spitzli_postgres::PostgresFileCleanup::open(&env::var("CLOUD_WORKER_DSN")?).await?;
+            let signal = process_shutdown()?;
+            let (stop, receiver) = watch::channel(());
+            return drain_worker(
+                "file cleanup",
+                signal,
+                stop,
+                server::transport::file_objects::run_cleanup(store, secrets, receiver),
+                Duration::from_secs(27),
+            )
+            .await;
+        }
+    }
     #[cfg(feature = "app-domains")]
     if command.as_deref() == Some("domain-route-worker") {
         anyhow::ensure!(
@@ -782,6 +809,14 @@ async fn run() -> anyhow::Result<()> {
                         axum::Extension(workload_exchange::Availability(config.workload_exchange)),
                     ))
                     .merge(file_areas::router(store.clone(), identity.clone()));
+                #[cfg(feature = "file-storage")]
+                if let Some(secrets) = config.file_secret_dir.take() {
+                    router = router.merge(server::transport::file_objects::router(
+                        store.clone(),
+                        identity.clone(),
+                        secrets,
+                    ));
+                }
             }
             if config.workload_exchange {
                 router = router.merge(workload_exchange::router(

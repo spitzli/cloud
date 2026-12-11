@@ -9,6 +9,7 @@ mod auth;
 mod auth_callback;
 mod output;
 mod plugin;
+mod storage;
 mod tui;
 
 include!(concat!(env!("OUT_DIR"), "/commands.rs"));
@@ -73,6 +74,9 @@ enum Commands {
     ExtensionRead(plugin::Invocation),
     #[command(subcommand)]
     Dist(DistCommands),
+    /// Manage files in a workspace file area with an account access token.
+    #[command(subcommand)]
+    Storage(storage::Command),
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
 }
@@ -488,6 +492,21 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             cli.account.as_deref(),
         )?
     };
+    let ca = cli
+        .ca_file
+        .map(std::fs::read)
+        .transpose()
+        .context("read the configured API CA")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(cli.timeout);
+    if let Commands::Storage(command) = cli.command {
+        tokio::time::timeout_at(
+            deadline,
+            command.run(&endpoint, &token, ca.as_deref(), cli.output),
+        )
+        .await
+        .context("storage command timed out")??;
+        return Ok(0);
+    }
     let project = cli
         .project
         .or(selection.project)
@@ -495,12 +514,6 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
     let project = v1::ProjectId {
         value: resource_id(&project).map_err(anyhow::Error::msg)?,
     };
-    let ca = cli
-        .ca_file
-        .map(std::fs::read)
-        .transpose()
-        .context("read the configured API CA")?;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(cli.timeout);
     let client =
         tokio::time::timeout_at(deadline, Client::connect(&endpoint, &token, ca.as_deref()))
             .await

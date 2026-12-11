@@ -1,6 +1,7 @@
 //! Shared private runtime for plugins with Tonic services and Axum HTTP probes.
 
 pub mod cache;
+pub mod secrets;
 
 use anyhow::ensure;
 use axum::{
@@ -64,11 +65,11 @@ impl Host {
         })
     }
 
-    pub fn add_service<S>(mut self, service: S) -> Self
+    pub fn add_service<S, B>(mut self, service: S) -> Self
     where
         S: tonic::codegen::Service<
                 HttpRequest<tonic::body::Body>,
-                Response = HttpResponse<tonic::body::Body>,
+                Response = HttpResponse<B>,
                 Error = Infallible,
             > + NamedService
             + Clone
@@ -76,6 +77,8 @@ impl Host {
             + Sync
             + 'static,
         S::Future: Send + 'static,
+        B: axum::body::HttpBody<Data = axum::body::Bytes> + Send + 'static,
+        B::Error: Into<axum::BoxError>,
     {
         self.routes = self
             .routes

@@ -1900,6 +1900,547 @@
           }
         }
       }
+    },
+    "/v1/account/workspaces/{workspace}/file-areas": {
+      "get": {
+        "operationId": "listFileAreas",
+        "summary": "List registered workspace file areas",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Pagination cursor returned by the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registered file areas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileAreaPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/account/workspaces/{workspace}/file-areas/{area}": {
+      "get": {
+        "operationId": "getFileArea",
+        "summary": "Get a registered workspace file area",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File area metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileArea"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/account/workspaces/{workspace}/file-areas/{area}/files": {
+      "get": {
+        "operationId": "listFiles",
+        "summary": "List files in a workspace file area",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Pagination cursor returned by the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFilePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploadFile",
+        "summary": "Upload and commit a file",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Reuse for a retry of the same file."
+          },
+          {
+            "name": "X-Spitzli-File-Name",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 768
+            },
+            "description": "Percent-encoded UTF-8 display name."
+          },
+          {
+            "name": "X-Spitzli-File-Size",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Content length in bytes, from 1 to 67108864."
+          },
+          {
+            "name": "X-Spitzli-Content-Sha256",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "description": "SHA-256 of the entire request body."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Previously committed file for this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFile"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "File committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/workspaces/{workspace}/file-areas/{area}/files/{file}": {
+      "get": {
+        "operationId": "getFile",
+        "summary": "Get file metadata",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Opaque file ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteFile",
+        "summary": "Request file deletion",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Opaque file ID."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted for cleanup. The file is no longer visible."
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/account/workspaces/{workspace}/file-areas/{area}/files/{file}/content": {
+      "get": {
+        "operationId": "downloadFile",
+        "summary": "Download file contents",
+        "tags": [
+          "Storage"
+        ],
+        "parameters": [
+          {
+            "name": "workspace",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Workspace ID."
+          },
+          {
+            "name": "area",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Registered file area ID."
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Opaque file ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File contents served as an attachment.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "An account login is required."
+          },
+          "403": {
+            "description": "This account cannot access workspace resources."
+          },
+          "404": {
+            "description": "The file, area, workspace or offering is unavailable to this account."
+          },
+          "409": {
+            "description": "Quota exhausted, replay conflict, concurrent transfer or provider write failure."
+          },
+          "412": {
+            "description": "The upload receipt or lease can no longer be used."
+          },
+          "503": {
+            "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      }
     }
   },
   "security": [
@@ -1908,6 +2449,105 @@
     }
   ],
   "components": {
+    "schemas": {
+      "FileArea": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "backend",
+          "quotaBytes",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "backend": {
+            "enum": [
+              "sftp",
+              "s3"
+            ]
+          },
+          "quotaBytes": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "status": {
+            "const": "registered"
+          }
+        }
+      },
+      "FileAreaPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileArea"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "StoredFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "sizeBytes",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "StoredFilePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoredFile"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        }
+      }
+    },
     "securitySchemes": {
       "bearer": {
         "type": "http",

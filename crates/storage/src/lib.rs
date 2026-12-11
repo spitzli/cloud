@@ -10,6 +10,7 @@ pub mod build_logs;
 pub mod domain_routes;
 pub mod extensions;
 pub mod file_areas;
+pub mod file_objects;
 pub mod github_console;
 pub mod github_reports;
 pub mod health;
@@ -54,6 +55,7 @@ pub trait CoreStore:
     + build_logs::BuildLogStore
     + extensions::ExtensionStore
     + file_areas::FileAreaStore
+    + file_objects::FileObjectStore
     + github_console::GithubConsoleStore
     + health::HealthStore
     + mcp_delegations::DelegationStore

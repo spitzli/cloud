@@ -81,6 +81,9 @@ test-rabbitmq:
     cargo build --locked -p server
     bun tools/sandbox.ts rabbitmq
 
+test-file-storage:
+    bash tools/test-file-storage.sh
+
 test-dragonfly:
     cargo build --locked -p server
     bun tools/sandbox.ts dragonfly

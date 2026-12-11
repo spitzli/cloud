@@ -18,12 +18,13 @@ kubernetes = ["dep:kubernetes-provider"]
 app-domains = ["dep:spitzli-app-domains"]
 postgres = ["dep:spitzli-postgres"]
 fixture = ["dep:spitzli-fixture-provider"]
-file-prototype = ["spitzli-file-storage/prototype", "dep:opendal-file-provider"]
+file-storage = ["spitzli-file-storage/prototype", "dep:opendal-file-provider", "dep:percent-encoding"]
 
 [dependencies]
 spitzli-app-domains = { path = "../../plugins/app-domains", optional = true }
 spitzli-file-storage.workspace = true
 opendal-file-provider = { path = "../../providers/opendal", optional = true }
+percent-encoding = { version = "2", optional = true }
 anyhow.workspace = true
 async-stream.workspace = true
 async-trait.workspace = true

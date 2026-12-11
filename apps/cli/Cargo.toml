@@ -28,9 +28,9 @@ prost.workspace = true
 prost-reflect.workspace = true
 yaml_serde.workspace = true
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "fs"] }
 shlex = "2"
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

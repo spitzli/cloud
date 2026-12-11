@@ -11,6 +11,8 @@ export type { App, AppBuild, AppId, AppPage, BuildId, EventPage, Failure, Operat
 export { BuildState, FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
 export { Code, ConnectError, connectClient, type ConnectClientOptions } from './connect.js';
 
+export { StorageError, storageClient, type FileArea, type FileAreaInfo, type FileAreaPage, type FilePage, type StoredFile } from './storage.js';
+
 export class CloudError extends Error {
   constructor(public readonly failure: Failure) {
     super(`Cloud error ${failure.code}${failure.field ? ` (${failure.field})` : ''}`);

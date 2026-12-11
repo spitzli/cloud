@@ -5,6 +5,8 @@ pub mod app_domains;
 pub mod build_hooks;
 pub mod connect;
 pub mod file_areas;
+#[cfg(feature = "file-storage")]
+pub mod file_objects;
 pub mod github_console;
 pub mod http;
 pub mod identity_organizations;

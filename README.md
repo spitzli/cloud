@@ -186,7 +186,8 @@ Docker binary, an external hosting endpoint, or no hosting. Enable
 `app_domains` only with a hosting adapter that supports domain routes.
 For an external adapter, declare `domain_routes: true` to select the feature.
 Core checks the provider's actual advertised capability when it starts.
-The file adapter selection enables the existing File Storage prototype.
+The file adapter selection enables the workspace File API and cleanup worker.
+See [File Storage](https://docs.spitzli.cloud/guides/storage) for setup and provider requirements.
 
 Fill in `cloud.yml` and provide each process with its own database credentials
 and configuration. For embedded Kubernetes set
