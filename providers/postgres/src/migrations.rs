@@ -215,6 +215,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "plugin_event_deliveries",
         sql: include_str!("../migrations/0043_plugin_event_deliveries.sql"),
     },
+    Migration {
+        version: 44,
+        name: "deploy_trace_context",
+        sql: include_str!("../migrations/0044_deploy_trace_context.sql"),
+    },
 ];
 
 impl Migration {

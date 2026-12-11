@@ -14,6 +14,7 @@ use wire::{
 use crate::{
     domain::Result,
     storage::{Job, JobCompletion, JobStore, ResourceCompletion},
+    telemetry,
 };
 
 const MAX_ATTEMPTS: i32 = 4;
@@ -33,17 +34,30 @@ pub async fn step(store: &dyn JobStore, instance: &str, provider: &dyn Provider)
     let Some(job) = store.claim(instance, LEASE).await? else {
         return Ok(false);
     };
-    let started = Instant::now();
-    let outcome = deliver(&job, provider).await;
-    tracing::debug!(
-        operation_id = job.operation,
-        attempt = job.attempt,
-        elapsed_us = started.elapsed().as_micros() as u64,
-        "provisioning provider call finished"
-    );
-    let completion = complete(&job, outcome);
-    store.finish(job, completion).await?;
-    Ok(true)
+    let span = tracing::info_span!(target: "spitzli.telemetry", "deploy.provisioning.worker");
+    telemetry::link_parent(&span, job.traceparent.as_deref());
+    let trace_id = telemetry::trace_id(&span).unwrap_or_default();
+    async {
+        let started = Instant::now();
+        let outcome = deliver(&job, provider)
+            .instrument(tracing::info_span!(target: "spitzli.telemetry", "deploy.provider.call"))
+            .await;
+        tracing::debug!(
+            operation_id = job.operation,
+            attempt = job.attempt,
+            %trace_id,
+            elapsed_us = started.elapsed().as_micros() as u64,
+            "provisioning provider call finished"
+        );
+        let completion = complete(&job, outcome);
+        store
+            .finish(job, completion)
+            .instrument(tracing::info_span!(target: "spitzli.telemetry", "deploy.queue.complete"))
+            .await?;
+        Ok(true)
+    }
+    .instrument(span)
+    .await
 }
 
 fn complete(job: &Job, outcome: Outcome) -> JobCompletion {

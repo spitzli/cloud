@@ -15,12 +15,14 @@ use axum::{
 };
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
+use tracing::Instrument as _;
 use wire::cloud::{AppId, BuildId, FailureCode, ProjectId};
 
 use crate::{
     domain::{App, Build, Error, Project},
     identity::Identity,
     storage::{WebhookDelivery, app_builds::BuildStore, build_logs::BuildLogStore},
+    telemetry,
 };
 
 mod github;
@@ -97,20 +99,36 @@ async fn receive(
         value: config.settings.app.clone(),
     }))?;
     let payload = format!("{:x}", Sha256::digest(&bytes));
-    let result = store
-        .enqueue_webhook_build(
-            project,
-            app,
-            &push.commit,
-            WebhookDelivery {
-                integration: &config.integration,
-                id: push.delivery,
-                payload_sha256: &payload,
-            },
-        )
-        .await;
-    tracing::info!(project = project.0, app = app.0, adapter = %integration, integration = %config.integration, delivery = push.delivery,
-        outcome = ?result.as_ref().err().map(|error| error.code), "authenticated webhook push");
+    let span = tracing::info_span!(
+        target: "spitzli.telemetry",
+        "deploy.webhook",
+        http.route = "/v1/webhooks/{integration}/{project}",
+        http.request.method = "POST"
+    );
+    let trace_id = telemetry::trace_id(&span).unwrap_or_default();
+    let result = async {
+        let queue = tracing::info_span!(target: "spitzli.telemetry", "deploy.queue.build");
+        let traceparent = telemetry::traceparent(&queue);
+        let result = store
+            .enqueue_webhook_build(
+                project,
+                app,
+                &push.commit,
+                WebhookDelivery {
+                    integration: &config.integration,
+                    id: push.delivery,
+                    payload_sha256: &payload,
+                    traceparent: traceparent.as_deref(),
+                },
+            )
+            .instrument(queue)
+            .await;
+        tracing::info!(project = project.0, app = app.0, adapter = %integration, integration = %config.integration, delivery = push.delivery,
+            %trace_id, outcome = ?result.as_ref().err().map(|error| error.code), "authenticated webhook push");
+        result
+    }
+    .instrument(span)
+    .await;
     Ok(if result?.is_some() {
         StatusCode::ACCEPTED
     } else {

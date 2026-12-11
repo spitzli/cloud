@@ -575,6 +575,7 @@ fn reconciliation_does_not_accept_another_operations_generation() {
         delete: false,
         provider_started: true,
         reconciling: true,
+        traceparent: None,
     };
     let mut observation = Observation {
         state: AllocationState::Ready.into(),

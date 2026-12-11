@@ -2,10 +2,11 @@ use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
 
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tracing::Instrument;
+use tracing::{Instrument, Span};
 use wire::cloud::FailureCode;
 
 use crate::storage::app_builds::{BuildQueue, BuildStore};
+use crate::telemetry;
 
 mod git;
 
@@ -170,15 +171,23 @@ pub async fn run(
     let projects: Vec<i64> = sources.projects.keys().copied().collect();
     while stop.has_changed().is_ok() {
         let delay = match worker.claim_build(&projects).await {
-            Ok(Some(job)) => {
+            Ok(Some(mut job)) => {
                 let build = job.id.0;
                 let project = job.project.0;
                 let attempt = job.attempt;
+                let span = tracing::info_span!(
+                    target: "spitzli.telemetry", "deploy.build.worker",
+                    otel.status_code = tracing::field::Empty
+                );
+                telemetry::link_parent(&span, job.traceparent.as_deref());
+                let trace_id = telemetry::trace_id(&span).unwrap_or_default();
+                let retry_delay = async {
                 tracing::info!(
                     build,
                     project,
                     attempt,
                     commit = job.commit,
+                    %trace_id,
                     "claimed app build"
                 );
                 let mut logs = LogCapture::default();
@@ -199,12 +208,22 @@ pub async fn run(
                     }
                     _ => Err(FailureCode::OfferingUnavailable),
                 };
-                if let Err(error) = store.finish_build(&job, result, logs.finish()).await {
-                    tracing::warn!(build, project, attempt, code = %error, "could not record app build outcome");
-                    Duration::from_secs(1)
-                } else {
-                    continue;
+                if result.is_err() {
+                    Span::current().record("otel.status_code", "ERROR");
                 }
+                let queue = tracing::info_span!(target: "spitzli.telemetry", "deploy.queue.provider");
+                job.traceparent = telemetry::traceparent(&queue).or(job.traceparent.take());
+                if let Err(error) = store.finish_build(&job, result, logs.finish()).instrument(queue).await {
+                    tracing::warn!(build, project, attempt, code = %error, "could not record app build outcome");
+                    Some(Duration::from_secs(1))
+                } else {
+                    None
+                }
+                }
+                .instrument(span)
+                .await;
+                let Some(delay) = retry_delay else { continue };
+                delay
             }
             Ok(None) => Duration::from_millis(250),
             Err(error) => {

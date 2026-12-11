@@ -207,10 +207,11 @@ impl PostgresStore {
             .ok_or(FailureCode::OfferingUnavailable)?;
         let delivery = webhook.as_ref().map(|delivery| delivery.id);
         let payload = webhook.as_ref().map(|delivery| delivery.payload_sha256);
+        let traceparent = webhook.as_ref().and_then(|delivery| delivery.traceparent);
         let row = tx.query_one(
-            "INSERT INTO app_builds (project,id,app,actor,key,expected_generation,commit_hash,source_sha256,webhook_integration,webhook_delivery,webhook_payload_sha256)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *",
-            &[&project.0, &id, &app.0, &principal, &key, &expected, &commit, &fingerprint, &integration, &delivery, &payload],
+            "INSERT INTO app_builds (project,id,app,actor,key,expected_generation,commit_hash,source_sha256,webhook_integration,webhook_delivery,webhook_payload_sha256,traceparent)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
+            &[&project.0, &id, &app.0, &principal, &key, &expected, &commit, &fingerprint, &integration, &delivery, &payload, &traceparent],
         ).await.map_err(sql_error)?;
         if integration == Some("github")
             && let Some(target) = source.github_reporting()
@@ -539,9 +540,16 @@ impl BuildStore for PostgresStore {
                         "UPDATE apps SET generation=$3, image=$4, state=1 WHERE project=$1 AND id=$2",
                         &[&project.0, &app, &generation, &image],
                     ).await.map_err(sql_error)?;
-                    let op =
-                        create_operation(&tx, project.0, app, principal, APP_DEPLOY, generation)
-                            .await?;
+                    let op = create_operation(
+                        &tx,
+                        project.0,
+                        app,
+                        principal,
+                        APP_DEPLOY,
+                        generation,
+                        claim.traceparent.as_deref(),
+                    )
+                    .await?;
                     Ok((image, op))
                 }
                 Err(error) if error.code == FailureCode::Unavailable => return Err(error),
@@ -616,7 +624,7 @@ impl BuildQueue for PostgresBuildQueue {
              UPDATE app_builds b SET state=2, attempts=attempts+1, lease_until=clock_timestamp()+interval '8 minutes'
              FROM next WHERE (b.project,b.id)=(next.project,next.id)
              RETURNING b.project,b.id,b.source_sha256,b.commit_hash,b.attempts,
-                       b.webhook_integration",
+                       b.webhook_integration,b.traceparent",
             &[&projects],
         ).await.map_err(sql_error)?;
         row.map(|row| {
@@ -627,6 +635,7 @@ impl BuildQueue for PostgresBuildQueue {
                 commit: row.try_get("commit_hash").map_err(sql_error)?,
                 attempt: row.try_get("attempts").map_err(sql_error)?,
                 webhook_integration: row.try_get("webhook_integration").map_err(sql_error)?,
+                traceparent: row.try_get("traceparent").map_err(sql_error)?,
             })
         })
         .transpose()

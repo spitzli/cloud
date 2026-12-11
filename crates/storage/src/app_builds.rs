@@ -10,6 +10,7 @@ pub struct WebhookDelivery<'a> {
     pub integration: &'a str,
     pub id: &'a str,
     pub payload_sha256: &'a str,
+    pub traceparent: Option<&'a str>,
 }
 
 #[async_trait::async_trait]

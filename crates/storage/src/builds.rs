@@ -311,6 +311,7 @@ pub struct BuildClaim {
     pub commit: String,
     pub attempt: i32,
     pub webhook_integration: Option<String>,
+    pub traceparent: Option<String>,
 }
 
 pub struct BuildAttemptLog {

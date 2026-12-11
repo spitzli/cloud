@@ -291,10 +291,12 @@ projects:
         .await?;
     admin.init_webhook_actor(project, app).await?;
     let digest = "a".repeat(64);
+    let traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
     let delivery = || WebhookDelivery {
         integration: "github",
         id: "github-report-delivery",
         payload_sha256: &digest,
+        traceparent: Some(traceparent),
     };
     let commit = "a".repeat(40);
     let accepted = store
@@ -328,6 +330,7 @@ projects:
     .await?;
 
     let claimed = builder.claim_build(&[project.0]).await?.unwrap();
+    assert_eq!(claimed.traceparent.as_deref(), Some(traceparent));
     let mut restarted = Reporter::new(client()?, target);
     restarted.origin = reporter.origin.clone();
     let running = queue.claim(project, target).await?.unwrap();
@@ -346,6 +349,14 @@ projects:
         )
         .await?
         .get::<_, i64>(0);
+    let queued_traceparent: Option<String> = db
+        .query_one(
+            "SELECT traceparent FROM operations WHERE project=$1 AND id=$2",
+            &[&project.0, &op],
+        )
+        .await?
+        .get(0);
+    assert_eq!(queued_traceparent.as_deref(), Some(traceparent));
     db.execute(
         "UPDATE operations SET state=5 WHERE project=$1 AND id=$2",
         &[&project.0, &op],

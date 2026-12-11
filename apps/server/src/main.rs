@@ -23,9 +23,6 @@ use server::{
     },
 };
 use tokio::sync::watch;
-use tracing_subscriber::{
-    Layer as _, filter::Targets, layer::SubscriberExt as _, util::SubscriberInitExt as _,
-};
 use wire::cloud::{AppId, OperationId, ProjectId};
 use wire::hosting::Capabilities;
 
@@ -49,17 +46,15 @@ fn connect_extensions(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let log_targets = env::var("RUST_LOG")
-        .ok()
-        .and_then(|value| value.parse::<Targets>().ok())
-        .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_filter(log_targets),
-        )
-        .init();
+    let telemetry = server::telemetry::initialize()?;
+    let result = run().await;
+    if let Some(provider) = telemetry {
+        let _ = tokio::task::spawn_blocking(move || provider.shutdown()).await;
+    }
+    result
+}
+
+async fn run() -> anyhow::Result<()> {
     let mut args = env::args().skip(1).peekable();
     let config_path = if args.next_if(|argument| argument == "--config").is_some() {
         Some(PathBuf::from(args.next().ok_or_else(|| {

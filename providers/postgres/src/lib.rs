@@ -529,8 +529,19 @@ impl ControlStore for PostgresStore {
                 (app, generation, snowflake::reserve(&tx).await?)
             }
         };
-        let operation =
-            insert_operation(&tx, project.0, app, principal, action, generation, ids).await?;
+        let operation = insert_operation(
+            &tx,
+            NewOperation {
+                project: project.0,
+                app,
+                actor: principal,
+                action,
+                generation,
+                ids,
+                traceparent: None,
+            },
+        )
+        .await?;
         tx.execute(
             &tx.prepare_cached(
                 "WITH receipt AS (
@@ -690,25 +701,51 @@ async fn create_operation(
     actor: i64,
     action: &str,
     generation: i64,
+    traceparent: Option<&str>,
 ) -> Result<i64> {
     let ids = snowflake::reserve(tx).await?;
-    insert_operation(tx, project, app, actor, action, generation, ids).await
+    insert_operation(
+        tx,
+        NewOperation {
+            project,
+            app,
+            actor,
+            action,
+            generation,
+            ids,
+            traceparent,
+        },
+    )
+    .await
+}
+
+struct NewOperation<'a> {
+    project: i64,
+    app: i64,
+    actor: i64,
+    action: &'a str,
+    generation: i64,
+    ids: [i64; 2],
+    traceparent: Option<&'a str>,
 }
 
 async fn insert_operation(
     tx: &deadpool_postgres::Transaction<'_>,
-    project: i64,
-    app: i64,
-    actor: i64,
-    action: &str,
-    generation: i64,
-    [operation, event]: [i64; 2],
+    NewOperation {
+        project,
+        app,
+        actor,
+        action,
+        generation,
+        ids: [operation, event],
+        traceparent,
+    }: NewOperation<'_>,
 ) -> Result<i64> {
     tx.execute(
         &tx.prepare_cached(
             "WITH accepted AS (
-                 INSERT INTO operations (project,id,app,actor,action,generation)
-                 VALUES ($1,$2,$3,$4,$5,$6)
+                 INSERT INTO operations (project,id,app,actor,action,generation,traceparent)
+                 VALUES ($1,$2,$3,$4,$5,$6,$8)
                  RETURNING project,id,state,attempts,failure
              )
              INSERT INTO outbox (project,operation,cursor,event_id,state,attempts,failure)
@@ -724,6 +761,7 @@ async fn insert_operation(
             &action,
             &generation,
             &event,
+            &traceparent,
         ],
     )
     .await

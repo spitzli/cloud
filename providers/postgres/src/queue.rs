@@ -95,7 +95,7 @@ impl JobStore for PostgresJobStore {
                 attempts=attempts+1, lease_until=clock_timestamp()+make_interval(secs=>$2::int)
              FROM next, apps a
              WHERE (o.project,o.id)=(next.project,next.id) AND (a.project,a.id)=(o.project,o.app)
-             RETURNING o.project,o.id,o.app,o.attempts,o.generation,o.action,o.state,o.provider_started,a.image,a.replicas,a.http_port,a.readiness_path").await.map_err(sql_error)?,
+             RETURNING o.project,o.id,o.app,o.attempts,o.generation,o.action,o.state,o.provider_started,o.traceparent,a.image,a.replicas,a.http_port,a.readiness_path").await.map_err(sql_error)?,
             &[&instance, &lease_seconds],
         ).await.map_err(sql_error)?;
         let Some(row) = row else {
@@ -115,6 +115,7 @@ impl JobStore for PostgresJobStore {
             }),
             delete: row.try_get::<_, &str>("action").map_err(sql_error)? == "apps.delete",
             provider_started: row.try_get("provider_started").map_err(sql_error)?,
+            traceparent: row.try_get("traceparent").map_err(sql_error)?,
             reconciling: row.try_get::<_, i32>("state").map_err(sql_error)?
                 == i32::from(OperationState::OutcomeUnknown),
         };

@@ -71,6 +71,7 @@ pub struct Job {
     pub delete: bool,
     pub provider_started: bool,
     pub reconciling: bool,
+    pub traceparent: Option<String>,
 }
 
 pub struct ResourceCompletion {
