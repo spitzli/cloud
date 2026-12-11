@@ -13,6 +13,10 @@ use ratatui::{
 
 use crate::auth::{self, Account};
 
+mod palette;
+pub(crate) use palette::Environment;
+use palette::{CommandView, Palette, Running};
+
 #[derive(Clone, Copy)]
 struct Theme {
     background: Color,
@@ -57,9 +61,10 @@ impl Theme {
     }
 }
 
-pub enum Action {
+enum Action {
     Close,
     Login,
+    Palette,
 }
 
 struct Dashboard {
@@ -164,6 +169,7 @@ impl Dashboard {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Ok(Some(Action::Close)),
             KeyCode::Char('n') => return Ok(Some(Action::Login)),
+            KeyCode::Char(':') => return Ok(Some(Action::Palette)),
             KeyCode::Char('/') => self.editing = true,
             KeyCode::Char('r') => self.refresh(auth::accounts(path)?),
             KeyCode::Down | KeyCode::Char('j') if count > 0 => {
@@ -375,9 +381,9 @@ fn draw(frame: &mut Frame<'_>, dashboard: &mut Dashboard, theme: Theme) {
     let keys = if dashboard.editing {
         " Enter apply   Esc clear"
     } else if inner.width >= 56 {
-        " ↑↓ Move   Enter Activate   n Sign in   r Reload   q Quit"
+        " ↑↓ Move   Enter Activate   : Commands   n Sign in   q Quit"
     } else {
-        " ↑↓ Move · Enter Select · n Login · q Quit"
+        " ↑↓ Move · : Commands · q Quit"
     };
     let mut lines = vec![Line::styled(keys, Style::new().fg(theme.muted))];
     if let Some(notice) = &dashboard.notice {
@@ -393,11 +399,12 @@ struct Terminal(DefaultTerminal);
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
         let _ = ratatui::try_restore();
     }
 }
 
-pub async fn open(path: &Path) -> anyhow::Result<Action> {
+pub async fn open(path: &Path, environment: &Environment) -> anyhow::Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "spitzli tui needs a terminal; use spitzli auth list for redirected output"
@@ -405,39 +412,81 @@ pub async fn open(path: &Path) -> anyhow::Result<Action> {
     let colors = std::env::var_os("NO_COLOR").is_none();
     let theme = if colors { Theme::COLOR } else { Theme::MONO };
     let mut dashboard = Dashboard::new(auth::accounts(path)?);
+    let mut palette = None::<Palette>;
+    let mut command = None::<CommandView>;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let interrupt = tokio::signal::ctrl_c();
     tokio::pin!(interrupt);
     let mut terminal =
         Terminal(ratatui::try_init().context("open the Spitzli terminal dashboard")?);
+    crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste)?;
     let mut terminal_events = EventStream::new();
 
     loop {
-        terminal
-            .0
-            .draw(|frame| draw(frame, &mut dashboard, theme))?;
+        terminal.0.draw(|frame| match (&command, &palette) {
+            (Some(command), _) => command.draw(frame, theme),
+            (_, Some(palette)) => palette.draw(frame, theme),
+            _ => draw(frame, &mut dashboard, theme),
+        })?;
+        let running = command.as_mut().and_then(|view| view.running.as_mut());
         let event = tokio::select! {
-            _ = terminate.recv() => return Ok(Action::Close),
+            _ = terminate.recv() => return Ok(()),
             result = &mut interrupt => {
                 result?;
-                return Ok(Action::Close);
+                return Ok(());
+            }
+            event = async {
+                match running {
+                    Some(running) => running.events.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(view) = &mut command { view.event(event); }
+                continue;
             }
             event = terminal_events.next() => event,
         };
         match event.transpose()? {
-            Some(Event::Key(key)) => {
-                if let Some(action) = dashboard.key(key, path)? {
-                    return Ok(action);
+            Some(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                if let Some(view) = &mut command {
+                    if view.key(key) {
+                        command = None;
+                        dashboard.refresh(auth::accounts(path)?);
+                    }
+                } else if let Some(input) = &mut palette {
+                    match input.key(key) {
+                        palette::Key::Stay => {}
+                        palette::Key::Close => palette = None,
+                        palette::Key::Run(args) => {
+                            command = Some(CommandView::new(Running::start(&args, environment)));
+                        }
+                    }
+                } else {
+                    match dashboard.key(key, path)? {
+                        Some(Action::Close) => return Ok(()),
+                        Some(Action::Palette) => palette = Some(Palette::new()),
+                        Some(Action::Login) => {
+                            command = Some(CommandView::new(Running::start(
+                                &["login".into()],
+                                environment,
+                            )));
+                        }
+                        None => {}
+                    }
                 }
             }
-            Some(Event::Paste(text)) if dashboard.editing => {
-                let remaining = 128_usize.saturating_sub(dashboard.filter.chars().count());
-                dashboard
-                    .filter
-                    .extend(text.chars().filter(|ch| !ch.is_control()).take(remaining));
-                dashboard.refilter(None);
+            Some(Event::Paste(text)) if command.is_none() => {
+                if let Some(input) = &mut palette {
+                    input.paste(&text);
+                } else if dashboard.editing {
+                    let remaining = 128_usize.saturating_sub(dashboard.filter.chars().count());
+                    dashboard
+                        .filter
+                        .extend(text.chars().filter(|ch| !ch.is_control()).take(remaining));
+                    dashboard.refilter(None);
+                }
             }
-            None => return Ok(Action::Close),
+            None => return Ok(()),
             _ => {}
         }
     }

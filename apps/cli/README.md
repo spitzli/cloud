@@ -55,6 +55,17 @@ move, `/` to filter, `Enter` to activate a session, `n` to sign in through the
 browser, and `q` to close the dashboard. Use `spitzli auth list --output json`
 for scripts. The dashboard also supports `NO_COLOR`.
 
+Press `:` in the dashboard to open the command palette. Type a command such as
+`apps list`, `config set project PROJECT_ID` or `deploy`, with the same options
+as in the CLI. Select a suggestion with the arrow keys, complete it with `Tab`,
+and use `F1` for the selected command's help. `Enter` runs the command and shows
+its output. Use `Ctrl+C` to cancel a running command and `Esc` to return after
+it finishes. Cancelling stops the local command. Operations Core has already
+accepted keep running. The palette uses the current CLI command tree and inherits the
+dashboard's explicitly configured account, endpoint, project and credential
+file. Commands execute directly. Shell pipelines and redirection belong in
+the normal terminal.
+
 The Cloud-owned project grants `customer-login` individually. An authorized
 Admin-organization account may sign in using the same identity and Admin MFA
 policy. The product token grants no Staff API access. Core still applies its

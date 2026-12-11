@@ -38,7 +38,7 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = Format::Text)]
     output: Format,
     /// Maximum time for a remote command, in seconds.
-    #[arg(long, global = true, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    #[arg(long, global = true, default_value_t = 120, env = "SPITZLI_TIMEOUT", value_parser = clap::value_parser!(u64).range(1..=3600))]
     timeout: u64,
     #[command(subcommand)]
     command: Commands,
@@ -433,17 +433,25 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                 "use spitzli auth list --output json for machine-readable output"
             );
             let path = auth::path(cli.session_file)?;
-            while let tui::Action::Login = tui::open(&path).await? {
-                login(
-                    LoginArgs::default(),
-                    Some(path.clone()),
-                    cli.endpoint.clone(),
-                    cli.ca_file.clone(),
-                    None,
-                    cli.output,
-                )
-                .await?;
+            let mut environment = tui::Environment::from([
+                ("SPITZLI_SESSION_FILE", path.as_os_str().to_owned()),
+                ("SPITZLI_TIMEOUT", cli.timeout.to_string().into()),
+            ]);
+            for (key, value) in [
+                ("SPITZLI_ENDPOINT", cli.endpoint.map(Into::into)),
+                ("SPITZLI_ACCOUNT", cli.account.map(Into::into)),
+                ("SPITZLI_PROJECT", cli.project.map(Into::into)),
+                ("SPITZLI_CA_FILE", cli.ca_file.map(PathBuf::into_os_string)),
+                (
+                    "SPITZLI_TOKEN_FILE",
+                    cli.token_file.map(PathBuf::into_os_string),
+                ),
+            ] {
+                if let Some(value) = value {
+                    environment.insert(key, value);
+                }
             }
+            tui::open(&path, &environment).await?;
             return Ok(0);
         }
         _ => {}
