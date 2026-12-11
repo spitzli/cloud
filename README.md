@@ -29,10 +29,14 @@ uses `postgres,runtime-adapters`; `fixture` adds the disposable provider.
 Docker and Kubernetes expose provider libraries and standalone executables.
 
 Configure `app_domains` to activate the
-[App Domains plugin](https://github.com/cloud-plugin/app-domains), pinned as
-the `plugins/app-domains` Git submodule.
-The API and `domain-route-worker` bind its hosting dependency to the active
-provider instance. An optional `hosting_instance` pins that installation. The
+[App Domains plugin](https://github.com/cloud-plugin/app-domains).
+App Domains, BuildKit, Docker, Kubernetes, RabbitMQ and Zitadel come from
+the exact commits in [plugins.lock.json](plugins.lock.json).
+Run `just plugin-sources` before using Cargo directly in a fresh checkout.
+The resolver prepares an ignored build directory. Make provider changes in
+their own repositories, then update the Core pin.
+The API and `domain-route-worker` bind App Domains to the active
+hosting provider instance. An optional `hosting_instance` pins that installation. The
 plugin checks the hosting v1 contract and the provider’s live `domain_routes`
 capability at startup. The browser demo uses `mode: reservations_only` to
 exercise hostname claims and DNS proofs with the fixture hosting provider.
@@ -49,7 +53,7 @@ Better Auth OIDC login by email code and matching Core/Console configuration.
 Requirements are Docker on Linux, Rust 1.98.1, Bun 1.4.3, Node 22+, PostgreSQL client tools, OpenSSL and Just.
 
 ```sh
-git submodule update --init --recursive
+just plugin-sources
 bun install --frozen-lockfile
 bunx --no-install playwright install --only-shell chromium
 just check
@@ -175,11 +179,11 @@ bun tools/distribution.ts build distribution.example.yml ./target/my-distributio
 ```
 
 The builder uses a temporary checkout of the selected Core commit and its
-pinned submodules. It emits the binaries, their configuration template,
+pinned plugin sources. It emits the binaries, their configuration template,
 process commands, Cargo lockfile, dependency license inventory, notices and
-SHA-256 checksums. The source archive includes the exact Core revision and its
-pinned submodules. See `SOURCE.md` in the bundle for the build command and
-source publication instructions.
+SHA-256 checksums. The source archive includes the exact Core revision and
+the materialized plugin sources needed to rebuild it. See `SOURCE.md`
+in the bundle for the build command and source publication instructions.
 Builds default to release mode. Use `--debug` for local verification. Set
 `revision` to the full Core SHA to require that exact checkout.
 

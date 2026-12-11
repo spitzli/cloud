@@ -72,7 +72,7 @@ event_queue:
 # three independent roles. The Operator API also requires operator_identity.
 # identity_plugins:
 #   login:
-#     manifest: providers/zitadel/plugin.yml
+#     manifest: .plugin-sources/zitadel/plugin.yml
 #     endpoint: https://zitadel-plugin.internal.example.com:8443
 #     token_file: /run/secrets/identity-provider-grpc
 #     issuer: https://auth.example.com

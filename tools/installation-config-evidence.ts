@@ -241,7 +241,7 @@ export async function testInstallationConfig(ctx: Context) {
     connection?.end();
     return connection !== undefined;
   });
-  const baseManifest = resolve('providers/zitadel/plugin.yml');
+  const baseManifest = resolve('.plugin-sources/zitadel/plugin.yml');
   const loginManifest = resolve(dir, 'identity-login-manifest.yml');
   writeFileSync(loginManifest, `${await Bun.file(baseManifest).text()}requires:
   - installation: issuer

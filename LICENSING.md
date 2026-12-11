@@ -14,8 +14,8 @@ component follows the table below and its own notices.
 | Independent plugins, vendor assets and upstream software | Their own licenses and notices, including [App Domains](https://github.com/cloud-plugin/app-domains/blob/main/LICENSE) and the Zitadel Login V2 material used by the login build |
 
 Other first-party files remain Apache-2.0 unless a file or component declares
-a separate license. Cargo's Apache-2.0 workspace default is retained for
-reusable crates and the App Domains submodule. Internal AGPL crates declare
+a separate license. Cargo's Apache-2.0 workspace default applies to
+reusable crates and the pinned App Domains source. Internal AGPL crates declare
 their license explicitly.
 
 ## Use, extend and distribute
@@ -32,7 +32,7 @@ redistributing. When conveying Core binaries or running a modified Core that
 users interact with over a network, follow the AGPL terms for providing the
 Corresponding Source. Release artifacts and hosted deployments need a source
 offer for the exact build, including required build scripts and pinned
-submodule material. Give recipients the applicable license texts and notices.
+plugin sources. Give recipients the applicable license texts and notices.
 
 The Greenfield beta will be the first Spitzli Cloud release. Ship the
 [project notice](NOTICE) or the component's own notice with each artifact,

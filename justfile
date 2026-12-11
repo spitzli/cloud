@@ -17,7 +17,10 @@ buf-public-push:
 docs-check:
     bun tools/docs-check.mjs
 
-check: contracts-check docs-check
+plugin-sources:
+    bun tools/plugin-sources.ts
+
+check: plugin-sources contracts-check docs-check
     cargo fmt --all -- --check
     cargo build --locked --workspace
     cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -29,75 +32,75 @@ check: contracts-check docs-check
     bun run lint
     bun test
 
-test-api:
+test-api: plugin-sources
     cargo build --locked --workspace
     bun tools/sandbox.ts test
 
-test-rollout previous="":
+test-rollout previous="": plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rollout {{quote(previous)}}
 
-test-zitadel: extension-descriptor
+test-zitadel: plugin-sources extension-descriptor
     cargo build --locked -p server
     cargo build --locked -p m5-project-status-provider
     bun tools/sandbox.ts zitadel
 
-test-identity-zitadel:
+test-identity-zitadel: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts identity-zitadel
 
-demo:
+demo: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts serve
 
-demo-ui:
+demo-ui: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts demo-ui
 
-test-demo-ui:
+test-demo-ui: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts demo-ui --test
 
-demo-console:
+demo-console: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts demo-console
 
-baseline:
+baseline: plugin-sources
     cargo build --locked -p server --no-default-features --features postgres,runtime-adapters --target-dir target/minimal
     bun tools/sandbox.ts baseline
 
 bundle: contracts-check docs-check
     bash tools/bundle.sh
 
-test-docker:
+test-docker: plugin-sources
     cargo build --locked --workspace
     bun tools/sandbox.ts docker
 
-test-database-queue:
+test-database-queue: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts database-queue
 
-test-rabbitmq:
+test-rabbitmq: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rabbitmq
 
 test-file-storage:
     bash tools/test-file-storage.sh
 
-test-dragonfly:
+test-dragonfly: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts dragonfly
     bun tools/sandbox.ts dragonfly-tls
 
-bench-postgres:
+bench-postgres: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts postgres-load
 
-bench-workers:
+bench-workers: plugin-sources
     cargo build --locked --release -p server
     bun tools/sandbox.ts postgres-workers
 
-bench-sustained lanes="1":
+bench-sustained lanes="1": plugin-sources
     cargo build --locked --release -p server
     bun tools/sandbox.ts postgres-sustained {{lanes}}
 
@@ -105,23 +108,23 @@ extension-descriptor:
     mkdir -p target
     node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts"},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
 
-bundle-extension: bundle extension-descriptor
+bundle-extension: plugin-sources bundle extension-descriptor
     cargo build --locked -p server
     bun tools/bundle-extension.mjs
 
-test-extension: extension-descriptor
+test-extension: plugin-sources extension-descriptor
     cargo build --locked -p server
     target/debug/server validate-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin
     cargo build --locked -p m5-project-status-provider -p spitzli-cli
     bun tools/sandbox.ts extension
     bun tools/sandbox.ts extension-private
 
-test-config: extension-descriptor
+test-config: plugin-sources extension-descriptor
     cargo build --locked -p server -p m5-project-status-provider -p zitadel-identity-provider
     bun tools/sandbox.ts installation-config
 
 # Validate, install, configure and call a plugin from a separate checkout, such as spitzli/cloud-plugin-template.
-test-plugin dir provider:
+test-plugin dir provider: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts plugin {{quote(dir)}} {{quote(provider)}}
 
@@ -133,10 +136,10 @@ kubernetes-sandbox:
     KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube start --profile spitzli-dev --driver=docker --container-runtime=containerd --cpus=2 --memory=3072 --keep-context --kubernetes-version=v1.35.1 --insecure-registry=localhost:5000
     KUBECONFIG="$PWD/target/spitzli-dev/admin.kubeconfig" minikube addons enable registry --profile spitzli-dev
 
-test-kubernetes: kubernetes-sandbox
+test-kubernetes: plugin-sources kubernetes-sandbox
     cargo build --locked --workspace
     bun tools/sandbox.ts kubernetes
 
-test-domain-routing: kubernetes-sandbox
+test-domain-routing: plugin-sources kubernetes-sandbox
     cargo build --locked --workspace
     bun tools/sandbox.ts domain-routing

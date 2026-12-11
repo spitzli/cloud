@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import { archiveSource, copyDependencyNotices } from './distribution-source.js';
+import { preparePluginSources, readPluginLock, sourceDirectory } from './plugin-sources.js';
 
 const root = resolve(import.meta.dir, '..');
 
@@ -71,7 +72,8 @@ function distribution(input: unknown) {
     ...(files ? [{ name: 'file-cleanup', command: ['server', 'file-cleanup-worker'], replicas: 1 }] : []),
     ...(provider ? [{ name: 'hosting-provider', command: [provider], replicas: 1 }] : []),
   ];
-  return { revision, hosting, cache, queue, app_domains: domains, domain_routes: hosting.startsWith('kubernetes-') || externalRoutes, zitadel, files, features, provider, roles };
+  const plugin_sources = readPluginLock(root).lock.plugins;
+  return { revision, plugin_sources, hosting, cache, queue, app_domains: domains, domain_routes: hosting.startsWith('kubernetes-') || externalRoutes, zitadel, files, features, provider, roles };
 }
 
 const save = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
@@ -102,7 +104,7 @@ async function build(plan: ReturnType<typeof distribution>, output: string, prof
   let staging: string | undefined;
   try {
     run(root, 'git', ['worktree', 'add', '--detach', checkout, plan.revision]);
-    run(checkout, 'git', ['submodule', 'update', '--init', '--recursive'], false);
+    const plugins = preparePluginSources(checkout);
     staging = mkdtempSync(join(dirname(output), '.spitzli-dist-'));
     const buildKey = createHash('sha256')
       .update(JSON.stringify([plan.revision, plan.features, plan.provider]))
@@ -147,24 +149,23 @@ esac
     for (const file of ['Cargo.lock', 'LICENSE', 'NOTICE', 'LICENSING.md']) cpSync(join(checkout, file), join(staging, file));
     cpSync(join(checkout, 'LICENSES/Apache-2.0.txt'), join(staging, 'LICENSE-Apache-2.0'));
     cpSync(join(checkout, 'crates/maylily/LICENSE'), join(staging, 'LICENSE-Maylily-MIT'));
-    if (plan.app_domains) cpSync(join(checkout, 'plugins/app-domains/NOTICE'), join(staging, 'NOTICE-App-Domains'));
+    if (plan.app_domains) cpSync(join(checkout, sourceDirectory, 'app-domains', 'NOTICE'), join(staging, 'NOTICE-App-Domains'));
     writeFileSync(join(staging, 'dependencies.txt'), run(checkout, 'cargo', ['tree', ...cargoArgs, '-e', 'normal', '--prefix', 'indent']) + '\n');
     const source = `spitzli-cloud-source-${plan.revision}.tar.gz`;
-    const sourceRevisions = archiveSource(checkout, plan.revision, scratch, join(staging, source));
+    const sourceRevisions = archiveSource(checkout, plan.revision, scratch, join(staging, source), plugins);
     copyDependencyNotices(checkout, staging, cargoArgs);
     const buildArgs = ['cargo', 'build', ...cargoArgs, ...(profile === 'release' ? ['--release'] : [])];
     save(join(staging, 'distribution.lock.json'), {
       ...plan, build_profile: profile, build_args: buildArgs,
       toolchain: run(checkout, 'rustc', ['-vV']),
       source_archive: source, source_revisions: sourceRevisions,
-      submodules: run(checkout, 'git', ['submodule', 'status', '--recursive']).split('\n').map(line => line.trim()).filter(Boolean),
     });
     writeFileSync(join(staging, 'SOURCE.md'), `# Source for this distribution
 
 Core revision: \`${plan.revision}\`.
 
-The \`${source}\` archive contains the committed source, pinned
-submodule material, licenses and tracked build inputs. The lockfile
+The \`${source}\` archive contains the committed source, pinned plugin
+sources, licenses and build inputs. The lockfile
 in the archive pins dependencies and \`distribution.lock.json\`
 records the exact part of the workspace that was built.
 

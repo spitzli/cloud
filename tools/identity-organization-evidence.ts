@@ -108,7 +108,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
       operator_identity: operatorIdentity,
       identity_plugins: {
         'fixture-directory': {
-          manifest: resolve('providers/zitadel/plugin.yml'),
+          manifest: resolve('.plugin-sources/zitadel/plugin.yml'),
           endpoint: `http://127.0.0.1:${grpcPort}`, issuer, token_file: grpcToken,
         },
       },

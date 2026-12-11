@@ -4,8 +4,9 @@ Greenfield development happens on [`feat/refactor`](https://github.com/spitzli/c
 Use that branch as the base for Greenfield changes.
 
 ```sh
-git clone --branch feat/refactor --recurse-submodules https://github.com/spitzli/cloud.git
+git clone --branch feat/refactor https://github.com/spitzli/cloud.git
 cd cloud
+just plugin-sources
 bun install --frozen-lockfile
 bunx --no-install playwright install --only-shell chromium
 just check

@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { sourceDirectory } from './plugin-sources.js';
 
 function command(cwd: string, executable: string, args: string[]): string {
   const result = spawnSync(executable, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
@@ -9,32 +10,25 @@ function command(cwd: string, executable: string, args: string[]): string {
   return result.stdout;
 }
 
-type Revision = { path: string; commit: string };
+type Revision = { path: string; commit: string; repository?: string };
 
-export function archiveSource(checkout: string, revision: string, scratch: string, output: string): Revision[] {
+export function archiveSource(checkout: string, revision: string, scratch: string, output: string, plugins: Revision[] = []): Revision[] {
   const content = join(scratch, 'source-content');
   const top = `spitzli-cloud-${revision}`;
   mkdirSync(join(content, top), { recursive: true, mode: 0o755 });
   const part = join(scratch, 'git-archive.tar');
-  const revisions: Revision[] = [];
-
-  function exportCommit(repo: string, path: string, commit: string) {
-    if (command(repo, 'git', ['rev-parse', 'HEAD']).trim() !== commit) {
-      throw new Error(`Source revision mismatch for ${path}`);
-    }
-    revisions.push({ path, commit });
-    const prefix = path === '.' ? top : `${top}/${path}`;
-    command(repo, 'git', ['archive', '--format=tar', `--prefix=${prefix}/`, `--output=${part}`, commit]);
-    command(content, 'tar', ['-xf', part, '--no-same-owner']);
-    for (const entry of command(repo, 'git', ['ls-tree', '-rz', commit]).split('\0')) {
-      const match = /^160000 commit ([a-f0-9]{40})\t([^]+)$/.exec(entry);
-      if (!match) continue;
-      const childPath = match[2]!;
-      exportCommit(join(repo, childPath), path === '.' ? childPath : `${path}/${childPath}`, match[1]!);
-    }
+  if (command(checkout, 'git', ['rev-parse', 'HEAD']).trim() !== revision) {
+    throw new Error('Core source revision mismatch');
   }
-
-  exportCommit(checkout, '.', revision);
+  if (command(checkout, 'git', ['ls-tree', '-rz', revision]).split('\0').some(entry => entry.startsWith('160000 '))) {
+    throw new Error('External source must be materialized from plugins.lock.json');
+  }
+  command(checkout, 'git', ['archive', '--format=tar', `--prefix=${top}/`, `--output=${part}`, revision]);
+  command(content, 'tar', ['-xf', part, '--no-same-owner']);
+  if (plugins.length) {
+    cpSync(join(checkout, sourceDirectory), join(content, top, sourceDirectory), { recursive: true, errorOnExist: true });
+  }
+  const revisions: Revision[] = [{ path: '.', commit: revision }, ...plugins];
   writeFileSync(join(content, top, 'SOURCE-REVISIONS.json'), JSON.stringify(revisions, null, 2) + '\n', { flag: 'wx' });
   command(content, 'tar', [
     '--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',

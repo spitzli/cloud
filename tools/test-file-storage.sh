@@ -3,6 +3,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+bun tools/plugin-sources.ts
 cargo test --locked -p spitzli-file-storage
 cargo test --locked -p server --features file-storage --lib storage::files::tests
 tmp="$(mktemp -d)"
