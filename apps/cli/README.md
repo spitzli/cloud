@@ -71,9 +71,11 @@ Admin-organization account may sign in using the same identity and Admin MFA
 policy. The product token grants no Staff API access. Core still applies its
 project permissions.
 
-Hosted sign-in works before a Core endpoint is configured. For remote
-commands, sign in with `--endpoint` or `SPITZLI_ENDPOINT` set to the Core gRPC
-installation that has been configured for the Spitzli Cloud API audience. Use
+Hosted accounts default to `https://api.spitzli.cloud`, including accounts
+saved before the default existed. Remote commands at that origin probe for
+Core gRPC without sending the saved token while the public API is being
+rolled out. For testing another Core, sign in with `--endpoint` or
+`SPITZLI_ENDPOINT` set to that installation. Use
 `CLOUD_API_AUDIENCE=403471831660495035` and an explicit `api_clients` list
 containing `403471924639826107` for a CLI-specific Staging profile. A custom
 issuer requires an explicit `--issuer`, `--client-id` and `--endpoint`.

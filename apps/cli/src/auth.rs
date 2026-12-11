@@ -19,6 +19,7 @@ use crate::{Format, auth_callback::CallbackFlow, output};
 const MAX_FILE_BYTES: usize = 256 * 1024;
 
 pub const HOSTED_ISSUER: &str = "https://auth.spitzli.cloud";
+pub const HOSTED_ENDPOINT: &str = "https://api.spitzli.cloud/";
 pub const HOSTED_CLIENT: &str = "403471924639826107";
 pub const HOSTED_SCOPE: &str =
     "openid email profile urn:zitadel:iam:org:project:id:403471831660495035:aud";
@@ -78,6 +79,13 @@ pub struct Account {
 impl Session {
     fn label(&self) -> &str {
         self.email.as_deref().unwrap_or(&self.subject)
+    }
+
+    fn effective_endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref().or_else(|| {
+            let issuer = self.issuer.strip_suffix('/').unwrap_or(&self.issuer);
+            (issuer == HOSTED_ISSUER && self.client_id == HOSTED_CLIENT).then_some(HOSTED_ENDPOINT)
+        })
     }
 }
 
@@ -194,9 +202,9 @@ pub fn load(
         session.expires_at > now()?,
         "saved session expired; run spitzli auth login again"
     );
-    let bound = session.endpoint.as_deref().context(
-        "login is saved, but this profile has no configured Core endpoint; sign in with --endpoint once Staging is ready",
-    )?;
+    let bound = session
+        .effective_endpoint()
+        .context("this profile has no configured Core endpoint; sign in with --endpoint")?;
     if let Some(endpoint) = endpoint {
         ensure!(
             origin(endpoint)?.as_str() == bound,
@@ -248,7 +256,7 @@ pub fn accounts(path: &Path) -> anyhow::Result<Vec<Account>> {
             account: session.label().to_owned(),
             active: store.active.as_deref() == Some(id.as_str()),
             expired: session.expires_at <= timestamp,
-            endpoint: session.endpoint,
+            endpoint: session.effective_endpoint().map(str::to_owned),
             issuer: session.issuer,
             id,
         })
@@ -568,4 +576,35 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
 
 fn valid_identity_value(value: &str) -> bool {
     (1..=512).contains(&value.len()) && !value.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn endpointless_hosted_profiles_get_the_default_and_custom_bindings_stay_explicit() {
+        let mut session = Session {
+            endpoint: None,
+            access_token: "fixture".into(),
+            expires_at: 0,
+            issuer: format!("{HOSTED_ISSUER}/"),
+            subject: "fixture".into(),
+            client_id: HOSTED_CLIENT.into(),
+            email: None,
+            selection: Selection::default(),
+        };
+        assert_eq!(session.effective_endpoint(), Some(HOSTED_ENDPOINT));
+        session.endpoint = Some("https://staging.example.test/".into());
+        assert_eq!(
+            session.effective_endpoint(),
+            Some("https://staging.example.test/")
+        );
+        session.endpoint = None;
+        session.client_id = "another-client".into();
+        assert_eq!(session.effective_endpoint(), None);
+        session.client_id = HOSTED_CLIENT.into();
+        session.issuer = "https://self-hosted.example.test/".into();
+        assert_eq!(session.effective_endpoint(), None);
+    }
 }

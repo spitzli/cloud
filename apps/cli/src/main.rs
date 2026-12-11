@@ -172,6 +172,24 @@ impl Context {
             .map_err(|_| Status::deadline_exceeded("RPC timed out"))?
     }
 
+    async fn check_hosted_api(&self) -> anyhow::Result<()> {
+        // Check for the public Core method without attaching the stored bearer.
+        // The official origin can still serve the legacy API during rollout.
+        let timeout = self.request_timeout().min(Duration::from_secs(5));
+        let mut probe = tonic::Request::new(v1::ListAppsRequest::default());
+        probe.set_timeout(timeout);
+        let result = tokio::time::timeout(timeout, self.client.apps().list_apps(probe)).await;
+        ensure!(
+            matches!(result, Ok(Err(ref status))
+                if status.code() == tonic::Code::Unauthenticated
+                    && spitzli_cloud_sdk::failure(status).is_some_and(|failure|
+                        failure.code() == v1::FailureCode::Unauthenticated)),
+            "Spitzli Core gRPC is not available at {}; try again when the hosted API is ready",
+            auth::HOSTED_ENDPOINT
+        );
+        Ok(())
+    }
+
     fn print(&self, value: &impl output::Human) -> anyhow::Result<()> {
         output::print(self.output, value)
     }
@@ -493,6 +511,9 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
         output: cli.output,
         deadline,
     };
+    if spitzli_cloud_sdk::origin(&endpoint)?.as_str() == auth::HOSTED_ENDPOINT {
+        ctx.check_hosted_api().await?;
+    }
     match cli.command {
         Commands::Cloud(command) => command.run(&ctx).await?,
         Commands::ExtensionRead(invocation) => invocation.run(&ctx).await?,
