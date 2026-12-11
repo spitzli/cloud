@@ -11,8 +11,13 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+cache.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+dragonfly-cache-provider = { path = "../../providers/dragonfly" }
+spitzli-memory-cache = { path = "../../providers/memory-cache" }

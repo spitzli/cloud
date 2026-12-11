@@ -15,3 +15,40 @@ the host supports a separately qualified remote TLS configuration.
 See the [Project Status provider](../../examples/m5-project-status/provider/src/main.rs)
 for the first implementation and `just test-extension-sdk` for its Core,
 generated SDK and CLI qualification.
+
+## Plugin cache
+
+Inject an `Arc<dyn Cache>` into `PluginCache::new` when you start the
+plugin. Use a private `MemoryCache` for one process or an operator-provided
+`DragonflyCache` for data shared by replicas of the same installation.
+Both use the same Rust API.
+
+```rust
+use spitzli_plugin_host::cache::PluginCache;
+use std::time::Duration;
+
+let cache = PluginCache::new(backend, "production", "example.backup.v1", "default")?;
+let project = cache.project(authorized_project_id)?;
+project.put("summary", summary_bytes, Duration::from_secs(30)).await?;
+let cached = project.get("summary", 16 * 1024).await?;
+project.delete("summary").await?;
+```
+
+Set the deployment, plugin and installation names from trusted configuration.
+Use `project()` with the project already authorized for the current request.
+Use `installation()` for shared values such as public provider metadata. Keys
+include the deployment, plugin, installation and scope. On a miss or backend
+failure, reconstruct the value from its source. For updates, commit to that
+source before invalidating cached results. Concurrent readers can still refill
+an old value, so use versioned keys when freshness must track a specific
+resource revision.
+
+An external process can bypass the Rust wrapper with its raw credentials.
+On Dragonfly, provision a separate account for the plugin. Restrict its key
+pattern to its `PluginCache::prefix()` plus `*` and its data commands to
+`GETRANGE`, `SET` and `DEL`. Allow only the client handshake commands needed
+by your Redis client and verify that the account cannot access Core or another
+installation. If the process must be isolated from other tenants, use a
+separate account scoped to the project's `project:<id>:` prefix and a separate
+process for that tenant. The host still checks permissions before using cached
+results. Provision cache credentials separately from the Core JWKS credential.

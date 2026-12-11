@@ -59,6 +59,7 @@ event_queue:
 #   backend: dragonfly
 #   url: redis://127.0.0.1:6379/0
 #   password_file: /run/secrets/dragonfly-password
+#   integrity_key_file: /run/secrets/jwks-cache-integrity-key # 32 random raw bytes, shared by Core replicas
 
 # Optional trusted identity provider. The same installation may serve all
 # three independent roles. The Operator API also requires operator_identity.

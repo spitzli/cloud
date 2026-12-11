@@ -5727,6 +5727,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "cache",
+ "dragonfly-cache-provider",
+ "spitzli-memory-cache",
  "subtle",
  "tokio",
  "tokio-stream",

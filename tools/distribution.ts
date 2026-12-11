@@ -109,7 +109,7 @@ async function build(plan: ReturnType<typeof distribution>, output: string, prof
     for (const file of files) cpSync(join(target, profile, file), join(staging, file), { errorOnExist: true });
     const baseConfig = {
       database: { backend: 'postgres' },
-      cache: plan.cache === 'memory' ? { backend: 'memory' } : { backend: 'dragonfly', url: 'rediss://cache.example.net:6379/0', password_file: '/run/secrets/spitzli-cache' },
+      cache: plan.cache === 'memory' ? { backend: 'memory' } : { backend: 'dragonfly', url: 'rediss://cache.example.net:6379/0', password_file: '/run/secrets/spitzli-cache', integrity_key_file: '/run/secrets/jwks-cache-integrity-key' },
       event_queue: plan.queue === 'database' ? { backend: 'database' } : { backend: 'rabbitmq', queue: 'spitzli-plugin-events', uri_file: '/run/secrets/spitzli-rabbitmq' },
       ...(plan.app_domains ? { app_domains: { dns_resolver: '127.0.0.1:53' } } : {}),
     };

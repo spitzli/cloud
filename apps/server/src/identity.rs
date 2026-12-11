@@ -13,7 +13,6 @@ use jwks::JwksCache;
 use reqwest::Url;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 
 use crate::domain::{Error, Result};
@@ -125,7 +124,6 @@ struct Verifier {
     discovery: Url,
     http: reqwest::Client,
     keys: JwksCache,
-    refresh: Mutex<()>,
 }
 
 #[derive(Deserialize)]
@@ -513,12 +511,12 @@ impl Verifier {
             .timeout(Duration::from_secs(3))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        let keys = JwksCache::new(cache, &issuer);
         Ok(Self {
             issuer,
             discovery,
             http,
-            keys: JwksCache::new(cache),
-            refresh: Mutex::new(()),
+            keys,
         })
     }
 
@@ -613,25 +611,19 @@ impl Verifier {
     }
 
     async fn key_set(&self) -> Result<Arc<JwkSet>> {
-        if let Some(keys) = self.keys.get(&self.issuer).await {
-            return Ok(keys);
-        }
-        let _refresh = self.refresh.lock().await;
-        if let Some(keys) = self.keys.get(&self.issuer).await {
-            return Ok(keys);
-        }
-
-        let discovery: Discovery = self.load(self.discovery.clone()).await?;
-        let jwks = Url::parse(&discovery.jwks_uri).map_err(|_| FailureCode::Unavailable)?;
-        if discovery.issuer != self.issuer
-            || !allowed_url(&jwks)
-            || jwks.origin() != self.discovery.origin()
-        {
-            return Err(FailureCode::Unavailable.into());
-        }
-        let keys = Arc::new(self.load(jwks).await?);
-        self.keys.put(&self.issuer, &keys).await;
-        Ok(keys)
+        self.keys
+            .resolve(|| async {
+                let discovery: Discovery = self.load(self.discovery.clone()).await?;
+                let jwks = Url::parse(&discovery.jwks_uri).map_err(|_| FailureCode::Unavailable)?;
+                if discovery.issuer != self.issuer
+                    || !allowed_url(&jwks)
+                    || jwks.origin() != self.discovery.origin()
+                {
+                    return Err(FailureCode::Unavailable.into());
+                }
+                self.load(jwks).await
+            })
+            .await
     }
 
     async fn load<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<T> {

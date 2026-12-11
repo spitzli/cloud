@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
@@ -709,12 +710,15 @@ try {
       cacheUrl.password = password;
       const config = resolve(dir, 'cloud.yml');
       const passwordFile = 'dragonfly-password';
+      const integrityFile = 'cache-integrity-key';
       writeFileSync(resolve(dir, passwordFile), password + '\n', { mode: 0o600 });
+      writeFileSync(resolve(dir, integrityFile), randomBytes(32), { mode: 0o600 });
       writeFileSync(config, [
         'cache:',
         '  backend: dragonfly',
         `  url: ${endpoint}`,
         `  password_file: ${passwordFile}`,
+        `  integrity_key_file: ${integrityFile}`,
       ].join('\n') + '\n', { mode: 0o600 });
       const cacheOptions = {
         autoReconnect: false,
@@ -760,16 +764,61 @@ try {
         const expired = await fetch(second + location, { headers: { authorization: `Bearer ${test.TEST_EXPIRED_TOKEN}` } });
         if (expired.status !== 401) throw new Error('Cache allowed an expired token');
 
+        const pluginPrefix = 'spitzli:plugin-cache:v1:test:example.backup.v1:default:';
+        const pluginUrl = new URL(cacheUrl);
+        pluginUrl.username = 'plugin-backup';
+        pluginUrl.password = randomBytes(24).toString('hex');
+        await cache.send('ACL', ['SETUSER', pluginUrl.username, 'on', `>${pluginUrl.password}`,
+          `~${pluginPrefix}*`, '+GETRANGE', '+SET', '+DEL']);
+        await launch([
+          'cargo', 'test', '--locked', '-p', 'spitzli-plugin-host',
+          'dragonfly_plugin_credential_cannot_escape_its_scope', '--', '--ignored',
+        ], {
+          SPITZLI_TEST_PLUGIN_CACHE_URL: pluginUrl.toString(),
+          SPITZLI_TEST_CORE_CACHE_KEY: cacheKey,
+          ...(encrypted ? { SSL_CERT_FILE: trust } : {}),
+        }, true);
+        const plugin = new Bun.RedisClient(pluginUrl.toString(), cacheOptions);
+        try {
+          await assert.rejects(plugin.send('SCAN', ['0']), /permission/i);
+          await assert.rejects(plugin.send('FLUSHALL', []), /permission/i);
+        } finally {
+          plugin.close();
+        }
+
         issuer.setAvailable(true);
-        await cache.set(cacheKey, 'invalid-key-set');
-        if ((await fetch(second + location, { headers })).status !== 200) {
-          throw new Error('Corrupt cache entry did not fall back to the issuer');
+        const issuerReply = await fetch(issuer.origin + '/jwks');
+        assert.equal(issuerReply.status, 200);
+        const forged = JSON.stringify({
+          issuer: issuer.origin, issued_ms: Date.now() - 1, expires_ms: Date.now() + 10_000,
+          keys: await issuerReply.json() as unknown,
+        });
+        await cache.set(cacheKey, forged);
+        issuer.setAvailable(false);
+        const coldCore = async (label: string) => {
+          const listen = await port();
+          const base = `http://127.0.0.1:${listen}`;
+          await launchCore(listen);
+          await until(`Core with ${label}`, async () => (await fetch(base + '/healthz')).ok);
+          return base;
+        };
+        const corrupt = await coldCore('an unsigned shared cache entry');
+        if ((await fetch(corrupt + location, { headers })).status !== 503) {
+          throw new Error('Cold Core accepted an unsigned signing-key record');
         }
+        issuer.setAvailable(true);
+        await until('issuer refresh after an unsigned cache entry', async () =>
+          (await fetch(corrupt + location, { headers })).status === 200);
         run(['docker', 'stop', '-t', '3', dragonfly], {}, true);
-        if ((await fetch(second + location, { headers })).status !== 200) {
-          throw new Error('Core did not fall back to the issuer after Dragonfly stopped');
+        const offline = await coldCore('the shared cache offline');
+        if ((await fetch(offline + location, { headers })).status !== 200) {
+          throw new Error('Cold Core did not fall back to the issuer after Dragonfly stopped');
         }
-        log(`Dragonfly (${encrypted ? 'TLS' : 'loopback'}) verified: shared issuer keys, bounded TTL, expired token denied and fallback on corruption or outage`);
+        issuer.setAvailable(false);
+        if ((await fetch(offline + location, { headers })).status !== 200) {
+          throw new Error('Local JWKS did not cover a simultaneous cache and issuer outage');
+        }
+        log(`Dragonfly (${encrypted ? 'TLS' : 'loopback'}) verified: shared issuer keys, bounded TTL, record integrity, ACL isolation, expired token denial and fallback`);
       } finally {
         cache.close();
       }

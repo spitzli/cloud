@@ -1,3 +1,6 @@
+#[cfg(feature = "dragonfly")]
+mod jwks_cache;
+
 use std::{collections::BTreeMap, fs, io::Read as _, path::Path, sync::Arc};
 #[cfg(feature = "zitadel")]
 use zitadel_identity_provider::management::ManagementConfig;
@@ -79,6 +82,7 @@ enum CacheConfig {
     Dragonfly {
         url: String,
         password_file: PathBuf,
+        integrity_key_file: PathBuf,
     },
 }
 
@@ -135,8 +139,14 @@ impl Config {
             })?;
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
         #[cfg(feature = "dragonfly")]
-        if let Some(CacheConfig::Dragonfly { password_file, .. }) = &mut config.cache {
+        if let Some(CacheConfig::Dragonfly {
+            password_file,
+            integrity_key_file,
+            ..
+        }) = &mut config.cache
+        {
             *password_file = directory.join(&*password_file);
+            *integrity_key_file = directory.join(&*integrity_key_file);
         }
         #[cfg(feature = "rabbitmq")]
         if let Some(EventQueue::Rabbitmq(queue)) = &mut config.event_queue {
@@ -187,9 +197,15 @@ impl Config {
         match &self.cache {
             None | Some(CacheConfig::Memory {}) => Ok(Arc::new(MemoryCache::default())),
             #[cfg(feature = "dragonfly")]
-            Some(CacheConfig::Dragonfly { url, password_file }) => {
+            Some(CacheConfig::Dragonfly {
+                url,
+                password_file,
+                integrity_key_file,
+            }) => {
                 let url = dragonfly_url(url, password_file)?;
-                Ok(Arc::new(DragonflyCache::new(url.as_str())?))
+                let key = cache_integrity_key(integrity_key_file)?;
+                let backend = Arc::new(DragonflyCache::new(url.as_str())?);
+                Ok(Arc::new(jwks_cache::SignedCache::new(backend, key)))
             }
         }
     }
@@ -222,6 +238,19 @@ pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
         })
         .collect::<serde_json::Map<_, _>>();
     Ok(settings.into())
+}
+
+#[cfg(feature = "dragonfly")]
+fn cache_integrity_key(path: &Path) -> anyhow::Result<[u8; 32]> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .context("open cache.integrity_key_file")?
+        .take(33)
+        .read_to_end(&mut bytes)
+        .context("read cache.integrity_key_file")?;
+    bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("cache.integrity_key_file must contain exactly 32 raw bytes"))
 }
 
 #[cfg(feature = "dragonfly")]
@@ -300,7 +329,7 @@ projects:
     #[test]
     fn config_selects_a_backend_and_rejects_unknown_fields() {
         #[cfg(feature = "dragonfly")]
-        let config: Config = yaml_serde::from_str("cache:\n  backend: dragonfly\n  url: redis://127.0.0.1:6379/0\n  password_file: cache-password").unwrap();
+        let config: Config = yaml_serde::from_str("cache:\n  backend: dragonfly\n  url: redis://127.0.0.1:6379/0\n  password_file: cache-password\n  integrity_key_file: cache-integrity-key").unwrap();
         #[cfg(feature = "dragonfly")]
         assert!(matches!(config.cache, Some(CacheConfig::Dragonfly { .. })));
         let example: Config =

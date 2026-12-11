@@ -1,5 +1,7 @@
 //! Shared private runtime for plugins with Tonic services and Axum HTTP probes.
 
+pub mod cache;
+
 use anyhow::ensure;
 use axum::{
     http::{Request as HttpRequest, Response as HttpResponse},

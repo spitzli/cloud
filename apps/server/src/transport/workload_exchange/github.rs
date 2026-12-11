@@ -10,7 +10,6 @@ use jsonwebtoken::{
     jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
 use serde::Deserialize;
-use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 
 use crate::{
@@ -26,7 +25,6 @@ const MAX_TOKEN_AGE_SECONDS: i64 = 300;
 pub(super) struct Verifier {
     client: reqwest::Client,
     keys: JwksCache,
-    refresh: Mutex<()>,
 }
 
 #[derive(Deserialize)]
@@ -50,15 +48,14 @@ impl Verifier {
                 .connect_timeout(Duration::from_secs(1))
                 .timeout(Duration::from_secs(2))
                 .build()?,
-            keys: JwksCache::new(cache),
-            refresh: Mutex::new(()),
+            keys: JwksCache::new(cache, GITHUB_ISSUER),
         })
     }
 
     #[cfg(test)]
     pub(super) async fn with_test_keys(keys: Arc<JwkSet>) -> anyhow::Result<Self> {
         let verifier = Self::new(Arc::new(spitzli_memory_cache::MemoryCache::default()))?;
-        verifier.keys.put(GITHUB_ISSUER, &keys).await;
+        verifier.keys.store((*keys).clone()).await?;
         Ok(verifier)
     }
 
@@ -129,13 +126,10 @@ impl Verifier {
     }
 
     async fn key_set(&self) -> Result<Arc<JwkSet>> {
-        if let Some(keys) = self.keys.get(GITHUB_ISSUER).await {
-            return Ok(keys);
-        }
-        let _refresh = self.refresh.lock().await;
-        if let Some(keys) = self.keys.get(GITHUB_ISSUER).await {
-            return Ok(keys);
-        }
+        self.keys.resolve(|| self.fetch_keys()).await
+    }
+
+    async fn fetch_keys(&self) -> Result<JwkSet> {
         let mut response = self
             .client
             .get(JWKS_URL)
@@ -154,13 +148,7 @@ impl Verifier {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let keys: JwkSet = serde_json::from_slice(&bytes).map_err(|_| FailureCode::Unavailable)?;
-        if !(1..=64).contains(&keys.keys.len()) {
-            return Err(FailureCode::Unavailable.into());
-        }
-        let keys = Arc::new(keys);
-        self.keys.put(GITHUB_ISSUER, &keys).await;
-        Ok(keys)
+        serde_json::from_slice(&bytes).map_err(|_| FailureCode::Unavailable.into())
     }
 }
 

@@ -16,3 +16,6 @@ redis.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
