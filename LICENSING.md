@@ -7,7 +7,7 @@ component follows the table below and its own notices.
 | Component | License |
 | --- | --- |
 | Core server, account service and product consoles under `apps/server`, `apps/auth`, `apps/console`, `apps/operator` and `apps/ui` | [AGPL-3.0-only](LICENSE) |
-| Internal Core domain, storage and authorization crates under `crates/domain`, `crates/storage` and `crates/iam`, and the Core PostgreSQL backend under `providers/postgres` | [AGPL-3.0-only](LICENSE) |
+| Internal Core domain, storage and authorization crates under `crates/domain`, `crates/storage-contract` and `crates/iam`, and the Core PostgreSQL backend under `providers/postgres` | [AGPL-3.0-only](LICENSE) |
 | Public API and plugin schemas in `contracts`, generated references, CLI and client SDKs | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Wire, reusable provider interfaces and Plugin Host SDK, UI library, provider adapters other than the Core PostgreSQL backend, examples, documentation and tooling | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Maylily implementation | [MIT](crates/maylily/LICENSE) |
@@ -34,9 +34,9 @@ Corresponding Source. Release artifacts and hosted deployments need a source
 offer for the exact build, including required build scripts and pinned
 submodule material. Give recipients the applicable license texts and notices.
 
-Publishing a new Core release under AGPL does not withdraw earlier
-Apache-2.0 grants or replace any third-party license. The archived
-[Apache notice](LICENSES/NOTICE-Apache-2.0.txt) remains available.
+The Greenfield beta will be the first Spitzli Cloud release. Keep the
+[Apache notice](LICENSES/NOTICE-Apache-2.0.txt) with Apache-licensed artifacts
+and the applicable notices with bundled third-party components.
 
 ## Contribute and get support
 

@@ -13,10 +13,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::{
-    application::api::Api, cache::MemoryJwksCache, identity::Identity,
-    storage::workload_identity::GITHUB_ISSUER,
-};
+use crate::{application::api::Api, identity::Identity, storage::workload_identity::GITHUB_ISSUER};
 
 struct TestGithub {
     encoding_key: EncodingKey,
@@ -186,7 +183,7 @@ async fn workload_exchange_proves_replay_revocation_and_project_scope() -> anyho
             "https://fixture.example".into(),
             "fixture-api".into(),
             "fixture-mcp".into(),
-            Arc::new(MemoryJwksCache::default()),
+            Arc::new(spitzli_memory_cache::MemoryCache::default()),
         )?,
     )?;
     let first = routes(

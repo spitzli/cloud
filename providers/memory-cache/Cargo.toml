@@ -1,5 +1,5 @@
 [package]
-name = "cache-contract"
+name = "spitzli-memory-cache"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,5 +10,8 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-jsonwebtoken.workspace = true
+cache-contract.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

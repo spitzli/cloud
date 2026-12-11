@@ -312,7 +312,7 @@ async fn restricted_roles_isolate_pooled_requests_and_recover_jobs_across_projec
         );
     }
 
-    let fixture = provider::fixture::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
+    let fixture = spitzli_fixture_provider::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
     let abandoned = jobs.claim(instance, Duration::ZERO).await?.unwrap();
     assert_eq!(abandoned.attempt, 1);
     let restarted = PostgresJobStore::open(&worker_dsn).await?;

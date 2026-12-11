@@ -9,6 +9,5 @@ Paid hosting, support and maintenance are separate service agreements. A
 service agreement does not replace the software licenses or provide an
 exception to their terms.
 
-Earlier releases retain their original license grants. Contributors retain
-their copyright, and independently licensed components retain their terms
-and notices.
+Contributors retain their copyright. Independently licensed components
+carry their own terms and notices.

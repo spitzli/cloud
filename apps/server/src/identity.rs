@@ -1,3 +1,5 @@
+pub(crate) mod jwks;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -5,17 +7,16 @@ use std::{
 };
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
+use cache_contract::Cache;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
+use jwks::JwksCache;
 use reqwest::Url;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 
-use crate::{
-    cache::{JWKS_TTL, JwksCache},
-    domain::{Error, Result},
-};
+use crate::domain::{Error, Result};
 
 pub use spitzli_domain::identity::{AccountActor, Actor, IdentityBinding};
 use spitzli_domain::identity::{allowed_url, validate_issuer};
@@ -123,7 +124,7 @@ struct Verifier {
     issuer: String,
     discovery: Url,
     http: reqwest::Client,
-    keys: Arc<dyn JwksCache>,
+    keys: JwksCache,
     refresh: Mutex<()>,
 }
 
@@ -198,16 +199,16 @@ impl Identity {
         issuer: String,
         api: String,
         mcp: String,
-        keys: Arc<dyn JwksCache>,
+        cache: Arc<dyn Cache>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_accounts(issuer, api, mcp, keys, None, None, None)
+        Self::new_with_accounts(issuer, api, mcp, cache, None, None, None)
     }
 
     pub fn new_with_accounts(
         issuer: String,
         api: String,
         mcp: String,
-        keys: Arc<dyn JwksCache>,
+        cache: Arc<dyn Cache>,
         accounts: Option<AccountIdentityConfig>,
         delegated_mcp_client: Option<String>,
         operator: Option<&OperatorIdentityConfig>,
@@ -216,7 +217,7 @@ impl Identity {
             !api.is_empty() && !mcp.is_empty() && api != mcp,
             "configure distinct API and MCP audiences"
         );
-        let verifier = Verifier::new(issuer, keys)?;
+        let verifier = Verifier::new(issuer, cache)?;
         if let Some(profile) = &accounts {
             anyhow::ensure!(
                 ![&api, &mcp].contains(&&profile.audience),
@@ -423,8 +424,8 @@ impl Identity {
 }
 
 impl OperatorIdentity {
-    pub fn new(config: OperatorIdentityConfig, keys: Arc<dyn JwksCache>) -> anyhow::Result<Self> {
-        let verifier = Verifier::new(config.issuer, keys)?;
+    pub fn new(config: OperatorIdentityConfig, cache: Arc<dyn Cache>) -> anyhow::Result<Self> {
+        let verifier = Verifier::new(config.issuer, cache)?;
         let profile = AccountIdentityConfig {
             audience: config.audience,
             client_id: config.client_id,
@@ -502,7 +503,7 @@ fn valid_profile_value(value: &str) -> bool {
 }
 
 impl Verifier {
-    fn new(issuer: String, keys: Arc<dyn JwksCache>) -> anyhow::Result<Self> {
+    fn new(issuer: String, cache: Arc<dyn Cache>) -> anyhow::Result<Self> {
         validate_issuer(&issuer)?;
         let discovery = Url::parse(&format!(
             "{}/.well-known/openid-configuration",
@@ -516,7 +517,7 @@ impl Verifier {
             issuer,
             discovery,
             http,
-            keys,
+            keys: JwksCache::new(cache),
             refresh: Mutex::new(()),
         })
     }
@@ -629,9 +630,7 @@ impl Verifier {
             return Err(FailureCode::Unavailable.into());
         }
         let keys = Arc::new(self.load(jwks).await?);
-        self.keys
-            .put(&self.issuer, Arc::clone(&keys), JWKS_TTL)
-            .await;
+        self.keys.put(&self.issuer, &keys).await;
         Ok(keys)
     }
 

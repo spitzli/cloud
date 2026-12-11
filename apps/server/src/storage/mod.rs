@@ -1,4 +1,3 @@
-pub mod file_config;
 #[cfg(feature = "file-prototype")]
 pub mod files;
 pub use spitzli_storage::*;

@@ -1,6 +1,33 @@
 [workspace]
 resolver = "3"
-members = ["crates/plugin-host", "apps/cli", "crates/cloud-sdk", "plugins/app-domains", "providers/memory-queue", "crates/file-storage", "providers/opendal", "crates/cache", "providers/dragonfly", "crates/domain", "crates/storage", "providers/postgres", "apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "providers/zitadel", "providers/rabbitmq", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
+members = [
+    "apps/cli",
+    "apps/server",
+    "crates/cache-contract",
+    "crates/cloud-sdk",
+    "crates/domain",
+    "crates/file-storage",
+    "crates/iam",
+    "crates/maylily",
+    "crates/plugin-host",
+    "crates/provider",
+    "crates/storage-contract",
+    "crates/wire",
+    "examples/m5-project-status/provider",
+    "examples/remote-provider",
+    "plugins/app-domains",
+    "providers/buildkit",
+    "providers/docker",
+    "providers/dragonfly",
+    "providers/fixture",
+    "providers/kubernetes",
+    "providers/memory-cache",
+    "providers/memory-queue",
+    "providers/opendal",
+    "providers/postgres",
+    "providers/rabbitmq",
+    "providers/zitadel",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -50,8 +77,8 @@ tracing-subscriber = "0.3"
 iam = { path = "crates/iam" }
 maylily = { path = "crates/maylily" }
 wire = { path = "crates/wire" }
-provider = { path = "crates/provider", default-features = false }
-cache-contract = { path = "crates/cache" }
+provider = { path = "crates/provider" }
+cache-contract = { path = "crates/cache-contract" }
 spitzli-domain = { path = "crates/domain" }
-spitzli-storage = { path = "crates/storage" }
+spitzli-storage = { path = "crates/storage-contract" }
 spitzli-file-storage = { path = "crates/file-storage" }

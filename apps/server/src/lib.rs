@@ -1,5 +1,4 @@
 pub mod application;
-pub mod cache;
 pub use spitzli_domain as domain;
 pub mod extension;
 pub mod identity;

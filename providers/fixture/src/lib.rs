@@ -5,7 +5,7 @@ use wire::hosting::{
     ResourceRef,
 };
 
-use super::{CONTRACT, Call, Error, MAX_REPLICAS, Provider, validate_image};
+use provider::{CONTRACT, Call, Error, MAX_REPLICAS, Provider, validate_image};
 
 pub struct Fixture {
     pool: Pool,

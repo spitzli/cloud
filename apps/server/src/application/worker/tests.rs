@@ -20,7 +20,7 @@ async fn durable_workflow_rollback_contention_and_lease_recovery() -> anyhow::Re
     let replica = PostgresStore::open(&dsn, Some(instance.clone())).await?;
     let jobs = PostgresJobStore::open(&worker_dsn).await?;
     let replica_jobs = PostgresJobStore::open(&worker_dsn).await?;
-    let fixture = provider::fixture::Fixture::open(&fixture_dsn).await?;
+    let fixture = spitzli_fixture_provider::Fixture::open(&fixture_dsn).await?;
     let actor = Actor {
         issuer: "https://issuer.example".into(),
         subject: "durability-test-actor".into(),
@@ -208,7 +208,7 @@ enum Fault {
 #[derive(Clone)]
 struct FaultyFixture {
     project: String,
-    fixture: std::sync::Arc<provider::fixture::Fixture>,
+    fixture: std::sync::Arc<spitzli_fixture_provider::Fixture>,
     fault: Fault,
     available: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ensures: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -331,7 +331,7 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
         );
         let provider = FaultyFixture {
             project: project.0.to_string(),
-            fixture: Arc::new(provider::fixture::Fixture::open(&fixture_dsn).await?),
+            fixture: Arc::new(spitzli_fixture_provider::Fixture::open(&fixture_dsn).await?),
             fault,
             available: Arc::new(AtomicBool::new(false)),
             ensures: Arc::new(AtomicUsize::new(0)),
@@ -484,7 +484,7 @@ async fn slow_and_lost_provider_replies_reconcile_and_allow_deletion() -> anyhow
 async fn private_provider_conformance() -> anyhow::Result<()> {
     use wire::hosting::{HostingConfig, ResourceRef};
 
-    let native = provider::fixture::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
+    let native = spitzli_fixture_provider::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
     let remote = provider::Remote::new(
         std::env::var("CLOUD_PROVIDER_ENDPOINT")?,
         &std::env::var("PROVIDER_TOKEN")?,

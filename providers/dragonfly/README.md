@@ -1,15 +1,14 @@
-# Dragonfly JWKS cache provider
+# Dragonfly cache provider
 
-`DragonflyJwksCache` implements `cache_contract::JwksCache`. The server binary
-selects it from the existing `cache.backend: dragonfly` configuration and injects
-it into identity verification. Redis connection and serialization code live here;
-the server library depends only on the cache contract.
+`DragonflyCache` implements `cache_contract::Cache` over the Redis protocol.
+The server selects it through `cache.backend: dragonfly`. The adapter enforces
+bounded reads and TTL writes. Core's identity verifier owns the JWKS record
+format and its issuer and freshness checks.
 
-Connections require authentication and TLS, except for loopback IP connections.
-Reads and writes have a 250 ms timeout; failures become misses or best-effort
-write failures. Entries retain their exact issuer and absolute validity interval,
-are bounded to 70 KiB, and cannot remain valid for more than 30 seconds. Cache
-contents must be trusted, as they supply signing keys to the verifier.
+Set `cache.url` and `cache.password_file` in the installation YAML. Use
+`rediss://` for remote connections. Plain Redis transport is limited to
+loopback IPs. Use an account that can access only this installation's cache
+keys. Treat write access to signing-key entries as part of the verifier’s
+trust boundary. A cache outage causes OIDC verification to fetch keys from the issuer.
 
-Run `cargo test -p dragonfly-cache-provider` for transport configuration and
-cached-entry validation. These unit tests do not require a running Dragonfly.
+Run `just test-dragonfly` for loopback and TLS integration tests.

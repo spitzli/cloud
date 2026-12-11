@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 use tokio_postgres::GenericClient;
 
 use super::{migrations, open_pool};
-use crate::{file_config::FileStorageConfig, identity::IdentityBinding};
+use crate::identity::IdentityBinding;
+use spitzli_file_storage::config::FileStorageConfig;
 
 #[derive(Clone)]
 pub struct InstallationConfig {

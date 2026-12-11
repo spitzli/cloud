@@ -9,6 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use cache_contract::Cache;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wire::cloud::{FailureCode, ProjectId};
@@ -38,8 +39,11 @@ struct Exchange {
     github: Arc<github::Verifier>,
 }
 
-pub fn router(store: Arc<dyn WorkloadExchangeStore>) -> anyhow::Result<Router> {
-    Ok(routes(store, github::Verifier::new()?))
+pub fn router(
+    store: Arc<dyn WorkloadExchangeStore>,
+    cache: Arc<dyn Cache>,
+) -> anyhow::Result<Router> {
+    Ok(routes(store, github::Verifier::new(cache)?))
 }
 
 fn routes(store: Arc<dyn WorkloadExchangeStore>, github: github::Verifier) -> Router {

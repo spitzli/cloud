@@ -4,6 +4,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use cache_contract::Cache;
 use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header,
     jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
@@ -13,8 +14,8 @@ use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 
 use crate::{
-    cache::{JWKS_TTL, JwksCache, MemoryJwksCache},
     domain::Result,
+    identity::jwks::JwksCache,
     storage::workload_identity::{GITHUB_ISSUER, github_id},
 };
 
@@ -24,7 +25,7 @@ const MAX_TOKEN_AGE_SECONDS: i64 = 300;
 
 pub(super) struct Verifier {
     client: reqwest::Client,
-    keys: MemoryJwksCache,
+    keys: JwksCache,
     refresh: Mutex<()>,
 }
 
@@ -40,7 +41,7 @@ pub(super) struct Claims {
 }
 
 impl Verifier {
-    pub(super) fn new() -> anyhow::Result<Self> {
+    pub(super) fn new(cache: Arc<dyn Cache>) -> anyhow::Result<Self> {
         Ok(Self {
             client: reqwest::Client::builder()
                 .https_only(true)
@@ -49,18 +50,15 @@ impl Verifier {
                 .connect_timeout(Duration::from_secs(1))
                 .timeout(Duration::from_secs(2))
                 .build()?,
-            keys: MemoryJwksCache::default(),
+            keys: JwksCache::new(cache),
             refresh: Mutex::new(()),
         })
     }
 
     #[cfg(test)]
     pub(super) async fn with_test_keys(keys: Arc<JwkSet>) -> anyhow::Result<Self> {
-        let verifier = Self::new()?;
-        verifier
-            .keys
-            .put(GITHUB_ISSUER, keys, Duration::from_secs(60))
-            .await;
+        let verifier = Self::new(Arc::new(spitzli_memory_cache::MemoryCache::default()))?;
+        verifier.keys.put(GITHUB_ISSUER, &keys).await;
         Ok(verifier)
     }
 
@@ -161,7 +159,7 @@ impl Verifier {
             return Err(FailureCode::Unavailable.into());
         }
         let keys = Arc::new(keys);
-        self.keys.put(GITHUB_ISSUER, keys.clone(), JWKS_TTL).await;
+        self.keys.put(GITHUB_ISSUER, &keys).await;
         Ok(keys)
     }
 }

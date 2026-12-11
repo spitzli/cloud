@@ -1,15 +1,12 @@
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_file_storage::config::{FileStorageConfig, canonical_root, placement_ref};
 pub(super) use spitzli_storage::file_areas::*;
 use tokio_postgres::{IsolationLevel, Row};
 use wire::cloud::FailureCode;
 
 use super::{PostgresStore, installation_config, migrations, open_pool, snowflake};
-use crate::{
-    domain::Result,
-    file_config::{FileStorageConfig, canonical_root, placement_ref},
-    identity::AccountActor,
-};
+use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
 const PAGE_LIMIT: usize = 50;

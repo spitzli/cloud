@@ -4,11 +4,23 @@ Greenfield Rust control plane for app lifecycle operations. The local sandbox ex
 
 ## Backend composition
 
-The server library consumes domain and storage contracts from `crates/domain`
-and `crates/storage`. PostgreSQL queries, connection pools, migrations and RLS
-live in `providers/postgres`. Cache contracts live in `crates/cache`, with
-Dragonfly in `providers/dragonfly`. File backend/configuration contracts live in
-`crates/file-storage`, with S3/SFTP and signing in `providers/opendal`.
+| Rust crate | Responsibility |
+| --- | --- |
+| [domain](crates/domain/Cargo.toml) | Core app, operation and identity types and validation |
+| [iam](crates/iam/Cargo.toml) | Core permission evaluation with Cedar |
+| [storage-contract](crates/storage-contract/Cargo.toml) | Durable control-plane storage ports, implemented by [PostgreSQL](providers/postgres/README.md) |
+| [cache-contract](crates/cache-contract/README.md) | Bounded reads and TTL writes for disposable bytes, implemented by [Memory](providers/memory-cache/README.md) and [Dragonfly](providers/dragonfly/README.md) |
+| [file-storage](crates/file-storage/Cargo.toml) | S3/SFTP placement configuration and object I/O port, implemented by [OpenDAL](providers/opendal/Cargo.toml) for S3 and SFTP |
+| [provider](crates/provider/Cargo.toml) | Provider traits, gRPC clients and plugin registry |
+| [plugin-host](crates/plugin-host/README.md) | Shared gRPC and HTTP hosting for standalone plugin processes |
+| [wire](crates/wire/Cargo.toml) | Rust bindings generated from the Protobuf and transport contracts |
+| [cloud-sdk](crates/cloud-sdk/README.md) | Standalone public Rust SDK used by the CLI and external callers |
+| [maylily](crates/maylily/README.md) | Reusable ID generator |
+
+The identity verifier owns JWKS issuer checks and the 30-second freshness
+limit. The configured cache serves OIDC account, API and operator verification.
+GitHub Actions workload verification uses a separate in-process cache.
+The hosting test fixture lives in [providers/fixture](providers/fixture/README.md).
 
 The executable's composition root selects the adapters. Application services
 and HTTP/RPC handlers use storage interfaces. The server library builds with
@@ -66,9 +78,9 @@ Follow the `Location` response header with the same bearer token. Retry a lost c
 
 The public Cloud RPCs use Connect-Rust on the HTTP listener. The same
 procedure paths support Connect, native gRPC and binary gRPC-Web. The
-`CLOUD_GRPC_LISTEN` address, when separate, serves the same RPC router
-for existing clients. `CLOUD_GRPC_DISABLED=1` disables the compatibility
-listener and the gRPC protocols on the HTTP listener. Connect stays
+optional separate `CLOUD_GRPC_LISTEN` address serves the same RPC router
+for installations with a dedicated gRPC route. `CLOUD_GRPC_DISABLED=1`
+disables both gRPC protocols and the separate listener. Connect remains
 available on the HTTP listener.
 
 ```sh

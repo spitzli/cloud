@@ -128,7 +128,7 @@ async fn run() -> anyhow::Result<()> {
                 .map(|profile| {
                     server::identity::OperatorIdentity::new(
                         profile,
-                        Arc::new(server::cache::MemoryJwksCache::default()),
+                        Arc::new(spitzli_memory_cache::MemoryCache::default()),
                     )
                 })
                 .transpose()?;
@@ -599,7 +599,7 @@ async fn run() -> anyhow::Result<()> {
         )
         .await;
     }
-    let cache = config.jwks_cache()?;
+    let cache = config.cache()?;
     let identities = identity_plugins::Registry::open(
         &config.identity_plugins,
         config.identity_provider.login.as_deref(),
@@ -784,7 +784,10 @@ async fn run() -> anyhow::Result<()> {
                     .merge(file_areas::router(store.clone(), identity.clone()));
             }
             if config.workload_exchange {
-                router = router.merge(workload_exchange::router(store.clone())?);
+                router = router.merge(workload_exchange::router(
+                    store.clone(),
+                    Arc::new(spitzli_memory_cache::MemoryCache::default()),
+                )?);
             }
             #[cfg(feature = "app-domains")]
             if let Some(domains) = app_domains {
@@ -853,7 +856,7 @@ async fn run() -> anyhow::Result<()> {
         Arc::new(tokio::sync::Semaphore::new(64)),
         admit_http,
     ));
-    let legacy_rpc = if let Some(routes) = rpc_router {
+    let dedicated_rpc = if let Some(routes) = rpc_router {
         router = router.merge(routes.clone());
         if grpc_enabled {
             let address = local_address("CLOUD_GRPC_LISTEN", "127.0.0.1:8081")?;
@@ -866,7 +869,7 @@ async fn run() -> anyhow::Result<()> {
     };
     let rpc_stop = receiver.clone();
     let grpc = async move {
-        if let Some((address, routes)) = legacy_rpc {
+        if let Some((address, routes)) = dedicated_rpc {
             serve_http(address, routes, rpc_stop).await?;
         }
         Ok::<(), anyhow::Error>(())
@@ -985,7 +988,7 @@ async fn configured_provider() -> anyhow::Result<Option<Box<dyn Provider>>> {
         )?))),
         #[cfg(feature = "fixture")]
         (None, Some(dsn)) => Ok(Some(Box::new(
-            provider::fixture::Fixture::open(&dsn).await?,
+            spitzli_fixture_provider::Fixture::open(&dsn).await?,
         ))),
         #[cfg(not(feature = "fixture"))]
         (None, Some(_)) => anyhow::bail!("this build excludes the native fixture"),

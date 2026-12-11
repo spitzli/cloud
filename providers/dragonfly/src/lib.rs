@@ -1,35 +1,20 @@
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::time::Duration;
 
-use jsonwebtoken::jwk::JwkSet;
+use cache_contract::Cache;
 use redis::{
     Client,
     aio::{ConnectionManager, ConnectionManagerConfig},
 };
-use serde::{Deserialize, Serialize};
 use tokio::{sync::OnceCell, time::timeout};
 
-use cache_contract::{JWKS_TTL, JwksCache};
-
 const IO_TIMEOUT: Duration = Duration::from_millis(250);
-const MAX_ENTRY_BYTES: usize = 70 * 1024;
 
-pub struct DragonflyJwksCache {
+pub struct DragonflyCache {
     client: Client,
     connection: OnceCell<ConnectionManager>,
 }
 
-#[derive(Deserialize, Serialize)]
-struct Entry {
-    issuer: String,
-    issued_ms: u64,
-    expires_ms: u64,
-    keys: JwkSet,
-}
-
-impl DragonflyJwksCache {
+impl DragonflyCache {
     pub fn new(url: &str) -> anyhow::Result<Self> {
         let endpoint =
             url::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid Dragonfly URL"))?;
@@ -73,75 +58,37 @@ impl DragonflyJwksCache {
     }
 }
 
-fn now_ms() -> Option<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis()
-        .try_into()
-        .ok()
-}
-
-fn key(issuer: &str) -> String {
-    format!("spitzli:oidc:jwks:v1:{issuer}")
-}
-
-fn decode(issuer: &str, data: &[u8], now: u64) -> Option<Arc<JwkSet>> {
-    if data.len() > MAX_ENTRY_BYTES {
-        return None;
-    }
-    let entry: Entry = serde_json::from_slice(data).ok()?;
-    let lifetime = Duration::from_millis(entry.expires_ms.checked_sub(entry.issued_ms)?);
-    (entry.issuer == issuer
-        && entry.issued_ms <= now
-        && now < entry.expires_ms
-        && lifetime <= JWKS_TTL)
-        .then(|| Arc::new(entry.keys))
-}
-
 #[async_trait::async_trait]
-impl JwksCache for DragonflyJwksCache {
-    async fn get(&self, issuer: &str) -> Option<Arc<JwkSet>> {
+impl Cache for DragonflyCache {
+    async fn get(&self, key: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        // GETRANGE uses an inclusive end. A byte beyond the limit means a miss.
+        let end = i64::try_from(max_bytes).ok()?;
         let data: Vec<u8> = timeout(IO_TIMEOUT, async {
             redis::cmd("GETRANGE")
-                .arg(key(issuer))
+                .arg(key)
                 .arg(0)
-                .arg(MAX_ENTRY_BYTES)
+                .arg(end)
                 .query_async(&mut self.connection().await?)
                 .await
         })
         .await
         .ok()?
         .ok()?;
-        decode(issuer, &data, now_ms()?)
+        // GETRANGE returns an empty value for absent keys. Store only nonempty values.
+        (!data.is_empty() && data.len() <= max_bytes).then_some(data)
     }
 
-    async fn put(&self, issuer: &str, keys: Arc<JwkSet>, ttl: Duration) {
-        let ttl_ms = ttl.min(JWKS_TTL).as_millis() as u64;
-        let Some(issued_ms) = now_ms() else {
+    async fn put(&self, key: &str, value: Vec<u8>, ttl: Duration) {
+        let Ok(ttl_ms) = u64::try_from(ttl.as_millis()) else {
             return;
         };
-        let Some(expires_ms) = issued_ms.checked_add(ttl_ms) else {
-            return;
-        };
-        if ttl_ms == 0 {
-            return;
-        }
-        let Ok(payload) = serde_json::to_vec(&Entry {
-            issuer: issuer.into(),
-            issued_ms,
-            expires_ms,
-            keys: (*keys).clone(),
-        }) else {
-            return;
-        };
-        if payload.len() > MAX_ENTRY_BYTES {
+        if value.is_empty() || ttl_ms == 0 {
             return;
         }
         let _: Result<redis::RedisResult<()>, _> = timeout(IO_TIMEOUT, async {
             redis::cmd("SET")
-                .arg(key(issuer))
-                .arg(payload)
+                .arg(key)
+                .arg(value)
                 .arg("PX")
                 .arg(ttl_ms)
                 .query_async(&mut self.connection().await?)
@@ -156,35 +103,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cached_keys_must_match_issuer_and_freshness() {
-        let issuer = "https://issuer.example";
-        let mut entry = Entry {
-            issuer: issuer.into(),
-            issued_ms: 10,
-            expires_ms: 110,
-            keys: JwkSet { keys: Vec::new() },
-        };
-        let data = serde_json::to_vec(&entry).unwrap();
-        assert!(decode(issuer, &data, 11).is_some());
-        assert!(decode("https://other.example", &data, 11).is_none());
-        assert!(decode(issuer, &data, 9).is_none());
-        assert!(decode(issuer, &data, 110).is_none());
-        assert!(decode(issuer, b"invalid", 11).is_none());
-        assert!(decode(issuer, &vec![b' '; MAX_ENTRY_BYTES + 1], 11).is_none());
-        entry.expires_ms = 9;
-        assert!(decode(issuer, &serde_json::to_vec(&entry).unwrap(), 11).is_none());
-        entry.expires_ms = entry.issued_ms + JWKS_TTL.as_millis() as u64;
-        assert!(decode(issuer, &serde_json::to_vec(&entry).unwrap(), 11).is_some());
-        entry.expires_ms = 31_000;
-        assert!(decode(issuer, &serde_json::to_vec(&entry).unwrap(), 11).is_none());
-    }
-
-    #[test]
     fn connection_settings_require_auth_and_protect_remote_transport() {
-        assert!(DragonflyJwksCache::new("redis://127.0.0.1:6379/0").is_err());
-        assert!(DragonflyJwksCache::new("redis://:test@cache.example:6379/0").is_err());
-        assert!(DragonflyJwksCache::new("rediss://:test@cache.example:6379/0#insecure").is_err());
-        assert!(DragonflyJwksCache::new("redis://:test@127.0.0.1:6379/0").is_ok());
-        assert!(DragonflyJwksCache::new("rediss://:test@cache.example:6379/0").is_ok());
+        assert!(DragonflyCache::new("redis://127.0.0.1:6379/0").is_err());
+        assert!(DragonflyCache::new("redis://:test@cache.example:6379/0").is_err());
+        assert!(DragonflyCache::new("rediss://:test@cache.example:6379/0#insecure").is_err());
+        assert!(DragonflyCache::new("redis://:test@127.0.0.1:6379/0").is_ok());
+        assert!(DragonflyCache::new("rediss://:test@cache.example:6379/0").is_ok());
     }
 }

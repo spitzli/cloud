@@ -1,0 +1,3 @@
+[test]
+# Build artifacts can include disposable release checkouts with their own tests.
+pathIgnorePatterns = ["target/**"]

@@ -699,8 +699,6 @@ name = "cache-contract"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "jsonwebtoken",
- "tokio",
 ]
 
 [[package]]
@@ -1468,11 +1466,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "cache-contract",
- "jsonwebtoken",
  "redis",
  "rustls",
- "serde",
- "serde_json",
  "tokio",
  "url",
 ]
@@ -4321,7 +4316,6 @@ name = "provider"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "deadpool-postgres",
  "futures-util",
  "semver",
  "serde",
@@ -4329,7 +4323,6 @@ dependencies = [
  "subtle",
  "thiserror",
  "tokio",
- "tokio-postgres",
  "tokio-stream",
  "tonic",
  "wire",
@@ -4737,6 +4730,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "provider",
+ "spitzli-fixture-provider",
  "tokio",
  "tonic",
  "wire",
@@ -5375,6 +5369,8 @@ dependencies = [
  "spitzli-app-domains",
  "spitzli-domain",
  "spitzli-file-storage",
+ "spitzli-fixture-provider",
+ "spitzli-memory-cache",
  "spitzli-postgres",
  "spitzli-storage",
  "subtle",
@@ -5693,6 +5689,26 @@ dependencies = [
  "url",
  "wire",
  "yaml_serde",
+]
+
+[[package]]
+name = "spitzli-fixture-provider"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deadpool-postgres",
+ "provider",
+ "tokio-postgres",
+ "wire",
+]
+
+[[package]]
+name = "spitzli-memory-cache"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cache-contract",
+ "tokio",
 ]
 
 [[package]]

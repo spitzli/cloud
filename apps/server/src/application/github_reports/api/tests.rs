@@ -191,7 +191,7 @@ async fn github_reports_recover_http_writes_and_wait_for_the_matched_rollout() -
         .await?;
     let app = App::parse(created.app)?;
     let runtime_jobs = PostgresJobStore::open(&std::env::var("CLOUD_WORKER_DSN")?).await?;
-    let provider = provider::fixture::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
+    let provider = spitzli_fixture_provider::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
     assert!(worker::step(&runtime_jobs, "github-fixture", &provider).await?);
     let dir = tempfile::tempdir()?;
     let private = dir.path().join("app.pem");

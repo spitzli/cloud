@@ -1,4 +1,5 @@
-use provider::{Grpc, fixture::Fixture};
+use provider::Grpc;
+use spitzli_fixture_provider::Fixture;
 use wire::hosting::container_server::ContainerServer;
 
 #[tokio::main]

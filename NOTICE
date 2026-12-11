@@ -3,7 +3,7 @@ Copyright (c) 2026 Spitzli Development and contributors.
 
 Core and its internal components use AGPL-3.0-only. Public contracts, SDKs
 and reusable integrations use Apache-2.0. See LICENSING.md for the component
-map, LICENSE for the AGPL, and LICENSES for preserved Apache notices and terms.
+map, LICENSE for the AGPL, and LICENSES for Apache notices and terms.
 
 Third-party components retain their own licenses and copyright notices.
 The Maylily implementation in crates/maylily carries its own MIT license.

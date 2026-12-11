@@ -1,5 +1,4 @@
 use spitzli_domain::{self as domain, identity};
-use spitzli_file_storage::config as file_config;
 use spitzli_storage as storage;
 use spitzli_storage::health::HealthStore;
 use std::{sync::Arc, time::Duration};

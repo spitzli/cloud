@@ -1,6 +1,5 @@
 //! Durable control-plane storage contracts. Implementations own authorization, transactions and lease fencing.
-pub use spitzli_domain as domain;
-pub use spitzli_domain::identity;
+use spitzli_domain::{self as domain, identity};
 pub mod builds;
 pub mod github_reporting;
 mod port;

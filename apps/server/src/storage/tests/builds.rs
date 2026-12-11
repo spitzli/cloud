@@ -73,7 +73,7 @@ async fn builds_fence_leases_and_recheck_generation_and_permissions() -> anyhow:
     let store = PostgresStore::open(&dsn, Some(instance.into()))
         .await?
         .with_build_sources(Some(Arc::new(source)));
-    let fixture = provider::fixture::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
+    let fixture = spitzli_fixture_provider::Fixture::open(&std::env::var("FIXTURE_DSN")?).await?;
     let image = format!("localhost:5000/fixture@sha256:{}", "a".repeat(64));
     let built = format!("localhost:5000/fixture@sha256:{}", "b".repeat(64));
     let commit = "a".repeat(40);

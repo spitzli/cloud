@@ -15,8 +15,6 @@ use wire::hosting::{
     workload_logs_client::WorkloadLogsClient, workload_logs_server::WorkloadLogs,
 };
 
-#[cfg(feature = "fixture")]
-pub mod fixture;
 pub mod identity;
 pub mod queue;
 pub mod registry;
