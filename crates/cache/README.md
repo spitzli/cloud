@@ -13,6 +13,5 @@ value bound. A backend can evict entries before their TTL.
 Core assembles Memory or Dragonfly from its installation configuration.
 Its OIDC verifier uses this cache for issuer signing keys and keeps a local
 copy within the original freshness deadline. Plugin code can use the
-[scoped Rust cache handle](../plugin-host/README.md#plugin-cache) with a
-backend supplied by its runtime. IAM state, operation leases and one-shot
-WebSocket tickets use durable storage.
+same `Cache` trait with [scoping applied by the host](../plugin-host/README.md#plugin-cache).
+IAM state, operation leases and one-shot WebSocket tickets use durable storage.

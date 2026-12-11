@@ -18,34 +18,39 @@ generated SDK and CLI qualification.
 
 ## Plugin cache
 
-Inject an `Arc<dyn Cache>` into `PluginCache::new` when you start the
-plugin. Use a private `MemoryCache` for one process or an operator-provided
-`DragonflyCache` for data shared by replicas of the same installation.
-Both use the same Rust API.
+Plugins use the standard `cache::Cache` trait. Pass an `Arc<dyn Cache>`
+to a plugin's service or a `&dyn Cache` to an individual handler. The host
+can use a private `MemoryCache` for one process or an operator-provided
+`DragonflyCache` shared by replicas of the same installation.
+
+Build the binding in the host using trusted deployment configuration. For
+project data, bind the project already authorized for the current request.
 
 ```rust
-use spitzli_plugin_host::cache::PluginCache;
+use cache::Cache;
+use spitzli_plugin_host::cache::CacheBinding;
 use std::time::Duration;
 
-let cache = PluginCache::new(backend, "production", "example.backup.v1", "default")?;
-let project = cache.project(authorized_project_id)?;
-project.put("summary", summary_bytes, Duration::from_secs(30)).await?;
-let cached = project.get("summary", 16 * 1024).await?;
-project.delete("summary").await?;
+let binding = CacheBinding::new(backend, "production", "example.backup.v1", "default")?;
+let cache = binding.project(authorized_project_id)?;
+update_summary(cache.as_ref(), summary_bytes).await?;
+
+async fn update_summary(cache: &dyn Cache, bytes: Vec<u8>) -> Result<(), cache::Error> {
+    cache.put("summary", bytes, Duration::from_secs(30)).await
+}
 ```
 
-Set the deployment, plugin and installation names from trusted configuration.
-Use `project()` with the project already authorized for the current request.
-Use `installation()` for shared values such as public provider metadata. Keys
-include the deployment, plugin, installation and scope. On a miss or backend
-failure, reconstruct the value from its source. For updates, commit to that
-source before invalidating cached results. Concurrent readers can still refill
-an old value, so use versioned keys when freshness must track a specific
-resource revision.
+The binding applies the deployment, plugin, installation and project
+prefix to every operation. Use `binding.installation()` for shared values
+such as public provider metadata. On a miss or backend failure, reconstruct
+the value from its source. For updates, commit to that source before
+invalidating cached results. Concurrent readers can still refill an old
+value, so use versioned keys when freshness must track a specific resource
+revision.
 
 An external process can bypass the Rust wrapper with its raw credentials.
 On Dragonfly, provision a separate account for the plugin. Restrict its key
-pattern to its `PluginCache::prefix()` plus `*` and its data commands to
+pattern to its `CacheBinding::prefix()` plus `*` and its data commands to
 `GETRANGE`, `SET` and `DEL`. Allow only the client handshake commands needed
 by your Redis client and verify that the account cannot access Core or another
 installation. If the process must be isolated from other tenants, use a
