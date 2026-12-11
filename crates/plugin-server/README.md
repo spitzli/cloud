@@ -1,6 +1,6 @@
-# Spitzli plugin host
+# Spitzli plugin server
 
-The shared Rust host runs generated Tonic services and Axum health and
+The shared Rust server runs generated Tonic services and Axum health and
 readiness routes on one private loopback listener. The host checks a
 Core-to-plugin credential before dispatching gRPC. Plugin handlers still
 validate their request payload, context and any domain-specific constraints.
@@ -28,7 +28,7 @@ project data, bind the project already authorized for the current request.
 
 ```rust
 use cache::Cache;
-use spitzli_plugin_host::cache::CacheBinding;
+use plugin_server::cache::CacheBinding;
 use std::time::Duration;
 
 let binding = CacheBinding::new(backend, "production", "example.backup.v1", "default")?;
@@ -72,7 +72,7 @@ example reads an operator-supplied directory and comma-separated list from the
 plugin's deployment environment.
 
 ```rust
-use spitzli_plugin_host::secrets::InstallationSecrets;
+use plugin_server::secrets::InstallationSecrets;
 use std::path::PathBuf;
 use tonic::service::interceptor::InterceptedService;
 

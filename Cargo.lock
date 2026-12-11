@@ -3036,13 +3036,13 @@ name = "m5-project-status-provider"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "plugin-server",
  "prost",
  "prost-types",
  "protoc-bin-vendored",
  "reqwest",
  "rmcp",
  "serde_json",
- "spitzli-plugin-host",
  "tokio",
  "tonic",
  "tonic-prost",
@@ -4053,6 +4053,27 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "plugin-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "cache",
+ "dragonfly-cache-provider",
+ "rustix",
+ "spitzli-memory-cache",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
+ "wire",
+ "zeroize",
+]
 
 [[package]]
 name = "portable-atomic"
@@ -5723,27 +5744,6 @@ dependencies = [
  "provider",
  "tokio",
  "wire",
-]
-
-[[package]]
-name = "spitzli-plugin-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "cache",
- "dragonfly-cache-provider",
- "rustix",
- "spitzli-memory-cache",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-stream",
- "tonic",
- "tracing",
- "wire",
- "zeroize",
 ]
 
 [[package]]

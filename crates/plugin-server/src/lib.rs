@@ -40,14 +40,14 @@ impl Interceptor for Credential {
 }
 
 /// A plugin owns its listener and explicitly registers its gRPC services.
-pub struct Host {
+pub struct PluginServer {
     listener: TcpListener,
     routes: Routes,
     credential: Credential,
     services: usize,
 }
 
-impl Host {
+impl PluginServer {
     pub async fn bind(address: SocketAddr, token: &str) -> anyhow::Result<Self> {
         ensure!(
             address.ip().is_loopback(),

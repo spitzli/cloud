@@ -24,7 +24,7 @@ authentication cannot continue after the valid copy expires.
 Use a dedicated cache for Core and a separate backend for plugins. If plugin
 installations share a backend, use separate accounts with verified key and
 command restrictions. A key ACL limits access, while dedicated backends also
-isolate memory and eviction. See the [plugin cache guide](../../crates/plugin-host/README.md#plugin-cache).
+isolate memory and eviction. See the [plugin cache guide](../../crates/plugin-server/README.md#plugin-cache).
 
 Give each backend a memory ceiling and cache eviction policy. Monitor
 backend memory, latency and eviction rates, and alert on Core's

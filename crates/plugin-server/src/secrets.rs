@@ -122,7 +122,7 @@ impl InstallationSecrets {
     }
 }
 
-/// Register inside the private Host's authentication layer for this service.
+/// Register inside the private PluginServer's authentication layer for this service.
 /// The capability lives only in local request extensions.
 impl Interceptor for InstallationSecrets {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {

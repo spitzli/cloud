@@ -12,7 +12,7 @@ Greenfield Rust control plane for app lifecycle operations. The local sandbox ex
 | [cache](crates/cache/README.md) | Bounded reads and TTL writes for disposable bytes, implemented by [Memory](providers/memory-cache/README.md) and [Dragonfly](providers/dragonfly/README.md) |
 | [file-storage](crates/file-storage/Cargo.toml) | S3/SFTP placement configuration and object I/O port, implemented by [OpenDAL](providers/opendal/Cargo.toml) for S3 and SFTP |
 | [provider](crates/provider/Cargo.toml) | Provider traits, gRPC clients and plugin registry |
-| [plugin-host](crates/plugin-host/README.md) | Shared gRPC and HTTP hosting for standalone plugin processes |
+| [plugin-server](crates/plugin-server/README.md) | Shared gRPC and HTTP server for standalone plugin processes |
 | [wire](crates/wire/Cargo.toml) | Rust bindings generated from the Protobuf and transport contracts |
 | [cloud-sdk](crates/cloud-sdk/README.md) | Standalone public Rust SDK used by the CLI and external callers |
 | [maylily](crates/maylily/README.md) | Reusable ID generator |

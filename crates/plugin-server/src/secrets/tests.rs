@@ -10,7 +10,7 @@ use wire::plugin_events::{
 };
 
 use super::*;
-use crate::Host;
+use crate::PluginServer;
 
 #[tokio::test]
 async fn read_is_confined_to_allowlisted_regular_files_in_pinned_directory() -> anyhow::Result<()> {
@@ -98,7 +98,7 @@ async fn authenticated_rpc_observes_rotation_and_removal_without_restarting() ->
     let binding = InstallationSecrets::mount(directory.path(), ["provider-key"])?;
     let service = InterceptedService::new(EventConsumerServer::new(Consumer), binding);
     let token = "local-test-credential-exactly-32-bytes";
-    let host = Host::bind("127.0.0.1:0".parse()?, token).await?;
+    let host = PluginServer::bind("127.0.0.1:0".parse()?, token).await?;
     let address = host.listener.local_addr()?;
     let (stop, done) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(host.add_service(service).serve(async {

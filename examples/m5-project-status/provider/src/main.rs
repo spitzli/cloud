@@ -4,8 +4,8 @@ use m5_project_status_provider::contract::{
     GetStatusRequest, GetStatusResponse, ProjectStatusConfiguration,
     project_status_server::{ProjectStatus, ProjectStatusServer},
 };
+use plugin_server::{PluginServer, shutdown_signal};
 use prost::Message as _;
-use spitzli_plugin_host::{Host, shutdown_signal};
 use tonic::{Request, Response, Status};
 
 struct StatusProvider {
@@ -73,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
         status: std::env::var("PROVIDER_STATUS").unwrap_or_else(|_| "ready".into()),
         delay: Duration::from_millis(delay),
     };
-    Host::bind(address, &token)
+    PluginServer::bind(address, &token)
         .await?
         .add_service(ProjectStatusServer::new(provider).max_decoding_message_size(16_384))
         .serve(async {

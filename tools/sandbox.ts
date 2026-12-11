@@ -775,7 +775,7 @@ try {
         await cache.send('ACL', ['SETUSER', pluginUrl.username, 'on', `>${pluginUrl.password}`,
           `~${pluginPrefix}*`, '+GETRANGE', '+SET', '+DEL']);
         await launch([
-          'cargo', 'test', '--locked', '-p', 'spitzli-plugin-host',
+          'cargo', 'test', '--locked', '-p', 'plugin-server',
           'dragonfly_plugin_credential_cannot_escape_its_scope', '--', '--ignored',
         ], {
           SPITZLI_TEST_PLUGIN_CACHE_URL: pluginUrl.toString(),

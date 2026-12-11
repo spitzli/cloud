@@ -9,7 +9,7 @@ members = [
     "crates/file-storage",
     "crates/iam",
     "crates/maylily",
-    "crates/plugin-host",
+    "crates/plugin-server",
     "crates/provider",
     "crates/storage",
     "crates/wire",
