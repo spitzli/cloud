@@ -89,6 +89,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut fields = Vec::new();
             for field in &request.field {
                 let field_name = field.name();
+                if field_name == "project" && field.type_name() == ".spitzli.cloud.v1.ProjectId" {
+                    fields.push("        project: Some(ctx.project.clone()),".into());
+                    continue;
+                }
                 let (ty, expression, attrs) = match field.r#type() {
                     Type::Message => {
                         let ty = field.type_name().rsplit('.').next().unwrap();
@@ -100,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ),
                                 "long, value_name = \"JSON\"".to_owned(),
                             ),
-                            "ProjectId" | "AppId" | "BuildId" | "OperationId" => (
+                            "AppId" | "BuildId" | "OperationId" => (
                                 "String".to_owned(),
                                 format!("Some(v1::{ty} {{ value: self.{field_name} }})"),
                                 "long, value_parser = resource_id".to_owned(),

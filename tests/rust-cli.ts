@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asRecord, image } from './client';
 
-const { TEST_GRPC_TLS, TEST_CA, TEST_PROJECT, TEST_TOKEN, TEST_OTHER_TOKEN } = process.env;
-assert(TEST_GRPC_TLS && TEST_CA && TEST_PROJECT && TEST_TOKEN && TEST_OTHER_TOKEN);
+const { TEST_GRPC_TLS, TEST_CA, TEST_PROJECT, TEST_NEIGHBOR, TEST_TOKEN, TEST_OTHER_TOKEN } = process.env;
+assert(TEST_GRPC_TLS && TEST_CA && TEST_PROJECT && TEST_NEIGHBOR && TEST_TOKEN && TEST_OTHER_TOKEN);
 const endpoint = `https://${TEST_GRPC_TLS}`;
 const directory = mkdtempSync(join(tmpdir(), 'spitzli-cli-test-'));
 const session = join(directory, 'session.json');
@@ -14,10 +14,12 @@ const token = join(directory, 'token');
 const other = join(directory, 'other');
 writeFileSync(token, TEST_TOKEN, { mode: 0o600 });
 writeFileSync(other, TEST_OTHER_TOKEN, { mode: 0o600 });
-const spawn = (args: string[]) => Bun.spawn(['target/debug/spitzli', ...args], { stdout: 'pipe', stderr: 'pipe' });
+const spawn = (args: string[], project?: string) => Bun.spawn(['target/debug/spitzli', ...args], {
+  env: { ...process.env, SPITZLI_PROJECT: project }, stdout: 'pipe', stderr: 'pipe',
+});
 
-async function run(args: string[], code = 0) {
-  const child = spawn(args);
+async function run(args: string[], code = 0, project?: string) {
+  const child = spawn(args, project);
   const [out, error, actual] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
@@ -138,8 +140,24 @@ try {
   assert.match((await run(['completions', 'bash'])).out, /spitzli/);
   await signIn('alice@example.test');
 
+  const defaults = async () => asRecord(JSON.parse((await run([...saved, 'config', 'list'])).out));
+  const readDefault = ['apps', 'list'];
+  assert.match((await run([...saved, ...readDefault], 1)).error, /config set project/);
+  assert.match((await run([...saved, 'config', 'set', 'project', '01'], 1)).error, /positive signed 64-bit/);
+  await run([...saved, 'config', 'set', 'workspace', '123']);
+  await run([...saved, 'config', 'set', 'project', TEST_PROJECT]);
+  assert.deepEqual(await defaults(), { project: TEST_PROJECT, workspace: '123' });
+  await run([...saved, 'config', 'set', 'workspace', '123']);
+  await run([...saved, ...readDefault]);
+  assert.equal(asRecord(JSON.parse((await run([...saved, ...readDefault, '--project', TEST_NEIGHBOR], 1)).error)).grpcCode,
+    'PermissionDenied');
+  assert.equal(asRecord(JSON.parse((await run([...saved, ...readDefault], 1, TEST_NEIGHBOR)).error)).grpcCode,
+    'PermissionDenied');
+  await run([...saved, ...readDefault, '--project', TEST_PROJECT], 0, TEST_NEIGHBOR);
+  assert.deepEqual(await defaults(), { project: TEST_PROJECT, workspace: '123' });
+
   const deploy = ['deploy', '--project', TEST_PROJECT, '--name', 'rust-cli-app', '--image', image, '--idempotency-key', 'rust-cli-deploy'];
-  const first = await run([...common, '--session-file', session, ...deploy, '--wait']);
+  const first = await run([...saved, deploy[0]!, ...deploy.slice(3), '--wait']);
   const rows = first.out.trim().split('\n').map(line => asRecord(JSON.parse(line)));
   const receipt = rows[0];
   assert(receipt && rows.length > 1);
@@ -169,6 +187,8 @@ try {
   const multi = await list();
   assert.equal(multi.length, 2);
   assert.equal(multi.find(account => account.active === true)?.account, 'bob@example.test');
+  assert.deepEqual(await defaults(), { project: null, workspace: null });
+  await run([...saved, '--account', 'alice@example.test', ...readDefault]);
   assert(!JSON.stringify(multi).includes(TEST_TOKEN) && !JSON.stringify(multi).includes(TEST_OTHER_TOKEN));
   const read = ['apps', 'list', '--project', TEST_PROJECT];
   await run([...saved, ...read], 1);
@@ -176,6 +196,14 @@ try {
   assert.equal((await list()).find(account => account.active === true)?.account, 'bob@example.test');
   await run([...saved, 'config', 'set', 'account', 'alice@example.test']);
   await run([...saved, ...read]);
+  assert.deepEqual(await defaults(), { project: TEST_PROJECT, workspace: '123' });
+  await run([...saved, 'config', 'set', 'workspace', '456']);
+  assert.deepEqual(await defaults(), { project: null, workspace: '456' });
+  await run([...saved, 'config', 'set', 'project', TEST_PROJECT]);
+  await signIn('alice@example.test');
+  assert.deepEqual(await defaults(), { project: TEST_PROJECT, workspace: '456' });
+  await run([...saved, 'config', 'unset', 'project']);
+  assert.deepEqual(await defaults(), { project: null, workspace: '456' });
   await run([...saved, 'auth', 'logout', 'bob@example.test']);
   assert.deepEqual((await list()).map(account => account.account), ['alice@example.test']);
   await run([...saved, 'auth', 'logout']);

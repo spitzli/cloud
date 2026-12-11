@@ -15,7 +15,7 @@ use tonic::{
     codegen::http::uri::PathAndQuery,
 };
 
-use super::{Context, resource_id};
+use super::Context;
 
 const MESSAGE_LIMIT: usize = 16_384;
 const DESCRIPTOR_LIMIT: usize = 256 * 1024;
@@ -28,8 +28,6 @@ pub struct Invocation {
     manifest: PathBuf,
     #[arg(long)]
     descriptor: PathBuf,
-    #[arg(long, value_parser = resource_id)]
-    project: String,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +113,7 @@ impl Invocation {
                 && matches!(field.kind(), prost_reflect::Kind::Message(id) if id.full_name() == "spitzli.cloud.v1.ProjectId"),
             "the CLI currently admits unary project-read commands"
         );
-        let payload = serde_json::json!({ "project": { "value": self.project } });
+        let payload = serde_json::json!({ "project": { "value": ctx.project.value } });
         let message = DynamicMessage::deserialize(input, payload)?;
         let deadline = ctx.request_timeout();
         let mut request = ctx.client.request(message, deadline, None)?;

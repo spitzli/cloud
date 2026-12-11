@@ -38,6 +38,24 @@ struct Session {
     client_id: String,
     #[serde(default)]
     email: Option<String>,
+    #[serde(default)]
+    selection: Selection,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub project: Option<String>,
+    pub workspace: Option<String>,
+}
+
+impl Selection {
+    pub fn set_workspace(&mut self, workspace: Option<String>) {
+        if self.workspace != workspace {
+            self.workspace = workspace;
+            self.project = None;
+        }
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -166,7 +184,7 @@ pub fn load(
     path: &Path,
     endpoint: Option<&str>,
     selector: Option<&str>,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<(String, String, Selection)> {
     let store = read_sessions(path)?;
     let session = store
         .accounts
@@ -185,7 +203,39 @@ pub fn load(
             "saved session belongs to another endpoint; sign in for the selected endpoint"
         );
     }
-    Ok((bound.to_owned(), session.access_token.clone()))
+    Ok((
+        bound.to_owned(),
+        session.access_token.clone(),
+        session.selection.clone(),
+    ))
+}
+
+/// Local defaults belong to the same saved identity and endpoint as the token.
+pub fn selection(path: &Path, account: Option<&str>) -> anyhow::Result<Selection> {
+    let store = read_sessions(path)?;
+    let id = account_id(&store, account)?;
+    Ok(store
+        .accounts
+        .get(id)
+        .context("account is not saved")?
+        .selection
+        .clone())
+}
+
+pub fn edit_selection(
+    path: &Path,
+    account: Option<&str>,
+    edit: impl FnOnce(&mut Selection),
+) -> anyhow::Result<()> {
+    update(path, |store| {
+        let id = account_id(store, account)?.to_owned();
+        let session = store
+            .accounts
+            .get_mut(&id)
+            .context("account is not saved")?;
+        edit(&mut session.selection);
+        Ok(())
+    })
 }
 
 pub fn accounts(path: &Path) -> anyhow::Result<Vec<Account>> {
@@ -472,7 +522,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
         let identity =
             serde_json::to_vec(&(issuer.as_str(), &settings.client_id, &endpoint, &info.sub))?;
         let id = format!("{:x}", Sha256::digest(identity));
-        let session = Session {
+        let mut session = Session {
             endpoint,
             access_token: token.access_token,
             expires_at: now()?.saturating_add(token.expires_in),
@@ -480,9 +530,13 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             subject: info.sub,
             client_id: settings.client_id,
             email,
+            selection: Selection::default(),
         };
         let label = session.label().to_owned();
         update(&settings.path, |store| {
+            if let Some(previous) = store.accounts.get(&id) {
+                session.selection = previous.selection.clone();
+            }
             store.active = Some(id.clone());
             store.accounts.insert(id, session);
             Ok(())

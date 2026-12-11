@@ -78,6 +78,26 @@ The extension integration test uses a hidden diagnostic subcommand to verify
 release pinning and authorization through Core against Project Status. It does
 not represent the public command layout.
 
+## Set a project and workspace
+
+```sh
+spitzli config set workspace "$WORKSPACE_ID"
+spitzli config set project "$PROJECT_ID"
+spitzli config list
+spitzli apps list
+```
+
+Defaults are saved for the selected account and Core endpoint. Re-signing in
+to the same profile keeps them. Use `--account` to inspect or edit another
+saved profile. `--project` overrides `SPITZLI_PROJECT`, which overrides the saved
+project. Explicit flags and environment variables do not change the stored
+defaults. For token-file automation, set the project with the flag or environment.
+
+Changing or unsetting the workspace clears the previous project default. App,
+build and operation RPCs require a project ID. The workspace default is stored
+as context for workspace commands and is not used to infer a project. Use
+`spitzli config unset project` to remove only the project default.
+
 Use `--output json` for compact ProtoJSON. `operations watch` emits one JSON
 record per event. `deploy --wait` emits the receipt first, then those event
 records. Advance the resume cursor only after consuming an event. RPC and local

@@ -33,6 +33,9 @@ struct Cli {
         conflicts_with = "token_file"
     )]
     account: Option<String>,
+    /// Project ID for this command. Defaults to the saved account's project.
+    #[arg(long, global = true, env = "SPITZLI_PROJECT", value_parser = resource_id)]
+    project: Option<String>,
     #[arg(long, global = true, env = "SPITZLI_SESSION_FILE")]
     session_file: Option<PathBuf>,
     #[arg(long, global = true, env = "SPITZLI_CA_FILE")]
@@ -112,13 +115,19 @@ struct LoginArgs {
 
 #[derive(Subcommand)]
 enum ConfigCommands {
-    /// Choose a saved account for subsequent commands.
+    /// Choose an account, project or workspace for subsequent commands.
     Set { property: Property, value: String },
+    /// Remove a saved project or workspace default.
+    Unset { property: Property },
+    /// Show the selected account's project and workspace defaults.
+    List,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Property {
     Account,
+    Project,
+    Workspace,
 }
 
 #[derive(Subcommand)]
@@ -147,6 +156,7 @@ fn resource_id(value: &str) -> Result<String, &'static str> {
 
 struct Context {
     client: Client,
+    project: v1::ProjectId,
     output: Format,
     deadline: tokio::time::Instant,
 }
@@ -338,11 +348,34 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             return Ok(0);
         }
         Commands::Dist(command) => return dist(command),
-        Commands::Config(ConfigCommands::Set {
-            property: Property::Account,
-            value,
-        }) => {
-            auth::select(&auth::path(cli.session_file)?, &value)?;
+        Commands::Config(command) => {
+            let path = auth::path(cli.session_file)?;
+            let account = cli.account.as_deref();
+            match command {
+                ConfigCommands::Set {
+                    property: Property::Account,
+                    value,
+                } => auth::select(&path, &value)?,
+                ConfigCommands::Set { property, value } => {
+                    let id = resource_id(&value).map_err(anyhow::Error::msg)?;
+                    auth::edit_selection(&path, account, |context| match property {
+                        Property::Project => context.project = Some(id),
+                        Property::Workspace => context.set_workspace(Some(id)),
+                        Property::Account => unreachable!(),
+                    })?;
+                }
+                ConfigCommands::Unset {
+                    property: Property::Account,
+                } => anyhow::bail!("use spitzli config set account to switch accounts"),
+                ConfigCommands::Unset { property } => {
+                    auth::edit_selection(&path, account, |context| match property {
+                        Property::Project => context.project = None,
+                        Property::Workspace => context.set_workspace(None),
+                        Property::Account => unreachable!(),
+                    })?;
+                }
+                ConfigCommands::List => print(cli.output, &auth::selection(&path, account)?)?,
+            }
             return Ok(0);
         }
         Commands::Auth(AuthCommands::List) => {
@@ -387,15 +420,26 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
         }
         _ => {}
     }
-    let (endpoint, token) = if let Some(path) = cli.token_file {
+    let (endpoint, token, selection) = if let Some(path) = cli.token_file {
         let endpoint = cli.endpoint.context("set --endpoint with --token-file")?;
-        (endpoint, auth::read_token(&path)?)
+        (
+            endpoint,
+            auth::read_token(&path)?,
+            auth::Selection::default(),
+        )
     } else {
         auth::load(
             &auth::path(cli.session_file)?,
             cli.endpoint.as_deref(),
             cli.account.as_deref(),
         )?
+    };
+    let project = cli
+        .project
+        .or(selection.project)
+        .context("set a project with spitzli config set project PROJECT_ID or pass --project")?;
+    let project = v1::ProjectId {
+        value: resource_id(&project).map_err(anyhow::Error::msg)?,
     };
     let ca = cli
         .ca_file
@@ -409,6 +453,7 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             .context("connection timed out")??;
     let ctx = Context {
         client,
+        project,
         output: cli.output,
         deadline,
     };
@@ -416,12 +461,11 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
         Commands::Cloud(command) => command.run(&ctx).await?,
         Commands::ExtensionRead(invocation) => invocation.run(&ctx).await?,
         Commands::Deploy { app, wait } => {
-            let project = app.project.clone();
             let receipt = app.call(&ctx).await?;
             ctx.print(&receipt)?;
             if wait {
                 ctx.watch(v1::ListEventsRequest {
-                    project: Some(v1::ProjectId { value: project }),
+                    project: Some(ctx.project.clone()),
                     operation: receipt.operation,
                     after: 0,
                 })
