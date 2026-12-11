@@ -201,5 +201,4 @@ directory as its working directory. Use absolute paths for external configs.
 ## License
 
 Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
-use Apache-2.0. See the [component license map](LICENSING.md) and
-[commercial use and support](COMMERCIAL-LICENSING.md).
+use Apache-2.0. See the [component license map](LICENSING.md).

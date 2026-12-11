@@ -1,9 +1,5 @@
 Spitzli Cloud
 Copyright (c) 2026 Spitzli Development and contributors.
 
-Core and its internal components use AGPL-3.0-only. Public contracts, SDKs
-and reusable integrations use Apache-2.0. See LICENSING.md for the component
-map, LICENSE for the AGPL, and LICENSES for Apache notices and terms.
-
-Third-party components retain their own licenses and copyright notices.
-The Maylily implementation in crates/maylily carries its own MIT license.
+License terms are supplied with each component. Bundled third-party
+components carry their own license and copyright notices.

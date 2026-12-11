@@ -10,7 +10,7 @@ component follows the table below and its own notices.
 | Internal Core domain, storage and authorization crates under `crates/domain`, `crates/storage` and `crates/iam`, and the Core PostgreSQL backend under `providers/postgres` | [AGPL-3.0-only](LICENSE) |
 | Public API and plugin schemas in `contracts`, generated references, CLI and client SDKs | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Wire, reusable provider interfaces and Plugin Host SDK, UI library, provider adapters other than the Core PostgreSQL backend, examples, documentation and tooling | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| Maylily implementation | [MIT](crates/maylily/LICENSE) |
+| Spitzli’s Maylily ID generator | [MIT](crates/maylily/LICENSE) |
 | Independent plugins, vendor assets and upstream software | Their own licenses and notices, including [App Domains](https://github.com/cloud-plugin/app-domains/blob/main/LICENSE) and the Zitadel Login V2 material used by the login build |
 
 Other first-party files remain Apache-2.0 unless a file or component declares
@@ -34,9 +34,9 @@ Corresponding Source. Release artifacts and hosted deployments need a source
 offer for the exact build, including required build scripts and pinned
 submodule material. Give recipients the applicable license texts and notices.
 
-The Greenfield beta will be the first Spitzli Cloud release. Keep the
-[Apache notice](LICENSES/NOTICE-Apache-2.0.txt) with Apache-licensed artifacts
-and the applicable notices with bundled third-party components.
+The Greenfield beta will be the first Spitzli Cloud release. Ship the
+[project notice](NOTICE) or the component's own notice with each artifact,
+alongside notices for bundled third-party components.
 
 ## Contribute and get support
 
@@ -46,4 +46,4 @@ license of any material they import. Submitting a contribution does not
 transfer copyright or grant a separate proprietary licensing exception.
 
 Paid hosting, maintenance and support can be offered alongside the
-open-source software. See [commercial use and services](COMMERCIAL-LICENSING.md).
+open-source software.

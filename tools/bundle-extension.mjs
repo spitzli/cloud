@@ -51,7 +51,7 @@ try {
   }, null, 2) + '\n');
   for (const directory of [output, pkg]) {
     cpSync('LICENSES/Apache-2.0.txt', join(directory, 'LICENSE'));
-    cpSync('LICENSES/NOTICE-Apache-2.0.txt', join(directory, 'NOTICE'));
+    cpSync('NOTICE', join(directory, 'NOTICE'));
   }
   cpSync(manifest, join(output, 'manifest.yml'));
   cpSync(descriptor, join(output, 'descriptor.bin'));

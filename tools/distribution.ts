@@ -134,7 +134,6 @@ esac
     chmodSync(join(staging, 'start'), 0o755);
     for (const file of ['Cargo.lock', 'LICENSE', 'NOTICE', 'LICENSING.md']) cpSync(join(checkout, file), join(staging, file));
     cpSync(join(checkout, 'LICENSES/Apache-2.0.txt'), join(staging, 'LICENSE-Apache-2.0'));
-    cpSync(join(checkout, 'LICENSES/NOTICE-Apache-2.0.txt'), join(staging, 'NOTICE-Apache-2.0'));
     cpSync(join(checkout, 'crates/maylily/LICENSE'), join(staging, 'LICENSE-Maylily-MIT'));
     if (plan.app_domains) cpSync(join(checkout, 'plugins/app-domains/NOTICE'), join(staging, 'NOTICE-App-Domains'));
     writeFileSync(join(staging, 'dependencies.txt'), run(checkout, 'cargo', ['tree', ...cargoArgs, '-e', 'normal', '--prefix', 'indent']) + '\n');

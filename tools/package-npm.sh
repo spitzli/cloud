@@ -11,7 +11,7 @@ source="packages/$package"
 mkdir -p "$out"
 cp "$source/package.json" "$source/README.md" "$out/"
 cp LICENSES/Apache-2.0.txt "$out/LICENSE"
-cp LICENSES/NOTICE-Apache-2.0.txt "$out/NOTICE"
+cp NOTICE "$out/NOTICE"
 node_modules/.bin/tsc -p "$source/tsconfig.build.json" --outDir "$out/dist"
 
 if [[ "$package" == ui ]]; then
