@@ -21,14 +21,51 @@ use subtle::ConstantTimeEq as _;
 use tokio::sync::{mpsc, oneshot};
 use url::Url;
 
-const MAX_FILE_BYTES: usize = 32 * 1024;
+const MAX_FILE_BYTES: usize = 256 * 1024;
 
-#[derive(Serialize, Deserialize)]
+pub const HOSTED_ISSUER: &str = "https://auth.spitzli.cloud";
+pub const HOSTED_CLIENT: &str = "403471924639826107";
+pub const HOSTED_SCOPE: &str =
+    "openid email profile urn:zitadel:iam:org:project:id:403471831660495035:aud";
+pub const HOSTED_PORT: u16 = 8976;
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Session {
-    endpoint: String,
+    endpoint: Option<String>,
     access_token: String,
     expires_at: u64,
+    #[serde(default)]
+    issuer: String,
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Sessions {
+    active: Option<String>,
+    accounts: std::collections::BTreeMap<String, Session>,
+}
+
+#[derive(Serialize)]
+pub struct Account {
+    pub id: String,
+    pub account: String,
+    pub issuer: String,
+    pub endpoint: Option<String>,
+    pub active: bool,
+    pub expired: bool,
+}
+
+impl Session {
+    fn label(&self) -> &str {
+        self.email.as_deref().unwrap_or(&self.subject)
+    }
 }
 
 pub fn path(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -85,44 +122,151 @@ fn now() -> anyhow::Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 
-pub fn load(path: &Path, endpoint: Option<&str>) -> anyhow::Result<(String, String)> {
-    let session: Session = serde_json::from_slice(&private_read(path)?)
-        .map_err(|_| anyhow::anyhow!("invalid saved session; sign in again"))?;
+fn read_sessions(path: &Path) -> anyhow::Result<Sessions> {
+    if path
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(Sessions::default());
+    }
+    let bytes = private_read(path)?;
+    if let Ok(store) = serde_json::from_slice::<Sessions>(&bytes) {
+        return Ok(store);
+    }
+    let mut legacy: Session =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid saved sessions"))?;
+    legacy.subject = "legacy".into();
+    Ok(Sessions {
+        active: Some("legacy".into()),
+        accounts: [("legacy".into(), legacy)].into(),
+    })
+}
+
+fn account_id<'a>(store: &'a Sessions, selector: Option<&str>) -> anyhow::Result<&'a str> {
+    let Some(selector) = selector else {
+        return store
+            .active
+            .as_deref()
+            .context("no active account; run spitzli auth login");
+    };
+    if let Some((id, _)) = store.accounts.get_key_value(selector) {
+        return Ok(id);
+    }
+    let mut matching = store
+        .accounts
+        .iter()
+        .filter(|(_, session)| session.label() == selector);
+    let id = matching
+        .next()
+        .map(|(id, _)| id.as_str())
+        .context("account is not saved")?;
+    ensure!(
+        matching.next().is_none(),
+        "multiple saved accounts match; select by ID from spitzli auth list"
+    );
+    Ok(id)
+}
+
+pub fn load(
+    path: &Path,
+    endpoint: Option<&str>,
+    selector: Option<&str>,
+) -> anyhow::Result<(String, String)> {
+    let store = read_sessions(path)?;
+    let session = store
+        .accounts
+        .get(account_id(&store, selector)?)
+        .context("no saved session for this account; run spitzli auth login")?;
     ensure!(
         session.expires_at > now()?,
-        "saved session expired; run spitzli auth login"
+        "saved session expired; run spitzli auth login again"
     );
+    let bound = session.endpoint.as_deref().context(
+        "login is saved, but this profile has no configured Core endpoint; sign in with --endpoint once Staging is ready",
+    )?;
     if let Some(endpoint) = endpoint {
         ensure!(
-            origin(endpoint)?.as_str() == session.endpoint,
+            origin(endpoint)?.as_str() == bound,
             "saved session belongs to another endpoint; sign in for the selected endpoint"
         );
     }
-    Ok((session.endpoint, session.access_token))
+    Ok((bound.to_owned(), session.access_token.clone()))
 }
 
-pub fn logout(path: &Path) -> anyhow::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+pub fn accounts(path: &Path) -> anyhow::Result<Vec<Account>> {
+    let store = read_sessions(path)?;
+    let timestamp = now()?;
+    Ok(store
+        .accounts
+        .into_iter()
+        .map(|(id, session)| Account {
+            account: session.label().to_owned(),
+            active: store.active.as_deref() == Some(id.as_str()),
+            expired: session.expires_at <= timestamp,
+            endpoint: session.endpoint,
+            issuer: session.issuer,
+            id,
+        })
+        .collect())
+}
+
+pub fn select(path: &Path, account: &str) -> anyhow::Result<()> {
+    update(path, |store| {
+        let id = account_id(store, Some(account))?.to_owned();
+        store.active = Some(id);
+        Ok(())
+    })
+}
+
+pub fn logout(path: &Path, account: Option<&str>) -> anyhow::Result<()> {
+    if path
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(());
     }
+    update(path, |store| {
+        if store.accounts.is_empty() || (account.is_none() && store.active.is_none()) {
+            return Ok(());
+        }
+        let id = account_id(store, account)?.to_owned();
+        store.accounts.remove(&id);
+        if store.active.as_deref() == Some(&id) {
+            store.active = None;
+        }
+        Ok(())
+    })
 }
 
-fn save(path: &Path, session: &Session) -> anyhow::Result<()> {
+fn update(
+    path: &Path,
+    modify: impl FnOnce(&mut Sessions) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
     let parent = path.parent().context("invalid session path")?;
-    if !parent.exists() {
-        use std::os::unix::fs::DirBuilderExt as _;
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(parent)?;
-    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(parent)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path.with_added_extension("lock"))?;
+    lock.lock()?;
+    let mut store = read_sessions(path)?;
+    modify(&mut store)?;
+    let bytes = serde_json::to_vec(&store)?;
+    ensure!(
+        bytes.len() <= MAX_FILE_BYTES,
+        "account store is full; remove unused accounts"
+    );
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(0o600))?;
-    serde_json::to_writer(&mut file, session)?;
-    file.flush()?;
+    file.write_all(&bytes)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|err| err.error)?;
     Ok(())
@@ -130,7 +274,7 @@ fn save(path: &Path, session: &Session) -> anyhow::Result<()> {
 
 pub struct Login {
     pub path: PathBuf,
-    pub endpoint: String,
+    pub endpoint: Option<String>,
     pub issuer: String,
     pub client_id: String,
     pub scope: String,
@@ -138,6 +282,7 @@ pub struct Login {
     pub port: u16,
     pub ca_file: Option<PathBuf>,
     pub no_browser: bool,
+    pub login_hint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +290,7 @@ struct Discovery {
     issuer: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    userinfo_endpoint: String,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +298,14 @@ struct Token {
     access_token: String,
     token_type: String,
     expires_in: u64,
+}
+
+#[derive(Deserialize)]
+struct UserInfo {
+    sub: String,
+    email: Option<String>,
+    #[serde(default)]
+    email_verified: bool,
 }
 
 #[derive(Deserialize)]
@@ -240,7 +394,12 @@ async fn fetch<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> anyhow:
 }
 
 pub async fn login(settings: Login) -> anyhow::Result<()> {
-    let endpoint = origin(&settings.endpoint)?;
+    let endpoint = settings
+        .endpoint
+        .as_deref()
+        .map(origin)
+        .transpose()?
+        .map(|url| url.to_string());
     let issuer = checked_url(&settings.issuer)?;
     let mut builder = reqwest::Client::builder()
         .user_agent(concat!("spitzli-cli/", env!("CARGO_PKG_VERSION")))
@@ -261,8 +420,11 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
     );
     let mut authorization = checked_url(&metadata.authorization_endpoint)?;
     let token_endpoint = checked_url(&metadata.token_endpoint)?;
+    let userinfo_endpoint = checked_url(&metadata.userinfo_endpoint)?;
     ensure!(
-        authorization.origin() == issuer.origin() && token_endpoint.origin() == issuer.origin(),
+        authorization.origin() == issuer.origin()
+            && token_endpoint.origin() == issuer.origin()
+            && userinfo_endpoint.origin() == issuer.origin(),
         "identity provider endpoints must use the configured issuer's origin"
     );
 
@@ -282,11 +444,17 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
         ("state", &state),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
+        ("prompt", "select_account"),
     ]);
     if let Some(resource) = &settings.resource {
         authorization
             .query_pairs_mut()
             .append_pair("resource", resource);
+    }
+    if let Some(account) = &settings.login_hint {
+        authorization
+            .query_pairs_mut()
+            .append_pair("login_hint", account);
     }
     let (result, mut result_rx) = mpsc::channel(1);
     let (shutdown, shutdown_rx) = oneshot::channel();
@@ -338,14 +506,41 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
         "identity provider did not return an expiring bearer credential"
     );
     Client::bearer(&token.access_token)?;
-    save(
-        &settings.path,
-        &Session {
-            endpoint: endpoint.to_string(),
-            access_token: token.access_token,
-            expires_at: now()?.saturating_add(token.expires_in),
-        },
-    )?;
-    eprintln!("Signed in to {endpoint}");
+    let info: UserInfo = fetch(
+        client
+            .get(userinfo_endpoint)
+            .bearer_auth(&token.access_token),
+    )
+    .await?;
+    ensure!(
+        valid_identity_value(&info.sub),
+        "identity provider returned an invalid account identifier"
+    );
+    let email = info
+        .email
+        .filter(|email| info.email_verified && valid_identity_value(email));
+    let identity =
+        serde_json::to_vec(&(issuer.as_str(), &settings.client_id, &endpoint, &info.sub))?;
+    let id = format!("{:x}", Sha256::digest(identity));
+    let session = Session {
+        endpoint,
+        access_token: token.access_token,
+        expires_at: now()?.saturating_add(token.expires_in),
+        issuer: issuer.to_string(),
+        subject: info.sub,
+        client_id: settings.client_id,
+        email,
+    };
+    let label = session.label().to_owned();
+    update(&settings.path, |store| {
+        store.active = Some(id.clone());
+        store.accounts.insert(id, session);
+        Ok(())
+    })?;
+    eprintln!("Signed in as {label}");
     Ok(())
+}
+
+fn valid_identity_value(value: &str) -> bool {
+    (1..=512).contains(&value.len()) && !value.chars().any(char::is_control)
 }

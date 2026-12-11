@@ -23,6 +23,14 @@ struct Cli {
     endpoint: Option<String>,
     #[arg(long, global = true, env = "SPITZLI_TOKEN_FILE")]
     token_file: Option<PathBuf>,
+    /// Use a saved account for this command.
+    #[arg(
+        long,
+        global = true,
+        env = "SPITZLI_ACCOUNT",
+        conflicts_with = "token_file"
+    )]
+    account: Option<String>,
     #[arg(long, global = true, env = "SPITZLI_SESSION_FILE")]
     session_file: Option<PathBuf>,
     #[arg(long, global = true, env = "SPITZLI_CA_FILE")]
@@ -55,6 +63,10 @@ enum Commands {
     },
     #[command(subcommand)]
     Auth(AuthCommands),
+    /// Sign in to Spitzli Cloud.
+    Login(LoginArgs),
+    #[command(subcommand)]
+    Config(ConfigCommands),
     #[command(name = "__extension-read", hide = true)]
     ExtensionRead(plugin::Invocation),
     #[command(subcommand)]
@@ -65,23 +77,41 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum AuthCommands {
-    /// Authorize a registered native client using the system browser and PKCE.
-    Login {
-        #[arg(long)]
-        issuer: String,
-        #[arg(long)]
-        client_id: String,
-        #[arg(long, default_value = "openid")]
-        scope: String,
-        #[arg(long)]
-        resource: Option<String>,
-        #[arg(long, default_value_t = 0)]
-        port: u16,
-        #[arg(long)]
-        no_browser: bool,
-    },
-    /// Remove the locally saved session.
-    Logout,
+    /// Sign in with a browser.
+    Login(LoginArgs),
+    /// List saved accounts.
+    List,
+    /// Remove one saved local session.
+    Logout { account_name: Option<String> },
+}
+
+#[derive(clap::Args)]
+struct LoginArgs {
+    /// Account hint for the browser login.
+    account_name: Option<String>,
+    #[arg(long, requires = "client_id")]
+    issuer: Option<String>,
+    #[arg(long, requires = "issuer")]
+    client_id: Option<String>,
+    #[arg(long)]
+    scope: Option<String>,
+    #[arg(long)]
+    resource: Option<String>,
+    #[arg(long)]
+    port: Option<u16>,
+    #[arg(long, visible_alias = "no-launch-browser")]
+    no_browser: bool,
+}
+
+#[derive(Subcommand)]
+enum ConfigCommands {
+    /// Choose a saved account for subsequent commands.
+    Set { property: Property, value: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Property {
+    Account,
 }
 
 #[derive(Subcommand)]
@@ -131,14 +161,7 @@ impl Context {
     }
 
     fn print(&self, value: &impl Serialize) -> anyhow::Result<()> {
-        let mut out = io::stdout().lock();
-        match self.output {
-            Format::Text => serde_json::to_writer_pretty(&mut out, value)?,
-            Format::Json => serde_json::to_writer(&mut out, value)?,
-        }
-        writeln!(out)?;
-        out.flush()?;
-        Ok(())
+        print(self.output, value)
     }
 
     async fn watch(&self, mut input: v1::ListEventsRequest) -> anyhow::Result<()> {
@@ -215,6 +238,17 @@ impl Context {
     }
 }
 
+fn print(format: Format, value: &impl Serialize) -> anyhow::Result<()> {
+    let mut out = io::stdout().lock();
+    match format {
+        Format::Text => serde_json::to_writer_pretty(&mut out, value)?,
+        Format::Json => serde_json::to_writer(&mut out, value)?,
+    }
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}
+
 fn dist(command: DistCommands) -> anyhow::Result<u8> {
     let output = std::process::Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
@@ -260,31 +294,50 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             return Ok(0);
         }
         Commands::Dist(command) => return dist(command),
-        Commands::Auth(AuthCommands::Logout) => {
-            auth::logout(&auth::path(cli.session_file)?)?;
+        Commands::Config(ConfigCommands::Set {
+            property: Property::Account,
+            value,
+        }) => {
+            auth::select(&auth::path(cli.session_file)?, &value)?;
             return Ok(0);
         }
-        Commands::Auth(AuthCommands::Login {
-            issuer,
-            client_id,
-            scope,
-            resource,
-            port,
-            no_browser,
-        }) => {
-            let endpoint = cli
-                .endpoint
-                .context("set --endpoint for the Cloud gRPC API")?;
+        Commands::Auth(AuthCommands::List) => {
+            print(cli.output, &auth::accounts(&auth::path(cli.session_file)?)?)?;
+            return Ok(0);
+        }
+        Commands::Auth(AuthCommands::Logout { account_name }) => {
+            auth::logout(
+                &auth::path(cli.session_file)?,
+                account_name.as_deref().or(cli.account.as_deref()),
+            )?;
+            return Ok(0);
+        }
+        Commands::Auth(AuthCommands::Login(args)) | Commands::Login(args) => {
+            let custom = args.issuer.is_some();
+            ensure!(
+                !custom || cli.endpoint.is_some(),
+                "set --endpoint for a custom issuer"
+            );
             auth::login(auth::Login {
                 path: auth::path(cli.session_file)?,
-                endpoint,
-                issuer,
-                client_id,
-                scope,
-                resource,
-                port,
+                endpoint: cli.endpoint,
+                issuer: args.issuer.unwrap_or_else(|| auth::HOSTED_ISSUER.into()),
+                client_id: args.client_id.unwrap_or_else(|| auth::HOSTED_CLIENT.into()),
+                scope: args.scope.unwrap_or_else(|| {
+                    if custom {
+                        "openid email profile"
+                    } else {
+                        auth::HOSTED_SCOPE
+                    }
+                    .into()
+                }),
+                resource: args.resource,
+                port: args
+                    .port
+                    .unwrap_or(if custom { 0 } else { auth::HOSTED_PORT }),
                 ca_file: cli.ca_file,
-                no_browser,
+                no_browser: args.no_browser,
+                login_hint: args.account_name.or(cli.account),
             })
             .await?;
             return Ok(0);
@@ -295,7 +348,11 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
         let endpoint = cli.endpoint.context("set --endpoint with --token-file")?;
         (endpoint, auth::read_token(&path)?)
     } else {
-        auth::load(&auth::path(cli.session_file)?, cli.endpoint.as_deref())?
+        auth::load(
+            &auth::path(cli.session_file)?,
+            cli.endpoint.as_deref(),
+            cli.account.as_deref(),
+        )?
     };
     let ca = cli
         .ca_file

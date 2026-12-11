@@ -29,20 +29,35 @@ saved session. For CI, supply your scoped bearer credential in a private file
 via `--token-file` and set `--endpoint` explicitly. `--ca-file` supports local
 certificates.
 
-## Spitzli Cloud login profile
-
-The hosted issuer is `https://auth.spitzli.cloud`. The native `Spitzli CLI`
-application belongs to the `Spitzli Cloud API` project in the `Cloud`
-organization. It uses S256 PKCE, a public client ID and a fixed loopback
-callback. Use this profile against a Core gRPC deployment configured for this
-product audience. The issuer does not grant Core project permissions.
+## Spitzli Cloud login and accounts
 
 ```sh
-spitzli --endpoint "$SPITZLI_ENDPOINT" auth login \
-  --issuer https://auth.spitzli.cloud \
-  --client-id 403471924639826107 --port 8976 \
-  --scope 'openid urn:zitadel:iam:org:id:402958523660501179 urn:zitadel:iam:org:project:id:403471831660495035:aud'
+spitzli login
+spitzli auth login
+spitzli auth list
+spitzli config set account you@example.net
+spitzli --account other@example.net apps list --project 123456789012345678
+spitzli auth logout other@example.net
 ```
+
+The two login commands use Spitzli's hosted native PKCE client by default.
+The latest successful login becomes active. Select a different saved account
+by its verified email or the ID printed by `auth list`. Each saved account
+is bound to the issuer, OAuth client, immutable subject and configured Core
+endpoint. Use `--session-file` for an independent credential store. Logout
+removes the selected local session. An expired session needs a new login.
+
+The Cloud-owned project grants `customer-login` individually. An authorized
+Admin-organization account may sign in using the same identity and Admin MFA
+policy. The product token grants no Staff API access. Core still applies its
+project permissions.
+
+Hosted sign-in works before a Core endpoint is configured. For remote
+commands, sign in with `--endpoint` or `SPITZLI_ENDPOINT` set to the Core gRPC
+installation that has been configured for the Spitzli Cloud API audience. Use
+`CLOUD_API_AUDIENCE=403471831660495035` and an explicit `api_clients` list
+containing `403471924639826107` for a CLI-specific Staging profile. A custom
+issuer requires an explicit `--issuer`, `--client-id` and `--endpoint`.
 
 ## Provider-backed commands
 

@@ -111,6 +111,7 @@ pub struct AccountIdentityConfig {
 struct ProductIdentity {
     verifier: Verifier,
     api: String,
+    api_clients: Vec<String>,
     mcp: String,
     accounts: Option<AccountIdentityConfig>,
     delegated_mcp_client: Option<String>,
@@ -144,6 +145,18 @@ struct Claims {
     act: Option<serde_json::Value>,
 }
 
+impl Claims {
+    fn for_product_client(&self, audience: &str, clients: &[String]) -> bool {
+        let Some(client) = self.client_id.as_deref().or(self.azp.as_deref()) else {
+            return false;
+        };
+        clients.iter().any(|allowed| client == allowed)
+            && self.azp.as_deref().is_none_or(|azp| azp == client)
+            && self.act.is_none()
+            && self.aud.only_resource_and_client(audience, client)
+    }
+}
+
 #[derive(Deserialize)]
 struct UserInfo {
     sub: String,
@@ -169,7 +182,7 @@ impl Audience {
         }
     }
 
-    fn staff_only(&self, audience: &str, client: &str) -> bool {
+    fn only_resource_and_client(&self, audience: &str, client: &str) -> bool {
         self.contains(audience)
             && match self {
                 Self::Single(_) => true,
@@ -231,12 +244,47 @@ impl Identity {
         Ok(Self(Arc::new(ProductIdentity {
             verifier,
             api,
+            api_clients: Vec::new(),
             mcp,
             accounts,
             delegated_mcp_client,
             operator_audience,
             staff_accounts,
         })))
+    }
+
+    pub fn with_api_clients(
+        mut self,
+        clients: Vec<String>,
+        operator: Option<&OperatorIdentityConfig>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            clients.len() <= 32,
+            "configure at most 32 product API clients"
+        );
+        let mut unique = std::collections::BTreeSet::new();
+        for client in &clients {
+            anyhow::ensure!(
+                (1..=256).contains(&client.len())
+                    && client.bytes().all(|byte| byte.is_ascii_graphic())
+                    && ![self.0.api.as_str(), self.0.mcp.as_str()].contains(&client.as_str())
+                    && self.0.accounts.as_ref().is_none_or(
+                        |profile| client != &profile.client_id && client != &profile.audience
+                    )
+                    && self.0.delegated_mcp_client.as_ref() != Some(client)
+                    && operator.is_none_or(
+                        |profile| client != &profile.client_id && client != &profile.audience
+                    )
+                    && unique.insert(client.as_str()),
+                "product API clients must be unique and separate from account, MCP and operator credentials"
+            );
+        }
+        Arc::get_mut(&mut self.0)
+            .ok_or_else(|| {
+                anyhow::anyhow!("configure product API clients before sharing identity")
+            })?
+            .api_clients = clients;
+        Ok(self)
     }
 
     pub fn issuer(&self) -> &str {
@@ -263,6 +311,12 @@ impl Identity {
         let audience = if mcp { &verifier.mcp } else { &verifier.api };
         let token = bearer_token(auth)?;
         let claims = self.verify_token(token, audience).await?;
+        if !mcp
+            && !verifier.api_clients.is_empty()
+            && !claims.for_product_client(audience, &verifier.api_clients)
+        {
+            return Err(FailureCode::Unauthenticated.into());
+        }
         let mcp_token_hash =
             if let Some(client) = verifier.delegated_mcp_client.as_deref().filter(|_| mcp) {
                 let authorized_party = claims.client_id.as_deref().or(claims.azp.as_deref());
@@ -399,7 +453,7 @@ impl OperatorIdentity {
             .await?;
         if !claims
             .aud
-            .staff_only(&staff.profile.audience, &staff.profile.client_id)
+            .only_resource_and_client(&staff.profile.audience, &staff.profile.client_id)
         {
             return Err(FailureCode::Unauthenticated.into());
         }
@@ -606,4 +660,40 @@ async fn read_json<T: serde::de::DeserializeOwned>(mut response: reqwest::Respon
         body.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&body).map_err(|_| FailureCode::Unavailable.into())
+}
+
+#[cfg(test)]
+mod product_client_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn product_access_requires_the_allowed_client_and_intended_audience() {
+        let clients = vec!["cli-client".to_owned(), "console-client".to_owned()];
+        let claim = |extra: serde_json::Value| {
+            let mut input = json!({"sub": "principal", "exp": 1, "aud": "product"});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Claims>(input).unwrap()
+        };
+        for allowed in [
+            json!({"azp": "cli-client"}),
+            json!({"client_id": "cli-client", "azp": "cli-client", "aud": ["product", "cli-client"]}),
+            json!({"client_id": "console-client"}),
+        ] {
+            assert!(claim(allowed).for_product_client("product", &clients));
+        }
+        for denied in [
+            json!({}),
+            json!({"azp": "staff-client"}),
+            json!({"client_id": "cli-client", "azp": "staff-client"}),
+            json!({"azp": "cli-client", "aud": ["product", "staff"]}),
+            json!({"azp": "cli-client", "aud": "staff"}),
+            json!({"azp": "cli-client", "act": {"sub": "other"}}),
+        ] {
+            assert!(!claim(denied).for_product_client("product", &clients));
+        }
+    }
 }

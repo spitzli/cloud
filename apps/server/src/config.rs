@@ -26,6 +26,7 @@ pub struct Config {
     cache: Option<Cache>,
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
+    pub api_clients: Vec<String>,
     pub operator_identity: Option<OperatorIdentityConfig>,
     #[cfg(feature = "zitadel")]
     pub identity_management: Option<ManagementConfig>,

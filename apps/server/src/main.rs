@@ -613,19 +613,31 @@ async fn main() -> anyhow::Result<()> {
     identities.check_login(&config.identity_provider)?;
     let issuer = config.identity_issuer()?;
     let identity = match issuer {
-        Some(issuer) => Some(Identity::new_with_accounts(
-            issuer,
-            env::var("CLOUD_API_AUDIENCE")?,
-            env::var("CLOUD_MCP_AUDIENCE")?,
-            cache,
-            config.accounts.take(),
-            config
-                .mcp_delegations
-                .as_ref()
-                .map(|settings| settings.client_id.clone()),
-            config.operator_identity.as_ref(),
-        )?),
-        None => None,
+        Some(issuer) => Some(
+            Identity::new_with_accounts(
+                issuer,
+                env::var("CLOUD_API_AUDIENCE")?,
+                env::var("CLOUD_MCP_AUDIENCE")?,
+                cache,
+                config.accounts.take(),
+                config
+                    .mcp_delegations
+                    .as_ref()
+                    .map(|settings| settings.client_id.clone()),
+                config.operator_identity.as_ref(),
+            )?
+            .with_api_clients(
+                std::mem::take(&mut config.api_clients),
+                config.operator_identity.as_ref(),
+            )?,
+        ),
+        None => {
+            anyhow::ensure!(
+                config.api_clients.is_empty(),
+                "api_clients requires an identity issuer"
+            );
+            None
+        }
     };
     anyhow::ensure!(
         config.accounts.is_none(),

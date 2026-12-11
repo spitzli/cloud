@@ -28,6 +28,7 @@ async function run(args: string[], code = 0) {
 const common = ['--endpoint', endpoint, '--ca-file', TEST_CA, '--output', 'json'];
 let challenge: string | null = null;
 let redirect = '';
+let loginHint = '';
 let login: ReturnType<typeof spawn> | undefined;
 const issuer = Bun.serve({
   hostname: '127.0.0.1',
@@ -35,11 +36,13 @@ const issuer = Bun.serve({
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/.well-known/openid-configuration') {
-      return Response.json({ issuer: url.origin, authorization_endpoint: url.origin + '/authorize', token_endpoint: url.origin + '/token' });
+      return Response.json({ issuer: url.origin, authorization_endpoint: url.origin + '/authorize', token_endpoint: url.origin + '/token', userinfo_endpoint: url.origin + '/userinfo' });
     }
     if (url.pathname === '/authorize') {
       assert.equal(url.searchParams.get('client_id'), 'spitzli-native-test');
       assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+      assert.equal(url.searchParams.get('prompt'), 'select_account');
+      loginHint = url.searchParams.get('login_hint') ?? '';
       challenge = url.searchParams.get('code_challenge');
       redirect = url.searchParams.get('redirect_uri') ?? '';
       const state = url.searchParams.get('state');
@@ -54,17 +57,22 @@ const issuer = Bun.serve({
       assert.equal(body.get('code'), 'qualification-code');
       assert.equal(body.get('redirect_uri'), redirect);
       assert.equal(body.get('resource'), 'urn:spitzli:test:api');
-      return Response.json({ access_token: TEST_TOKEN, token_type: 'Bearer', expires_in: 60 });
+      return Response.json({ access_token: loginHint === 'bob@example.test' ? TEST_OTHER_TOKEN : TEST_TOKEN,
+        token_type: 'Bearer', expires_in: 600 });
+    }
+    if (url.pathname === '/userinfo') {
+      const credential = request.headers.get('authorization');
+      assert(credential === `Bearer ${TEST_TOKEN}` || credential === `Bearer ${TEST_OTHER_TOKEN}`);
+      const bob = credential === `Bearer ${TEST_OTHER_TOKEN}`;
+      return Response.json({ sub: bob ? 'developer-b' : 'developer-a',
+        email: bob ? 'bob@example.test' : 'alice@example.test', email_verified: true });
     }
     return new Response(null, { status: 404 });
   },
 });
 
-try {
-  assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
-  assert.match((await run(['completions', 'bash'])).out, /spitzli/);
-
-  login = spawn([...common, '--session-file', session, 'auth', 'login', '--no-browser',
+async function signIn(account: string) {
+  login = spawn([...common, '--session-file', session, 'login', account, '--no-browser',
     '--issuer', issuer.url.origin, '--client-id', 'spitzli-native-test', '--resource', 'urn:spitzli:test:api']);
   const reader = login.stderr.getReader();
   let diagnostics = '';
@@ -84,6 +92,19 @@ try {
   assert.equal((await fetch(browser)).status, 200);
   assert.equal(await login.exited, 0);
   assert.equal(statSync(session).mode & 0o777, 0o600);
+}
+
+const saved = [...common, '--session-file', session];
+const list = async () => {
+  const values: unknown = JSON.parse((await run([...saved, 'auth', 'list'])).out);
+  assert(Array.isArray(values));
+  return values.map(asRecord);
+};
+
+try {
+  assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
+  assert.match((await run(['completions', 'bash'])).out, /spitzli/);
+  await signIn('alice@example.test');
 
   const deploy = ['deploy', '--project', TEST_PROJECT, '--name', 'rust-cli-app', '--image', image, '--idempotency-key', 'rust-cli-deploy'];
   const first = await run([...common, '--session-file', session, ...deploy, '--wait']);
@@ -110,9 +131,22 @@ try {
   assert.equal(forbidden.grpcCode, 'PermissionDenied');
   const wrongEndpoint = await run(['--endpoint', 'https://other.invalid', '--session-file', session, 'apps', 'list', '--project', TEST_PROJECT], 1);
   assert.match(wrongEndpoint.error, /another endpoint/);
-  await run(['--session-file', session, 'auth', 'logout']);
-  assert.throws(() => statSync(session));
-  console.log('Rust CLI PKCE login, TLS deploy, replay, streaming, typed errors, and project isolation passed');
+  await signIn('bob@example.test');
+  const multi = await list();
+  assert.equal(multi.length, 2);
+  assert.equal(multi.find(account => account.active === true)?.account, 'bob@example.test');
+  assert(!JSON.stringify(multi).includes(TEST_TOKEN) && !JSON.stringify(multi).includes(TEST_OTHER_TOKEN));
+  const read = ['apps', 'list', '--project', TEST_PROJECT];
+  await run([...saved, ...read], 1);
+  await run([...saved, '--account', 'alice@example.test', ...read]);
+  assert.equal((await list()).find(account => account.active === true)?.account, 'bob@example.test');
+  await run([...saved, 'config', 'set', 'account', 'alice@example.test']);
+  await run([...saved, ...read]);
+  await run([...saved, 'auth', 'logout', 'bob@example.test']);
+  assert.deepEqual((await list()).map(account => account.account), ['alice@example.test']);
+  await run([...saved, 'auth', 'logout']);
+  assert.deepEqual(await list(), []);
+  console.log('Rust CLI PKCE login, multiple accounts, TLS deploy, replay, streaming, typed errors, and project isolation passed');
 } finally {
   login?.kill();
   await issuer.stop(true);

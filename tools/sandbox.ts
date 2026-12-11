@@ -477,6 +477,36 @@ try {
       run(['bun', 'build', 'tests/node-client.ts', '--target=node', `--outfile=${nodeScript}`]);
       await launch(['node', nodeScript], test, true);
       await launch(['bun', 'tests/rust-cli.ts'], test, true);
+      const boundHttp = await port();
+      const boundGrpc = await port();
+      const boundConfig = resolve(dir, 'product-clients.yml');
+      const client = 'sandbox-native-cli';
+      writeFileSync(boundConfig, JSON.stringify({ api_clients: [client] }));
+      const bound = await launch([server, '--config', boundConfig, 'api'], {
+        ...restored, ...remoteConfig, CLOUD_HTTP_LISTEN: `127.0.0.1:${boundHttp}`,
+        CLOUD_GRPC_LISTEN: `127.0.0.1:${boundGrpc}`,
+      });
+      const boundOrigin = `http://127.0.0.1:${boundHttp}`;
+      try {
+        await until('Core with product client binding', async () => (await fetch(boundOrigin + '/healthz')).ok);
+        const status = async (aud: string | string[], claims: Record<string, unknown> = {}) => {
+          const token = issuer.token('developer-a', aud, undefined, 60, claims);
+          return (await fetch(`${boundOrigin}/v1/projects/${project}/apps`, {
+            headers: { authorization: `Bearer ${token}` },
+          })).status;
+        };
+        if (await status([apiAudience, client], { client_id: client, azp: client }) !== 200
+          || await status(apiAudience) !== 401
+          || await status(apiAudience, { azp: 'other-client' }) !== 401
+          || await status([apiAudience, 'another-resource'], { azp: client }) !== 401
+          || await status(apiAudience, { azp: client, act: { sub: 'impersonator' } }) !== 401) {
+          throw new Error('Product client binding admitted an unintended access token');
+        }
+        log('product client restriction accepted only the intended signed bearer token');
+      } finally {
+        await stopChild(bound);
+      }
+
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
         '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations',
         '-c', 'CREATE DATABASE cloud_forge_migrations', '-c', 'CREATE DATABASE cloud_owner_migrations']);
