@@ -106,5 +106,10 @@ status 2. A failed or unknown operation causes a nonzero exit even when Core
 initially accepted the deployment. Retrying a mutation requires identical
 input and the same explicit idempotency key.
 
+Regular terminal output uses tables, status lines and confirmations. For
+example, `auth list` marks the active account and shows its session state.
+Colors are used only on a terminal and can be disabled with `NO_COLOR`.
+Use `--output json` when parsing responses in scripts.
+
 See the [generated command reference](../../docs/reference/cli.md) and each
 command's `--help` for the available flags.

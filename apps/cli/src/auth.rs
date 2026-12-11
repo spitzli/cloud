@@ -14,7 +14,7 @@ use spitzli_cloud_sdk::{Client, origin};
 use tokio::sync::oneshot;
 use url::Url;
 
-use crate::auth_callback::CallbackFlow;
+use crate::{Format, auth_callback::CallbackFlow, output};
 
 const MAX_FILE_BYTES: usize = 256 * 1024;
 
@@ -263,24 +263,29 @@ pub fn select(path: &Path, account: &str) -> anyhow::Result<()> {
     })
 }
 
-pub fn logout(path: &Path, account: Option<&str>) -> anyhow::Result<()> {
+pub fn logout(path: &Path, account: Option<&str>) -> anyhow::Result<Option<String>> {
     if path
         .symlink_metadata()
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     {
-        return Ok(());
+        return Ok(None);
     }
+    let mut removed = None;
     update(path, |store| {
         if store.accounts.is_empty() || (account.is_none() && store.active.is_none()) {
             return Ok(());
         }
         let id = account_id(store, account)?.to_owned();
-        store.accounts.remove(&id);
+        removed = store
+            .accounts
+            .remove(&id)
+            .map(|session| session.label().to_owned());
         if store.active.as_deref() == Some(&id) {
             store.active = None;
         }
         Ok(())
-    })
+    })?;
+    Ok(removed)
 }
 
 fn update(
@@ -328,6 +333,7 @@ pub struct Login {
     pub ca_file: Option<PathBuf>,
     pub no_browser: bool,
     pub open_guide: bool,
+    pub format: Format,
     pub login_hint: Option<String>,
 }
 
@@ -474,7 +480,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             })
             .await
     });
-    eprintln!("Open this URL in your browser to sign in:\n{authorization}");
+    output::login_prompt(&authorization, settings.no_browser, settings.format);
     if !settings.no_browser {
         let _ = std::process::Command::new("xdg-open")
             .arg(authorization.as_str())
@@ -556,7 +562,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
         server.abort();
     }
     let label = result?;
-    eprintln!("Signed in as {label}");
+    output::sign_in_done(&label, settings.format);
     Ok(())
 }
 

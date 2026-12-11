@@ -88,7 +88,6 @@ async function signIn(account: string, outcome: 'page' | 'guide' | 'denied' = 'p
     diagnostics += decoder.decode(next.value, { stream: true });
     authUrl = diagnostics.match(/\n(http:\/\/[^\n]+)\n/)?.[1];
   }
-  reader.releaseLock();
   const browser = new URL(authUrl);
   const callback = browser.searchParams.get('redirect_uri');
   assert(callback);
@@ -125,10 +124,19 @@ async function signIn(account: string, outcome: 'page' | 'guide' | 'denied' = 'p
     assert(state && !html.includes(state) && !html.includes('qualification-code'));
     assert(!html.includes(TEST_TOKEN ?? 'fixture-no-token'));
   }
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    diagnostics += decoder.decode(next.value, { stream: true });
+  }
+  diagnostics += decoder.decode();
+  reader.releaseLock();
   assert.equal(await login.exited, outcome === 'denied' ? 1 : 0);
+  if (outcome !== 'denied') assert.match(diagnostics, /Signed in as /);
 }
 
 const saved = [...common, '--session-file', session];
+const human = ['--endpoint', endpoint, '--ca-file', TEST_CA, '--session-file', session];
 const list = async () => {
   const values: unknown = JSON.parse((await run([...saved, 'auth', 'list'])).out);
   assert(Array.isArray(values));
@@ -139,13 +147,21 @@ try {
   assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
   assert.match((await run(['completions', 'bash'])).out, /spitzli/);
   await signIn('alice@example.test');
+  const accountOutput = (await run([...human, 'auth', 'list'])).out;
+  assert.match(accountOutput, /ACTIVE\s+ACCOUNT\s+SESSION/);
+  assert.match(accountOutput, /\*\s+alice@example.test\s+Ready/);
+  assert(!accountOutput.includes(TEST_TOKEN) && !accountOutput.includes('\x1b'));
 
   const defaults = async () => asRecord(JSON.parse((await run([...saved, 'config', 'list'])).out));
   const readDefault = ['apps', 'list'];
   assert.match((await run([...saved, ...readDefault], 1)).error, /config set project/);
   assert.match((await run([...saved, 'config', 'set', 'project', '01'], 1)).error, /positive signed 64-bit/);
   await run([...saved, 'config', 'set', 'workspace', '123']);
-  await run([...saved, 'config', 'set', 'project', TEST_PROJECT]);
+  assert.match((await run([...human, 'config', 'set', 'project', TEST_PROJECT])).error,
+    /Default project:/);
+  const contextOutput = (await run([...human, 'config', 'list'])).out;
+  assert.match(contextOutput, /Workspace\s+123/);
+  assert(contextOutput.includes(TEST_PROJECT));
   assert.deepEqual(await defaults(), { project: TEST_PROJECT, workspace: '123' });
   await run([...saved, 'config', 'set', 'workspace', '123']);
   await run([...saved, ...readDefault]);
@@ -166,6 +182,11 @@ try {
   const last = rows.at(-1);
   assert(last);
   assert.equal(asRecord(last.operation).state, 'OPERATION_STATE_SUCCEEDED');
+  const appOutput = (await run([...human, 'apps', 'list'])).out;
+  assert.match(appOutput, /APP\s+ID\s+STATUS\s+REPLICAS/);
+  assert.match(appOutput, /rust-cli-app\s+\d+\s+Ready/);
+  const operationOutput = (await run([...human, 'operations', 'get', '--operation', String(operation)])).out;
+  assert.match(operationOutput, /Status\s+Succeeded/);
   assert.equal(typeof last.cursor, 'number');
 
   const replay = await run([...common, '--token-file', token, ...deploy]);

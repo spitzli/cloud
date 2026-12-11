@@ -1,18 +1,13 @@
-use std::{
-    future::Future,
-    io::{self, Write as _},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{future::Future, io, path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, ensure};
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
-use serde::Serialize;
 use spitzli_cloud_sdk::{Client, v1};
 use tonic::Status;
 
 mod auth;
 mod auth_callback;
+mod output;
 mod plugin;
 mod tui;
 
@@ -177,8 +172,8 @@ impl Context {
             .map_err(|_| Status::deadline_exceeded("RPC timed out"))?
     }
 
-    fn print(&self, value: &impl Serialize) -> anyhow::Result<()> {
-        print(self.output, value)
+    fn print(&self, value: &impl output::Human) -> anyhow::Result<()> {
+        output::print(self.output, value)
     }
 
     async fn watch(&self, mut input: v1::ListEventsRequest) -> anyhow::Result<()> {
@@ -255,17 +250,6 @@ impl Context {
     }
 }
 
-fn print(format: Format, value: &impl Serialize) -> anyhow::Result<()> {
-    let mut out = io::stdout().lock();
-    match format {
-        Format::Text => serde_json::to_writer_pretty(&mut out, value)?,
-        Format::Json => serde_json::to_writer(&mut out, value)?,
-    }
-    writeln!(out)?;
-    out.flush()?;
-    Ok(())
-}
-
 fn dist(command: DistCommands) -> anyhow::Result<u8> {
     let output = std::process::Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
@@ -310,6 +294,7 @@ async fn login(
     endpoint: Option<String>,
     ca_file: Option<PathBuf>,
     account: Option<String>,
+    format: Format,
 ) -> anyhow::Result<()> {
     let custom = args.issuer.is_some();
     ensure!(
@@ -336,6 +321,7 @@ async fn login(
         ca_file,
         no_browser: args.no_browser,
         open_guide: args.open_guide,
+        format,
         login_hint: args.account_name.or(account),
     })
     .await
@@ -355,7 +341,17 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                 ConfigCommands::Set {
                     property: Property::Account,
                     value,
-                } => auth::select(&path, &value)?,
+                } => {
+                    auth::select(&path, &value)?;
+                    if matches!(cli.output, Format::Text) {
+                        output::notice(
+                            cli.output,
+                            crossterm::style::Color::Green,
+                            "Active account:",
+                            &value,
+                        );
+                    }
+                }
                 ConfigCommands::Set { property, value } => {
                     let id = resource_id(&value).map_err(anyhow::Error::msg)?;
                     auth::edit_selection(&path, account, |context| match property {
@@ -363,6 +359,14 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                         Property::Workspace => context.set_workspace(Some(id)),
                         Property::Account => unreachable!(),
                     })?;
+                    if matches!(cli.output, Format::Text) {
+                        let label = match property {
+                            Property::Project => "Default project:",
+                            Property::Workspace => "Default workspace:",
+                            Property::Account => unreachable!(),
+                        };
+                        output::notice(cli.output, crossterm::style::Color::Green, label, &value);
+                    }
                 }
                 ConfigCommands::Unset {
                     property: Property::Account,
@@ -373,20 +377,42 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                         Property::Workspace => context.set_workspace(None),
                         Property::Account => unreachable!(),
                     })?;
+                    if matches!(cli.output, Format::Text) {
+                        let label = match property {
+                            Property::Project => "Default project:",
+                            Property::Workspace => "Default workspace:",
+                            Property::Account => unreachable!(),
+                        };
+                        output::notice(cli.output, crossterm::style::Color::Green, label, "unset");
+                    }
                 }
-                ConfigCommands::List => print(cli.output, &auth::selection(&path, account)?)?,
+                ConfigCommands::List => {
+                    output::print(cli.output, &auth::selection(&path, account)?)?
+                }
             }
             return Ok(0);
         }
         Commands::Auth(AuthCommands::List) => {
-            print(cli.output, &auth::accounts(&auth::path(cli.session_file)?)?)?;
+            output::print(cli.output, &auth::accounts(&auth::path(cli.session_file)?)?)?;
             return Ok(0);
         }
         Commands::Auth(AuthCommands::Logout { account_name }) => {
-            auth::logout(
+            let removed = auth::logout(
                 &auth::path(cli.session_file)?,
                 account_name.as_deref().or(cli.account.as_deref()),
             )?;
+            if matches!(cli.output, Format::Text) {
+                if let Some(account) = removed {
+                    output::notice(
+                        cli.output,
+                        crossterm::style::Color::Green,
+                        "Removed local session for",
+                        &account,
+                    );
+                } else {
+                    eprintln!("No active session to remove.");
+                }
+            }
             return Ok(0);
         }
         Commands::Auth(AuthCommands::Login(args)) | Commands::Login(args) => {
@@ -396,6 +422,7 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                 cli.endpoint,
                 cli.ca_file,
                 cli.account,
+                cli.output,
             )
             .await?;
             return Ok(0);
@@ -413,6 +440,7 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
                     cli.endpoint.clone(),
                     cli.ca_file.clone(),
                     None,
+                    cli.output,
                 )
                 .await?;
             }
@@ -497,9 +525,12 @@ async fn main() -> std::process::ExitCode {
                     "failure": failure, "requestId": request_id })
                 );
             } else {
-                eprintln!("spitzli: {error}");
+                let message = status
+                    .map(|value| value.message().to_owned())
+                    .unwrap_or_else(|| error.to_string());
+                output::error(&message);
                 if let Some(id) = request_id {
-                    eprintln!("Request ID: {id}");
+                    eprintln!("Request ID: {}", output::clean(id));
                 }
             }
             std::process::ExitCode::FAILURE
