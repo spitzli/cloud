@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-cache-contract.workspace = true
+spitzli-cache.workspace = true
 redis.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["sync"] }

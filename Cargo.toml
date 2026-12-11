@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "apps/cli",
     "apps/server",
-    "crates/cache-contract",
+    "crates/cache",
     "crates/cloud-sdk",
     "crates/domain",
     "crates/file-storage",
@@ -11,7 +11,7 @@ members = [
     "crates/maylily",
     "crates/plugin-host",
     "crates/provider",
-    "crates/storage-contract",
+    "crates/storage",
     "crates/wire",
     "examples/m5-project-status/provider",
     "examples/remote-provider",
@@ -78,7 +78,7 @@ iam = { path = "crates/iam" }
 maylily = { path = "crates/maylily" }
 wire = { path = "crates/wire" }
 provider = { path = "crates/provider" }
-cache-contract = { path = "crates/cache-contract" }
+spitzli-cache = { path = "crates/cache" }
 spitzli-domain = { path = "crates/domain" }
-spitzli-storage = { path = "crates/storage-contract" }
+spitzli-storage = { path = "crates/storage" }
 spitzli-file-storage = { path = "crates/file-storage" }

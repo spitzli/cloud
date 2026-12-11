@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-cache-contract.workspace = true
+spitzli-cache.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]

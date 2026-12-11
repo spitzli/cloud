@@ -7,12 +7,12 @@ use std::{
 };
 
 use axum::http::{HeaderMap, header::AUTHORIZATION};
-use cache_contract::Cache;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
 use jwks::JwksCache;
 use reqwest::Url;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use spitzli_cache::Cache;
 use tokio::sync::Mutex;
 use wire::cloud::FailureCode;
 

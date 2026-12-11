@@ -695,13 +695,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cache-contract"
-version = "0.1.0"
-dependencies = [
- "async-trait",
-]
-
-[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1465,9 +1458,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "cache-contract",
  "redis",
  "rustls",
+ "spitzli-cache",
  "tokio",
  "url",
 ]
@@ -5336,7 +5329,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "buffa",
- "cache-contract",
  "connectrpc",
  "connectrpc-build",
  "dragonfly-cache-provider",
@@ -5367,6 +5359,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "spitzli-app-domains",
+ "spitzli-cache",
  "spitzli-domain",
  "spitzli-file-storage",
  "spitzli-fixture-provider",
@@ -5615,6 +5608,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spitzli-cache"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+]
+
+[[package]]
 name = "spitzli-cli"
 version = "0.1.0"
 dependencies = [
@@ -5707,7 +5707,7 @@ name = "spitzli-memory-cache"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "cache-contract",
+ "spitzli-cache",
  "tokio",
 ]
 

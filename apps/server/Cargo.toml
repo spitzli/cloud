@@ -41,7 +41,7 @@ prost-types.workspace = true
 provider.workspace = true
 rabbitmq-queue-provider = { path = "../../providers/rabbitmq", optional = true }
 reqwest.workspace = true
-cache-contract.workspace = true
+spitzli-cache.workspace = true
 spitzli-memory-cache = { path = "../../providers/memory-cache" }
 spitzli-fixture-provider = { path = "../../providers/fixture", optional = true }
 dragonfly-cache-provider = { path = "../../providers/dragonfly", optional = true }

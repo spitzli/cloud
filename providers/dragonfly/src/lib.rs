@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use cache_contract::Cache;
 use redis::{
     Client,
     aio::{ConnectionManager, ConnectionManagerConfig},
 };
+use spitzli_cache::Cache;
 use tokio::{sync::OnceCell, time::timeout};
 
 const IO_TIMEOUT: Duration = Duration::from_millis(250);

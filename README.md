@@ -8,8 +8,8 @@ Greenfield Rust control plane for app lifecycle operations. The local sandbox ex
 | --- | --- |
 | [domain](crates/domain/Cargo.toml) | Core app, operation and identity types and validation |
 | [iam](crates/iam/Cargo.toml) | Core permission evaluation with Cedar |
-| [storage-contract](crates/storage-contract/Cargo.toml) | Durable control-plane storage ports, implemented by [PostgreSQL](providers/postgres/README.md) |
-| [cache-contract](crates/cache-contract/README.md) | Bounded reads and TTL writes for disposable bytes, implemented by [Memory](providers/memory-cache/README.md) and [Dragonfly](providers/dragonfly/README.md) |
+| [storage](crates/storage/Cargo.toml) | Durable control-plane storage ports, implemented by [PostgreSQL](providers/postgres/README.md) |
+| [cache](crates/cache/README.md) | Bounded reads and TTL writes for disposable bytes, implemented by [Memory](providers/memory-cache/README.md) and [Dragonfly](providers/dragonfly/README.md) |
 | [file-storage](crates/file-storage/Cargo.toml) | S3/SFTP placement configuration and object I/O port, implemented by [OpenDAL](providers/opendal/Cargo.toml) for S3 and SFTP |
 | [provider](crates/provider/Cargo.toml) | Provider traits, gRPC clients and plugin registry |
 | [plugin-host](crates/plugin-host/README.md) | Shared gRPC and HTTP hosting for standalone plugin processes |

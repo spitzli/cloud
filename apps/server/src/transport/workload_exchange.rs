@@ -9,9 +9,9 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use cache_contract::Cache;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use spitzli_cache::Cache;
 use wire::cloud::{FailureCode, ProjectId};
 
 use super::accounts::{request_id, workspace_id};
