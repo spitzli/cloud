@@ -47,6 +47,12 @@ is bound to the issuer, OAuth client, immutable subject and configured Core
 endpoint. Use `--session-file` for an independent credential store. Logout
 removes the selected local session. An expired session needs a new login.
 
+Run `spitzli tui` to open the interactive account dashboard. It shows saved
+sessions, the login issuer and the configured Core endpoint. Use `↑`/`↓` to
+move, `/` to filter, `Enter` to activate a session, `n` to sign in through the
+browser, and `q` to close the dashboard. Use `spitzli auth list --output json`
+for scripts. The dashboard also supports `NO_COLOR`.
+
 The Cloud-owned project grants `customer-login` individually. An authorized
 Admin-organization account may sign in using the same identity and Admin MFA
 policy. The product token grants no Staff API access. Core still applies its

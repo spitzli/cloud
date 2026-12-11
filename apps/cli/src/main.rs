@@ -13,6 +13,7 @@ use tonic::Status;
 
 mod auth;
 mod plugin;
+mod tui;
 
 include!(concat!(env!("OUT_DIR"), "/commands.rs"));
 
@@ -65,6 +66,8 @@ enum Commands {
     Auth(AuthCommands),
     /// Sign in to Spitzli Cloud.
     Login(LoginArgs),
+    /// Browse and switch saved accounts in an interactive terminal.
+    Tui,
     #[command(subcommand)]
     Config(ConfigCommands),
     #[command(name = "__extension-read", hide = true)]
@@ -85,7 +88,7 @@ enum AuthCommands {
     Logout { account_name: Option<String> },
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 struct LoginArgs {
     /// Account hint for the browser login.
     account_name: Option<String>,
@@ -287,6 +290,42 @@ fn dist(command: DistCommands) -> anyhow::Result<u8> {
         .unwrap_or(1))
 }
 
+async fn login(
+    args: LoginArgs,
+    session_file: Option<PathBuf>,
+    endpoint: Option<String>,
+    ca_file: Option<PathBuf>,
+    account: Option<String>,
+) -> anyhow::Result<()> {
+    let custom = args.issuer.is_some();
+    ensure!(
+        !custom || endpoint.is_some(),
+        "set --endpoint for a custom issuer"
+    );
+    auth::login(auth::Login {
+        path: auth::path(session_file)?,
+        endpoint,
+        issuer: args.issuer.unwrap_or_else(|| auth::HOSTED_ISSUER.into()),
+        client_id: args.client_id.unwrap_or_else(|| auth::HOSTED_CLIENT.into()),
+        scope: args.scope.unwrap_or_else(|| {
+            if custom {
+                "openid email profile"
+            } else {
+                auth::HOSTED_SCOPE
+            }
+            .into()
+        }),
+        resource: args.resource,
+        port: args
+            .port
+            .unwrap_or(if custom { 0 } else { auth::HOSTED_PORT }),
+        ca_file,
+        no_browser: args.no_browser,
+        login_hint: args.account_name.or(account),
+    })
+    .await
+}
+
 async fn run(cli: Cli) -> anyhow::Result<u8> {
     match cli.command {
         Commands::Completions { shell } => {
@@ -313,33 +352,32 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             return Ok(0);
         }
         Commands::Auth(AuthCommands::Login(args)) | Commands::Login(args) => {
-            let custom = args.issuer.is_some();
-            ensure!(
-                !custom || cli.endpoint.is_some(),
-                "set --endpoint for a custom issuer"
-            );
-            auth::login(auth::Login {
-                path: auth::path(cli.session_file)?,
-                endpoint: cli.endpoint,
-                issuer: args.issuer.unwrap_or_else(|| auth::HOSTED_ISSUER.into()),
-                client_id: args.client_id.unwrap_or_else(|| auth::HOSTED_CLIENT.into()),
-                scope: args.scope.unwrap_or_else(|| {
-                    if custom {
-                        "openid email profile"
-                    } else {
-                        auth::HOSTED_SCOPE
-                    }
-                    .into()
-                }),
-                resource: args.resource,
-                port: args
-                    .port
-                    .unwrap_or(if custom { 0 } else { auth::HOSTED_PORT }),
-                ca_file: cli.ca_file,
-                no_browser: args.no_browser,
-                login_hint: args.account_name.or(cli.account),
-            })
+            login(
+                args,
+                cli.session_file,
+                cli.endpoint,
+                cli.ca_file,
+                cli.account,
+            )
             .await?;
+            return Ok(0);
+        }
+        Commands::Tui => {
+            ensure!(
+                matches!(cli.output, Format::Text),
+                "use spitzli auth list --output json for machine-readable output"
+            );
+            let path = auth::path(cli.session_file)?;
+            while let tui::Action::Login = tui::open(&path).await? {
+                login(
+                    LoginArgs::default(),
+                    Some(path.clone()),
+                    cli.endpoint.clone(),
+                    cli.ca_file.clone(),
+                    None,
+                )
+                .await?;
+            }
             return Ok(0);
         }
         _ => {}
