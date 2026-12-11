@@ -58,6 +58,9 @@ event_queue:
 # Mount the same private area credentials in the API and file cleanup worker.
 # file_secret_dir: /run/secrets/spitzli-files
 
+# Public source archive of the exact deployed Core build. Enables GET /source.
+# source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz
+
 # Optional shared issuer-key cache:
 # cache:
 #   backend: dragonfly

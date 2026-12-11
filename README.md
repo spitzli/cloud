@@ -176,7 +176,10 @@ bun tools/distribution.ts build distribution.example.yml ./target/my-distributio
 
 The builder uses a temporary checkout of the selected Core commit and its
 pinned submodules. It emits the binaries, their configuration template,
-process commands, Cargo lockfile, dependency inventory and SHA-256 checksums.
+process commands, Cargo lockfile, dependency license inventory, notices and
+SHA-256 checksums. The source archive includes the exact Core revision and its
+pinned submodules. See `SOURCE.md` in the bundle for the build command and
+source publication instructions.
 Builds default to release mode. Use `--debug` for local verification. Set
 `revision` to the full Core SHA to require that exact checkout.
 
@@ -198,6 +201,12 @@ Use `./start combined` for API plus provisioning in one process or run
 event workers have their own process roles. The launcher uses its bundle
 directory as its working directory. Use absolute paths for external configs.
 
+
+## Contribute and report security issues
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to build the Greenfield branch and
+submit changes. Use [SECURITY.md](SECURITY.md) for private vulnerability
+reports.
 
 ## License
 

@@ -902,6 +902,12 @@ async fn run() -> anyhow::Result<()> {
     } else {
         None
     };
+    if let Some(url) = config.source_offer_url {
+        router = router.route(
+            "/source",
+            get(move || async move { axum::response::Redirect::temporary(url.as_str()) }),
+        );
+    }
     let rpc_stop = receiver.clone();
     let grpc = async move {
         if let Some((address, routes)) = dedicated_rpc {

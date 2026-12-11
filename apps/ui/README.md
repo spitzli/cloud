@@ -101,9 +101,9 @@ editor folder): Svelte, ESLint, Prettier and Tailwind CSS.
 
 ## Agent DX
 
-See [AGENTS.md](AGENTS.md). Official versioned skills are installed in
-`.agents/skills` and `.claude/skills`, recorded in root `skills-lock.json`.
-Available skills (invoke by name in a compatible agent, or open their `SKILL.md`):
+See [AGENTS.md](AGENTS.md). The Storybook installation provides versioned
+guidance through its CLI. From `apps/ui`, run
+`bunx --bun --no-install storybook skills <name>`.
 
 | Skill                | Purpose                                                   |
 | -------------------- | --------------------------------------------------------- |

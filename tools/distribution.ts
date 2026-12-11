@@ -4,6 +4,8 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, ren
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { archiveSource, copyDependencyNotices } from './distribution-source.js';
+
 const root = resolve(import.meta.dir, '..');
 
 function run(cwd: string, command: string, args: string[], capture = true): string {
@@ -92,6 +94,9 @@ function localTarget() {
 
 async function build(plan: ReturnType<typeof distribution>, output: string, profile: 'release' | 'debug') {
   if (existsSync(output)) throw new Error('Output already exists');
+  if (run(root, 'git', ['status', '--porcelain', '--untracked-files=no'])) {
+    throw new Error('Commit tracked changes before building a distribution');
+  }
   const scratch = mkdtempSync(join(tmpdir(), 'spitzli-distribution-'));
   const checkout = join(scratch, 'source');
   let staging: string | undefined;
@@ -113,10 +118,11 @@ async function build(plan: ReturnType<typeof distribution>, output: string, prof
       cache: plan.cache === 'memory' ? { backend: 'memory' } : { backend: 'dragonfly', url: 'rediss://cache.example.net:6379/0', password_file: '/run/secrets/spitzli-cache', integrity_key_file: '/run/secrets/jwks-cache-integrity-key' },
       event_queue: plan.queue === 'database' ? { backend: 'database' } : { backend: 'rabbitmq', queue: 'spitzli-plugin-events', uri_file: '/run/secrets/spitzli-rabbitmq' },
       ...(plan.app_domains ? { app_domains: { dns_resolver: '127.0.0.1:53' } } : {}),
-      ...(plan.files ? { file_secret_dir: '/run/secrets/spitzli-files' } : {}),
     };
     save(join(staging, 'cloud.yml'), baseConfig);
     run(staging, join(staging, 'server'), ['--config', 'cloud.yml', 'check-config']);
+    // The operator mounts this directory when enabling the File API at runtime.
+    if (plan.files) save(join(staging, 'cloud.yml'), { ...baseConfig, file_secret_dir: '/run/secrets/spitzli-files' });
     save(join(staging, 'processes.json'), plan.roles);
     const launcher = `#!/usr/bin/env bash
 set -euo pipefail
@@ -140,13 +146,44 @@ esac
     cpSync(join(checkout, 'crates/maylily/LICENSE'), join(staging, 'LICENSE-Maylily-MIT'));
     if (plan.app_domains) cpSync(join(checkout, 'plugins/app-domains/NOTICE'), join(staging, 'NOTICE-App-Domains'));
     writeFileSync(join(staging, 'dependencies.txt'), run(checkout, 'cargo', ['tree', ...cargoArgs, '-e', 'normal', '--prefix', 'indent']) + '\n');
+    const source = `spitzli-cloud-source-${plan.revision}.tar.gz`;
+    const sourceRevisions = archiveSource(checkout, plan.revision, scratch, join(staging, source));
+    copyDependencyNotices(checkout, staging, cargoArgs);
+    const buildArgs = ['cargo', 'build', ...cargoArgs, ...(profile === 'release' ? ['--release'] : [])];
     save(join(staging, 'distribution.lock.json'), {
-      ...plan, build_profile: profile,
+      ...plan, build_profile: profile, build_args: buildArgs,
       toolchain: run(checkout, 'rustc', ['-vV']),
+      source_archive: source, source_revisions: sourceRevisions,
       submodules: run(checkout, 'git', ['submodule', 'status', '--recursive']).split('\n').map(line => line.trim()).filter(Boolean),
     });
-    const entries = readdirSync(staging).sort();
-    const sums = await Promise.all(entries.map(async file => `${await checksum(join(staging!, file))}  ${file}`));
+    writeFileSync(join(staging, 'SOURCE.md'), `# Source for this distribution
+
+Core revision: \`${plan.revision}\`.
+
+The \`${source}\` archive contains the committed source, pinned
+submodule material, licenses and tracked build inputs. The lockfile
+in the archive pins dependencies and \`distribution.lock.json\`
+records the exact part of the workspace that was built.
+
+Extract the archive and run from its root:
+
+    ${buildArgs.join(' ')}
+
+Publish the matching source archive and SHA256SUMS with this binary
+distribution. Configure Core's \`source_offer_url\` to that public archive
+and link to the source offer from the service's public entry points.
+See LICENSING.md for component terms.
+`);
+    const entries: string[] = [];
+    function collect(directory: string) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name);
+        if (entry.isDirectory()) collect(path);
+        else entries.push(path.slice(staging!.length + 1));
+      }
+    }
+    collect(staging);
+    const sums = await Promise.all(entries.sort().map(async file => `${await checksum(join(staging!, file))}  ${file}`));
     writeFileSync(join(staging, 'SHA256SUMS'), sums.join('\n') + '\n');
     renameSync(staging, output);
     staging = undefined;

@@ -9,7 +9,7 @@ component follows the table below and its own notices.
 | Core server, account service and product consoles under `apps/server`, `apps/auth`, `apps/console`, `apps/operator` and `apps/ui` | [AGPL-3.0-only](LICENSE) |
 | Internal Core domain, storage and authorization crates under `crates/domain`, `crates/storage` and `crates/iam`, and the Core PostgreSQL backend under `providers/postgres` | [AGPL-3.0-only](LICENSE) |
 | Public API and plugin schemas in `contracts`, generated references, CLI and client SDKs | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| Wire, reusable provider interfaces and Plugin Host SDK, UI library, provider adapters other than the Core PostgreSQL backend, examples, documentation and tooling | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| Wire, reusable provider interfaces and Plugin Host SDK, UI library, provider adapters other than the Core PostgreSQL backend, examples, documentation in this repository and tooling | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Spitzli’s Maylily ID generator | [MIT](crates/maylily/LICENSE) |
 | Independent plugins, vendor assets and upstream software | Their own licenses and notices, including [App Domains](https://github.com/cloud-plugin/app-domains/blob/main/LICENSE) and the Zitadel Login V2 material used by the login build |
 

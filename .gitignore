@@ -3,3 +3,7 @@ node_modules/
 /.env
 /.sandbox/
 *.tsbuildinfo
+# Optional agent skills installed from upstream for local development.
+.agents/skills/*
+!.agents/skills/spitzli-sdk-maintenance/
+.claude/skills/

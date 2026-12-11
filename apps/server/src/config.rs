@@ -24,13 +24,13 @@ use server::{
 };
 use spitzli_file_storage::config::FileStorageConfig;
 use spitzli_memory_cache::MemoryCache;
-#[cfg(feature = "dragonfly")]
 use url::Url;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub database: Database,
+    pub source_offer_url: Option<Url>,
     cache: Option<CacheConfig>,
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
@@ -142,6 +142,9 @@ impl Config {
                 ),
                 None => anyhow::anyhow!("invalid server YAML"),
             })?;
+        if let Some(url) = &config.source_offer_url {
+            validate_source_offer(url)?;
+        }
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
         #[cfg(feature = "dragonfly")]
         if let Some(CacheConfig::Dragonfly {
@@ -225,6 +228,19 @@ impl Config {
     }
 }
 
+fn validate_source_offer(url: &Url) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "source_offer_url must be a public HTTPS URL without credentials, query or fragment"
+    );
+    Ok(())
+}
+
 pub fn read_seed(path: &Path) -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(path)?
@@ -285,6 +301,22 @@ fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_offer_uses_a_stable_https_address() {
+        assert!(
+            validate_source_offer(&Url::parse("https://downloads.example/source.tar.gz").unwrap())
+                .is_ok()
+        );
+        for url in [
+            "http://downloads.example/source.tar.gz",
+            "https://name:password@downloads.example/source.tar.gz",
+            "https://downloads.example/source.tar.gz?signed=value",
+            "https://downloads.example/source.tar.gz#source",
+        ] {
+            assert!(validate_source_offer(&Url::parse(url).unwrap()).is_err());
+        }
+    }
 
     #[test]
     fn build_config_allows_a_private_pull_registry_with_the_same_repository_path() {

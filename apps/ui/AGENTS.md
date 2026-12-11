@@ -19,10 +19,8 @@ definition of done. Report only checks and reviews that actually ran.
 
 ## Reuse and tests
 
-- Start with the installed Storybook `component-docs` and `write-stories` skills
-  in the repository `.agents/skills` (also available to Claude).
-- Run their commands from `apps/ui`, replacing `npx` with
-  `bunx --bun --no-install`. Use `storybook skills <name>` for current guidance.
+- Start with Storybook's built-in `component-docs` and `write-stories`
+  guidance. Run `bunx --bun --no-install storybook skills <name>` from `apps/ui`.
 - Prefer shadcn-svelte registry components / Bits UI over custom primitives.
   The installed button is the seed; add further components only when needed.
 - Stories are `.stories.svelte` files. Use `preview.meta`, `storybook/test`,
