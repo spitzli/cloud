@@ -111,6 +111,14 @@ so repeating a push of identical module content reuses the same commits.
 
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.
 
+## Use the Rust CLI and SDK
+
+Build `spitzli` with `cargo build --locked -p spitzli-cli`. The binary
+supports native gRPC for apps, builds, and operations. Use a configured
+native login client or a private token file. See the [CLI guide](apps/cli/README.md),
+the [generated command reference](docs/reference/cli.md) and the
+[standalone Rust SDK](crates/cloud-sdk/README.md).
+
 ## Build a distribution
 
 ```sh

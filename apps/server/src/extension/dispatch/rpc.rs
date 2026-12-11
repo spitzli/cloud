@@ -27,7 +27,9 @@ use crate::{
     transport::{connect, rpc},
 };
 
-use super::{Dispatcher, Ingress, Invocation, MAX_MESSAGE_BYTES, project_from_message};
+use super::{
+    Dispatcher, Ingress, Invocation, MAX_MESSAGE_BYTES, pinned_release, project_from_message,
+};
 
 impl Dispatcher {
     pub fn rpc_router(self: Arc<Self>, identity: Identity) -> Router {
@@ -79,11 +81,18 @@ async fn handle(State(ingress): State<Ingress>, request: Request) -> Response {
         request
     };
 
+    let release = match pinned_release(request.headers()) {
+        Ok(release) => release.map(str::to_owned),
+        Err(error) => {
+            return reject(&ingress.dispatcher, &invocation, request, transport, error).await;
+        }
+    };
     let registry = ExtensionRpc {
         dispatcher: ingress.dispatcher,
         actor,
         invocation: invocation.clone(),
         transport,
+        release,
     };
     let mut response = rpc::render(registry, request).await;
     invocation.attach(response.headers_mut());
@@ -127,6 +136,7 @@ struct ExtensionRpc {
     actor: Actor,
     invocation: Arc<Invocation>,
     transport: &'static str,
+    release: Option<String>,
 }
 
 impl RpcDispatcher for ExtensionRpc {
@@ -146,10 +156,19 @@ impl RpcDispatcher for ExtensionRpc {
         let actor = self.actor.clone();
         let invocation = self.invocation.clone();
         let transport = self.transport;
+        let release = self.release.clone();
         Box::pin(async move {
             let result = async {
                 let request = request.encoded().map_err(|_| Error::invalid("input"))?;
-                invoke(&dispatcher, &actor, &invocation, &request, format).await
+                invoke(
+                    &dispatcher,
+                    &actor,
+                    &invocation,
+                    &request,
+                    format,
+                    release.as_deref(),
+                )
+                .await
             }
             .instrument(invocation.span.clone())
             .await;
@@ -204,6 +223,7 @@ async fn invoke(
     invocation: &Invocation,
     request: &[u8],
     format: CodecFormat,
+    release: Option<&str>,
 ) -> Result<Vec<u8>> {
     let descriptor = dispatcher.extension.contract.method.input();
     let input = match format {
@@ -219,7 +239,7 @@ async fn invoke(
     };
     let project = project_from_message(input)?;
     let output = dispatcher
-        .invoke(actor, project, &invocation.request_id, None)
+        .invoke(actor, project, &invocation.request_id, release)
         .await?;
     let bytes = match format {
         CodecFormat::Proto => output.encode_to_vec(),

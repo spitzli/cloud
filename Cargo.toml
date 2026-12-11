@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["plugins/app-domains", "providers/memory-queue", "crates/file-storage", "providers/opendal", "crates/cache", "providers/dragonfly", "crates/domain", "crates/storage", "providers/postgres", "apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "providers/zitadel", "providers/rabbitmq", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
+members = ["crates/plugin-host", "apps/cli", "crates/cloud-sdk", "plugins/app-domains", "providers/memory-queue", "crates/file-storage", "providers/opendal", "crates/cache", "providers/dragonfly", "crates/domain", "crates/storage", "providers/postgres", "apps/server", "providers/docker", "providers/kubernetes", "providers/buildkit", "providers/zitadel", "providers/rabbitmq", "crates/iam", "crates/maylily", "crates/wire", "crates/provider", "examples/remote-provider", "examples/m5-project-status/provider"]
 
 [workspace.package]
 version = "0.1.0"

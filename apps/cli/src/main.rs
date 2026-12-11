@@ -1,0 +1,364 @@
+use std::{
+    future::Future,
+    io::{self, Write as _},
+    path::PathBuf,
+    time::Duration,
+};
+
+use anyhow::{Context as _, ensure};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
+use serde::Serialize;
+use spitzli_cloud_sdk::{Client, v1};
+use tonic::Status;
+
+mod auth;
+mod plugin;
+
+include!(concat!(env!("OUT_DIR"), "/commands.rs"));
+
+#[derive(Parser)]
+#[command(name = "spitzli", version, about = "Manage Spitzli Cloud")]
+struct Cli {
+    #[arg(long, global = true, env = "SPITZLI_ENDPOINT")]
+    endpoint: Option<String>,
+    #[arg(long, global = true, env = "SPITZLI_TOKEN_FILE")]
+    token_file: Option<PathBuf>,
+    #[arg(long, global = true, env = "SPITZLI_SESSION_FILE")]
+    session_file: Option<PathBuf>,
+    #[arg(long, global = true, env = "SPITZLI_CA_FILE")]
+    ca_file: Option<PathBuf>,
+    #[arg(long, global = true, value_enum, default_value_t = Format::Text)]
+    output: Format,
+    /// Maximum time for a remote command, in seconds.
+    #[arg(long, global = true, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    timeout: u64,
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    #[command(flatten)]
+    Cloud(CloudCommands),
+    /// Create an app from an image and optionally follow its deployment.
+    Deploy {
+        #[command(flatten)]
+        app: CreateAppArgs,
+        #[arg(long)]
+        wait: bool,
+    },
+    #[command(subcommand)]
+    Auth(AuthCommands),
+    #[command(name = "__extension-read", hide = true)]
+    ExtensionRead(plugin::Invocation),
+    #[command(subcommand)]
+    Dist(DistCommands),
+    /// Print shell completions.
+    Completions { shell: clap_complete::Shell },
+}
+
+#[derive(Subcommand)]
+enum AuthCommands {
+    /// Authorize a registered native client using the system browser and PKCE.
+    Login {
+        #[arg(long)]
+        issuer: String,
+        #[arg(long)]
+        client_id: String,
+        #[arg(long, default_value = "openid")]
+        scope: String,
+        #[arg(long)]
+        resource: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Remove the locally saved session.
+    Logout,
+}
+
+#[derive(Subcommand)]
+enum DistCommands {
+    /// Validate a spec and print the roles it selects.
+    Plan { spec: PathBuf },
+    /// Build a pinned distribution from a Spitzli Cloud checkout.
+    Build {
+        spec: PathBuf,
+        directory: PathBuf,
+        #[arg(long)]
+        debug: bool,
+    },
+}
+
+fn resource_id(value: &str) -> Result<String, &'static str> {
+    if !value.starts_with('0')
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<i64>().is_ok_and(|id| id > 0)
+    {
+        Ok(value.into())
+    } else {
+        Err("expected a positive signed 64-bit decimal ID")
+    }
+}
+
+struct Context {
+    client: Client,
+    output: Format,
+    deadline: tokio::time::Instant,
+}
+
+impl Context {
+    fn request_timeout(&self) -> Duration {
+        self.deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .min(Duration::from_secs(30))
+    }
+
+    async fn unary<T>(
+        &self,
+        rpc: impl Future<Output = Result<tonic::Response<T>, Status>>,
+    ) -> Result<tonic::Response<T>, Status> {
+        tokio::time::timeout(self.request_timeout(), rpc)
+            .await
+            .map_err(|_| Status::deadline_exceeded("RPC timed out"))?
+    }
+
+    fn print(&self, value: &impl Serialize) -> anyhow::Result<()> {
+        let mut out = io::stdout().lock();
+        match self.output {
+            Format::Text => serde_json::to_writer_pretty(&mut out, value)?,
+            Format::Json => serde_json::to_writer(&mut out, value)?,
+        }
+        writeln!(out)?;
+        out.flush()?;
+        Ok(())
+    }
+
+    async fn watch(&self, mut input: v1::ListEventsRequest) -> anyhow::Result<()> {
+        loop {
+            let time = self.request_timeout();
+            ensure!(!time.is_zero(), "timed out waiting for operation");
+            let outcome = tokio::time::timeout(time, async {
+                let mut stream = self
+                    .client
+                    .operations()
+                    .watch_events(self.client.request(input.clone(), time, None)?)
+                    .await?
+                    .into_inner();
+                while let Some(event) = stream.message().await? {
+                    ensure!(
+                        event.cursor > input.after,
+                        "Core sent a non-increasing operation cursor"
+                    );
+                    self.print(&event)?;
+                    input.after = event.cursor;
+                    if let Some(operation) = event.operation {
+                        match operation.state() {
+                            v1::OperationState::Succeeded => return Ok(Some(())),
+                            v1::OperationState::Failed => anyhow::bail!("operation failed"),
+                            v1::OperationState::OutcomeUnknown => {
+                                anyhow::bail!("operation outcome is unknown")
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Ok::<_, anyhow::Error>(None)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(Some(()))) => return Ok(()),
+                Ok(Err(error))
+                    if !error.downcast_ref::<Status>().is_some_and(|status| {
+                        matches!(
+                            status.code(),
+                            tonic::Code::Unavailable | tonic::Code::DeadlineExceeded
+                        )
+                    }) =>
+                {
+                    return Err(error);
+                }
+                Ok(Ok(None)) => {
+                    // A resumed stream may already be past the terminal event.
+                    let req = self.client.request(
+                        v1::GetOperationRequest {
+                            project: input.project.clone(),
+                            operation: input.operation.clone(),
+                        },
+                        self.request_timeout(),
+                        None,
+                    )?;
+                    let operation = self
+                        .unary(self.client.operations().get_operation(req))
+                        .await?
+                        .into_inner();
+                    match operation.state() {
+                        v1::OperationState::Succeeded => return Ok(()),
+                        v1::OperationState::Failed => anyhow::bail!("operation failed"),
+                        v1::OperationState::OutcomeUnknown => {
+                            anyhow::bail!("operation outcome is unknown")
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            tokio::time::sleep(self.request_timeout().min(Duration::from_millis(250))).await;
+        }
+    }
+}
+
+fn dist(command: DistCommands) -> anyhow::Result<u8> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "run dist commands from a Spitzli Cloud checkout"
+    );
+    let script = PathBuf::from(String::from_utf8(output.stdout)?.trim_end_matches(['\r', '\n']))
+        .join("tools/distribution.ts");
+    ensure!(
+        script.is_file(),
+        "this checkout is missing tools/distribution.ts"
+    );
+    let mut bun = std::process::Command::new("bun");
+    bun.arg(script);
+    match command {
+        DistCommands::Plan { spec } => {
+            bun.arg("plan").arg(spec);
+        }
+        DistCommands::Build {
+            spec,
+            directory,
+            debug,
+        } => {
+            bun.arg("build").arg(spec).arg(directory);
+            if debug {
+                bun.arg("--debug");
+            }
+        }
+    }
+    Ok(bun
+        .status()?
+        .code()
+        .and_then(|code| u8::try_from(code).ok())
+        .unwrap_or(1))
+}
+
+async fn run(cli: Cli) -> anyhow::Result<u8> {
+    match cli.command {
+        Commands::Completions { shell } => {
+            clap_complete::generate(shell, &mut Cli::command(), "spitzli", &mut io::stdout());
+            return Ok(0);
+        }
+        Commands::Dist(command) => return dist(command),
+        Commands::Auth(AuthCommands::Logout) => {
+            auth::logout(&auth::path(cli.session_file)?)?;
+            return Ok(0);
+        }
+        Commands::Auth(AuthCommands::Login {
+            issuer,
+            client_id,
+            scope,
+            resource,
+            port,
+            no_browser,
+        }) => {
+            let endpoint = cli
+                .endpoint
+                .context("set --endpoint for the Cloud gRPC API")?;
+            auth::login(auth::Login {
+                path: auth::path(cli.session_file)?,
+                endpoint,
+                issuer,
+                client_id,
+                scope,
+                resource,
+                port,
+                ca_file: cli.ca_file,
+                no_browser,
+            })
+            .await?;
+            return Ok(0);
+        }
+        _ => {}
+    }
+    let (endpoint, token) = if let Some(path) = cli.token_file {
+        let endpoint = cli.endpoint.context("set --endpoint with --token-file")?;
+        (endpoint, auth::read_token(&path)?)
+    } else {
+        auth::load(&auth::path(cli.session_file)?, cli.endpoint.as_deref())?
+    };
+    let ca = cli
+        .ca_file
+        .map(std::fs::read)
+        .transpose()
+        .context("read the configured API CA")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(cli.timeout);
+    let client =
+        tokio::time::timeout_at(deadline, Client::connect(&endpoint, &token, ca.as_deref()))
+            .await
+            .context("connection timed out")??;
+    let ctx = Context {
+        client,
+        output: cli.output,
+        deadline,
+    };
+    match cli.command {
+        Commands::Cloud(command) => command.run(&ctx).await?,
+        Commands::ExtensionRead(invocation) => invocation.run(&ctx).await?,
+        Commands::Deploy { app, wait } => {
+            let project = app.project.clone();
+            let receipt = app.call(&ctx).await?;
+            ctx.print(&receipt)?;
+            if wait {
+                ctx.watch(v1::ListEventsRequest {
+                    project: Some(v1::ProjectId { value: project }),
+                    operation: receipt.operation,
+                    after: 0,
+                })
+                .await?;
+            }
+        }
+        _ => unreachable!("offline commands return before connecting"),
+    }
+    Ok(0)
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    let output = cli.output;
+    match run(cli).await {
+        Ok(code) => code.into(),
+        Err(error) => {
+            let status = error.downcast_ref::<Status>();
+            let code = status.map(|value| format!("{:?}", value.code()));
+            let failure = status.and_then(spitzli_cloud_sdk::failure);
+            let request_id = status
+                .and_then(|value| value.metadata().get("x-request-id"))
+                .and_then(|value| value.to_str().ok());
+            if matches!(output, Format::Json) {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "message": error.to_string(), "grpcCode": code,
+                    "failure": failure, "requestId": request_id })
+                );
+            } else {
+                eprintln!("spitzli: {error}");
+                if let Some(id) = request_id {
+                    eprintln!("Request ID: {id}");
+                }
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

@@ -155,7 +155,7 @@ try {
   const cert = resolve(dir, 'cert.pem');
   const key = resolve(dir, 'key.pem');
   const extensionMode = mode === 'extension' || mode === 'extension-private';
-  const separateTrust = extensionMode || mode === 'zitadel';
+  const separateTrust = extensionMode || mode === 'zitadel' || mode === 'test';
   const trust = separateTrust ? resolve(dir, 'ca.pem') : cert;
   if (separateTrust) {
     const caKey = resolve(dir, 'ca-key.pem');
@@ -242,7 +242,7 @@ try {
     const token = randomBytes(32).toString('hex');
     const test = {
       ...base, ...fixture, TEST_ORIGIN: publicOrigin, TEST_PROJECT: project, TEST_NEIGHBOR: neighbor,
-      TEST_GRPC: `127.0.0.1:${grpc}`, TEST_GRPC_TLS: `localhost:${grpcTls}`, TEST_CA: cert,
+      TEST_GRPC: `127.0.0.1:${grpc}`, TEST_GRPC_TLS: `localhost:${grpcTls}`, TEST_CA: mode === 'test' ? trust : cert,
       TEST_TOKEN: issuer.token('developer-a', apiAudience), TEST_OTHER_TOKEN: issuer.token('developer-b', apiAudience),
       TEST_MCP_TOKEN: issuer.token('developer-a', mcpAudience, allScopes),
       TEST_LIMITED_TOKEN: issuer.token('developer-a', mcpAudience, 'apps.read'),
@@ -417,7 +417,7 @@ try {
       await ready();
       await launch(['bun', 'test', 'tests/conformance.test.ts'], { ...test, TEST_MODE: 'remote' }, true);
       await stopChild(external);
-      const ca = await Bun.file(cert).text();
+      const ca = await Bun.file(trust).text();
       const bearer = { authorization: `Bearer ${test.TEST_TOKEN}` };
       const path = `/v1/projects/${project}/apps`;
       const create = (key: string) => fetch(publicOrigin + path, { method: 'POST', tls: { ca }, headers: {
@@ -476,6 +476,7 @@ try {
       const nodeScript = resolve(dir, 'node-client.mjs');
       run(['bun', 'build', 'tests/node-client.ts', '--target=node', `--outfile=${nodeScript}`]);
       await launch(['node', nodeScript], test, true);
+      await launch(['bun', 'tests/rust-cli.ts'], test, true);
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
         '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations',
         '-c', 'CREATE DATABASE cloud_forge_migrations', '-c', 'CREATE DATABASE cloud_owner_migrations']);

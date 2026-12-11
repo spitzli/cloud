@@ -3,8 +3,10 @@
   "version": "0.1.0",
   "mcpVersion": "2026-07-28",
   "digestAlgorithm": "SHA-256",
-  "sourceDigest": "91183702f835948bf3fec2080ac43f7f0b4e42d810c3feb0deb2dad54acd7c23",
+  "sourceDigest": "74bd14cfd1b57cd61dc97cabfef7d84ce53ea4ac1bf36c9fe8658b4c11caa3f2",
   "artifacts": {
+    "docs/reference/cli.md": "daf9140b5509284a4fbcbefc1a57593651698879ef8c66711d2be96b5317e324",
+    "crates/cloud-sdk/schema/spitzli/cloud/v1/cloud.proto": "4b52c8674bee9e159140f93b9c457ef900fbd0fb26024a8a92824fe78860b46e",
     "docs/reference/openapi.json": "44b24e950adece75eaa21e2ac36dbdeab4921e6808d45f3f2a2228b805a8dfab",
     "docs/reference/asyncapi.json": "d5442a4f992cae02d56a9fad3881d6b4159945ff2d86f8849e3e404d3213f9cc",
     "docs/reference/examples.json": "3fdd1ea75e4a3718d9b52def4583dc552d5e04a252a14a8cc0c0590f0b57f7ac",

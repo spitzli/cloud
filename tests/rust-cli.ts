@@ -1,0 +1,120 @@
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { asRecord, image } from './client';
+
+const { TEST_GRPC_TLS, TEST_CA, TEST_PROJECT, TEST_TOKEN, TEST_OTHER_TOKEN } = process.env;
+assert(TEST_GRPC_TLS && TEST_CA && TEST_PROJECT && TEST_TOKEN && TEST_OTHER_TOKEN);
+const endpoint = `https://${TEST_GRPC_TLS}`;
+const directory = mkdtempSync(join(tmpdir(), 'spitzli-cli-test-'));
+const session = join(directory, 'session.json');
+const token = join(directory, 'token');
+const other = join(directory, 'other');
+writeFileSync(token, TEST_TOKEN, { mode: 0o600 });
+writeFileSync(other, TEST_OTHER_TOKEN, { mode: 0o600 });
+const spawn = (args: string[]) => Bun.spawn(['target/debug/spitzli', ...args], { stdout: 'pipe', stderr: 'pipe' });
+
+async function run(args: string[], code = 0) {
+  const child = spawn(args);
+  const [out, error, actual] = await Promise.all([
+    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+  ]);
+  assert.equal(actual, code, error);
+  return { out, error };
+}
+
+const common = ['--endpoint', endpoint, '--ca-file', TEST_CA, '--output', 'json'];
+let challenge: string | null = null;
+let redirect = '';
+let login: ReturnType<typeof spawn> | undefined;
+const issuer = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/.well-known/openid-configuration') {
+      return Response.json({ issuer: url.origin, authorization_endpoint: url.origin + '/authorize', token_endpoint: url.origin + '/token' });
+    }
+    if (url.pathname === '/authorize') {
+      assert.equal(url.searchParams.get('client_id'), 'spitzli-native-test');
+      assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+      challenge = url.searchParams.get('code_challenge');
+      redirect = url.searchParams.get('redirect_uri') ?? '';
+      const state = url.searchParams.get('state');
+      assert(state && redirect.startsWith('http://127.0.0.1:') && challenge);
+      return Response.redirect(`${redirect}?state=${state}&code=qualification-code`);
+    }
+    if (url.pathname === '/token') {
+      const body = new URLSearchParams(await request.text());
+      const verifier = body.get('code_verifier');
+      assert(verifier && challenge);
+      assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge);
+      assert.equal(body.get('code'), 'qualification-code');
+      assert.equal(body.get('redirect_uri'), redirect);
+      assert.equal(body.get('resource'), 'urn:spitzli:test:api');
+      return Response.json({ access_token: TEST_TOKEN, token_type: 'Bearer', expires_in: 60 });
+    }
+    return new Response(null, { status: 404 });
+  },
+});
+
+try {
+  assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
+  assert.match((await run(['completions', 'bash'])).out, /spitzli/);
+
+  login = spawn([...common, '--session-file', session, 'auth', 'login', '--no-browser',
+    '--issuer', issuer.url.origin, '--client-id', 'spitzli-native-test', '--resource', 'urn:spitzli:test:api']);
+  const reader = login.stderr.getReader();
+  let diagnostics = '';
+  let authUrl: string | undefined;
+  const decoder = new TextDecoder();
+  while (!authUrl) {
+    const next = await reader.read();
+    assert(!next.done, diagnostics);
+    diagnostics += decoder.decode(next.value, { stream: true });
+    authUrl = diagnostics.match(/\n(http:\/\/[^\n]+)\n/)?.[1];
+  }
+  reader.releaseLock();
+  const browser = new URL(authUrl);
+  const callback = browser.searchParams.get('redirect_uri');
+  assert(callback);
+  assert.equal((await fetch(callback + '?state=wrong&code=qualification-code')).status, 400);
+  assert.equal((await fetch(browser)).status, 200);
+  assert.equal(await login.exited, 0);
+  assert.equal(statSync(session).mode & 0o777, 0o600);
+
+  const deploy = ['deploy', '--project', TEST_PROJECT, '--name', 'rust-cli-app', '--image', image, '--idempotency-key', 'rust-cli-deploy'];
+  const first = await run([...common, '--session-file', session, ...deploy, '--wait']);
+  const rows = first.out.trim().split('\n').map(line => asRecord(JSON.parse(line)));
+  const receipt = rows[0];
+  assert(receipt && rows.length > 1);
+  const operation = asRecord(receipt.operation).value;
+  assert.equal(typeof operation, 'string');
+  const last = rows.at(-1);
+  assert(last);
+  assert.equal(asRecord(last.operation).state, 'OPERATION_STATE_SUCCEEDED');
+  assert.equal(typeof last.cursor, 'number');
+
+  const replay = await run([...common, '--token-file', token, ...deploy]);
+  assert.deepEqual(JSON.parse(replay.out), receipt);
+  const resume = await run([...common, '--token-file', token, 'operations', 'watch',
+    '--project', TEST_PROJECT, '--operation', String(operation), '--after', String(last.cursor)]);
+  assert.equal(resume.out, '');
+
+  const changed = deploy.map(item => item === 'rust-cli-app' ? 'rust-cli-changed' : item);
+  const conflict = asRecord(JSON.parse((await run([...common, '--token-file', token, ...changed], 1)).error));
+  assert.equal(asRecord(conflict.failure).code, 'FAILURE_CODE_IDEMPOTENCY_CONFLICT');
+  const forbidden = asRecord(JSON.parse((await run([...common, '--token-file', other, 'apps', 'list', '--project', TEST_PROJECT], 1)).error));
+  assert.equal(forbidden.grpcCode, 'PermissionDenied');
+  const wrongEndpoint = await run(['--endpoint', 'https://other.invalid', '--session-file', session, 'apps', 'list', '--project', TEST_PROJECT], 1);
+  assert.match(wrongEndpoint.error, /another endpoint/);
+  await run(['--session-file', session, 'auth', 'logout']);
+  assert.throws(() => statSync(session));
+  console.log('Rust CLI PKCE login, TLS deploy, replay, streaming, typed errors, and project isolation passed');
+} finally {
+  login?.kill();
+  await issuer.stop(true);
+  rmSync(directory, { recursive: true, force: true });
+}

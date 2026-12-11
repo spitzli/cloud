@@ -1,0 +1,188 @@
+syntax = "proto3";
+
+// Public app, build, and long-running operation APIs for Spitzli Cloud.
+package spitzli.cloud.v1;
+
+// Project, app and operation IDs use positive signed 64-bit decimal strings.
+message ProjectId { string value = 1; }
+message AppId { string value = 1; }
+message OperationId { string value = 1; }
+message BuildId { string value = 1; }
+
+// An optional private HTTP endpoint. The container listens on port and serves the readiness path.
+message AppHttp {
+  uint32 port = 1;
+  string readiness_path = 2;
+}
+
+message CreateAppRequest {
+  ProjectId project = 1;
+  string name = 2;
+  string image = 3;
+  optional uint32 replicas = 4;
+  AppHttp http = 5;
+}
+message GetAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+}
+message ListAppsRequest {
+  ProjectId project = 1;
+  // Continue strictly after this decimal app ID. Omit for the first page.
+  optional string after = 2;
+  // The default is 16. The allowed range is 1 through 20.
+  optional uint32 page_size = 3;
+}
+message UpdateAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+  string image = 4;
+  uint32 replicas = 5;
+  // Omit to keep the current HTTP configuration.
+  AppHttp http = 6;
+}
+message DeleteAppRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+}
+message QueueAppBuildRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  uint32 expected_generation = 3;
+  string commit = 4;
+}
+message GetAppBuildRequest {
+  ProjectId project = 1;
+  AppId app = 2;
+  BuildId build = 3;
+}
+enum BuildState {
+  BUILD_STATE_UNSPECIFIED = 0;
+  BUILD_STATE_QUEUED = 1;
+  BUILD_STATE_RUNNING = 2;
+  BUILD_STATE_DEPLOYMENT_QUEUED = 3;
+  BUILD_STATE_FAILED = 4;
+}
+message AppBuild {
+  BuildId id = 1;
+  ProjectId project = 2;
+  AppId app = 3;
+  uint32 expected_generation = 4;
+  string commit = 5;
+  BuildState state = 6;
+  uint32 attempts = 7;
+  optional string image = 8;
+  OperationId operation = 9;
+  Failure failure = 10;
+}
+message GetOperationRequest {
+  ProjectId project = 1;
+  OperationId operation = 2;
+}
+enum ResourceState {
+  RESOURCE_STATE_UNSPECIFIED = 0;
+  RESOURCE_STATE_PENDING = 1;
+  RESOURCE_STATE_READY = 2;
+  RESOURCE_STATE_DELETED = 3;
+  RESOURCE_STATE_FAILED = 4;
+  RESOURCE_STATE_OUTCOME_UNKNOWN = 5;
+}
+message App {
+  AppId id = 1;
+  ProjectId project = 2;
+  string name = 3;
+  string image = 4;
+  uint32 replicas = 5;
+  uint32 generation = 6;
+  uint32 observed_generation = 7;
+  ResourceState state = 8;
+  AppHttp http = 9;
+}
+message AppPage {
+  repeated App apps = 1;
+  // Omitted when this is the last page.
+  optional string next_cursor = 2;
+}
+message OperationReceipt {
+  AppId app = 1;
+  OperationId operation = 2;
+}
+enum OperationState {
+  OPERATION_STATE_UNSPECIFIED = 0;
+  OPERATION_STATE_PENDING = 1;
+  OPERATION_STATE_RUNNING = 2;
+  OPERATION_STATE_SUCCEEDED = 3;
+  OPERATION_STATE_FAILED = 4;
+  OPERATION_STATE_OUTCOME_UNKNOWN = 5;
+}
+enum FailureCode {
+  FAILURE_CODE_UNSPECIFIED = 0;
+  FAILURE_CODE_UNAUTHENTICATED = 1;
+  FAILURE_CODE_FORBIDDEN = 2;
+  FAILURE_CODE_INVALID_INPUT = 3;
+  FAILURE_CODE_NOT_FOUND = 4;
+  FAILURE_CODE_QUOTA_EXHAUSTED = 5;
+  FAILURE_CODE_IDEMPOTENCY_CONFLICT = 6;
+  FAILURE_CODE_STALE_GENERATION = 7;
+  FAILURE_CODE_BUSY = 8;
+  FAILURE_CODE_UNAVAILABLE = 9;
+  FAILURE_CODE_PROVIDER_FAILED = 10;
+  FAILURE_CODE_OUTCOME_UNKNOWN = 11;
+  FAILURE_CODE_CURSOR_INVALID = 12;
+  FAILURE_CODE_OFFERING_UNAVAILABLE = 13;
+}
+message Failure {
+  FailureCode code = 1;
+  optional string field = 2;
+}
+message Operation {
+  OperationReceipt receipt = 1;
+  OperationState state = 2;
+  uint32 attempts = 3;
+  optional Failure failure = 4;
+}
+message ListEventsRequest {
+  ProjectId project = 1;
+  OperationId operation = 2;
+  uint32 after = 3;
+}
+message OperationEvent {
+  string event_id = 1;
+  uint32 cursor = 2;
+  Operation operation = 3;
+}
+message EventPage {
+  repeated OperationEvent events = 1;
+  uint32 cursor = 2;
+  bool terminal = 3;
+}
+// Manage apps and builds within an authorized Spitzli Cloud project.
+service Apps {
+  // Reserve quota and submit an app for provisioning. The receipt identifies
+  // the operation to follow. Send an idempotency-key to safely retry.
+  rpc CreateApp(CreateAppRequest) returns (OperationReceipt);
+  // Read the desired and last observed state of an app in the caller's project.
+  rpc GetApp(GetAppRequest) returns (App);
+  // List non-deleted apps in ascending ID order in an authorized project.
+  rpc ListApps(ListAppsRequest) returns (AppPage);
+  // Replace the app image and replica count conditional on its desired generation.
+  rpc UpdateApp(UpdateAppRequest) returns (OperationReceipt);
+  // Request deletion conditional on generation. Quota returns after confirmed deletion.
+  rpc DeleteApp(DeleteAppRequest) returns (OperationReceipt);
+  // Record a build for an exact commit. A successful build queues a conditional image update.
+  rpc QueueAppBuild(QueueAppBuildRequest) returns (AppBuild);
+  // Read the recorded state and result of a build belonging to the app.
+  rpc GetAppBuild(GetAppBuildRequest) returns (AppBuild);
+}
+// Read asynchronous operation status and follow its durable event stream.
+service Operations {
+  // Read progress or the durable terminal result of a previously accepted operation.
+  rpc GetOperation(GetOperationRequest) returns (Operation);
+  // Read up to 32 ordered events strictly after the supplied per-operation cursor.
+  rpc ListEvents(ListEventsRequest) returns (EventPage);
+  // Stream authorized operation events until the operation is terminal.
+  // Reconnect using the last cursor the client has processed.
+  rpc WatchEvents(ListEventsRequest) returns (stream OperationEvent);
+}

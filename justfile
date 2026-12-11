@@ -109,7 +109,7 @@ bundle-extension: bundle extension-descriptor
 test-extension: extension-descriptor
     cargo build --locked -p server
     target/debug/server validate-extension examples/m5-project-status/manifest.yml target/m5-project-status.bin
-    cargo build --locked -p m5-project-status-provider
+    cargo build --locked -p m5-project-status-provider -p spitzli-cli
     bun tools/sandbox.ts extension
     bun tools/sandbox.ts extension-private
 

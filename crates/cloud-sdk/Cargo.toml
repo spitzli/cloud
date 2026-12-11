@@ -1,0 +1,25 @@
+[package]
+name = "spitzli-cloud-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+description = "Generated Rust client for the public Spitzli Cloud gRPC API"
+repository = "https://github.com/spitzli/cloud"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+pbjson = "0.9"
+prost = "0.14.6"
+serde = "1"
+tonic = { version = "0.14.9", features = ["tls-native-roots", "tls-ring"] }
+tonic-prost = "0.14.9"
+url = "2"
+thiserror = "2"
+
+[build-dependencies]
+pbjson-build = "0.9"
+protoc-bin-vendored = "=3.3.0"
+tonic-prost-build = "0.14.9"

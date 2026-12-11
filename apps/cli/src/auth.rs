@@ -1,0 +1,351 @@
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context as _, ensure};
+use axum::{
+    Router,
+    extract::{Query, State},
+    http::StatusCode,
+    routing::get,
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest as _, Sha256};
+use spitzli_cloud_sdk::{Client, origin};
+use subtle::ConstantTimeEq as _;
+use tokio::sync::{mpsc, oneshot};
+use url::Url;
+
+const MAX_FILE_BYTES: usize = 32 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Session {
+    endpoint: String,
+    access_token: String,
+    expires_at: u64,
+}
+
+pub fn path(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    let path = if let Some(path) = explicit {
+        path
+    } else {
+        let root = std::env::var_os("XDG_STATE_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|value| !value.is_empty())
+                    .map(|home| PathBuf::from(home).join(".local/state"))
+            })
+            .context("set --session-file or configure the user's home directory")?;
+        root.join("spitzli/session.json")
+    };
+    Ok(std::path::absolute(path)?)
+}
+
+fn private_read(path: &Path) -> anyhow::Result<Vec<u8>> {
+    let metadata = path
+        .symlink_metadata()
+        .context("open private credential file")?;
+    ensure!(
+        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
+        "credential file must be a regular file readable only by its owner"
+    );
+    let file = File::open(path)?;
+    // Verify the actual opened handle before reading.
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
+        "credential file must be a regular file readable only by its owner"
+    );
+    let mut buffer = Vec::new();
+    file.take((MAX_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut buffer)?;
+    ensure!(
+        buffer.len() <= MAX_FILE_BYTES,
+        "credential file exceeds size limit"
+    );
+    Ok(buffer)
+}
+
+pub fn read_token(path: &Path) -> anyhow::Result<String> {
+    let mut token = String::from_utf8(private_read(path)?)
+        .map_err(|_| anyhow::anyhow!("invalid credential encoding"))?;
+    token.truncate(token.trim_end_matches(['\r', '\n']).len());
+    Ok(token)
+}
+
+fn now() -> anyhow::Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+pub fn load(path: &Path, endpoint: Option<&str>) -> anyhow::Result<(String, String)> {
+    let session: Session = serde_json::from_slice(&private_read(path)?)
+        .map_err(|_| anyhow::anyhow!("invalid saved session; sign in again"))?;
+    ensure!(
+        session.expires_at > now()?,
+        "saved session expired; run spitzli auth login"
+    );
+    if let Some(endpoint) = endpoint {
+        ensure!(
+            origin(endpoint)?.as_str() == session.endpoint,
+            "saved session belongs to another endpoint; sign in for the selected endpoint"
+        );
+    }
+    Ok((session.endpoint, session.access_token))
+}
+
+pub fn logout(path: &Path) -> anyhow::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn save(path: &Path, session: &Session) -> anyhow::Result<()> {
+    let parent = path.parent().context("invalid session path")?;
+    if !parent.exists() {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(parent)?;
+    }
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    serde_json::to_writer(&mut file, session)?;
+    file.flush()?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
+pub struct Login {
+    pub path: PathBuf,
+    pub endpoint: String,
+    pub issuer: String,
+    pub client_id: String,
+    pub scope: String,
+    pub resource: Option<String>,
+    pub port: u16,
+    pub ca_file: Option<PathBuf>,
+    pub no_browser: bool,
+}
+
+#[derive(Deserialize)]
+struct Discovery {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+}
+
+#[derive(Deserialize)]
+struct Token {
+    access_token: String,
+    token_type: String,
+    expires_in: u64,
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    state: String,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+struct CallbackState {
+    state: String,
+    result: mpsc::Sender<Option<String>>,
+}
+
+async fn callback(
+    State(context): State<CallbackState>,
+    Query(query): Query<Callback>,
+) -> (StatusCode, &'static str) {
+    if !bool::from(context.state.as_bytes().ct_eq(query.state.as_bytes())) {
+        return (StatusCode::BAD_REQUEST, "Invalid sign-in state.");
+    }
+    let code = match (query.error, query.code) {
+        (None, Some(code)) if (1..=4096).contains(&code.len()) => Some(code),
+        _ => None,
+    };
+    let accepted = code.is_some();
+    if context.result.try_send(code).is_err() {
+        return (StatusCode::BAD_REQUEST, "This sign-in attempt is closed.");
+    }
+    if accepted {
+        (
+            StatusCode::OK,
+            "Return to the Spitzli CLI to finish signing in.",
+        )
+    } else {
+        (StatusCode::BAD_REQUEST, "Sign-in did not complete.")
+    }
+}
+
+fn random_string() -> anyhow::Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("secure random source unavailable"))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn checked_url(value: &str) -> anyhow::Result<Url> {
+    let url = Url::parse(value).map_err(|_| anyhow::anyhow!("invalid OIDC endpoint URL"))?;
+    ensure!(
+        !value.chars().any(char::is_control)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "invalid OIDC endpoint URL"
+    );
+    let mut base = url.clone();
+    base.set_path("/");
+    origin(base.as_str())?;
+    Ok(url)
+}
+
+async fn fetch<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> anyhow::Result<T> {
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("identity provider is unavailable"))?;
+    ensure!(
+        response.status().is_success(),
+        "identity provider rejected the request ({})",
+        response.status()
+    );
+    let mut body = Vec::new();
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("identity provider response interrupted"))?
+    {
+        ensure!(
+            body.len() + bytes.len() <= 128 * 1024,
+            "identity provider response exceeds size limit"
+        );
+        body.extend_from_slice(&bytes);
+    }
+    serde_json::from_slice(&body).map_err(|_| anyhow::anyhow!("invalid identity provider response"))
+}
+
+pub async fn login(settings: Login) -> anyhow::Result<()> {
+    let endpoint = origin(&settings.endpoint)?;
+    let issuer = checked_url(&settings.issuer)?;
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("spitzli-cli/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(path) = settings.ca_file {
+        builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&fs::read(path)?)?);
+    }
+    let client = builder.build()?;
+    let metadata: Discovery = fetch(client.get(format!(
+        "{}/.well-known/openid-configuration",
+        issuer.as_str().trim_end_matches('/')
+    )))
+    .await?;
+    ensure!(
+        checked_url(&metadata.issuer)? == issuer,
+        "identity issuer mismatch"
+    );
+    let mut authorization = checked_url(&metadata.authorization_endpoint)?;
+    let token_endpoint = checked_url(&metadata.token_endpoint)?;
+    ensure!(
+        authorization.origin() == issuer.origin() && token_endpoint.origin() == issuer.origin(),
+        "identity provider endpoints must use the configured issuer's origin"
+    );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", settings.port)).await?;
+    let redirect = format!(
+        "http://127.0.0.1:{}/callback",
+        listener.local_addr()?.port()
+    );
+    let state = random_string()?;
+    let verifier = random_string()?;
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    authorization.query_pairs_mut().extend_pairs([
+        ("response_type", "code"),
+        ("client_id", &settings.client_id),
+        ("redirect_uri", &redirect),
+        ("scope", &settings.scope),
+        ("state", &state),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ]);
+    if let Some(resource) = &settings.resource {
+        authorization
+            .query_pairs_mut()
+            .append_pair("resource", resource);
+    }
+    let (result, mut result_rx) = mpsc::channel(1);
+    let (shutdown, shutdown_rx) = oneshot::channel();
+    let router = Router::new()
+        .route("/callback", get(callback))
+        .with_state(CallbackState { state, result });
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+    });
+    eprintln!("Open this URL in your browser to sign in:\n{authorization}");
+    if !settings.no_browser {
+        let _ = std::process::Command::new("xdg-open")
+            .arg(authorization.as_str())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    let code = tokio::time::timeout(Duration::from_secs(180), result_rx.recv()).await;
+    let _ = shutdown.send(());
+    let mut server = server;
+    if tokio::time::timeout(Duration::from_secs(2), &mut server)
+        .await
+        .is_err()
+    {
+        server.abort();
+    }
+    let code = code
+        .context("browser sign-in timed out")?
+        .flatten()
+        .context("browser sign-in denied")?;
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", &settings.client_id),
+        ("redirect_uri", &redirect),
+        ("code", &code),
+        ("code_verifier", &verifier),
+    ];
+    if let Some(resource) = &settings.resource {
+        form.push(("resource", resource));
+    }
+    let token: Token = fetch(client.post(token_endpoint).form(&form)).await?;
+    ensure!(
+        token.token_type.eq_ignore_ascii_case("bearer") && token.expires_in > 0,
+        "identity provider did not return an expiring bearer credential"
+    );
+    Client::bearer(&token.access_token)?;
+    save(
+        &settings.path,
+        &Session {
+            endpoint: endpoint.to_string(),
+            access_token: token.access_token,
+            expires_at: now()?.saturating_add(token.expires_in),
+        },
+    )?;
+    eprintln!("Signed in to {endpoint}");
+    Ok(())
+}

@@ -64,6 +64,27 @@ try {
   const files = fromBinary(FileDescriptorSetSchema, descriptor).file;
   const file = files.find(item => item.package === 'spitzli.cloud.v1');
   if (!file) throw new Error('Public API descriptor missing');
+  const cliSource = readFileSync('contracts/cli.json');
+  const cli = JSON.parse(cliSource);
+  const knownCommands = new Set();
+  const cliRows = file.service.flatMap(service => service.method.map(method => {
+    const rpc = `${service.name}.${method.name}`;
+    const path = cli[rpc];
+    if (!Array.isArray(path) || path.length !== 2 || !path.every(p => /^[a-z][a-z-]+$/.test(p))
+        || knownCommands.has(path.join(' '))) {
+      throw new Error(`Invalid CLI binding for ${rpc}`);
+    }
+    knownCommands.add(path.join(' '));
+    return `| \`spitzli ${path.join(' ')}\` | \`${rpc}\` |`;
+  }));
+  if (cliRows.length !== Object.keys(cli).length) throw new Error('Unused CLI bindings');
+  put('docs/reference/cli.md', [
+    '# Spitzli CLI command reference', '', 'Generated from the Cloud Protobuf contract and CLI bindings.', '',
+    '| Command | RPC |', '| --- | --- |', ...cliRows,
+    '', 'Run any command with `--help` for its flags. Each mutation requires an idempotency key.', '',
+  ].join('\n'));
+  put('crates/cloud-sdk/schema/spitzli/cloud/v1/cloud.proto', readFileSync('contracts/spitzli/cloud/v1/cloud.proto', 'utf8'));
+
   const schemas = {};
   const name = qualified => qualified.split('.').at(-1);
   const message = qualified => file.messageType.find(item => item.name === name(qualified));
@@ -243,7 +264,7 @@ try {
   }
   collect(generated);
   const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
-  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).digest('hex');
+  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).update(cliSource).digest('hex');
   put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
   for (const [path,data] of outputs) {
     if (check) {

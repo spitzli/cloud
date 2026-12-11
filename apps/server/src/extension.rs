@@ -53,8 +53,15 @@ pub(crate) struct ReadExtension {
     websocket: String,
     mcp: String,
     configuration: Option<String>,
+    cli: Option<CliContribution>,
     #[serde(default)]
     ui: Vec<UiContribution>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CliContribution {
+    command: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -236,6 +243,7 @@ impl ExtensionContract {
                 && next.descriptor_sha256 == old.descriptor_sha256
                 && next.private == old.private
                 && next.configuration == old.configuration
+                && next.cli == old.cli
                 && next
                     .ui
                     .iter()
@@ -272,6 +280,9 @@ impl ExtensionContract {
                 "message": configuration.full_name(),
                 "schema": schema::configuration(configuration.clone())?,
             });
+        }
+        if let Some(cli) = &self.declaration.cli {
+            reference["cli"] = serde_json::to_value(cli)?;
         }
         if !self.declaration.ui.is_empty() {
             reference["ui"] = serde_json::to_value(&self.declaration.ui)?;
@@ -389,6 +400,17 @@ impl ReadExtension {
                 }),
             "extension must declare a versioned package outside the reserved Core namespaces"
         );
+        if let Some(cli) = &self.cli {
+            ensure!(
+                (1..=48).contains(&cli.command.len())
+                    && cli.command.as_bytes()[0].is_ascii_lowercase()
+                    && cli
+                        .command
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+                "invalid extension CLI command"
+            );
+        }
         let scoped =
             |name: &str, prefix: String| name.strip_prefix(&prefix).is_some_and(identifier);
         let action = self.permission.strip_suffix(".read").unwrap_or_default();

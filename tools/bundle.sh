@@ -3,11 +3,12 @@ set -euo pipefail
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/contracts" "$work/packages/client" "$work/packages/ui" "$work/examples/ui-only-plugin" "$work/docs" target
+mkdir -p "$work/contracts" "$work/packages/client" "$work/packages/ui" "$work/crates/cloud-sdk" "$work/examples/ui-only-plugin" "$work/docs" target
 cp -R contracts/. "$work/contracts/"
 cp -R docs/reference "$work/docs/"
 cp -R packages/client/src packages/client/examples packages/client/package.json "$work/packages/client/"
 cp -R packages/ui/src packages/ui/package.json "$work/packages/ui/"
+cp -R crates/cloud-sdk/src crates/cloud-sdk/schema crates/cloud-sdk/Cargo.toml crates/cloud-sdk/build.rs crates/cloud-sdk/README.md crates/cloud-sdk/LICENSE "$work/crates/cloud-sdk/"
 cp examples/ui-only-plugin/build.ts examples/ui-only-plugin/page.ts examples/ui-only-plugin/README.md "$work/examples/ui-only-plugin/"
 node_modules/.bin/tsc -p packages/client/tsconfig.build.json --outDir "$work/packages/client/dist"
 node --input-type=module - "$work/packages/client/package.json" <<'JS'

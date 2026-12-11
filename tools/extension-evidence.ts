@@ -204,6 +204,30 @@ export async function extensionEvidence(ctx: ExtensionContext) {
     }
   }
 
+  const userToken = resolve(ctx.dir, 'cli-user.token');
+  writeFileSync(userToken, ctx.token, { mode: 0o600 });
+  const cli = async (project: string, release: string, expected: number, failure?: string) => {
+    const child = Bun.spawn([resolve('target/debug/spitzli'), '--endpoint', `https://${ctx.grpcTarget}`,
+      '--ca-file', ctx.caPath, '--token-file', userToken, '--output', 'json',
+      '__extension-read', 'example.projectstatus.v1', 'status', '--project', project,
+      '--manifest', release, '--descriptor', configuration.descriptors], {
+      env: ctx.env, stdout: 'pipe', stderr: 'pipe',
+    });
+    ctx.services.add(child);
+    const [exit, out, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    ctx.services.delete(child);
+    assert.equal(exit, expected, error);
+    for (const secret of secrets) assert(!out.includes(secret) && !error.includes(secret));
+    if (failure) {
+      const result = asRecord(JSON.parse(error));
+      assert.equal(asRecord(result.failure).code, failure);
+      if (result.requestId) record(result.requestId, 'grpc', failure);
+    } else {
+      assert.deepEqual(JSON.parse(out), { status: 'ready' });
+      record(error.match(/^Request ID: ([a-f0-9]{32})$/m)?.[1], 'grpc');
+    }
+  };
+
   await ctx.ready();
   const { socket: websocket, ticket } = await openExtensionSocket(ctx);
   secrets.push(ticket);
@@ -232,6 +256,12 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   await checkDiscovery(false);
   await checkMcp('FAILURE_CODE_OFFERING_UNAVAILABLE');
   admin('enable-provider');
+  const ready = await fetch(`http://127.0.0.1:${ctx.providerPort}/readyz`);
+  assert.equal(ready.status, 200);
+  assert.equal(await ready.text(), 'ok');
+  await cli(ctx.project, manifest, 0);
+  await cli(ctx.neighbor, manifest, 1, 'FAILURE_CODE_FORBIDDEN');
+  await cli(ctx.project, changedManifest, 1, 'FAILURE_CODE_INVALID_INPUT');
   await check(403, 'FAILURE_CODE_FORBIDDEN', ctx.project, ctx.otherToken);
   await check(403, 'FAILURE_CODE_FORBIDDEN', ctx.neighbor);
   await check(400, 'FAILURE_CODE_INVALID_INPUT', ctx.project, ctx.token, `?payload=${marker}`);
