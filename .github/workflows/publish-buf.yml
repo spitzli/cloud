@@ -7,7 +7,7 @@ on:
       - buf.yaml
       - buf.registry.yaml
       - tools/buf-public-modules.sh
-      - LICENSE
+      - LICENSES/Apache-2.0.txt
   workflow_dispatch:
 
 permissions:

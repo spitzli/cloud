@@ -8,7 +8,7 @@ cp -R contracts/. "$work/contracts/"
 cp -R docs/reference "$work/docs/"
 cp -R packages/client/src packages/client/examples packages/client/package.json "$work/packages/client/"
 cp -R packages/ui/src packages/ui/package.json "$work/packages/ui/"
-cp -R crates/cloud-sdk/src crates/cloud-sdk/schema crates/cloud-sdk/Cargo.toml crates/cloud-sdk/build.rs crates/cloud-sdk/README.md crates/cloud-sdk/LICENSE "$work/crates/cloud-sdk/"
+cp -R crates/cloud-sdk/src crates/cloud-sdk/schema crates/cloud-sdk/Cargo.toml crates/cloud-sdk/build.rs crates/cloud-sdk/README.md crates/cloud-sdk/LICENSE crates/cloud-sdk/NOTICE "$work/crates/cloud-sdk/"
 cp examples/ui-only-plugin/build.ts examples/ui-only-plugin/page.ts examples/ui-only-plugin/README.md "$work/examples/ui-only-plugin/"
 node_modules/.bin/tsc -p packages/client/tsconfig.build.json --outDir "$work/packages/client/dist"
 node --input-type=module - "$work/packages/client/package.json" <<'JS'
@@ -21,9 +21,10 @@ for (const [name, source] of Object.entries(manifest.exports)) {
 }
 writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
 JS
-cp LICENSE NOTICE "$work/"
-cp LICENSE NOTICE "$work/packages/client/"
-cp LICENSE NOTICE "$work/packages/ui/"
+for directory in "$work" "$work/contracts" "$work/packages/client" "$work/packages/ui" "$work/examples/ui-only-plugin"; do
+    cp LICENSES/Apache-2.0.txt "$directory/LICENSE"
+    cp LICENSES/NOTICE-Apache-2.0.txt "$directory/NOTICE"
+done
 node_modules/.bin/buf build --path contracts/spitzli/cloud/v1 --as-file-descriptor-set -o "$work/docs/reference/cloud.bin"
 node_modules/.bin/buf build --path contracts/spitzli/provider/hosting/v1 --as-file-descriptor-set -o "$work/contracts/provider.bin"
 node_modules/.bin/buf build --path contracts/spitzli/provider/identity/v1 --as-file-descriptor-set -o "$work/contracts/identity-provider.bin"

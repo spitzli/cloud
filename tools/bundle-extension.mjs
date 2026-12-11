@@ -49,7 +49,10 @@ try {
     peerDependencies: { '@spitzli/cloud': `^${base.version}` },
     dependencies: { '@bufbuild/protobuf': base.dependencies['@bufbuild/protobuf'] },
   }, null, 2) + '\n');
-  for (const file of ['LICENSE', 'NOTICE']) cpSync(file, join(pkg, file));
+  for (const directory of [output, pkg]) {
+    cpSync('LICENSES/Apache-2.0.txt', join(directory, 'LICENSE'));
+    cpSync('LICENSES/NOTICE-Apache-2.0.txt', join(directory, 'NOTICE'));
+  }
   cpSync(manifest, join(output, 'manifest.yml'));
   cpSync(descriptor, join(output, 'descriptor.bin'));
   cpSync(`${project}/${proto}`, join(output, 'contracts', proto));

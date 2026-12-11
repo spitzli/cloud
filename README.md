@@ -149,3 +149,10 @@ Use `./start combined` for API plus provisioning in one process or run
 `./start api` and `./start provisioning` independently. Domain routing and
 event workers have their own process roles. The launcher uses its bundle
 directory as its working directory. Use absolute paths for external configs.
+
+
+## License
+
+Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
+use Apache-2.0. See the [component license map](LICENSING.md) and
+[commercial use and support](COMMERCIAL-LICENSING.md).

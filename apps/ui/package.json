@@ -2,6 +2,7 @@
 	"name": "@spitzli/ui-workbench",
 	"version": "0.0.1",
 	"private": true,
+	"license": "AGPL-3.0-only",
 	"type": "module",
 	"imports": {
 		"#lib": "./src/lib/index.js",
