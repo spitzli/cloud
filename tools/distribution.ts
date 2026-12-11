@@ -63,7 +63,7 @@ function distribution(input: unknown) {
   if (hosting === 'kubernetes-embedded') features.push('kubernetes');
   const provider = hosting === 'docker-remote' ? 'docker-provider' : hosting === 'kubernetes-remote' ? 'kubernetes-provider' : null;
   const roles = [
-    { name: 'api', command: ['server'], replicas: 1 },
+    { name: 'api', command: ['server', 'api'], replicas: 1 },
     ...(hosting === 'none' ? [] : [{ name: 'provisioning', command: ['server', 'worker'], replicas: 1 }]),
     ...(domains ? [{ name: 'domain-routes', command: ['server', 'domain-route-worker'], replicas: 1 }] : []),
     { name: 'event-dispatcher', command: ['server', 'plugin-event-dispatcher'], replicas: 0 },
@@ -122,7 +122,10 @@ async function build(plan: ReturnType<typeof distribution>, output: string, prof
     save(join(staging, 'cloud.yml'), baseConfig);
     run(staging, join(staging, 'server'), ['--config', 'cloud.yml', 'check-config']);
     // The operator mounts this directory when enabling the File API at runtime.
-    if (plan.files) save(join(staging, 'cloud.yml'), { ...baseConfig, file_secret_dir: '/run/secrets/spitzli-files' });
+    const deploymentConfig = plan.files ? { ...baseConfig, file_secret_dir: '/run/secrets/spitzli-files' } : baseConfig;
+    writeFileSync(join(staging, 'cloud.yml'),
+      '# Set source_offer_url to the public HTTPS URL of the matching source archive.\n' +
+      Bun.YAML.stringify(deploymentConfig) + '\n');
     save(join(staging, 'processes.json'), plan.roles);
     const launcher = `#!/usr/bin/env bash
 set -euo pipefail

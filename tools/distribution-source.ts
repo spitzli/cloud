@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 function command(cwd: string, executable: string, args: string[]): string {
@@ -52,6 +52,24 @@ type Package = {
   license_file: string | null;
 };
 
+type UpstreamNotices = {
+  repository: string;
+  revision: string;
+  packages: Record<string, string>;
+  files: string[];
+};
+
+function noticeFiles(root: string, directory = root): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return noticeFiles(root, path);
+    if (entry.isFile() && /^(?:licen[cs]e|notice|copying|unlicense|copyright)(?:[-_].*|\.(?:txt|md|rst)|$)/i.test(entry.name)) {
+      return [relative(root, path)];
+    }
+    return [];
+  });
+}
+
 function packageKey(name: string, version: string) {
   return `${name}@${version}`;
 }
@@ -61,7 +79,7 @@ export function copyDependencyNotices(checkout: string, output: string, cargoArg
   if (!host) throw new Error('Rust host target unavailable');
   const lines = command(checkout, 'cargo', [
     'tree', ...cargoArgs, '--target', host, '-e', 'normal,build', '--prefix', 'none', '--format', '{p}\t{l}',
-  ]).trimEnd().split('\n');
+  ]).split('\n').filter(line => line.trim().length > 0);
   const selected = new Set(lines.map(line => {
     const match = /^(\S+) v(\S+)\b/.exec(line);
     if (!match) throw new Error('Unexpected Cargo dependency inventory entry');
@@ -72,14 +90,16 @@ export function copyDependencyNotices(checkout: string, output: string, cargoArg
   ])) as { packages: Package[] };
   const notices = join(output, 'dependency-notices');
   mkdirSync(notices, { mode: 0o755 });
+  const retained = join(checkout, 'LICENSES/dependencies');
+  const upstream = JSON.parse(readFileSync(join(retained, 'index.json'), 'utf8')) as UpstreamNotices[];
   const inventory = packages.filter(pkg => selected.has(packageKey(pkg.name, pkg.version)))
     .sort((a, b) => packageKey(a.name, a.version).localeCompare(packageKey(b.name, b.version)))
     .map(pkg => {
       const copied: string[] = [];
+      let provenance: { repository: string; revision: string } | undefined;
       if (pkg.source) {
         const packageRoot = realpathSync(dirname(pkg.manifest_path));
-        const candidates = new Set(readdirSync(packageRoot)
-          .filter(name => /^(?:licen[cs]e|notice|copying|unlicense|copyright)(?:[._-]|$)/i.test(name)));
+        const candidates = new Set(noticeFiles(packageRoot));
         if (pkg.license_file) {
           const declared = relative(packageRoot, resolve(packageRoot, pkg.license_file));
           if (declared && !isAbsolute(declared) && declared !== '..' && !declared.startsWith(`..${sep}`)) {
@@ -94,8 +114,23 @@ export function copyDependencyNotices(checkout: string, output: string, cargoArg
           copyFileSync(source, destination);
           copied.push(relative(output, destination));
         }
+        // Some crates.io archives omit their upstream repository's notices.
+        const pinned = upstream.find(item => item.packages[pkg.name] === pkg.version);
+        if (pinned) {
+          const info = JSON.parse(readFileSync(join(packageRoot, '.cargo_vcs_info.json'), 'utf8'));
+          if (info.git?.sha1 !== pinned.revision) {
+            throw new Error(`Upstream notice revision does not match ${packageKey(pkg.name, pkg.version)}`);
+          }
+          provenance = { repository: pinned.repository, revision: pinned.revision };
+          for (const name of pinned.files) {
+            const destination = join(notices, packageKey(pkg.name, pkg.version), 'upstream', name);
+            mkdirSync(dirname(destination), { recursive: true });
+            copyFileSync(join(retained, name), destination);
+            copied.push(relative(output, destination));
+          }
+        }
       }
-      return { name: pkg.name, version: pkg.version, license: pkg.license, source: pkg.source ?? 'included source', notices: copied };
+      return { name: pkg.name, version: pkg.version, license: pkg.license, source: pkg.source ?? 'included source', upstream: provenance, notices: copied };
     });
   const recorded = new Set(inventory.map(pkg => packageKey(pkg.name, pkg.version)));
   if ([...selected].some(key => !recorded.has(key))) {
