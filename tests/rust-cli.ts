@@ -57,6 +57,7 @@ const issuer = Bun.serve({
       assert.equal(body.get('code'), 'qualification-code');
       assert.equal(body.get('redirect_uri'), redirect);
       assert.equal(body.get('resource'), 'urn:spitzli:test:api');
+      if (loginHint === 'denied@example.test') return new Response(null, { status: 400 });
       return Response.json({ access_token: loginHint === 'bob@example.test' ? TEST_OTHER_TOKEN : TEST_TOKEN,
         token_type: 'Bearer', expires_in: 600 });
     }
@@ -71,9 +72,10 @@ const issuer = Bun.serve({
   },
 });
 
-async function signIn(account: string) {
+async function signIn(account: string, outcome: 'page' | 'guide' | 'denied' = 'page') {
   login = spawn([...common, '--session-file', session, 'login', account, '--no-browser',
-    '--issuer', issuer.url.origin, '--client-id', 'spitzli-native-test', '--resource', 'urn:spitzli:test:api']);
+    '--issuer', issuer.url.origin, '--client-id', 'spitzli-native-test', '--resource', 'urn:spitzli:test:api',
+    ...(outcome === 'guide' ? ['--open-guide'] : [])]);
   const reader = login.stderr.getReader();
   let diagnostics = '';
   let authUrl: string | undefined;
@@ -88,10 +90,40 @@ async function signIn(account: string) {
   const browser = new URL(authUrl);
   const callback = browser.searchParams.get('redirect_uri');
   assert(callback);
-  assert.equal((await fetch(callback + '?state=wrong&code=qualification-code')).status, 400);
-  assert.equal((await fetch(browser)).status, 200);
-  assert.equal(await login.exited, 0);
-  assert.equal(statSync(session).mode & 0o777, 0o600);
+  const wrong = await fetch(callback + '?state=wrong&code=qualification-code');
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.headers.get('referrer-policy'), 'no-referrer');
+  assert(!((await wrong.text()).includes('qualification-code')));
+  assert.equal((await fetch(new URL('/complete', callback))).status, 409);
+
+  const begin = await fetch(browser, { redirect: 'manual' });
+  const challenge = begin.headers.get('location');
+  assert(challenge);
+  const completed = await fetch(challenge, { redirect: 'manual' });
+  assert.equal(completed.status, 303);
+  assert.equal(completed.headers.get('location'), '/complete');
+  assert.equal(completed.headers.get('referrer-policy'), 'no-referrer');
+  if (outcome !== 'denied') assert.equal(statSync(session).mode & 0o777, 0o600);
+
+  const page = await fetch(new URL('/complete', callback), { redirect: 'manual' });
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+  if (outcome === 'guide') {
+    assert.equal(page.status, 303);
+    assert.equal(page.headers.get('location'), 'https://docs.spitzli.cloud/developers/local-development');
+  } else {
+    assert.equal(page.status, outcome === 'denied' ? 400 : 200);
+    assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'; style-src 'sha256-/);
+    const html = await page.text();
+    assert.match(html, outcome === 'denied' ? /Sign-in didn’t complete/ : /You're signed in/);
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+    assert(css);
+    assert(page.headers.get('content-security-policy')?.includes(`sha256-${createHash('sha256').update(css).digest('base64')}`));
+    const state = browser.searchParams.get('state');
+    assert(state && !html.includes(state) && !html.includes('qualification-code'));
+    assert(!html.includes(TEST_TOKEN ?? 'fixture-no-token'));
+  }
+  assert.equal(await login.exited, outcome === 'denied' ? 1 : 0);
 }
 
 const saved = [...common, '--session-file', session];
@@ -131,7 +163,9 @@ try {
   assert.equal(forbidden.grpcCode, 'PermissionDenied');
   const wrongEndpoint = await run(['--endpoint', 'https://other.invalid', '--session-file', session, 'apps', 'list', '--project', TEST_PROJECT], 1);
   assert.match(wrongEndpoint.error, /another endpoint/);
-  await signIn('bob@example.test');
+  await signIn('denied@example.test', 'denied');
+  assert.equal((await list()).length, 1);
+  await signIn('bob@example.test', 'guide');
   const multi = await list();
   assert.equal(multi.length, 2);
   assert.equal(multi.find(account => account.active === true)?.account, 'bob@example.test');

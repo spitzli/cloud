@@ -12,6 +12,7 @@ use spitzli_cloud_sdk::{Client, v1};
 use tonic::Status;
 
 mod auth;
+mod auth_callback;
 mod plugin;
 mod tui;
 
@@ -104,6 +105,9 @@ struct LoginArgs {
     port: Option<u16>,
     #[arg(long, visible_alias = "no-launch-browser")]
     no_browser: bool,
+    /// Open the CLI guide in the browser after the session is saved.
+    #[arg(long)]
+    open_guide: bool,
 }
 
 #[derive(Subcommand)]
@@ -321,6 +325,7 @@ async fn login(
             .unwrap_or(if custom { 0 } else { auth::HOSTED_PORT }),
         ca_file,
         no_browser: args.no_browser,
+        open_guide: args.open_guide,
         login_hint: args.account_name.or(account),
     })
     .await

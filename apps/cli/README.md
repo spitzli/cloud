@@ -41,6 +41,8 @@ spitzli auth logout other@example.net
 ```
 
 The two login commands use Spitzli's hosted native PKCE client by default.
+The browser shows a confirmation after the CLI has saved the session. Use
+`spitzli login --open-guide` to continue to the CLI guide automatically.
 The latest successful login becomes active. Select a different saved account
 by its verified email or the ID printed by `auth list`. Each saved account
 is bound to the issuer, OAuth client, immutable subject and configured Core

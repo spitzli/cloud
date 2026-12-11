@@ -7,19 +7,14 @@ use std::{
 };
 
 use anyhow::{Context as _, ensure};
-use axum::{
-    Router,
-    extract::{Query, State},
-    http::StatusCode,
-    routing::get,
-};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest as _, Sha256};
 use spitzli_cloud_sdk::{Client, origin};
-use subtle::ConstantTimeEq as _;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use url::Url;
+
+use crate::auth_callback::CallbackFlow;
 
 const MAX_FILE_BYTES: usize = 256 * 1024;
 
@@ -282,6 +277,7 @@ pub struct Login {
     pub port: u16,
     pub ca_file: Option<PathBuf>,
     pub no_browser: bool,
+    pub open_guide: bool,
     pub login_hint: Option<String>,
 }
 
@@ -306,44 +302,6 @@ struct UserInfo {
     email: Option<String>,
     #[serde(default)]
     email_verified: bool,
-}
-
-#[derive(Deserialize)]
-struct Callback {
-    state: String,
-    code: Option<String>,
-    error: Option<String>,
-}
-
-#[derive(Clone)]
-struct CallbackState {
-    state: String,
-    result: mpsc::Sender<Option<String>>,
-}
-
-async fn callback(
-    State(context): State<CallbackState>,
-    Query(query): Query<Callback>,
-) -> (StatusCode, &'static str) {
-    if !bool::from(context.state.as_bytes().ct_eq(query.state.as_bytes())) {
-        return (StatusCode::BAD_REQUEST, "Invalid sign-in state.");
-    }
-    let code = match (query.error, query.code) {
-        (None, Some(code)) if (1..=4096).contains(&code.len()) => Some(code),
-        _ => None,
-    };
-    let accepted = code.is_some();
-    if context.result.try_send(code).is_err() {
-        return (StatusCode::BAD_REQUEST, "This sign-in attempt is closed.");
-    }
-    if accepted {
-        (
-            StatusCode::OK,
-            "Return to the Spitzli CLI to finish signing in.",
-        )
-    } else {
-        (StatusCode::BAD_REQUEST, "Sign-in did not complete.")
-    }
 }
 
 fn random_string() -> anyhow::Result<String> {
@@ -456,11 +414,9 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             .query_pairs_mut()
             .append_pair("login_hint", account);
     }
-    let (result, mut result_rx) = mpsc::channel(1);
+    let mut callback = CallbackFlow::new(state, settings.open_guide);
+    let router = callback.router.clone();
     let (shutdown, shutdown_rx) = oneshot::channel();
-    let router = Router::new()
-        .route("/callback", get(callback))
-        .with_state(CallbackState { state, result });
     let server = tokio::spawn(async move {
         axum::serve(listener, router)
             .with_graceful_shutdown(async {
@@ -477,7 +433,66 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             .stderr(std::process::Stdio::null())
             .spawn();
     }
-    let code = tokio::time::timeout(Duration::from_secs(180), result_rx.recv()).await;
+    let code = tokio::time::timeout(Duration::from_secs(180), callback.codes.recv()).await;
+    let has_callback = matches!(code, Ok(Some(_)));
+    let result = async {
+        let code = code
+            .context("browser sign-in timed out")?
+            .flatten()
+            .context("browser sign-in denied")?;
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("client_id", &settings.client_id),
+            ("redirect_uri", &redirect),
+            ("code", &code),
+            ("code_verifier", &verifier),
+        ];
+        if let Some(resource) = &settings.resource {
+            form.push(("resource", resource));
+        }
+        let token: Token = fetch(client.post(token_endpoint).form(&form)).await?;
+        ensure!(
+            token.token_type.eq_ignore_ascii_case("bearer") && token.expires_in > 0,
+            "identity provider did not return an expiring bearer credential"
+        );
+        Client::bearer(&token.access_token)?;
+        let info: UserInfo = fetch(
+            client
+                .get(userinfo_endpoint)
+                .bearer_auth(&token.access_token),
+        )
+        .await?;
+        ensure!(
+            valid_identity_value(&info.sub),
+            "identity provider returned an invalid account identifier"
+        );
+        let email = info
+            .email
+            .filter(|email| info.email_verified && valid_identity_value(email));
+        let identity =
+            serde_json::to_vec(&(issuer.as_str(), &settings.client_id, &endpoint, &info.sub))?;
+        let id = format!("{:x}", Sha256::digest(identity));
+        let session = Session {
+            endpoint,
+            access_token: token.access_token,
+            expires_at: now()?.saturating_add(token.expires_in),
+            issuer: issuer.to_string(),
+            subject: info.sub,
+            client_id: settings.client_id,
+            email,
+        };
+        let label = session.label().to_owned();
+        update(&settings.path, |store| {
+            store.active = Some(id.clone());
+            store.accounts.insert(id, session);
+            Ok(())
+        })?;
+        Ok::<String, anyhow::Error>(label)
+    }
+    .await;
+    if has_callback {
+        callback.finish(result.is_ok()).await;
+    }
     let _ = shutdown.send(());
     let mut server = server;
     if tokio::time::timeout(Duration::from_secs(2), &mut server)
@@ -486,57 +501,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
     {
         server.abort();
     }
-    let code = code
-        .context("browser sign-in timed out")?
-        .flatten()
-        .context("browser sign-in denied")?;
-    let mut form = vec![
-        ("grant_type", "authorization_code"),
-        ("client_id", &settings.client_id),
-        ("redirect_uri", &redirect),
-        ("code", &code),
-        ("code_verifier", &verifier),
-    ];
-    if let Some(resource) = &settings.resource {
-        form.push(("resource", resource));
-    }
-    let token: Token = fetch(client.post(token_endpoint).form(&form)).await?;
-    ensure!(
-        token.token_type.eq_ignore_ascii_case("bearer") && token.expires_in > 0,
-        "identity provider did not return an expiring bearer credential"
-    );
-    Client::bearer(&token.access_token)?;
-    let info: UserInfo = fetch(
-        client
-            .get(userinfo_endpoint)
-            .bearer_auth(&token.access_token),
-    )
-    .await?;
-    ensure!(
-        valid_identity_value(&info.sub),
-        "identity provider returned an invalid account identifier"
-    );
-    let email = info
-        .email
-        .filter(|email| info.email_verified && valid_identity_value(email));
-    let identity =
-        serde_json::to_vec(&(issuer.as_str(), &settings.client_id, &endpoint, &info.sub))?;
-    let id = format!("{:x}", Sha256::digest(identity));
-    let session = Session {
-        endpoint,
-        access_token: token.access_token,
-        expires_at: now()?.saturating_add(token.expires_in),
-        issuer: issuer.to_string(),
-        subject: info.sub,
-        client_id: settings.client_id,
-        email,
-    };
-    let label = session.label().to_owned();
-    update(&settings.path, |store| {
-        store.active = Some(id.clone());
-        store.accounts.insert(id, session);
-        Ok(())
-    })?;
+    let label = result?;
     eprintln!("Signed in as {label}");
     Ok(())
 }
