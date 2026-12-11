@@ -21,7 +21,7 @@ axum = { version = "0.8.9", features = ["ws", "http2"] }
 cedar-policy = { version = "=4.15.0", default-features = false }
 deadpool-postgres = "0.14.2"
 futures-util = "0.3"
-jsonwebtoken = { version = "10.4", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "10.4", default-features = false, features = ["aws_lc_rs"] }
 jsonschema = { version = "=0.59.0", default-features = false }
 pbjson = "0.9"
 prost = "0.14.6"
