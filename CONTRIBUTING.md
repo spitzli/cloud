@@ -16,8 +16,17 @@ The pinned Rust toolchain is in `rust-toolchain.toml`. See the
 [development guide](https://docs.spitzli.cloud/developers/local-development)
 for Docker, PostgreSQL and the acceptance fixtures.
 
-Keep the change focused and include the checks you ran in the PR. For public
-API changes, edit the Protobuf and binding sources and run
+Open an [issue](https://github.com/spitzli/cloud/issues) to report a bug or
+propose a change. Submit a pull request against `feat/refactor` and include
+the linked issue when there is one, the reason for the change and the checks
+you ran.
+
+Add automated tests for major new functionality. For a bug fix, include a
+regression test when it can reliably reproduce the failure. Run `just check`
+before proposing a change. It runs the workspace tests, rustfmt, Clippy and
+ESLint, along with the contract and TypeScript checks.
+
+For public API changes, edit the Protobuf and binding sources and run
 `just contracts-generate`. For plugin changes, include the manifest or service
 version and a local install or compatibility test. Public documentation lives
 in [spitzli/docs](https://github.com/spitzli/docs).

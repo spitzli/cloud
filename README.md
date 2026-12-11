@@ -1,5 +1,9 @@
 # Spitzli Cloud
 
+[Website](https://spitzli.cloud) · [Documentation](https://docs.spitzli.cloud) ·
+[Releases](https://github.com/spitzli/cloud/releases) ·
+[Issues and feature requests](https://github.com/spitzli/cloud/issues)
+
 Greenfield Rust control plane for app lifecycle operations. The local sandbox exercises Connect, native gRPC, REST, WebSocket and MCP against the same PostgreSQL state. Provider execution uses a native fixture or a separate gRPC process with its own PostgreSQL state. The first handoff uses synthetic resources.
 
 ## Backend composition
@@ -169,6 +173,9 @@ to verify both crate archives together. Run `just bundle` for installable
 npm package directories, or stage a single one with
 `bash tools/package-npm.sh client target/npm-client` (use `ui` for the
 UI library).
+
+Use the [release checklist](docs/releasing.md) to verify a Greenfield
+candidate and record the results.
 
 ## Build a distribution
 
