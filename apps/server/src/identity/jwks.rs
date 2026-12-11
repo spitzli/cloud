@@ -3,9 +3,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use cache::Cache;
 use jsonwebtoken::jwk::JwkSet;
 use serde::{Deserialize, Serialize};
-use spitzli_cache::Cache;
 
 const TTL: Duration = Duration::from_secs(30);
 const MAX_ENTRY_BYTES: usize = 70 * 1024;

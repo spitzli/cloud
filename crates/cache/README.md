@@ -1,6 +1,6 @@
 # Cache contract
 
-`spitzli-cache` is the Rust interface for disposable byte values with a TTL.
+`cache` is the Rust interface for disposable byte values with a TTL.
 Callers choose key namespaces, size limits and data validation. Implementations
 return a miss on expiry, oversized data or an unavailable backend.
 

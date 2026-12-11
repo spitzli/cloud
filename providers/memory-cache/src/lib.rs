@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use spitzli_cache::Cache;
+use cache::Cache;
 use tokio::{sync::Mutex, time::Instant};
 
 const MAX_ENTRIES: usize = 64;

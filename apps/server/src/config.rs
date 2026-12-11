@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, fs, io::Read as _, path::Path, sync::Arc};
 use zitadel_identity_provider::management::ManagementConfig;
 
 use anyhow::Context as _;
+use cache::Cache;
 #[cfg(feature = "dragonfly")]
 use dragonfly_cache_provider::DragonflyCache;
 use serde::Deserialize;
@@ -12,7 +13,6 @@ use server::{
     identity::{AccountIdentityConfig, OperatorIdentityConfig},
     transport::{github_console::GithubConsoleConfig, mcp_delegations::McpDelegationConfig},
 };
-use spitzli_cache::Cache;
 use spitzli_file_storage::config::FileStorageConfig;
 use spitzli_memory_cache::MemoryCache;
 #[cfg(feature = "dragonfly")]

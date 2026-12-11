@@ -78,7 +78,7 @@ iam = { path = "crates/iam" }
 maylily = { path = "crates/maylily" }
 wire = { path = "crates/wire" }
 provider = { path = "crates/provider" }
-spitzli-cache = { path = "crates/cache" }
+cache = { path = "crates/cache" }
 spitzli-domain = { path = "crates/domain" }
 spitzli-storage = { path = "crates/storage" }
 spitzli-file-storage = { path = "crates/file-storage" }

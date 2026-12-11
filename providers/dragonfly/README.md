@@ -1,6 +1,6 @@
 # Dragonfly cache provider
 
-`DragonflyCache` implements `spitzli_cache::Cache` over the Redis protocol.
+`DragonflyCache` implements `cache::Cache` over the Redis protocol.
 The server selects it through `cache.backend: dragonfly`. The adapter enforces
 bounded reads and TTL writes. Core's identity verifier owns the JWKS record
 format and its issuer and freshness checks.
