@@ -18,6 +18,9 @@
   customer feature. The Spitzli vault holds plans, ADRs and manual acceptance
   evidence. Run `just test-extension`, `just test-extension-sdk` and
   `just test-config` for M5 validation.
+- After verifying a completed change, commit it automatically in a focused
+  Conventional Commit such as `feat(cli): add storage commands`. Stage only
+  changes that belong to the task. Push or publish when authorized.
 
 ## UI development
 
