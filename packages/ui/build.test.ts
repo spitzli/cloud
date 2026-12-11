@@ -35,7 +35,7 @@ test('rejects inline script markers before writing a bundle', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'spitzli-ui-test-'));
   try {
     const entry = join(directory, 'entry.js');
-    for (const marker of ['</ScRiPt>', '<!--']) {
+    for (const marker of ['</ScRiPt>', '<!--<ScRiPt >']) {
       await Bun.write(entry, `globalThis.content = ${JSON.stringify(marker)};`);
       const error = await buildPlugin(entry).then(() => undefined, (reason: unknown) => reason);
       expect(error).toEqual(new Error('JavaScript entry contains an HTML script marker or NUL byte'));

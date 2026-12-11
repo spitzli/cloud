@@ -101,7 +101,7 @@ test("approved bundles require the compiled library styles and cannot escape the
   withFiles(({ directory, approve }) => {
     for (const invalid of [
       document.replace(UI_STYLES, "body{display:none}"),
-      PLUGIN_DOCUMENT_PREFIX + 'const markup = "<!--";' + PLUGIN_DOCUMENT_SUFFIX,
+      PLUGIN_DOCUMENT_PREFIX + 'const markup = "<!--<script >";' + PLUGIN_DOCUMENT_SUFFIX,
       PLUGIN_DOCUMENT_PREFIX + '</script><img src="https://evil.example/">' + PLUGIN_DOCUMENT_SUFFIX,
     ]) {
       writeFileSync(join(directory, "dist", "index.html"), invalid);

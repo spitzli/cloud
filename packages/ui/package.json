@@ -6,7 +6,31 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles": "./src/styles.ts",
-    "./build": "./src/build.ts"
+    "./build": "./src/build.ts",
+    "./svelte": "./src/svelte/index.ts"
   },
-  "files": ["src"]
+  "files": [
+    "src",
+    "dist",
+    "NOTICE"
+  ],
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "svelte": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/ui"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "svelte": "5.60.2"
+  }
 }

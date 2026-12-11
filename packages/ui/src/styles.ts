@@ -55,3 +55,10 @@ export const PLUGIN_DOCUMENT_PREFIX = `<!doctype html>
 <body><main id="spitzli-plugin" class="spitzli-plugin spitzli-stack"></main><script>`;
 
 export const PLUGIN_DOCUMENT_SUFFIX = '</script></body></html>\n';
+
+export function hasUnsafeInlineScript(script: string): boolean {
+  // HTML comments can put the parser in the script-escaped state. A subsequent
+  // opening script marker can then make it consume the document's closing tag.
+  return /<\/script|[\u0000\r]/i.test(script)
+    || (script.includes('<!--') && /<script/i.test(script));
+}

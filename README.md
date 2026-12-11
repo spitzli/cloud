@@ -119,6 +119,41 @@ native login client or a private token file. See the [CLI guide](apps/cli/README
 the [generated command reference](docs/reference/cli.md) and the
 [standalone Rust SDK](crates/cloud-sdk/README.md).
 
+## Develop the console and plugin UI
+
+Start the [SvelteKit console scaffold](apps/console/ui/README.md) with
+`bun run console:ui:dev` and the [Storybook workbench](apps/ui/README.md) with
+`bun run ui:storybook`. Build a plugin page using the
+[Svelte release checklist](examples/ui-only-plugin/README.md) as a starting point.
+
+## Package releases
+
+The [crates.io workflow](.github/workflows/publish-crates.yml) and
+[npm workflow](.github/workflows/publish-npm.yml) publish individual packages
+from version tags with Trusted Publishing. Match the package version in the
+tag. Publish the Rust SDK before any CLI version that depends on it.
+
+| Package | Tag prefix | GitHub environment |
+| --- | --- | --- |
+| `spitzli-cloud-sdk` | `crates/spitzli-cloud-sdk/v` | `crates-release` |
+| `spitzli-cli` | `crates/spitzli-cli/v` | `crates-release` |
+| `@spitzli/cloud` | `npm/cloud/v` | `npm-release` |
+| `@spitzli/ui` | `npm/ui/v` | `npm-release` |
+
+For each new package, publish the first approved version through a maintainer
+account, then register `spitzli/cloud`, the matching workflow filename and
+environment on its registry settings page. Enable direct publish in npm's
+trusted publisher configuration. Restrict the release environments and tag
+patterns to the release maintainers. Prerelease versions use npm's `beta`
+tag. When a CLI beta depends on an SDK beta, update both its normal and
+build dependency to that SDK prerelease and refresh `Cargo.lock`.
+
+Run `cargo publish --dry-run --locked -p spitzli-cloud-sdk -p spitzli-cli`
+to verify both crate archives together. Run `just bundle` for installable
+npm package directories, or stage a single one with
+`bash tools/package-npm.sh client target/npm-client` (use `ui` for the
+UI library).
+
 ## Build a distribution
 
 ```sh

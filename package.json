@@ -5,7 +5,9 @@
   "packageManager": "bun@1.4.3",
   "workspaces": [
     "packages/*",
-    "apps/ui"
+    "apps/ui",
+    "apps/console/ui",
+    "examples/ui-only-plugin"
   ],
   "scripts": {
     "contracts:generate": "bun tools/contracts.mjs",
@@ -19,7 +21,10 @@
     "ui:build": "bun run --cwd apps/ui build",
     "ui:storybook": "bun run --cwd apps/ui storybook",
     "ui:storybook:build": "bun run --cwd apps/ui build-storybook",
-    "ui:test": "bun run --cwd apps/ui test:stories"
+    "ui:test": "bun run --cwd apps/ui test:stories",
+    "console:ui:dev": "bun run --cwd apps/console/ui dev",
+    "console:ui:check": "bun run --cwd apps/console/ui check",
+    "console:ui:build": "bun run --cwd apps/console/ui build"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",

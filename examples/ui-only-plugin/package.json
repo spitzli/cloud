@@ -1,0 +1,13 @@
+{
+  "name": "@spitzli/example-release-checklist",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts"
+  },
+  "dependencies": {
+    "@spitzli/ui": "workspace:*",
+    "svelte": "5.60.2"
+  }
+}

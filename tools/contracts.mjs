@@ -266,6 +266,9 @@ try {
   const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
   const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).update(cliSource).digest('hex');
   put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
+  put('apps/cli/contracts/cli.json', cliSource.toString());
+  put('apps/cli/contracts/bindings.json', bindingsSource.toString());
+  put('apps/cli/assets/favicon.svg', readFileSync('apps/login/brand/public/spitzli/favicon.svg', 'utf8'));
   for (const [path,data] of outputs) {
     if (check) {
       if (readFileSync(path, 'utf8') !== data) throw new Error(`Stale output ${path}`);

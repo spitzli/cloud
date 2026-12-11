@@ -1,4 +1,4 @@
-export { UI_LIBRARY_VERSION } from './styles';
+export { UI_LIBRARY_VERSION } from './styles.js';
 
 export function heading(level: 1 | 2 | 3, text: string): HTMLHeadingElement {
   const title = document.createElement(`h${level}`);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { PLUGIN_DOCUMENT_PREFIX, PLUGIN_DOCUMENT_SUFFIX, UI_LIBRARY_VERSION, UI_STYLES } from "@spitzli/ui/styles";
+import { PLUGIN_DOCUMENT_PREFIX, PLUGIN_DOCUMENT_SUFFIX, UI_LIBRARY_VERSION, UI_STYLES, hasUnsafeInlineScript } from "@spitzli/ui/styles";
 
 export const UI_PLUGIN_SCHEMA_VERSION = 1;
 export const UI_PLUGIN_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
@@ -136,7 +136,7 @@ function loadArtifact(html: string): UiArtifact {
     throw new Error("UI plugin page must be built with the approved Spitzli UI library");
   }
   const script = html.slice(PLUGIN_DOCUMENT_PREFIX.length, -PLUGIN_DOCUMENT_SUFFIX.length);
-  if (!script.trim() || /<(?:\/script|!--)|[\u0000\r]/i.test(script)) {
+  if (!script.trim() || hasUnsafeInlineScript(script)) {
     throw new Error("Invalid inline script in UI plugin page");
   }
   return Object.freeze({

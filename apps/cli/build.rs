@@ -38,8 +38,8 @@ fn snake(name: &str) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let catalog_path = "../../contracts/bindings.json";
-    let cli_path = "../../contracts/cli.json";
+    let catalog_path = "contracts/bindings.json";
+    let cli_path = "contracts/cli.json";
     for path in [catalog_path, cli_path] {
         println!("cargo:rerun-if-changed={path}");
     }

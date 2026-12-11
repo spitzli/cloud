@@ -22,7 +22,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 const HELP_URL: &str = "https://docs.spitzli.cloud/developers/local-development";
 const STYLES: &str = include_str!("../assets/callback.css");
-const LOGO: &[u8] = include_bytes!("../../login/brand/public/spitzli/favicon.svg");
+const LOGO: &[u8] = include_bytes!("../assets/favicon.svg");
 
 pub struct CallbackFlow {
     pub router: Router,

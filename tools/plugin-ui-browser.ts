@@ -259,6 +259,10 @@ export async function pluginMicrofrontendEvidence(ctx: Pick<Context, 'issuer' | 
       return page;
     };
     const member = await signIn();
+    const violations: string[] = [];
+    member.on('console', message => {
+      if (/content security policy/i.test(message.text())) violations.push(message.text());
+    });
     await member.getByRole('link', { name: 'Release checklist' }).click();
     const frame = member.frameLocator('#plugin-frame');
     await frame.getByText('Current project connected.', { exact: true }).waitFor();
@@ -269,8 +273,11 @@ export async function pluginMicrofrontendEvidence(ctx: Pick<Context, 'issuer' | 
     assert.equal(storageAccessible, false);
     await frame.getByRole('checkbox', { name: 'Check the deployment configuration' }).check();
     await frame.getByText('1 of 3 complete', { exact: true }).waitFor();
-    await frame.getByRole('button', { name: 'Reset checklist' }).click();
+    const reset = frame.getByRole('button', { name: 'Reset checklist' });
+    assert.equal(await reset.evaluate(button => getComputedStyle(button).backgroundColor), 'rgb(23, 34, 35)');
+    await reset.click();
     await frame.getByText('0 of 3 complete', { exact: true }).waitFor();
+    assert.deepEqual(violations, []);
     const src = await member.locator('#plugin-frame').getAttribute('src');
     assert(src);
     const artifact = await fetch(src);
