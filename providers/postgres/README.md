@@ -1,4 +1,17 @@
-# PostgreSQL plugin event queue
+# PostgreSQL adapter
+
+The adapter declares [database and queue capabilities](plugin.yml) in one
+package. An installation selects the Core database and the event relay
+independently. Keep PostgreSQL as the Core store and use
+`event_queue.backend: database` for the PostgreSQL event queue, or choose
+`event_queue.backend: rabbitmq` to relay events to RabbitMQ. Provisioning
+and build jobs remain in the Core store in either setup.
+
+The database, relay and consumer use separate database logins and grants.
+The manifest describes what the adapter provides. Runtime configuration
+and database permissions control which role can use each capability.
+
+## PostgreSQL plugin event queue
 
 The database queue stores plugin event envelopes in the Core PostgreSQL instance.
 The relay confirms publication after the database commits. Republishing the

@@ -8,27 +8,80 @@ use anyhow::{Context, ensure};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Deserializer, de::Error};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginKind {
     Identity,
     Hosting,
     Extension,
     Queue,
+    Database,
     Support,
     Payment,
     Billing,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ManifestFields")]
 pub struct PluginManifest {
     pub name: String,
-    pub kind: PluginKind,
-    #[serde(deserialize_with = "parse_semver")]
+    kinds: BTreeSet<PluginKind>,
     pub version: Version,
-    #[serde(default)]
     pub requires: Vec<PluginRequirement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestFields {
+    name: String,
+    kind: Option<PluginKind>,
+    capabilities: Option<Vec<PluginKind>>,
+    #[serde(deserialize_with = "parse_semver")]
+    version: Version,
+    #[serde(default)]
+    requires: Vec<PluginRequirement>,
+}
+
+impl TryFrom<ManifestFields> for PluginManifest {
+    type Error = &'static str;
+
+    fn try_from(fields: ManifestFields) -> Result<Self, Self::Error> {
+        let kinds = match (fields.kind, fields.capabilities) {
+            (Some(kind), None) => BTreeSet::from([kind]),
+            (None, Some(capabilities)) if !capabilities.is_empty() => {
+                let count = capabilities.len();
+                let unique: BTreeSet<_> = capabilities.into_iter().collect();
+                if unique.len() != count {
+                    return Err("plugin capabilities must be unique");
+                }
+                unique
+            }
+            _ => return Err("specify kind or a non-empty capabilities list"),
+        };
+        Ok(Self {
+            name: fields.name,
+            kinds,
+            version: fields.version,
+            requires: fields.requires,
+        })
+    }
+}
+
+impl PluginManifest {
+    pub fn provides(&self, kind: PluginKind) -> bool {
+        self.kinds.contains(&kind)
+    }
+
+    /// Keep declared capabilities separate from the services verified by this host.
+    pub fn bind_only(mut self, kind: PluginKind) -> anyhow::Result<Self> {
+        ensure!(
+            self.provides(kind),
+            "plugin {:?} does not provide {kind:?}",
+            self.name
+        );
+        self.kinds.retain(|candidate| *candidate == kind);
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -114,10 +167,10 @@ pub fn validate_selected_dependencies<'a>(
                     )
                 })?;
                 ensure!(
-                    dependency.manifest.kind == requirement.kind,
-                    "plugin installation {id:?} requires installation {target:?} of kind {:?}, found {:?}",
+                    dependency.manifest.provides(requirement.kind),
+                    "plugin installation {id:?} requires installation {target:?} of kind {:?}, bound kinds {:?}",
                     requirement.kind,
-                    dependency.manifest.kind
+                    dependency.manifest.kinds
                 );
                 ensure!(
                     requirement.version.matches(&dependency.manifest.version),
@@ -234,12 +287,13 @@ requires:
                 .to_string()
                 .contains("version ^3.1, found 4.0.0")
         );
-        installations.get_mut("stripe").unwrap().manifest.kind = PluginKind::Identity;
+        installations.get_mut("stripe").unwrap().manifest.kinds =
+            BTreeSet::from([PluginKind::Identity]);
         assert!(
             validate_selected_dependencies(&installations, ["subscription-billing"])
                 .unwrap_err()
                 .to_string()
-                .contains("kind Payment, found Identity")
+                .contains("kind Payment, bound kinds {Identity}")
         );
     }
 
@@ -282,6 +336,66 @@ requires:
                 .to_string()
                 .contains("cycle through installation \"subscription-billing\"")
         );
+    }
+
+    #[test]
+    fn one_postgres_installation_can_provide_database_and_queue() {
+        let mut installations = BTreeMap::from([
+            (
+                "app".into(),
+                installation(
+                    "kind: extension
+version: 1.0.0
+requires:
+  - installation: database
+    kind: database
+    version: ^1
+  - installation: events
+    kind: queue
+    version: ^1",
+                    &[],
+                ),
+            ),
+            (
+                "postgres".into(),
+                installation("capabilities: [database, queue]\nversion: 1.1.0", &[]),
+            ),
+        ]);
+        installations.get_mut("app").unwrap().bindings = BTreeMap::from([
+            ("database".into(), "postgres".into()),
+            ("events".into(), "postgres".into()),
+        ]);
+        validate_selected_dependencies(&installations, ["app"]).unwrap();
+
+        let postgres = installations.get_mut("postgres").unwrap();
+        postgres.manifest = postgres
+            .manifest
+            .clone()
+            .bind_only(PluginKind::Database)
+            .unwrap();
+        assert!(
+            validate_selected_dependencies(&installations, ["app"])
+                .unwrap_err()
+                .to_string()
+                .contains("requires installation \"postgres\" of kind Queue")
+        );
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_empty_capability_declarations() {
+        for input in [
+            "capabilities: []",
+            "capabilities: [queue, queue]",
+            "kind: queue\ncapabilities: [queue]",
+            "capabilities: [unknown]",
+        ] {
+            assert!(
+                yaml_serde::from_str::<PluginManifest>(&format!(
+                    "name: example\nversion: 1.0.0\n{input}"
+                ))
+                .is_err()
+            );
+        }
     }
 
     #[test]

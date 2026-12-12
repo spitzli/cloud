@@ -124,9 +124,10 @@ impl Registry {
             let manifest = read_manifest(&settings.manifest)
                 .with_context(|| format!("load manifest for identity plugin {id:?}"))?;
             ensure!(
-                manifest.kind == PluginKind::Identity && name(&manifest.name),
+                name(&manifest.name),
                 "invalid identity plugin manifest for {id:?}"
             );
+            let manifest = manifest.bind_only(PluginKind::Identity)?;
             IdentityBinding::new(&settings.issuer, "provider-verifier")?;
             let token = credential(&settings.token_file)
                 .with_context(|| format!("load transport credential for identity plugin {id:?}"))?;
