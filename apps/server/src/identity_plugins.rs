@@ -44,15 +44,19 @@ impl Installation {
 pub struct Selection {
     pub login: Option<String>,
     administration: Option<StaffBinding>,
-    organizations: Option<StaffBinding>,
+    organizations: Option<OrganizationBinding>,
 }
 
 impl Selection {
     pub fn operator_plugins(&self) -> impl Iterator<Item = &str> {
         self.administration
             .iter()
-            .chain(&self.organizations)
             .map(|binding| binding.plugin.as_str())
+            .chain(
+                self.organizations
+                    .iter()
+                    .map(|binding| binding.plugin.as_str()),
+            )
     }
 }
 
@@ -61,6 +65,16 @@ impl Selection {
 struct StaffBinding {
     plugin: String,
     subjects: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrganizationBinding {
+    plugin: String,
+    subjects: BTreeSet<String>,
+    organization_ids: Option<BTreeSet<String>>,
+    #[serde(default)]
+    allow_provisioning: bool,
 }
 
 pub fn configured_issuer(
@@ -223,6 +237,8 @@ impl Registry {
                     binding.plugin.clone(),
                     Url::parse(&provider.issuer)?,
                     binding.subjects.clone(),
+                    binding.organization_ids.clone(),
+                    binding.allow_provisioning,
                 )
             })
             .transpose()

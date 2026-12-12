@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::{StreamExt, TryStreamExt, stream};
 use provider::identity::{self, Provider};
 use serde::Deserialize;
 use serde_json::json;
@@ -38,6 +39,8 @@ pub struct ExternalOrganizationConnector {
     instance: String,
     issuer: String,
     subjects: BTreeSet<String>,
+    organization_ids: Option<BTreeSet<String>>,
+    allow_provisioning: bool,
 }
 
 impl ExternalOrganizationConnector {
@@ -47,6 +50,8 @@ impl ExternalOrganizationConnector {
         provider_instance: String,
         issuer: url::Url,
         subjects: BTreeSet<String>,
+        organization_ids: Option<BTreeSet<String>>,
+        allow_provisioning: bool,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             capabilities.organizations,
@@ -80,13 +85,105 @@ impl ExternalOrganizationConnector {
             !subjects.is_empty() && subjects.iter().all(|subject| valid_text(subject, 256)),
             "invalid identity organization operator subjects"
         );
+        anyhow::ensure!(
+            organization_ids.as_ref().is_none_or(|ids| {
+                (1..=1024).contains(&ids.len()) && ids.iter().all(|id| valid_text(id, 256))
+            }),
+            "invalid identity organization scope"
+        );
+        anyhow::ensure!(
+            !allow_provisioning || organization_ids.is_none(),
+            "identity organization provisioning requires instance-wide scope"
+        );
+        anyhow::ensure!(
+            !allow_provisioning || capabilities.organization_provisioning,
+            "selected identity provider does not support organization provisioning"
+        );
         Ok(Self {
             provider,
             capabilities,
             instance: provider_instance,
             issuer: issuer.to_string(),
             subjects,
+            organization_ids,
+            allow_provisioning,
         })
+    }
+
+    fn permits(&self, external_id: &str) -> bool {
+        self.organization_ids
+            .as_ref()
+            .is_none_or(|ids| ids.contains(external_id))
+    }
+
+    fn can_provision(&self) -> bool {
+        self.allow_provisioning && self.capabilities.organization_provisioning
+    }
+
+    async fn list(
+        &self,
+        page: Option<PageRequest>,
+    ) -> Result<wire::identity::OrganizationPage, Response> {
+        let Some(ids) = &self.organization_ids else {
+            return self
+                .provider
+                .list_organizations(ListOrganizationsRequest { page })
+                .await
+                .map_err(provider_error);
+        };
+        let page = page.unwrap_or(PageRequest {
+            cursor: String::new(),
+            limit: 50,
+        });
+        let offset = if page.cursor.is_empty() {
+            0
+        } else {
+            page.cursor
+                .parse::<usize>()
+                .ok()
+                .filter(|offset| *offset <= ids.len())
+                .ok_or_else(|| reply(StatusCode::BAD_REQUEST, "invalid directory pagination"))?
+        };
+        let limit = (page.limit as usize).min(16);
+        let page_ids: Vec<_> = ids.iter().skip(offset).take(limit).cloned().collect();
+        let organizations = stream::iter(page_ids)
+            .map(|id| async move {
+                match self
+                    .provider
+                    .get_organization(OrganizationRef {
+                        external_id: id.clone(),
+                    })
+                    .await
+                {
+                    Ok(organization) if organization.external_id == id => Ok(Some(organization)),
+                    Ok(_) => Err(reply(
+                        StatusCode::BAD_GATEWAY,
+                        "identity provider returned an invalid organization",
+                    )),
+                    Err(identity::Error::NotFound) => Ok(None),
+                    Err(error) => Err(provider_error(error)),
+                }
+            })
+            .buffered(8)
+            .try_filter_map(|organization| async move { Ok(organization) })
+            .try_collect()
+            .await?;
+        let next = offset + limit;
+        Ok(wire::identity::OrganizationPage {
+            organizations,
+            next_cursor: if next < ids.len() {
+                next.to_string()
+            } else {
+                String::new()
+            },
+        })
+    }
+
+    fn permits_binding(&self, binding: &OrganizationBinding) -> bool {
+        binding
+            .external_id
+            .as_deref()
+            .is_none_or(|id| self.matches(binding) && self.permits(id))
     }
 
     fn matches(&self, binding: &OrganizationBinding) -> bool {
@@ -149,9 +246,13 @@ async fn binding(
     Path(organization): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    access(&admin, &headers).await?;
+    let (connector, _) = access(&admin, &headers).await?;
     let org = parse_organization(&organization)?;
-    read_binding(&admin, org).await.map(binding_response)
+    let binding = read_binding(&admin, org).await?;
+    if !connector.permits_binding(&binding) {
+        return Err(unavailable_capability());
+    }
+    Ok(binding_response(binding))
 }
 
 #[derive(Deserialize)]
@@ -202,8 +303,17 @@ async fn change_binding(
     intent: BindingIntent<'_>,
 ) -> Result<Response, Response> {
     let (connector, actor) = access(admin, headers).await?;
-    if matches!(intent, BindingIntent::Provision)
-        && !connector.capabilities.organization_provisioning
+    // Pending targets are not part of the readable binding projection. Recovery
+    // must use the instance-wide connector so a scoped operator cannot take
+    // over a pending operation created for a different external organization.
+    if matches!(intent, BindingIntent::Reconcile) && connector.organization_ids.is_some() {
+        return Err(unavailable_capability());
+    }
+    if matches!(intent, BindingIntent::Provision) && !connector.can_provision() {
+        return Err(unavailable_capability());
+    }
+    if let BindingIntent::Link(external_id) = intent
+        && !connector.permits(external_id)
     {
         return Err(unavailable_capability());
     }
@@ -241,7 +351,7 @@ async fn run_binding(
             .map_err(log_database_error)?,
     )?;
     let remote = match &pending {
-        PendingOrganization::Link { external_id } => {
+        PendingOrganization::Link { external_id } if connector.permits(external_id) => {
             connector
                 .provider
                 .get_organization(OrganizationRef {
@@ -249,9 +359,8 @@ async fn run_binding(
                 })
                 .await
         }
-        PendingOrganization::Provision { key, name }
-            if connector.capabilities.organization_provisioning =>
-        {
+        PendingOrganization::Link { .. } => Err(identity::Error::Forbidden),
+        PendingOrganization::Provision { key, name } if connector.can_provision() => {
             connector
                 .provider
                 .ensure_organization(EnsureOrganizationRequest {
@@ -324,6 +433,13 @@ async fn detach(
     let (connector, actor) = access(&admin, &headers).await?;
     let org = parse_organization(&organization)?;
     let revision = expected_revision(&headers)?;
+    let binding = read_binding(&admin, org).await?;
+    if !connector.permits_binding(&binding) {
+        return Err(unavailable_capability());
+    }
+    if binding.revision != revision {
+        return Err(binding_changed());
+    }
     let request_id = request_id().map_err(|_| database_error())?;
     let write = BindingWrite {
         organization: org,
@@ -389,13 +505,7 @@ async fn external_organizations(
     headers: HeaderMap,
 ) -> Result<Response, Response> {
     let (connector, _) = access(&admin, &headers).await?;
-    let result = connector
-        .provider
-        .list_organizations(ListOrganizationsRequest {
-            page: page.request()?,
-        })
-        .await
-        .map_err(provider_error)?;
+    let result = connector.list(page.request()?).await?;
     let organizations: Vec<_> = result
         .organizations
         .into_iter()
@@ -532,6 +642,9 @@ async fn linked_id(
         ));
     }
     let id = binding.external_id.ok_or_else(database_error)?;
+    if !connector.permits(&id) {
+        return Err(unavailable_capability());
+    }
     Ok((id, binding.revision))
 }
 

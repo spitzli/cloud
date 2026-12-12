@@ -61,7 +61,8 @@ event_queue:
 # Public source archive of the exact deployed Core build. Enables GET /source.
 # source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz
 
-# Optional shared issuer-key cache:
+# Optional shared issuer-key cache. Mount private read-only secret files.
+# Validate deployed cache and broker files with check-config --runtime-secrets.
 # cache:
 #   backend: dragonfly
 #   url: redis://127.0.0.1:6379/0
@@ -69,7 +70,8 @@ event_queue:
 #   integrity_key_file: /run/secrets/jwks-cache-integrity-key # 32 random raw bytes, shared by Core replicas
 
 # Optional trusted identity provider. The same installation may serve all
-# three independent roles. The Operator API also requires operator_identity.
+# three independent roles. Omit organizations to keep login and native Cloud
+# organizations without an external directory. The Operator API also requires operator_identity.
 # identity_plugins:
 #   login:
 #     manifest: .plugin-sources/zitadel/plugin.yml
@@ -84,6 +86,9 @@ event_queue:
 #   organizations:
 #     plugin: login
 #     subjects: ["10000001"]
+#     organization_ids: ["10000002"] # Optional scope for lookup, link, unlink and directory reads.
+#     # Reconcile pending operations with an instance-wide connector.
+#     allow_provisioning: false     # Requires provider opt-in and instance-wide scope when true.
 
 # RabbitMQ is an optional event transport. Durable job queues already use PostgreSQL.
 # RabbitMQ publishes Core plugin events from a PostgreSQL outbox.

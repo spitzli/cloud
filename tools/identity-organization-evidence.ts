@@ -27,6 +27,7 @@ function mockDirectory(token: string) {
   ]);
   let hidden = 0;
   let creates = 0;
+  let unscopedLists = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -56,6 +57,7 @@ function mockDirectory(token: string) {
           }
           return Response.json({ result: organization ? [organization] : [] });
         }
+        unscopedLists++;
         const offset = Number(query.offset);
         return Response.json({ result: [...organizations.values()].slice(offset, offset + Number(query.limit)) });
       }
@@ -73,7 +75,7 @@ function mockDirectory(token: string) {
       return new Response(null, { status: 404 });
     },
   });
-  return { server, creates: () => creates };
+  return { server, creates: () => creates, unscopedLists: () => unscopedLists };
 }
 
 export async function testIdentityOrganizations(fixture: Fixture) {
@@ -81,7 +83,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     sql, launch, port, until } = fixture;
   const [subject] = operatorIdentity.subjects;
   assert(subject);
-  const [grpcPort, operatorPort] = await Promise.all([port(), port()]);
+  const [grpcPort, operatorPort, scopedPort, disabledPort] = await Promise.all([port(), port(), port(), port()]);
   const directoryToken = randomBytes(32).toString('hex');
   const grpcToken = resolve(dir, 'identity-organization-grpc.token');
   const upstreamToken = resolve(dir, 'identity-organization-upstream.token');
@@ -103,24 +105,28 @@ export async function testIdentityOrganizations(fixture: Fixture) {
       connection?.end();
       return connection !== undefined;
     });
-    const file = resolve(dir, 'identity-organization-core.yml');
-    writeFileSync(file, JSON.stringify({
-      operator_identity: operatorIdentity,
-      identity_plugins: {
-        'fixture-directory': {
-          manifest: resolve('.plugin-sources/zitadel/plugin.yml'),
-          endpoint: `http://127.0.0.1:${grpcPort}`, issuer, token_file: grpcToken,
+    const mainBinding = { plugin: 'fixture-directory', subjects: [subject] };
+    const startOperator = async (operator: number, organizations?: object) => {
+      const file = resolve(dir, `identity-organization-core-${operator}.yml`);
+      writeFileSync(file, JSON.stringify({
+        operator_identity: operatorIdentity,
+        identity_plugins: {
+          'fixture-directory': {
+            manifest: resolve('.plugin-sources/zitadel/plugin.yml'),
+            endpoint: `http://127.0.0.1:${grpcPort}`, issuer, token_file: grpcToken,
+          },
         },
-      },
-      identity_provider: {
-        organizations: { plugin: 'fixture-directory', subjects: [subject] },
-      },
-    }), { mode: 0o600 });
+        identity_provider: { organizations },
+      }), { mode: 0o600 });
+      await launch([server, '--config', file, 'config-serve'], {
+        CLOUD_CONFIG_DSN: database, CLOUD_CONFIG_LISTEN: `127.0.0.1:${operator}`,
+        CLOUD_CONFIG_STORAGE_HOSTS: storageHosts,
+      });
+    };
+    await startOperator(operatorPort, { ...mainBinding, allow_provisioning: true });
+    await startOperator(scopedPort, { ...mainBinding, organization_ids: ['external-a'] });
+    await startOperator(disabledPort);
     const origin = `http://127.0.0.1:${operatorPort}`;
-    await launch([server, '--config', file, 'config-serve'], {
-      CLOUD_CONFIG_DSN: database, CLOUD_CONFIG_LISTEN: `127.0.0.1:${operatorPort}`,
-      CLOUD_CONFIG_STORAGE_HOSTS: storageHosts,
-    });
     const endpoint = '/v1/operator/identity-organizations';
     const call = (path: string, method = 'GET', revision?: string, value?: object, token = staff) =>
       fetch(origin + endpoint + path, { method, headers: {
@@ -135,6 +141,23 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert(Array.isArray(listed.organizations) && listed.organizations.length === 1);
     assert.equal(asRecord(listed.organizations[0]).external_id, 'external-a');
     assert.equal(listed.next_cursor, '1');
+    const otherProfile = (port: number, path: string, method = 'GET', body?: object, revision?: string) =>
+      fetch(`http://127.0.0.1:${port}` + endpoint + path, { method, headers: {
+        authorization: `Bearer ${staff}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(revision || body ? { 'if-match': revision ?? '"0"' } : {}),
+      }, body: body && JSON.stringify(body) });
+    const unscopedLists = directory.unscopedLists();
+    await until('scoped organization endpoint', async () => (await otherProfile(scopedPort, '')).ok);
+    await until('disabled organization endpoint', async () => (await otherProfile(disabledPort, '')).status === 404);
+    const scoped = asRecord(await (await otherProfile(scopedPort, '')).json());
+    assert(Array.isArray(scoped.organizations));
+    assert.deepEqual(scoped.organizations.map(value => asRecord(value).external_id), ['external-a']);
+    assert.equal((await otherProfile(scopedPort, '?cursor=invalid')).status, 400);
+    assert.equal((await otherProfile(scopedPort, '/98210', 'PUT', { mode: 'link', external_id: 'external-b' })).status, 404);
+    assert.equal((await otherProfile(scopedPort, '/98210', 'PUT', { mode: 'provision' })).status, 404);
+    assert.equal(directory.creates(), 0);
+    assert.equal(directory.unscopedLists(), unscopedLists);
     assert.equal((await call('?limit=101')).status, 400);
 
     const provisionedName = '🌸'.repeat(100);
@@ -176,11 +199,15 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal(pending.headers.get('etag'), '"4"');
     assert.equal(asRecord(await pending.json()).state, 'unknown');
     assert.equal((await call(other, 'DELETE', '"4"')).status, 409);
+    assert.equal((await otherProfile(scopedPort, other + '/reconcile', 'POST', undefined, '"4"')).status, 404);
     const reconciled = await call(other + '/reconcile', 'POST', '"4"');
     assert.equal(reconciled.status, 200);
     const confirmed = asRecord(await reconciled.json());
     assert.equal(confirmed.state, 'linked');
     assert.equal(confirmed.external_name, provisionedName);
+    assert.equal((await otherProfile(scopedPort, other)).status, 404);
+    assert.equal((await otherProfile(scopedPort, other + '/members')).status, 404);
+    assert.equal((await otherProfile(scopedPort, other, 'DELETE', undefined, reconciled.headers.get('etag') ?? undefined)).status, 404);
     assert.equal(directory.creates(), 1);
     assert.equal(sql(`SELECT outcome FROM identity_organization_link_audit WHERE request_id='${uncertainId}'`), 'unknown');
     assert.equal(sql('SELECT count(*) FROM organization_memberships WHERE organization IN (98210,98211)'), '0');
