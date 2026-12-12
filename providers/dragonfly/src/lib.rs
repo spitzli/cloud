@@ -238,3 +238,5 @@ mod tests {
         assert!(DragonflyCache::new("rediss://:test@cache.example:6379/0").is_ok());
     }
 }
+
+pub mod pubsub;

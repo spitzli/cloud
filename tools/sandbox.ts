@@ -17,7 +17,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'rabbitmq-topic', 'rabbitmq-stream', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
 const embeddedHosting = process.env.SPITZLI_TEST_EMBEDDED_KUBERNETES === '1' && mode === 'domain-routing';
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
@@ -263,13 +263,14 @@ try {
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
       tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (mode === 'rabbitmq' || mode === 'database-queue') {
+    if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
       const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
-      await (mode === 'rabbitmq' ? testRabbitMq : testDatabaseQueue)({
+      await (mode === 'database-queue' ? testDatabaseQueue : testRabbitMq)({
         dir, server, project, token: test.TEST_TOKEN, publicOrigin, ca: await Bun.file(trust).text(),
         adminDsn, settings: { ...base, ...fixture }, run, launch, port, until,
-      });
-      log(mode === 'rabbitmq' ? 'RabbitMQ confirmed a real AppProvisioned event after broker outage' : 'PostgreSQL accepted a durable AppProvisioned event with the default queue');
+      }, mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' ? 'spitzli.events' : undefined, mode === 'rabbitmq-stream');
+      if (mode === 'database-queue') log('PostgreSQL accepted a durable AppProvisioned event with the default queue');
+      else log(`RabbitMQ (${mode === 'rabbitmq-stream' ? 'retained stream + replay' : mode === 'rabbitmq-topic' ? 'topic exchange' : 'direct queue' }) confirmed AppProvisioned after broker outage`);
     } else if (mode === 'file-objects') {
       const { testFileObjects } = await import('./file-objects-evidence');
       await testFileObjects({ dir, server, base, adminDsn, issuer, port, run, launch, until });
@@ -736,8 +737,44 @@ try {
           probe.close();
         }
       });
+      run(['cargo', 'test', '--locked', '-p', 'dragonfly-cache-provider',
+        'pubsub::tests::pubsub_contract', '--', '--ignored', '--exact'], {
+        SPITZLI_TEST_PUBSUB_URL: cacheUrl.toString(), ...(encrypted ? { SSL_CERT_FILE: trust } : {}),
+      });
+      log(`Dragonfly (${encrypted ? 'TLS' : 'loopback'}) Pub/Sub passed exact topic scope, overflow and fresh subscription`);
       const cache = new Bun.RedisClient(cacheUrl.toString(), cacheOptions);
       try {
+        const messagingUser = 'pubsub-fixture';
+        const messagingPassword = randomBytes(24).toString('hex');
+        const rotatedPassword = randomBytes(24).toString('hex');
+        const topic = 'spitzli:pubsub:v1:test:example.signal:one:updates';
+        const connectMessaging = (password: string) => {
+          const endpoint = new URL(cacheUrl);
+          endpoint.username = messagingUser;
+          endpoint.password = password;
+          return new Bun.RedisClient(endpoint.href, cacheOptions);
+        };
+        assert.equal(await cache.send('ACL', ['SETUSER', messagingUser, 'on', '>' + messagingPassword,
+          '-@all', '+publish', '+subscribe', '&spitzli:pubsub:v1:test:example.signal:one:*']), 'OK');
+        const original = connectMessaging(messagingPassword);
+        try {
+          assert.equal(await original.send('PUBLISH', [topic, 'signal']), 0);
+          await assert.rejects(original.send('PUBLISH', [topic.replace(':one:', ':neighbor:'), 'signal']));
+          await assert.rejects(original.send('GET', ['spitzli:cache:fixture']));
+        } finally {
+          original.close();
+        }
+        assert.equal(await cache.send('ACL', ['SETUSER', messagingUser, 'resetpass', '>' + rotatedPassword]), 'OK');
+        const stale = connectMessaging(messagingPassword);
+        const rotated = connectMessaging(rotatedPassword);
+        try {
+          await assert.rejects(stale.send('PUBLISH', [topic, 'signal']));
+          assert.equal(await rotated.send('PUBLISH', [topic, 'signal']), 0);
+        } finally {
+          stale.close();
+          rotated.close();
+        }
+        log(`Dragonfly (${encrypted ? 'TLS' : 'loopback'}) Pub/Sub channel ACL and credential rotation passed`);
         const launchCore = (listen: number) => launch([server, '--config', config], {
           ...base, ...fixture, CLOUD_HTTP_LISTEN: `127.0.0.1:${listen}`,
           CLOUD_GRPC_DISABLED: '1',
@@ -1095,7 +1132,7 @@ try {
             () => launch([server, '--config', buildConfig, 'domain-route-worker'], {
               ...providerBinding, CLOUD_WORKER_DSN: base.CLOUD_WORKER_DSN,
             }));
-          log('HTTPS routing, restart, observed withdrawal and cross-workspace hostname reassignment passed');
+          log('HTTPS routing, live TLS rotation, restart, withdrawal and cross-workspace reassignment passed');
           return;
         }
         const buildPath = `${appPath}/builds`;

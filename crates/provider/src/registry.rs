@@ -17,6 +17,9 @@ pub enum PluginKind {
     Queue,
     Database,
     Cache,
+    #[serde(rename = "pubsub")]
+    PubSub,
+    Stream,
     Support,
     Payment,
     Billing,

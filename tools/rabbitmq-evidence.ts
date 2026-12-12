@@ -22,7 +22,7 @@ type Fixture = {
   until(this: void, label: string, predicate: () => boolean | Promise<boolean>): Promise<void>;
 };
 
-export async function testRabbitMq(ctx: Fixture) {
+export async function testRabbitMq(ctx: Fixture, exchange?: string, stream = false) {
   const { dir, server, project, adminDsn, run, launch, port, until } = ctx;
   const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
   const [amqpPort, managementPort] = await Promise.all([port(), port()]);
@@ -51,7 +51,11 @@ export async function testRabbitMq(ctx: Fixture) {
   const config = resolve(dir, 'events.yml');
   writeFileSync(config, JSON.stringify({
     plugin_events: true,
-    event_queue: { backend: 'rabbitmq', queue, uri_file: 'rabbit-uri' },
+    event_queue: {
+      backend: 'rabbitmq', queue, uri_file: 'rabbit-uri',
+      ...(exchange ? { topic_exchange: { name: exchange, binding_key: 'spitzli.plugin.events.v1.#' } } : {}),
+      ...(stream ? { stream: { max_age_seconds: 3600, max_length_bytes: 64 * 1024 * 1024 } } : {}),
+    },
   }), { mode: 0o600 });
   writeFileSync(resolve(dir, 'rabbit-uri'), `amqp://events:${password}@127.0.0.1:${amqpPort}/%2f`, { mode: 0o600 });
   let started = false;
@@ -86,37 +90,41 @@ export async function testRabbitMq(ctx: Fixture) {
     const headers = { authorization: 'Basic ' + Buffer.from(`events:${password}`).toString('base64') };
     await until('RabbitMQ publisher confirmation', async () => {
       const response = await fetch(management, { headers });
-      return response.ok && asRecord(await response.json()).type === 'quorum' &&
+      return response.ok && asRecord(await response.json()).type === (stream ? 'stream' : 'quorum') &&
         sql(`SELECT count(*) FROM plugin_event_outbox WHERE operation=${operation}`) === '0';
     });
-    const pulled = await fetch(management + '/get', {
-      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ count: 2, ackmode: 'ack_requeue_false', encoding: 'base64' }),
-    });
-    assert.equal(pulled.status, 200);
-    const messages: unknown = await pulled.json();
-    assert(Array.isArray(messages) && messages.length === 1);
-    const message = asRecord(messages[0]);
-    assert.equal(asRecord(message.properties).message_id, operation);
-    assert(typeof message.payload === 'string');
+    if (!stream) {
+      const pulled = await fetch(management + '/get', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ count: 2, ackmode: 'ack_requeue_false', encoding: 'base64' }),
+      });
+      assert.equal(pulled.status, 200);
+      const messages: unknown = await pulled.json();
+      assert(Array.isArray(messages) && messages.length === 1);
+      const message = asRecord(messages[0]);
+      assert.equal(asRecord(message.properties).message_id, operation);
+      assert.equal(message.exchange, exchange ?? '');
+      assert.equal(message.routing_key, exchange ? 'spitzli.plugin.events.v1.AppProvisioned' : queue);
+      assert(typeof message.payload === 'string');
 
-    const descriptors = resolve(dir, 'rabbit-event-fixture.bin');
-    run(['node_modules/.bin/buf', 'build', '--path', 'contracts/spitzli/provider/queue/v1',
-      '--path', 'contracts/spitzli/plugin/events/v1', '--as-file-descriptor-set', '-o', descriptors]);
-    const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, await Bun.file(descriptors).bytes()));
-    const envelopeSchema = registry.getMessage('spitzli.provider.queue.v1.QueueMessage');
-    const eventSchema = registry.getMessage('spitzli.plugin.events.v1.Event');
-    const provisionSchema = registry.getMessage('spitzli.plugin.events.v1.AppProvisioned');
-    assert(envelopeSchema && eventSchema && provisionSchema);
-    const envelope = asRecord(fromBinary(envelopeSchema, Buffer.from(message.payload, 'base64')));
-    assert.equal(envelope.messageId, operation);
-    assert.equal(envelope.topic, 'spitzli.plugin.events.v1.AppProvisioned');
-    assert(envelope.payload instanceof Uint8Array);
-    const event = asRecord(toJson(eventSchema, fromBinary(eventSchema, envelope.payload), { registry }));
-    assert.equal(event.eventId, operation);
-    assert.equal(asRecord(event.scope).projectId, project);
-    assert.equal(asRecord(event.payload).appId, appId);
-    assert.equal(asRecord(event.payload).operationId, operation);
+      const descriptors = resolve(dir, 'rabbit-event-fixture.bin');
+      run(['node_modules/.bin/buf', 'build', '--path', 'contracts/spitzli/provider/queue/v1',
+        '--path', 'contracts/spitzli/plugin/events/v1', '--as-file-descriptor-set', '-o', descriptors]);
+      const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, await Bun.file(descriptors).bytes()));
+      const envelopeSchema = registry.getMessage('spitzli.provider.queue.v1.QueueMessage');
+      const eventSchema = registry.getMessage('spitzli.plugin.events.v1.Event');
+      const provisionSchema = registry.getMessage('spitzli.plugin.events.v1.AppProvisioned');
+      assert(envelopeSchema && eventSchema && provisionSchema);
+      const envelope = asRecord(fromBinary(envelopeSchema, Buffer.from(message.payload, 'base64')));
+      assert.equal(envelope.messageId, operation);
+      assert.equal(envelope.topic, 'spitzli.plugin.events.v1.AppProvisioned');
+      assert(envelope.payload instanceof Uint8Array);
+      const event = asRecord(toJson(eventSchema, fromBinary(eventSchema, envelope.payload), { registry }));
+      assert.equal(event.eventId, operation);
+      assert.equal(asRecord(event.scope).projectId, project);
+      assert.equal(asRecord(event.payload).appId, appId);
+      assert.equal(asRecord(event.payload).operationId, operation);
+    }
 
     const update = await fetch(`${origin}/v1/projects/${project}/apps/${appId}`, {
       method: 'PUT', tls,
@@ -135,12 +143,38 @@ export async function testRabbitMq(ctx: Fixture) {
     assert.equal(sql(`BEGIN; UPDATE operations SET state=4 WHERE id=${operation};
       SET LOCAL ROLE spitzli_worker;
       SELECT public.should_emit_app_provisioned(${project},${updateOperation},${appId}); ROLLBACK`), 't');
-    const extra = await fetch(management + '/get', {
-      method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ count: 2, ackmode: 'ack_requeue_false', encoding: 'base64' }),
-    });
-    assert.equal(extra.status, 200);
-    assert.deepEqual(await extra.json(), []);
+    if (stream) {
+      const current = asRecord(await (await fetch(management, { headers })).json());
+      const arguments_ = asRecord(current.arguments);
+      assert.equal(arguments_['x-max-age'], '3600s');
+      assert.equal(arguments_['x-max-length-bytes'], 64 * 1024 * 1024);
+      const readerPassword = randomBytes(32).toString('hex');
+      const reader = 'stream-reader';
+      for (const [path, body] of [
+        ['/api/users/stream-reader', { password: readerPassword, tags: '' }],
+        ['/api/permissions/%2F/stream-reader', { configure: '^$', write: '^$', read: `^${queue}$` }],
+      ] as const) {
+        const created = await fetch(`http://127.0.0.1:${managementPort}` + path, {
+          method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert(created.ok);
+      }
+      const readerUri = resolve(dir, 'rabbit-stream-reader-uri');
+      writeFileSync(readerUri, `amqp://${reader}:${readerPassword}@127.0.0.1:${amqpPort}/%2f`, { mode: 0o600 });
+      run(['cargo', 'test', '--locked', '-p', 'server', '--test', 'rabbitmq_stream', '--', '--ignored'], {
+        SPITZLI_STREAM_READ_URI_FILE: readerUri, SPITZLI_STREAM_QUEUE: queue,
+        SPITZLI_STREAM_OPERATION: operation, SPITZLI_STREAM_APP: appId, SPITZLI_STREAM_PROJECT: project,
+      });
+    } else {
+      const extra = await fetch(management + '/get', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ count: 2, ackmode: 'ack_requeue_false', encoding: 'base64' }),
+      });
+      assert.equal(extra.status, 200);
+      assert.deepEqual(await extra.json(), []);
+    }
+
   } finally {
     if (started) run(['docker', 'stop', '-t', '3', name]);
   }

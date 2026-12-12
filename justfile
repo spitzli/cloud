@@ -83,6 +83,8 @@ test-database-queue: plugin-sources
 test-rabbitmq: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rabbitmq
+    bun tools/sandbox.ts rabbitmq-topic
+    bun tools/sandbox.ts rabbitmq-stream
 
 test-file-storage:
     bash tools/test-file-storage.sh

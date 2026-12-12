@@ -24,7 +24,7 @@
     },
     "rabbitmq": {
       "repository": "https://github.com/cloud-plugin/rabbitmq.git",
-      "commit": "4b7b98be9f926afdea157a54b2ba767502562383",
+      "commit": "8a2ab5ab0bcad09adfa252df53398d6c675a7194",
       "crate": "provider"
     },
     "zitadel": {

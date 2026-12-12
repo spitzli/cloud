@@ -99,3 +99,9 @@ event_queue:
 #   backend: rabbitmq
 #   queue: spitzli-plugin-events
 #   uri_file: /run/secrets/rabbitmq-amqp-uri
+#   topic_exchange:           # Optional durable topic exchange for the same relay.
+#     name: spitzli.events
+#     binding_key: "spitzli.plugin.events.v1.#"
+#   stream:                   # Optional. Use a fresh name for the retained stream.
+#     max_age_seconds: 3600
+#     max_length_bytes: 1073741824
