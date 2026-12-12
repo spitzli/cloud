@@ -6,7 +6,7 @@
   use `spitzli-sdk-maintenance`
   (`.agents/skills/spitzli-sdk-maintenance/SKILL.md`).
 - Choose review models by the size of the task. For smaller questions, use one
-  of GPT-6.2 Astra, Claude Opus 5.5 or Claude Fable when a second opinion helps.
+  of GPT-6.3 Astra, Claude Opus 5.5 or Claude Fable when a second opinion helps.
   For especially important decisions, ask all three independently, especially
   for IAM, tenant isolation and release acceptance. Report a preferred model
   that is unavailable. Keep routine edits and test reruns in the main thread.
