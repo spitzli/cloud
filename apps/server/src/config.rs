@@ -210,6 +210,15 @@ impl Config {
         Ok(config)
     }
 
+    pub fn validate_runtime_secrets(self) -> anyhow::Result<()> {
+        self.cache()?;
+        #[cfg(feature = "rabbitmq")]
+        if let Some(EventQueue::Rabbitmq(settings)) = self.event_queue {
+            rabbitmq_queue_provider::RabbitMq::open(settings)?;
+        }
+        Ok(())
+    }
+
     pub fn cache(&self) -> anyhow::Result<Arc<dyn Cache>> {
         match &self.cache {
             None | Some(CacheConfig::Memory {}) => Ok(Arc::new(MemoryCache::default())),
@@ -271,9 +280,27 @@ pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
 }
 
 #[cfg(feature = "dragonfly")]
+fn open_cache_secret(path: &Path) -> anyhow::Result<fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::MetadataExt as _;
+    let fd = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?;
+    let file = fs::File::from(fd);
+    let metadata = file.metadata()?;
+    anyhow::ensure!(
+        metadata.is_file() && metadata.mode() & 0o037 == 0,
+        "cache secret must be a regular file without public access or group write permissions"
+    );
+    Ok(file)
+}
+
+#[cfg(feature = "dragonfly")]
 fn cache_integrity_key(path: &Path) -> anyhow::Result<[u8; 32]> {
     let mut bytes = Vec::new();
-    fs::File::open(path)
+    open_cache_secret(path)
         .context("open cache.integrity_key_file")?
         .take(33)
         .read_to_end(&mut bytes)
@@ -290,7 +317,13 @@ fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
         url.password().is_none(),
         "configure the password via cache.password_file"
     );
-    let password = fs::read_to_string(password_file).context("read cache.password_file")?;
+    let mut password = String::new();
+    open_cache_secret(password_file)
+        .context("open cache.password_file")?
+        .take(4097)
+        .read_to_string(&mut password)
+        .context("read cache.password_file")?;
+    anyhow::ensure!(password.len() <= 4096, "cache.password_file exceeds 4 KiB");
     let password = password.trim_end_matches(['\r', '\n']);
     anyhow::ensure!(!password.is_empty(), "cache.password_file is empty");
     url.set_password(Some(password))
@@ -301,6 +334,35 @@ fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "dragonfly")]
+    #[test]
+    fn dragonfly_rejects_unbounded_or_public_credentials() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cache-secret");
+        let url = "redis://127.0.0.1:6379";
+        fs::write(&path, "cache-password\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o440)).unwrap();
+        assert_eq!(
+            dragonfly_url(url, &path).unwrap().password(),
+            Some("cache-password")
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&path, "a".repeat(4097)).unwrap();
+        assert!(
+            dragonfly_url(url, &path)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds 4 KiB")
+        );
+        fs::write(&path, [1; 32]).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(cache_integrity_key(&path).is_err());
+        assert!(dragonfly_url(url, directory.path()).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(cache_integrity_key(&path).unwrap(), [1; 32]);
+    }
 
     #[test]
     fn source_offer_uses_a_stable_https_address() {

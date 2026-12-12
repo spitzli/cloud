@@ -9,7 +9,10 @@ and a failed attempt starts a short cooldown before opening a new socket.
 
 Core selects this adapter through `cache.backend: dragonfly`. Configure
 `cache.url`, `cache.password_file` and `cache.integrity_key_file` in the
-installation YAML. The integrity key file contains exactly 32 random raw bytes,
+installation YAML. Use regular secret files mounted read-only with mode
+`0400` or `0440` when the service uses a dedicated group. The password file
+is limited to 4 KiB. Run `server --config cloud.yml check-config --runtime-secrets`
+to validate mounted cache and RabbitMQ credentials locally. The integrity key file contains exactly 32 random raw bytes,
 generated for this deployment. Mount the same file on all Core replicas that
 share this cache. Schedule a rolling restart when rotating these files and
 expect issuer reloads while replicas switch integrity keys. Remote connections

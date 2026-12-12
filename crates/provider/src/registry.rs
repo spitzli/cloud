@@ -16,6 +16,7 @@ pub enum PluginKind {
     Extension,
     Queue,
     Database,
+    Cache,
     Support,
     Payment,
     Billing,

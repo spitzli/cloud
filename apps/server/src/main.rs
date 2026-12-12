@@ -355,13 +355,17 @@ async fn run() -> anyhow::Result<()> {
 
     let mut config = config::Config::load(config_path.as_deref())?;
     if command.as_deref() == Some("check-config") {
-        anyhow::ensure!(
-            args.next().is_none(),
-            "usage: server --config PATH check-config"
-        );
+        let secrets = match args.next().as_deref() {
+            None => false,
+            Some("--runtime-secrets") if args.next().is_none() => true,
+            _ => anyhow::bail!("usage: server --config PATH check-config [--runtime-secrets]"),
+        };
         config.worker_concurrency()?;
         config.identity_issuer()?;
         ConfiguredExtension::load_all(config.take_extensions())?;
+        if secrets {
+            config.validate_runtime_secrets()?;
+        }
         return Ok(());
     }
     if command.as_deref() == Some("file-cleanup-worker") {
