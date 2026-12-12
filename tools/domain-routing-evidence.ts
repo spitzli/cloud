@@ -177,6 +177,9 @@ export async function startDomainRoutingEvidence(ctx: Context) {
           assert(Array.isArray(rows));
           return rows.map(asRecord).find(item => item.id === id)?.status;
         };
+        const probeHttps = (certificate: string) =>
+          Bun.spawnSync(['curl','--silent','--show-error','--fail','--max-time','2','--cacert',certificate,
+            '--noproxy','*','--resolve',`${host}:${https}:127.0.0.1`,`https://${host}:${https}/ready`]);
         const proveActive = async (ns: string, target: typeof first, id: string) => {
           const name = `spitzli-route-${id}`;
           let lastObservation: unknown;
@@ -187,8 +190,7 @@ export async function startDomainRoutingEvidence(ctx: Context) {
               const snapshot = forHost(all);
               if (snapshot.length !== 1 || snapshot[0]?.status !== 'enabled'
                 || snapshot[0]?.service !== `${ns}-spitzli-${target.app}-80`) return false;
-              const probe = Bun.spawnSync(['curl','--silent','--show-error','--fail','--max-time','2','--cacert',tlsCert,
-                '--noproxy','*','--resolve',`${host}:${https}:127.0.0.1`,`https://${host}:${https}/ready`]);
+              const probe = probeHttps(tlsCert);
               if (probe.exitCode !== 0) lastObservation = probe.stderr.toString();
               return probe.exitCode === 0;
             });
@@ -206,6 +208,17 @@ export async function startDomainRoutingEvidence(ctx: Context) {
         assert.equal(await domainStatus(first,a.id),'routing_pending');
         await proveActive(namespace,first,a.id);
         await until('active first domain',async()=> await domainStatus(first,a.id)==='active');
+        const renewedCert = resolve(dir, 'routing-renewed.crt');
+        const renewedKey = resolve(dir, 'routing-renewed.key');
+        run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2',
+          '-subj', `/CN=${host}`, '-addext', `subjectAltName=DNS:${host}`,
+          '-out', renewedCert, '-keyout', renewedKey], {}, true);
+        apply([{ apiVersion:'v1', kind:'Secret', type:'kubernetes.io/tls',
+          metadata:{ name:'routing-smoke-tls', namespace },
+          data:{ 'tls.crt':await base64(renewedCert), 'tls.key':await base64(renewedKey) } }]);
+        await until('Traefik serves the renewed TLS secret', () => probeHttps(renewedCert).exitCode === 0);
+        assert.equal(probeHttps(tlsCert).exitCode, 60);
+        assert.equal(await domainStatus(first,a.id),'active');
         worker.kill('SIGTERM');
         assert.equal(await worker.exited,0);
         const restarted = await startWorker();
