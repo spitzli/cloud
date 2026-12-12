@@ -83,7 +83,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     sql, launch, port, until } = fixture;
   const [subject] = operatorIdentity.subjects;
   assert(subject);
-  const [grpcPort, operatorPort, scopedPort, disabledPort] = await Promise.all([port(), port(), port(), port()]);
+  const [grpcPort, operatorPort, scopedPort, disabledPort, readOnlyPort] = await Promise.all([port(), port(), port(), port(), port()]);
   const directoryToken = randomBytes(32).toString('hex');
   const grpcToken = resolve(dir, 'identity-organization-grpc.token');
   const upstreamToken = resolve(dir, 'identity-organization-upstream.token');
@@ -126,6 +126,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     await startOperator(operatorPort, { ...mainBinding, allow_provisioning: true });
     await startOperator(scopedPort, { ...mainBinding, organization_ids: ['external-a'] });
     await startOperator(disabledPort);
+    await startOperator(readOnlyPort, mainBinding);
     const origin = `http://127.0.0.1:${operatorPort}`;
     const endpoint = '/v1/operator/identity-organizations';
     const call = (path: string, method = 'GET', revision?: string, value?: object, token = staff) =>
@@ -147,6 +148,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
         ...(body ? { 'content-type': 'application/json' } : {}),
         ...(revision || body ? { 'if-match': revision ?? '"0"' } : {}),
       }, body: body && JSON.stringify(body) });
+    await until('read-only organization endpoint', async () => (await otherProfile(readOnlyPort, '')).ok);
     const unscopedLists = directory.unscopedLists();
     await until('scoped organization endpoint', async () => (await otherProfile(scopedPort, '')).ok);
     await until('disabled organization endpoint', async () => (await otherProfile(disabledPort, '')).status === 404);
@@ -200,6 +202,8 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal(asRecord(await pending.json()).state, 'unknown');
     assert.equal((await call(other, 'DELETE', '"4"')).status, 409);
     assert.equal((await otherProfile(scopedPort, other + '/reconcile', 'POST', undefined, '"4"')).status, 404);
+    assert.equal((await otherProfile(readOnlyPort, other + '/reconcile', 'POST', undefined, '"4"')).status, 404);
+    assert.equal((await call(other)).headers.get('etag'), '"4"');
     const reconciled = await call(other + '/reconcile', 'POST', '"4"');
     assert.equal(reconciled.status, 200);
     const confirmed = asRecord(await reconciled.json());
@@ -208,6 +212,20 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal((await otherProfile(scopedPort, other)).status, 404);
     assert.equal((await otherProfile(scopedPort, other + '/members')).status, 404);
     assert.equal((await otherProfile(scopedPort, other, 'DELETE', undefined, reconciled.headers.get('etag') ?? undefined)).status, 404);
+    sql(`INSERT INTO cloud_organizations(id,slug,name)
+      VALUES (98212,'fixture-recovery-a','Fixture Recovery A'),(98213,'fixture-recovery-b','Fixture Recovery B')`);
+    for (const [org, target] of [[98212, 'external-a'], [98213, 'external-b']] as const) {
+      const key = randomBytes(16).toString('hex');
+      sql(`SELECT status FROM begin_identity_organization_binding(
+        ${org},0,'fixture-directory','${new URL(issuer).href}','link','${target}','${key}','${key}','${issuer}','${subject}')`);
+      sql(`UPDATE identity_organization_links SET started_at = clock_timestamp() - interval '3 minutes' WHERE organization = ${org}`);
+    }
+    const allowed = await otherProfile(scopedPort, '/98212/reconcile', 'POST', undefined, '"1"');
+    assert.equal(allowed.status, 200);
+    assert.equal(asRecord(await allowed.json()).external_id, 'external-a');
+    assert.equal((await otherProfile(scopedPort, '/98213/reconcile', 'POST', undefined, '"1"')).status, 404);
+    assert.equal(sql('SELECT revision FROM identity_organization_links WHERE organization=98213'), '1');
+    assert.equal(sql('SELECT target_id FROM identity_organization_links WHERE organization=98213'), 'external-b');
     assert.equal(directory.creates(), 1);
     assert.equal(sql(`SELECT outcome FROM identity_organization_link_audit WHERE request_id='${uncertainId}'`), 'unknown');
     assert.equal(sql('SELECT count(*) FROM organization_memberships WHERE organization IN (98210,98211)'), '0');

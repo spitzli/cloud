@@ -225,6 +225,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "file_objects",
         sql: include_str!("../migrations/0045_file_objects.sql"),
     },
+    Migration {
+        version: 46,
+        name: "identity_organization_scope",
+        sql: include_str!("../migrations/0046_identity_organization_scope.sql"),
+    },
 ];
 
 impl Migration {

@@ -87,7 +87,7 @@ event_queue:
 #     plugin: login
 #     subjects: ["10000001"]
 #     organization_ids: ["10000002"] # Optional scope for lookup, link, unlink and directory reads.
-#     # Reconcile pending operations with an instance-wide connector.
+#     # Recovery checks the saved target or provisioning permission before claiming the operation.
 #     allow_provisioning: false     # Requires provider opt-in and instance-wide scope when true.
 
 # RabbitMQ is an optional event transport. Durable job queues already use PostgreSQL.

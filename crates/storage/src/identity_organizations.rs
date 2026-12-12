@@ -29,6 +29,8 @@ pub struct BindingWrite<'a> {
     pub issuer: &'a str,
     pub request_id: &'a str,
     pub actor: &'a IdentityBinding<'a>,
+    pub allowed_ids: Option<&'a [String]>,
+    pub allow_provisioning: bool,
 }
 
 pub enum PendingOrganization {
@@ -42,6 +44,7 @@ pub enum BindingDecision<T> {
     Missing,
     Stale,
     Conflict,
+    Denied,
 }
 
 pub enum BindingResult<'a> {

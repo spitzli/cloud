@@ -48,7 +48,7 @@ impl IdentityOrganizationStore for InstallationConfig {
             .await?
             .query_one(
                 "SELECT status,provisioning_key,proposed_name,operation,target_id
-             FROM public.begin_identity_organization_binding($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+             FROM public.begin_scoped_identity_organization_binding($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
                 &[
                     &write.organization,
                     &write.revision,
@@ -60,6 +60,8 @@ impl IdentityOrganizationStore for InstallationConfig {
                     &write.request_id,
                     &write.actor.issuer(),
                     &write.actor.subject(),
+                    &write.allowed_ids,
+                    &write.allow_provisioning,
                 ],
             )
             .await?;
@@ -67,6 +69,7 @@ impl IdentityOrganizationStore for InstallationConfig {
             "missing" => BindingDecision::Missing,
             "stale" => BindingDecision::Stale,
             "conflict" => BindingDecision::Conflict,
+            "denied" => BindingDecision::Denied,
             "pending" => BindingDecision::Accepted(match row.try_get::<_, &str>("operation")? {
                 "link" => PendingOrganization::Link {
                     external_id: row.try_get("target_id")?,

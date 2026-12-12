@@ -90,7 +90,7 @@ export async function testInstallationConfig(ctx: Context) {
          begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
          finish_identity_settings_change(text,text,text),
          read_identity_organization_binding(bigint),
-         begin_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text),
+         begin_scoped_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text,text[],boolean),
          finish_identity_organization_binding(bigint,text,text,text,text),
          detach_identity_organization_binding(bigint,bigint,text,text,text,text,text) TO sandbox_config`);
   const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);

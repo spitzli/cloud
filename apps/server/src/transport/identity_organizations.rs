@@ -303,12 +303,6 @@ async fn change_binding(
     intent: BindingIntent<'_>,
 ) -> Result<Response, Response> {
     let (connector, actor) = access(admin, headers).await?;
-    // Pending targets are not part of the readable binding projection. Recovery
-    // must use the instance-wide connector so a scoped operator cannot take
-    // over a pending operation created for a different external organization.
-    if matches!(intent, BindingIntent::Reconcile) && connector.organization_ids.is_some() {
-        return Err(unavailable_capability());
-    }
     if matches!(intent, BindingIntent::Provision) && !connector.can_provision() {
         return Err(unavailable_capability());
     }
@@ -321,6 +315,10 @@ async fn change_binding(
     let revision = expected_revision(headers)?;
     let request_id = request_id().map_err(|_| database_error())?;
     let key = super::accounts::request_id().map_err(|_| database_error())?;
+    let allowed_ids: Option<Vec<_>> = connector
+        .organization_ids
+        .as_ref()
+        .map(|ids| ids.iter().cloned().collect());
     let write = BindingWrite {
         organization: org,
         revision,
@@ -328,6 +326,8 @@ async fn change_binding(
         issuer: &connector.issuer,
         request_id: &request_id,
         actor: &actor,
+        allowed_ids: allowed_ids.as_deref(),
+        allow_provisioning: connector.can_provision(),
     };
     let result = run_binding(admin, connector, &write, intent, &key).await;
     Ok(with_correlation(
@@ -448,6 +448,8 @@ async fn detach(
         issuer: &connector.issuer,
         request_id: &request_id,
         actor: &actor,
+        allowed_ids: None,
+        allow_provisioning: false,
     };
     let response = match admin
         .settings
@@ -694,6 +696,7 @@ fn accepted<T>(decision: BindingDecision<T>) -> Result<T, Response> {
     match decision {
         BindingDecision::Accepted(value) => Ok(value),
         BindingDecision::Missing => Err(not_found()),
+        BindingDecision::Denied => Err(unavailable_capability()),
         BindingDecision::Stale => Err(binding_changed()),
         BindingDecision::Conflict => Err(reply(
             StatusCode::CONFLICT,
