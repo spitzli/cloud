@@ -3,6 +3,8 @@ import { createSocket } from 'node:dgram';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { accountAudience, accountClient, apiAudience, type startIssuer } from '../tests/issuer';
+import { startUpdateDemo } from './update-demo';
+import { UpdateConflict } from '../apps/operator/updates';
 import { startMailDemo } from './mail-demo';
 import { asRecord, image } from '../tests/client';
 
@@ -84,6 +86,7 @@ export async function startDemoUi(ctx: DemoContext) {
   const { dir, server, base, adminDsn, issuer, run, launch, until } = ctx;
   const dns = await localDns();
   let mail: Awaited<ReturnType<typeof startMailDemo>> | undefined;
+  const rollout = await startUpdateDemo(dir, process.argv.includes('--test'));
   try {
     const corePort = await ctx.port();
     const coreOrigin = `http://127.0.0.1:${corePort}`;
@@ -257,6 +260,16 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
         }
         case 'storage.list': return send(`${workspace}/file-areas`);
         case 'storage.get': return send(`${workspace}/file-areas/${decimal(input.area)}`);
+        case 'updates.read': return { status: 200, method: 'GET', path: '/internal/updates', body: await rollout.updates.snapshot() };
+        case 'updates.apply': {
+          try {
+            await rollout.updates.apply(text(input.current), text(input.target), text(input.approval), 'demo-operator');
+            return { status: 202, method: 'POST', path: '/internal/updates', body: { message: 'Der Demo-Rollout wurde angenommen.' } };
+          } catch (error) {
+            if (!(error instanceof UpdateConflict)) throw error;
+            return { status: 412, method: 'POST', path: '/internal/updates', body: { message: 'Der freigegebene Stand hat sich geändert.' } };
+          }
+        }
         case 'mail.config': {
           const response = await delivery.config();
           const current = asRecord(await response.json());
@@ -326,10 +339,11 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
       },
     });
     return { origin: demo.url.origin, stop: async () => {
-      try { await demo.stop(true); } finally { await delivery.stop(); dns.stop(); }
+      try { await demo.stop(true); } finally { await delivery.stop(); await rollout.stop(); dns.stop(); }
     } };
   } catch (error) {
     await mail?.stop();
+    await rollout.stop();
     dns.stop();
     throw error;
   }

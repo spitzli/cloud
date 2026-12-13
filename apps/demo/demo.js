@@ -179,6 +179,19 @@ async function refresh() {
       `${area.backend.toUpperCase()} · ${Intl.NumberFormat('de-CH').format(Number(area.quotaBytes))} Bytes`, [
         button('Bereich lesen', 'storage.get', { area: area.id }),
       ])), 'Für diesen Workspace sind noch keine Dateibereiche registriert.');
+  } else if (page === 'updates') {
+    const result = await call('updates.read', {}, key);
+    if (!current() || result.status >= 400) return;
+    const { phase, components, installed, candidates } = result.body;
+    byId('update-state').textContent = phase === 'rolling' ? 'Demo-Rollout läuft …'
+      : phase === 'blocked' ? 'Der Rollout benötigt eine Prüfung.'
+      : candidates.length ? 'Ein freigegebenes Update ist verfügbar.' : 'Die Demo-Installation ist aktuell.';
+    rows(byId('update-installed'), components.map(component => item(component.title, component.version, [])), 'Fleet bestätigt den neuen Stand nach dem Rollout.');
+    rows(byId('update-candidates'), candidates.map(candidate => item('Freigegebener Demo-Release', candidate.changes.map(change =>
+      `${change.title} ${change.installed ?? 'neu'} → ${change.available}`).join(' · '), [
+      button('Update starten', 'updates.apply', { current: installed, target: candidate.revision, approval: candidate.approval }),
+    ])), 'Keine weiteren freigegebenen Updates.');
+    if (phase === 'rolling') setTimeout(() => { if (current()) void refresh(); }, 600);
   } else if (page === 'mail') {
     const result = await call('mail.config', {}, key);
     if (!current() || result.status >= 400) return;
@@ -206,6 +219,7 @@ async function refresh() {
 
 async function run(action, fields, trigger) {
   const key = workspace.value;
+  if (action === 'updates.apply' && !window.confirm('Den freigegebenen Demo-Rollout jetzt starten?')) return;
   if (trigger) trigger.disabled = true;
   try {
     const result = await call(action, fields, key);
@@ -283,6 +297,7 @@ window.addEventListener('hashchange', route);
 workspace.addEventListener('change', route);
 domainApp.addEventListener('change', route);
 byId('isolation').addEventListener('click', event => void run('test.isolation', {}, event.currentTarget));
+byId('update-refresh').addEventListener('click', () => void refresh());
 byId('metrics-refresh').addEventListener('click', event => void run('metrics.get', {}, event.currentTarget));
 
 try {

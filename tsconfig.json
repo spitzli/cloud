@@ -25,6 +25,7 @@
     "examples/ui-only-plugin/**/*.ts",
     "tests/**/*.ts",
     "tools/sandbox.ts",
-    "tools/distribution.ts"
+    "tools/distribution.ts",
+    "tools/sign-update-catalog.ts"
   ]
 }

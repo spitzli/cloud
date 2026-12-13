@@ -75,6 +75,21 @@ export async function demoUiEvidence(origin: string) {
     await page.getByRole('combobox', { name: 'Workspace' }).selectOption('tim');
     await expectText('Medien');
     assert.equal(await page.getByText('Teamarchiv', { exact: true }).isVisible(), false);
+    await selectSection('Updates');
+    await expectText('Ein freigegebenes Update ist verfügbar.');
+    await page.locator('#update-candidates').getByText(/Spitzli Core 0\.1\.0 → 0\.2\.0/).waitFor();
+    page.once('dialog', dialog => { void dialog.dismiss(); });
+    await page.getByRole('button', { name: 'Update starten', exact: true }).click();
+    await expectText('Ein freigegebenes Update ist verfügbar.');
+    page.once('dialog', dialog => { void dialog.accept(); });
+    await page.getByRole('button', { name: 'Update starten', exact: true }).click();
+    await responseStatus(202);
+    await expectText('Die Demo-Installation ist aktuell.');
+    await page.locator('#update-installed').getByText('0.2.0', { exact: true }).first().waitFor();
+    const stale = await page.request.post(origin + '/api/action', { headers: { origin }, data: {
+      action: 'updates.apply', workspace: 'tim', current: '1'.repeat(40), target: '2'.repeat(40), approval: '0'.repeat(64),
+    } });
+    assert.equal((await stale.json() as { status: number }).status, 412);
     await selectSection('E-Mail-Versand');
     await page.getByLabel('Absendername').fill('Spitzli Demo Test');
     await page.getByRole('button', { name: 'Profil speichern' }).click();

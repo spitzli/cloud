@@ -3,6 +3,8 @@ import { escaping as e, page, stylesheet } from "../console/view.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
 import { identitySettings } from "./identity.js";
+import { updateControllerClient, type OperatorUpdates } from "./update-controller.js";
+import type { UpdateSnapshot } from "./updates.js";
 
 const LOGIN = "__Host-spitzli-operator-login";
 const SESSION = "__Host-spitzli-operator-session";
@@ -176,7 +178,7 @@ function submitted(plugin: Plugin, form: FormData): Record<string, unknown> | un
   return next;
 }
 
-function wizard(current: Configuration, session: Session, plugin?: string): Response {
+function wizard(current: Configuration, session: Session, plugin?: string, updates = false): Response {
   const storage = record(current.settings.file_storage);
   const instances = Object.keys(record(storage.backends));
   const policies = Object.entries(record(storage.placement));
@@ -198,7 +200,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/plugins">Plugins</a>${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -219,7 +221,28 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
   `);
 }
 
-export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
+function updateView(snapshot: UpdateSnapshot, session: Session) {
+  const versions = snapshot.components.map(component => `<dt>${e(component.title)}</dt><dd>${e(component.version)}</dd>`).join("");
+  const cards = snapshot.candidates.map(candidate => `<section>
+    <h2>Verfügbares Update</h2>
+    <ul>${candidate.changes.map(change => `<li>${e(change.title)} · ${e(change.installed ?? 'Neu')} → ${e(change.available)}</li>`).join("")}</ul>
+    <p>Freigegebener Deployment-Commit <code>${e(candidate.revision)}</code></p>
+    <form method="post" action="/updates">
+      <input type="hidden" name="csrf" value="${e(session.csrf)}">
+      <input type="hidden" name="current" value="${e(snapshot.installed ?? '')}">
+      <input type="hidden" name="target" value="${e(candidate.revision)}">
+      <input type="hidden" name="approval" value="${e(candidate.approval)}">
+      <label class="identity-check"><input type="checkbox" name="confirm" value="${e(candidate.revision)}" required> Rollout bestätigen</label>
+      <button type="submit">Update starten</button>
+    </form></section>`).join("");
+  const state = snapshot.phase === "rolling" ? "Fleet hat den Rollout noch nicht bestätigt."
+    : snapshot.phase === "blocked" ? "Fleet oder der Release-Katalog meldet einen Stand, der geprüft werden muss."
+    : snapshot.candidates.length ? "Ein freigegebener Rollout ist verfügbar." : "Für diese Installation gibt es kein freigegebenes Update.";
+  return page("Updates", `<nav><a href="/setup">Zur Installation</a><a href="/updates">Status prüfen</a></nav>
+    <section><h2>Installierte Versionen</h2><p>${e(state)}</p>${snapshot.installed ? `<p>Von Fleet bestätigter Commit <code>${e(snapshot.installed)}</code></p>` : ''}${versions ? `<dl>${versions}</dl>` : ''}</section>${cards}`);
+}
+
+export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, updates?: OperatorUpdates) {
   const flow = authorizationCode(config, fetcher, `${config.origin}/api/auth/callback`);
   const configurationUrl = `${config.coreOrigin}/v1/operator/config`;
 
@@ -319,13 +342,19 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
           }
           return redirect(login.docs ? "/docs" : "/setup", clearCookie(LOGIN), sealCookie(config, SESSION, { ...token, csrf: random() }, token.expires));
         }
+        if (path === "/updates") {
+          if (!session) return redirect("/");
+          if (!updates) return page("Updates", '<p>Die Update-Steuerung ist für diese Installation noch nicht eingerichtet.</p>', 404);
+          const status = await updates.snapshot(session.accessToken);
+          return typeof status === "number" ? statusPage(status) : updateView(status, session);
+        }
         if (path === "/setup") {
           if (!session) return redirect("/");
           const response = await configuration(session);
           if (!response.ok) return statusPage(response.status);
           const current = await snapshot(response);
           const settings = await plugin(session, { instance: "default" }).catch(() => undefined);
-          return wizard(current, session, typeof settings === "object" ? settings.title : undefined);
+          return wizard(current, session, typeof settings === "object" ? settings.title : undefined, !!updates);
         }
         if (path === "/plugins") {
           if (!session) return redirect("/");
@@ -343,7 +372,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
         }
       }
       const pluginInstance = request.method === "POST" ? pluginTarget(path) : undefined;
-      if (request.method === "POST" && (path === "/setup" || path === "/logout" || pluginInstance)) {
+      if (request.method === "POST" && (path === "/setup" || path === "/logout" || path === "/updates" || pluginInstance)) {
         if (!session || request.headers.get("origin") !== config.origin) return statusPage(403);
         const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
         if (contentType !== "application/x-www-form-urlencoded") return statusPage(400);
@@ -353,6 +382,13 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
         if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN));
+        if (path === "/updates") {
+          const target = form.get("target"), current = form.get("current"), approval = form.get("approval");
+          if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||
+            !/^[0-9a-f]{40}$/.test(target) || !/^[0-9a-f]{40}$/.test(current) || typeof approval !== "string" || !/^[0-9a-f]{64}$/.test(approval)) return statusPage(400);
+          const status = await updates.apply(session.accessToken, current, target, approval);
+          return status === 202 ? redirect("/updates") : status === 412 ? page("Update erneut prüfen", '<p>Der Rollout-Stand hat sich geändert.</p><a href="/updates">Status prüfen</a>', 412) : statusPage(status);
+        }
         const displayedRevision = form.get("revision");
         if (typeof displayedRevision !== "string" || !/^[0-9]{1,16}$/.test(displayedRevision)
           || !Number.isSafeInteger(Number(displayedRevision))) return statusPage(400);
@@ -411,5 +447,9 @@ if (import.meta.main) {
   const config = loadConfig(path);
   if (config.bind !== "127.0.0.1" && config.bind !== "::1") throw new Error("Bind the operator panel to loopback");
   // URL encoding can triple the size of translated text supported by the API.
-  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 384 * 1024, fetch: createOperator(config) });
+  const updateOrigin = process.env.SPITZLI_OPERATOR_UPDATES_ORIGIN;
+  const updateToken = process.env.SPITZLI_OPERATOR_UPDATES_TOKEN_FILE;
+  if (Boolean(updateOrigin) !== Boolean(updateToken)) throw new Error("Configure both update controller origin and token file");
+  const updates = updateOrigin && updateToken ? updateControllerClient(updateOrigin, updateToken) : undefined;
+  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 384 * 1024, fetch: createOperator(config, fetch, updates) });
 }
