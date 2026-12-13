@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package spitzli.provider.dns.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+}
+
+message AddressRequest {
+  string installation_id = 1;
+  string public_ipv4 = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+}
+
+message AddressRecord {
+  string external_id = 1;
+  string hostname = 2;
+  string public_ipv4 = 3;
+}
+
+// Reconcile installation DNS records in one operator-configured zone.
+service Dns {
+  // Check access to the configured zone.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Create or update the installation's owned IPv4 record.
+  rpc EnsureAddress(AddressRequest) returns (AddressRecord);
+}

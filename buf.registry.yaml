@@ -21,6 +21,18 @@ modules:
     includes:
       - contracts/spitzli/provider/queue/v1
   - path: contracts
+    name: buf.build/spitzli/vm
+    includes:
+      - contracts/spitzli/provider/vm/v1
+  - path: contracts
+    name: buf.build/spitzli/cluster
+    includes:
+      - contracts/spitzli/provider/cluster/v1
+  - path: contracts
+    name: buf.build/spitzli/dns
+    includes:
+      - contracts/spitzli/provider/dns/v1
+  - path: contracts
     name: buf.build/spitzli/control
     includes:
       - contracts/spitzli/plugin/control/v1

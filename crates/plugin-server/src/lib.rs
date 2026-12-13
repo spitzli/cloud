@@ -5,7 +5,11 @@ pub mod secrets;
 
 use anyhow::ensure;
 use axum::{
-    http::{Request as HttpRequest, Response as HttpResponse},
+    Router,
+    extract::{Request as AxumRequest, State},
+    http::{Request as HttpRequest, Response as HttpResponse, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use std::{convert::Infallible, future::Future, net::SocketAddr, time::Duration};
@@ -26,10 +30,12 @@ struct Credential(String);
 
 impl Interceptor for Credential {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
-        let authorized = request
-            .metadata()
-            .get("authorization")
-            .is_some_and(|value| bool::from(self.0.as_bytes().ct_eq(value.as_bytes())));
+        let values = request.metadata().get_all("authorization");
+        let mut values = values.iter();
+        let authorized = values
+            .next()
+            .is_some_and(|value| self.accepts(value.as_bytes()))
+            && values.next().is_none();
         if !authorized {
             return Err(Status::unauthenticated("invalid plugin credential"));
         }
@@ -39,11 +45,44 @@ impl Interceptor for Credential {
     }
 }
 
+impl Credential {
+    fn new(token: &str) -> anyhow::Result<Self> {
+        ensure!(
+            (32..=512).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic()),
+            "invalid plugin credential"
+        );
+        Ok(Self(format!("Bearer {token}")))
+    }
+
+    fn accepts(&self, value: &[u8]) -> bool {
+        bool::from(self.0.as_bytes().ct_eq(value))
+    }
+}
+
+async fn operator_auth(
+    State(credential): State<Credential>,
+    mut request: AxumRequest,
+    next: Next,
+) -> Response {
+    let values = request.headers().get_all(header::AUTHORIZATION);
+    let mut values = values.iter();
+    if !values
+        .next()
+        .is_some_and(|value| credential.accepts(value.as_bytes()))
+        || values.next().is_some()
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    request.headers_mut().remove(header::AUTHORIZATION);
+    next.run(request).await
+}
+
 /// A plugin owns its listener and explicitly registers its gRPC services.
 pub struct PluginServer {
     listener: TcpListener,
     routes: Routes,
     credential: Credential,
+    operator: Option<Router>,
     services: usize,
 }
 
@@ -53,16 +92,36 @@ impl PluginServer {
             address.ip().is_loopback(),
             "bind the plugin to a private loopback IP"
         );
-        ensure!(
-            (32..=512).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_graphic()),
-            "invalid plugin credential"
-        );
+        let credential = Credential::new(token)?;
         Ok(Self {
             listener: TcpListener::bind(address).await?,
             routes: Routes::default(),
-            credential: Credential(format!("Bearer {token}")),
+            credential,
+            operator: None,
             services: 0,
         })
+    }
+
+    /// The loopback listener may use an OS-assigned ephemeral port.
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Mount provider-owned operator routes below /v1/operator.
+    /// The operator gateway must enforce staff action authorization before forwarding.
+    pub fn with_operator_routes(mut self, token: &str, routes: Router) -> anyhow::Result<Self> {
+        ensure!(
+            self.operator.is_none(),
+            "operator routes are already configured"
+        );
+        let credential = Credential::new(token)?;
+        ensure!(
+            !self.credential.accepts(credential.0.as_bytes()),
+            "operator and RPC credentials must differ"
+        );
+        let routes = routes.layer(middleware::from_fn_with_state(credential, operator_auth));
+        self.operator = Some(Router::new().nest("/v1/operator", routes));
+        Ok(self)
     }
 
     pub fn add_service<S, B>(mut self, service: S) -> Self
@@ -92,11 +151,14 @@ impl PluginServer {
             self.services > 0,
             "register at least one plugin gRPC service"
         );
-        let routes = self
+        let mut routes = self
             .routes
             .into_axum_router()
             .route("/healthz", get(|| async { "ok" }))
             .route("/readyz", get(|| async { "ok" }));
+        if let Some(operator) = self.operator {
+            routes = routes.merge(operator);
+        }
         tracing::info!(address = %self.listener.local_addr()?, services = self.services, "plugin listener ready");
         let (stop, drain) = tokio::sync::oneshot::channel();
         let server = Server::builder()

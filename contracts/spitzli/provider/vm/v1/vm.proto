@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package spitzli.provider.vm.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+}
+
+message VmRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+}
+
+enum VmState {
+  VM_STATE_UNSPECIFIED = 0;
+  VM_STATE_ABSENT = 1;
+  VM_STATE_PROVISIONING = 2;
+  VM_STATE_RUNNING = 3;
+  VM_STATE_STOPPED = 4;
+}
+
+message VmObservation {
+  VmState state = 1;
+  string external_id = 2;
+  string public_ipv4 = 3;
+}
+
+// Reconcile VMs within one operator-configured infrastructure profile.
+service VirtualMachines {
+  // Check access to the configured cloud project.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Observe the VM bound to this installation without changing it.
+  rpc Observe(VmRequest) returns (VmObservation);
+  // Ensure one VM for this installation, reconciling ambiguous create effects.
+  rpc Ensure(VmRequest) returns (VmObservation);
+}

@@ -36,6 +36,18 @@ pub mod queue {
     pub use super::plugin_generated::spitzli::provider::queue::v1::*;
 }
 
+pub mod vm {
+    pub use super::plugin_generated::spitzli::provider::vm::v1::*;
+}
+
+pub mod cluster {
+    pub use super::plugin_generated::spitzli::provider::cluster::v1::*;
+}
+
+pub mod dns {
+    pub use super::plugin_generated::spitzli::provider::dns::v1::*;
+}
+
 pub mod plugin_control {
     pub use super::plugin_generated::spitzli::plugin::control::v1::*;
 }

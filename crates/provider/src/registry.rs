@@ -13,6 +13,9 @@ use serde::{Deserialize, Deserializer, de::Error};
 pub enum PluginKind {
     Identity,
     Hosting,
+    Vm,
+    Cluster,
+    Dns,
     Extension,
     Queue,
     Database,

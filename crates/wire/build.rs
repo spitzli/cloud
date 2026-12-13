@@ -181,6 +181,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             plugin_prost,
             &[
                 format!("{source}/spitzli/provider/queue/v1/queue.proto"),
+                format!("{source}/spitzli/provider/vm/v1/vm.proto"),
+                format!("{source}/spitzli/provider/cluster/v1/cluster.proto"),
+                format!("{source}/spitzli/provider/dns/v1/dns.proto"),
                 format!("{source}/spitzli/plugin/events/v1/events.proto"),
             ],
             &[source.to_owned()],
