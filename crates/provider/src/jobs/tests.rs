@@ -43,7 +43,7 @@ async fn durable_project_jobs_and_core_delivery() -> anyhow::Result<()> {
     assert!(finish(&db, &a, Outcome::Completed).await?);
     assert!(finish(&db, &b, Outcome::Retry).await?);
     assert!(!finish(&db, &b, Outcome::Completed).await?);
-    db.batch_execute("UPDATE public.spitzli_plugin_jobs SET due_at=now() WHERE state='pending'")
+    db.batch_execute("UPDATE spitzli_plugin_jobs SET due_at=now() WHERE state='pending'")
         .await?;
     let again = claim(&other).await?.unwrap();
     assert_eq!(again.attempt(), 2);
@@ -103,19 +103,17 @@ async fn durable_project_jobs_and_core_delivery() -> anyhow::Result<()> {
         delivery.event.unwrap()
     );
 
-    db.batch_execute(
-        "UPDATE public.spitzli_plugin_jobs SET attempt=7,due_at=now() WHERE state='pending'",
-    )
-    .await?;
+    db.batch_execute("UPDATE spitzli_plugin_jobs SET attempt=7,due_at=now() WHERE state='pending'")
+        .await?;
     let last = claim(&db).await?.unwrap();
     assert_eq!(last.attempt(), 8);
-    db.batch_execute("UPDATE public.spitzli_plugin_jobs SET due_at=now() WHERE state='pending'")
+    db.batch_execute("UPDATE spitzli_plugin_jobs SET due_at=now() WHERE state='pending'")
         .await?;
     assert!(!finish(&db, &last, Outcome::Completed).await?);
     assert!(claim(&db).await?.is_none());
     let row = db
         .query_one(
-            "SELECT state,payload IS NULL FROM public.spitzli_plugin_jobs WHERE project=7",
+            "SELECT state,payload IS NULL FROM spitzli_plugin_jobs WHERE project=7",
             &[],
         )
         .await?;

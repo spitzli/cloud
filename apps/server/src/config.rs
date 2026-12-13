@@ -46,6 +46,7 @@ pub struct Config {
     pub mcp_delegations: Option<McpDelegationConfig>,
     pub extension: Option<ExtensionFiles>,
     pub extensions: Vec<ExtensionFiles>,
+    pub plugin_database: Option<spitzli_postgres::plugin_database::Settings>,
     pub builds: Option<BuildConfig>,
     pub github_console: Option<GithubConsoleConfig>,
     #[cfg(feature = "app-domains")]
@@ -149,6 +150,10 @@ impl Config {
             validate_source_offer(url)?;
         }
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        if let Some(settings) = &mut config.plugin_database {
+            settings.resolve_paths(directory);
+        }
+
         anyhow::ensure!(
             config.organization_onboarding_identity.is_some()
                 == config.organization_onboarding_token_file.is_some(),

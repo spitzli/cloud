@@ -508,6 +508,61 @@ async fn run() -> anyhow::Result<()> {
         )
         .await;
     }
+    if command.as_deref() == Some("plugin-database") {
+        let input: Vec<_> = args.collect();
+        let input: Vec<_> = input.iter().map(String::as_str).collect();
+        let settings = config
+            .plugin_database
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("configure plugin_database"))?;
+        match input.as_slice() {
+            ["provision", installation] | ["provision", installation, "--jobs"] => {
+                let jobs = input.len() == 3
+                    || settings
+                        .installations
+                        .get(*installation)
+                        .is_some_and(|entry| entry.jobs);
+                let database =
+                    spitzli_postgres::plugin_database::provision(&settings, installation, jobs)
+                        .await?;
+                println!("{}", serde_json::to_string(&database)?);
+            }
+            ["sync"] => {
+                let mut installations: std::collections::BTreeMap<String, bool> = settings
+                    .installations
+                    .iter()
+                    .map(|(name, entry)| (name.clone(), entry.jobs))
+                    .collect();
+                for extension in ConfiguredExtension::load_all(config.take_extensions())? {
+                    *installations
+                        .entry(extension.namespace().to_owned())
+                        .or_default() |= extension.database_jobs();
+                }
+                for name in config.identity_plugins.keys() {
+                    installations
+                        .entry(format!("spitzli.provider.identity.{name}"))
+                        .or_default();
+                }
+                let mut databases = Vec::new();
+                for (installation, jobs) in installations {
+                    databases.push(
+                        spitzli_postgres::plugin_database::provision(
+                            &settings,
+                            &installation,
+                            jobs,
+                        )
+                        .await?,
+                    );
+                }
+                println!("{}", serde_json::to_string(&databases)?);
+            }
+            _ => anyhow::bail!(
+                "usage: server --config PATH plugin-database sync | provision INSTALLATION [--jobs]"
+            ),
+        }
+        return Ok(());
+    }
+
     if command.as_deref() == Some("extension") {
         let extensions = ConfiguredExtension::load_all(config.take_extensions())?;
         let selection =
@@ -583,10 +638,36 @@ async fn run() -> anyhow::Result<()> {
                 "usage: server --config PATH extension [--namespace NAMESPACE] install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|enable-iam PROJECT|disable-iam PROJECT|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
             ),
         };
-        PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)
-            .await?
-            .change_extension(extension.binding(), change)
-            .await?;
+        let installing = matches!(&change, ExtensionChange::Install(_));
+        let enabling = matches!(&change, ExtensionChange::Provider(_, ProviderState::Active));
+        anyhow::ensure!(
+            !(installing || enabling)
+                || !extension.database_jobs()
+                || config.plugin_database.is_some(),
+            "extension database_jobs requires plugin_database"
+        );
+        let admin = PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?).await?;
+        let provision = async |settings: &spitzli_postgres::plugin_database::Settings| {
+            let jobs = extension.database_jobs()
+                || settings
+                    .installations
+                    .get(extension.namespace())
+                    .is_some_and(|entry| entry.jobs);
+            spitzli_postgres::plugin_database::provision(settings, extension.namespace(), jobs)
+                .await
+        };
+        // An installation with incomplete provisioning remains disabled until
+        // the operator can reconcile its schema and runtime credential.
+        if enabling && let Some(settings) = &config.plugin_database {
+            provision(settings).await?;
+        }
+        // Install registers a provider in the disabled state. A failed
+        // provisioning step can be retried with the same approved manifest.
+        admin.change_extension(extension.binding(), change).await?;
+        if installing && let Some(settings) = &config.plugin_database {
+            let database = provision(settings).await?;
+            println!("{}", serde_json::to_string(&database)?);
+        }
         return Ok(());
     }
     let build_sources = config

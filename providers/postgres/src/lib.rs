@@ -41,6 +41,7 @@ mod identity_links;
 pub(crate) mod identity_organizations;
 pub mod installation_config;
 mod migrations;
+pub mod plugin_database;
 pub mod plugin_events;
 pub mod plugin_queue;
 mod queue;

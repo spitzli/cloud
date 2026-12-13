@@ -348,6 +348,11 @@ async fn run_plan(pool: &Pool, plan: &[Migration]) -> anyhow::Result<()> {
     let tx = connection.transaction().await?;
     tx.batch_execute(
         "SELECT pg_advisory_xact_lock(3940505263);
+         DO $$ BEGIN
+             IF to_regnamespace('spitzli_plugin_admin') IS NOT NULL THEN
+                 RAISE EXCEPTION 'Core migrations require a database separate from plugins';
+             END IF;
+         END $$;
          CREATE TABLE IF NOT EXISTS cloud_schema (
             version integer PRIMARY KEY,
             name text NOT NULL,

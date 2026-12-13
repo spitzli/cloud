@@ -42,6 +42,7 @@ const PROVIDER_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct ConfiguredExtension {
     contract: ExtensionContract,
     providers: Vec<ConfiguredProvider>,
+    database_jobs: bool,
 }
 
 struct ConfiguredProvider {
@@ -134,6 +135,10 @@ impl ConfiguredExtension {
         self.contract.namespace()
     }
 
+    pub fn database_jobs(&self) -> bool {
+        self.database_jobs
+    }
+
     pub fn load(files: ExtensionFiles) -> anyhow::Result<Self> {
         let providers = match (
             files.provider_endpoint,
@@ -171,6 +176,7 @@ impl ConfiguredExtension {
         Ok(Self {
             contract,
             providers,
+            database_jobs: files.database_jobs,
         })
     }
 

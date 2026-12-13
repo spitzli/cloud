@@ -51,7 +51,7 @@ async fn persist(db: &mut Client, job: Job<'_>) -> anyhow::Result<bool> {
         .await?;
     let inserted = tx
         .execute(
-            "INSERT INTO public.spitzli_plugin_jobs(project,job_id,kind,request_id,payload,digest)
+            "INSERT INTO spitzli_plugin_jobs(project,job_id,kind,request_id,payload,digest)
          VALUES ($1,$2,$3,$4,$5,sha256($5)) ON CONFLICT (project,job_id) DO NOTHING",
             &[
                 &job.project,
@@ -66,7 +66,7 @@ async fn persist(db: &mut Client, job: Job<'_>) -> anyhow::Result<bool> {
     if !inserted {
         let identical: bool = tx
             .query_one(
-                "SELECT kind=$3 AND digest=sha256($4) FROM public.spitzli_plugin_jobs
+                "SELECT kind=$3 AND digest=sha256($4) FROM spitzli_plugin_jobs
              WHERE project=$1 AND job_id=$2",
                 &[&job.project, &job.id, &job.kind, &job.payload],
             )
@@ -173,9 +173,9 @@ impl Claim {
 pub async fn claim(db: &Client) -> anyhow::Result<Option<Claim>> {
     // Reap a worker that crashed while holding the final attempt.
     db.execute(
-        "UPDATE public.spitzli_plugin_jobs SET state='failed',payload=NULL,leased=false
+        "UPDATE spitzli_plugin_jobs SET state='failed',payload=NULL,leased=false
          WHERE (project,job_id) IN (
-            SELECT project,job_id FROM public.spitzli_plugin_jobs WHERE state='pending'
+            SELECT project,job_id FROM spitzli_plugin_jobs WHERE state='pending'
             AND attempt=8 AND due_at <= clock_timestamp()
             ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)",
         &[],
@@ -183,10 +183,10 @@ pub async fn claim(db: &Client) -> anyhow::Result<Option<Claim>> {
     .await?;
     let row = db
         .query_opt(
-            "WITH next AS (SELECT project,job_id FROM public.spitzli_plugin_jobs
+            "WITH next AS (SELECT project,job_id FROM spitzli_plugin_jobs
            WHERE state='pending' AND attempt<8 AND due_at<=clock_timestamp()
            ORDER BY due_at,project,job_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         UPDATE public.spitzli_plugin_jobs j SET attempt=j.attempt+1,leased=true,
+         UPDATE spitzli_plugin_jobs j SET attempt=j.attempt+1,leased=true,
            due_at=clock_timestamp()+interval '30 seconds'
          FROM next WHERE j.project=next.project AND j.job_id=next.job_id
          RETURNING j.project,j.job_id,j.kind,j.request_id,j.payload,j.attempt",
@@ -221,7 +221,7 @@ pub async fn finish(db: &Client, claim: &Claim, outcome: Outcome) -> anyhow::Res
     };
     let changed = db
         .execute(
-            "UPDATE public.spitzli_plugin_jobs SET state=$4,
+            "UPDATE spitzli_plugin_jobs SET state=$4,
          payload=CASE WHEN $4='pending' THEN payload ELSE NULL END,
          due_at=clock_timestamp()+make_interval(secs=>$5), leased=false
          WHERE project=$1 AND job_id=$2 AND attempt=$3 AND state='pending'

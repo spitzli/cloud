@@ -653,6 +653,7 @@ try {
         CLOUD_FORGE_MIGRATIONS_DSN: `${dbAuthority}/cloud_forge_migrations`,
         CLOUD_FORGE_BUILDER_DSN: runtimeDatabase(`${dbAuthority}/cloud_forge_migrations`).CLOUD_BUILDER_DSN,
         CLOUD_OWNER_MIGRATIONS_DSN: `${dbAuthority}/cloud_owner_migrations`,
+        CLOUD_PLUGIN_DATABASE_TEST_DSN: `${dbAuthority}/cloud_plugin_schemas`,
         CLOUD_OWNER_MIGRATIONS_API_DSN: runtimeDatabase(`${dbAuthority}/cloud_owner_migrations`).CLOUD_DSN,
       }, true);
       await stopChild(core);

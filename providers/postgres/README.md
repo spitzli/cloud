@@ -102,3 +102,49 @@ also mark a crashed final attempt exhausted after its lease expires. Terminal
 rows are retained for operator inspection. This release has no automatic replay
 or pruning. Reconcile retained rows and review their retention in your
 installation's database operations.
+
+## Plugin installation schemas
+
+Configure a local PostgreSQL URL for a dedicated plugin database in a
+private regular file. If the database is missing, the provisioner creates
+it through PostgreSQL's maintenance database using the operator login's
+`CREATEDB` privilege. An existing database must be empty or already have
+the plugin installation registry. Core keeps its own database and roles.
+
+```yaml
+plugin_database:
+  admin_dsn_file: plugin-postgres-admin.dsn
+  credentials_directory: plugin-db-credentials
+  installations:
+    example.background.v1:
+      jobs: true
+```
+
+With this block configured, `server --config cloud.yml extension install`
+registers the extension with a disabled provider and provisions its schema.
+A failed database step can be retried with the same approved manifest.
+Provider activation reconciles the configured schema and credentials again. Set
+`database_jobs: true` on an extension to apply the built-in job migration.
+For a deployment reconciliation, run:
+
+```sh
+server --config cloud.yml plugin-database sync
+```
+
+The command reconciles configured extensions, identity-plugin instances and
+explicit installations from `plugin_database.installations`. To provision an
+individual installation, run `server --config cloud.yml plugin-database
+provision INSTALLATION`. Add `--jobs` when it needs the built-in job tables.
+
+Each installation receives one schema, a migration login that owns that
+schema, and a runtime login restricted to table DML and sequence usage in
+that schema. The command returns the schema and the paths of `runtime.dsn`
+and `migration.dsn`. Mount only the runtime file into the plugin. Give the
+migration file to the plugin's migration process. Keep the administrator
+file and the private credential state in the deployment environment.
+
+Repeated provisioning preserves credentials and job migration state. If
+PostgreSQL committed before the mountable files were written, repeating
+the command republishes them from private state. Back up that state with
+the plugin database. A missing credential record for a previously
+registered installation requires operator recovery.

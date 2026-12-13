@@ -29,6 +29,8 @@ pub struct ExtensionFiles {
     pub provider_token_file: Option<PathBuf>,
     #[serde(default)]
     pub providers: Vec<ExtensionProviderFiles>,
+    #[serde(default)]
+    pub database_jobs: bool,
 }
 
 #[derive(Deserialize)]

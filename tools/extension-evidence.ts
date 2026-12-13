@@ -47,9 +47,18 @@ export async function extensionEvidence(ctx: ExtensionContext) {
     descriptors: resolve('target/m5-project-status.bin'),
     provider_endpoint: `http://127.0.0.1:${ctx.providerPort}`,
     provider_token_file: 'extension.token',
+    database_jobs: true,
   };
   writeFileSync(resolve(ctx.dir, 'extension.token'), providerToken, { mode: 0o600 });
-  writeFileSync(config, JSON.stringify({ extension: configuration }), { mode: 0o600 });
+  const pluginDatabase = new URL(ctx.adminDsn);
+  pluginDatabase.pathname = '/extension_plugin_schemas';
+  writeFileSync(resolve(ctx.dir, 'plugin-admin.dsn'), pluginDatabase.toString(), { mode: 0o600 });
+  const plugin_database = {
+    admin_dsn_file: 'plugin-admin.dsn',
+    credentials_directory: 'plugin-credentials',
+    installations: { 'example.background.v1': { jobs: false } },
+  };
+  writeFileSync(config, JSON.stringify({ extension: configuration, plugin_database }), { mode: 0o600 });
   const admin = (...args: string[]) => ctx.run([ctx.server, '--config', config, 'extension', ...args], {
     ...ctx.base, CLOUD_ADMIN_DSN: ctx.adminDsn,
   });
@@ -236,12 +245,23 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   await checkSocket(websocket, 'FAILURE_CODE_FORBIDDEN');
   await checkDiscovery(false);
   await checkMcp('FAILURE_CODE_FORBIDDEN');
-  admin('install');
-  admin('install');
+  const installed = asRecord(JSON.parse(admin('install')));
+  const repeated = asRecord(JSON.parse(admin('install')));
+  assert.equal(installed.installation, 'example.projectstatus.v1');
+  assert.equal(installed.jobs_ready, true);
+  assert.match(String(installed.schema), /^spitzli_plugin_[a-f0-9]{32}$/);
+  assert.deepEqual(repeated, installed);
+  const provisioned: unknown = JSON.parse(ctx.run(
+    [ctx.server,'--config',config,'plugin-database','sync'],ctx.base,
+  ));
+  assert(Array.isArray(provisioned));
+  assert.equal(provisioned.length,2);
+  assert.equal(new Set(provisioned.map(item=>asRecord(item).schema)).size,2);
+  console.log('sandbox: plugin install and sync provision separate PostgreSQL schemas with stable credentials');
   const changedManifest = resolve(ctx.dir, 'changed-manifest.yml');
   const changedConfig = resolve(ctx.dir, 'changed-extension.yml');
   writeFileSync(changedManifest, `# Different manifest fingerprint\n${await Bun.file(manifest).text()}`);
-  writeFileSync(changedConfig, JSON.stringify({ extension: { ...configuration, manifest: changedManifest } }));
+  writeFileSync(changedConfig, JSON.stringify({ extension: { ...configuration, manifest: changedManifest }, plugin_database }));
   const rejected = Bun.spawnSync([ctx.server, '--config', changedConfig, 'extension', 'install'], {
     env: { ...ctx.env, CLOUD_ADMIN_DSN: ctx.adminDsn },
   });
