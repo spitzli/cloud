@@ -4,7 +4,7 @@ use spitzli_storage::health::HealthStore;
 use std::{sync::Arc, time::Duration};
 
 use deadpool_postgres::{Manager, Pool, Runtime};
-use iam::{Evaluator, Role};
+use iam::{Evaluator, known_role};
 use tokio_postgres::{GenericClient, NoTls, Row};
 use wire::cloud as w;
 
@@ -144,7 +144,11 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
 
 impl PostgresStore {
     pub async fn open(dsn: &str, offering: Option<String>) -> anyhow::Result<Self> {
-        Self::new(runtime_pool(dsn, "spitzli_api").await?, offering)
+        let pool = runtime_pool(dsn, "spitzli_api").await?;
+        let db = pool.get().await?;
+        workspace_roles::verify_iam_catalog(&**db).await?;
+        drop(db);
+        Self::new(pool, offering)
     }
 
     pub async fn open_admin(dsn: &str) -> anyhow::Result<Self> {
@@ -243,12 +247,11 @@ impl PostgresStore {
         project: &Project,
         action: &str,
     ) -> Result<()> {
+        // The project_roles CHECK restricts project.* roles to managed principal grants.
         let rows = db
             .query(
                 &db.prepare_cached(
-                    "SELECT CASE r.role WHEN 'project.reader' THEN 'viewer' WHEN 'project.admin' THEN 'deployer'
-                 WHEN 'project.deployer' THEN NULL ELSE r.role END AS role,
-                 r.customer_managed AND r.role='project.deployer' AND $3 IN ('apps.read','apps.deploy') AS explicit_grant
+                    "SELECT r.role, false AS custom_granted
              FROM project_roles r JOIN projects p ON p.id=r.project
              WHERE r.project=$1 AND (
                  (r.customer_managed AND r.principal=$2 AND EXISTS (
@@ -265,21 +268,26 @@ impl PostgresStore {
              FROM workspace_memberships m JOIN projects p ON p.organization=m.workspace
              WHERE p.id=$1 AND m.principal=$2 AND m.revoked_at IS NULL",
                 )
-                .await.map_err(sql_error)?,
+                .await
+                .map_err(sql_error)?,
                 &[&project.0, &principal, &action],
             )
-            .await.map_err(sql_error)?;
+            .await
+            .map_err(sql_error)?;
         let mut roles = Vec::new();
-        let mut explicit_grant = false;
-        for row in rows {
+        let mut custom_granted = false;
+        for row in &rows {
             if let Some(role) = row.try_get::<_, Option<&str>>(0).map_err(sql_error)? {
-                roles.push(Role::from_database(role).ok_or(w::FailureCode::Forbidden)?);
+                if !known_role(role) {
+                    return Err(w::FailureCode::Forbidden.into());
+                }
+                roles.push(role);
             }
-            explicit_grant |= row.try_get::<_, bool>(1).map_err(sql_error)?;
+            custom_granted |= row.try_get::<_, bool>(1).map_err(sql_error)?;
         }
         if self
             .iam
-            .allows_workspace(principal, action, project.0, &roles, explicit_grant)
+            .allows_workspace(principal, action, project.0, &roles, custom_granted)
         {
             Ok(())
         } else {

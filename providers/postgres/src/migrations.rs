@@ -235,6 +235,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "organization_onboarding",
         sql: include_str!("../migrations/0047_organization_onboarding.sql"),
     },
+    Migration {
+        version: 48,
+        name: "iam_catalog",
+        sql: concat!(
+            "SELECT pg_catalog.set_config('cloud.iam_catalog_seed', $catalog$",
+            include_str!("../../../crates/iam/catalog/v1.json"),
+            "$catalog$, true);\n",
+            include_str!("../migrations/0048_iam_catalog.sql"),
+        ),
+    },
 ];
 
 impl Migration {
@@ -383,6 +393,63 @@ async fn run_plan(pool: &Pool, plan: &[Migration]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL sandbox"]
+    async fn iam_catalog_matches_release_and_constrains_db_role_writes() -> anyhow::Result<()> {
+        use super::super::workspace_roles::verify_iam_catalog;
+        use tokio_postgres::error::SqlState;
+
+        let pool = open_pool(&std::env::var("CLOUD_ADMIN_DSN")?)?;
+        let mut connection = pool.get().await?;
+        let mut tx = connection.transaction().await?;
+        verify_iam_catalog(&*tx).await?;
+
+        let restricted = tx.transaction().await?;
+        restricted
+            .batch_execute("SET LOCAL ROLE spitzli_api")
+            .await?;
+        verify_iam_catalog(&*restricted).await?;
+        let change = restricted
+            .execute(
+                "UPDATE public.iam_roles SET title='New title' WHERE id='viewer'",
+                &[],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(change.code(), Some(&SqlState::INSUFFICIENT_PRIVILEGE));
+        restricted.rollback().await?;
+
+        let workspace = super::super::snowflake::next(&tx).await?;
+        tx.execute("INSERT INTO organizations (id) VALUES ($1)", &[&workspace])
+            .await?;
+        let insert = "INSERT INTO public.workspace_roles (workspace,id,name,permissions)
+                      VALUES ($1,1,'Catalog fixture',$2)";
+        for denied in [
+            vec![],
+            vec!["apps.logs.read"],
+            vec!["example.plugin.v1.invoke"],
+            vec!["apps.read", "apps.read"],
+        ] {
+            let attempt = tx.transaction().await?;
+            let denied = attempt
+                .execute(insert, &[&workspace, &denied])
+                .await
+                .unwrap_err();
+            assert_eq!(denied.code(), Some(&SqlState::CHECK_VIOLATION));
+            attempt.rollback().await?;
+        }
+        tx.execute(insert, &[&workspace, &vec!["apps.deploy"]])
+            .await?;
+        tx.execute(
+            "UPDATE public.iam_roles SET title='New title' WHERE id='viewer'",
+            &[],
+        )
+        .await?;
+        assert!(verify_iam_catalog(&*tx).await.is_err());
+        tx.rollback().await?;
+        Ok(())
+    }
 
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL sandbox"]

@@ -1,7 +1,7 @@
 use crate::pool_error;
 use crate::sql_error;
-use iam::{Role, WORKSPACE_PERMISSIONS};
 pub(super) use spitzli_storage::workspace_roles::*;
+use tokio_postgres::GenericClient;
 use wire::cloud::FailureCode;
 
 use super::{
@@ -14,6 +14,25 @@ use crate::{
 };
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
+
+pub(super) async fn verify_iam_catalog(db: &impl GenericClient) -> anyhow::Result<()> {
+    let matches: bool = db.query_one(
+        "SELECT $1::text::jsonb = jsonb_build_object(
+            'permissions', (SELECT jsonb_agg(jsonb_build_object('id',id,'kind',kind) ORDER BY position)
+                FROM public.iam_permissions),
+            'roles', (SELECT jsonb_agg(jsonb_build_object(
+                'id',r.id,'title',r.title,'scope',r.scope,
+                'permissions', (SELECT jsonb_agg(p.permission ORDER BY p.position)
+                    FROM public.iam_role_permissions p WHERE p.role=r.id))
+                ORDER BY r.position) FROM public.iam_roles r))",
+        &[&iam::CATALOG_JSON],
+    ).await?.try_get(0)?;
+    anyhow::ensure!(
+        matches,
+        "IAM database catalog does not match this Core release"
+    );
+    Ok(())
+}
 
 fn effective_revision(result: Option<i32>) -> Result<i32> {
     match result {
@@ -60,20 +79,36 @@ impl WorkspaceRoleStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let predefined = Role::PREDEFINED
+        let predefined = tx
+            .query(
+                "SELECT r.id,r.title,array_agg(p.permission ORDER BY p.position)
+                 FROM public.iam_roles r JOIN public.iam_role_permissions p ON p.role=r.id
+                 WHERE r.scope='workspace' GROUP BY r.id ORDER BY r.position",
+                &[],
+            )
+            .await
+            .map_err(sql_error)?
             .into_iter()
-            .map(|role| WorkspaceRole {
-                id: role.id().into(),
-                name: role.title().into(),
-                permissions: role
-                    .permissions()
-                    .iter()
-                    .map(|permission| (*permission).to_owned())
-                    .collect(),
-                revision: None,
-                disabled: false,
+            .map(|row| {
+                Ok(WorkspaceRole {
+                    id: row.try_get(0).map_err(sql_error)?,
+                    name: row.try_get(1).map_err(sql_error)?,
+                    permissions: row.try_get(2).map_err(sql_error)?,
+                    revision: None,
+                    disabled: false,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
+        let available_permissions = tx
+            .query(
+                "SELECT id FROM public.iam_permissions WHERE kind='workspace' ORDER BY position",
+                &[],
+            )
+            .await
+            .map_err(sql_error)?
+            .into_iter()
+            .map(|row| row.try_get(0).map_err(sql_error))
+            .collect::<Result<Vec<_>>>()?;
         let next_cursor = if rows.len() > 50 {
             custom.last().map(|role| role.id.clone())
         } else {
@@ -82,7 +117,7 @@ impl WorkspaceRoleStore for PostgresStore {
         Ok(RoleCatalog {
             predefined,
             custom,
-            available_permissions: WORKSPACE_PERMISSIONS,
+            available_permissions,
             next_cursor,
         })
     }

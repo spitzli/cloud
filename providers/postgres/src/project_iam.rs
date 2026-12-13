@@ -103,7 +103,11 @@ impl ProjectIamStore for PostgresStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{domain::Project, identity::Actor};
+    use crate::{
+        domain::Project,
+        identity::{AccountActor, Actor},
+    };
+    use spitzli_storage::workspace_roles::WorkspaceRoleStore as _;
 
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL sandbox"]
@@ -197,6 +201,27 @@ mod tests {
             scopes: None,
             mcp_token_hash: None,
         };
+        let catalog = store
+            .list_workspace_roles(&AccountActor::new(actor(owner), None), workspace, 0)
+            .await?;
+        assert_eq!(
+            catalog.available_permissions,
+            iam::workspace_permissions().collect::<Vec<_>>(),
+        );
+        assert_eq!(catalog.predefined[1].name, "Writer");
+        assert!(
+            catalog.predefined[1]
+                .permissions
+                .iter()
+                .any(|id| id == "apps.deploy")
+        );
+        assert!(
+            !catalog.predefined[1]
+                .permissions
+                .iter()
+                .any(|id| id == "apps.delete")
+        );
+
         let change = |project, caller, target, role: Option<&'static str>| {
             let store = &store;
             async move {
@@ -260,6 +285,7 @@ mod tests {
         assert!(allows(member, project, "apps.deploy").await?);
         assert!(allows(member, foreign_project, "apps.deploy").await?);
         assert!(!allows(member, project, "apps.delete").await?);
+        assert!(!allows(member, project, "apps.update").await?);
         assert!(!allows(member, peer_project, "apps.deploy").await?);
         assert_eq!(change(project, owner, member, None).await?, Some(true));
         assert_eq!(change(project, owner, member, None).await?, Some(false));

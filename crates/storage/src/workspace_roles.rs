@@ -1,8 +1,7 @@
 use crate::domain::Error;
 use crate::domain::Result;
 use crate::identity::AccountActor;
-use iam::Role;
-use iam::WORKSPACE_PERMISSIONS;
+use iam::{workspace_permissions, workspace_role_id};
 use serde::Serialize;
 
 pub struct RoleAssignment {
@@ -13,12 +12,12 @@ pub struct RoleAssignment {
 
 impl RoleAssignment {
     pub fn parse(role: &str, revision: Option<i32>) -> Result<Self> {
-        if let Some(role) = Role::from_database(role) {
+        if let Some(role) = workspace_role_id(role) {
             if revision.is_some() {
                 return Err(Error::invalid("roleRevision"));
             }
             return Ok(Self {
-                predefined: Some(role.id()),
+                predefined: Some(role),
                 custom: None,
                 revision: None,
             });
@@ -54,10 +53,10 @@ impl RoleDefinition {
         }
         let count = permissions.len();
         if count == 0
-            || count > WORKSPACE_PERMISSIONS.len()
+            || count > workspace_permissions().count()
             || permissions
                 .iter()
-                .any(|permission| !WORKSPACE_PERMISSIONS.contains(&permission.as_str()))
+                .any(|permission| !workspace_permissions().any(|id| id == permission))
         {
             return Err(Error::invalid("permissions"));
         }
@@ -86,7 +85,7 @@ pub struct WorkspaceRole {
 pub struct RoleCatalog {
     pub predefined: Vec<WorkspaceRole>,
     pub custom: Vec<WorkspaceRole>,
-    pub available_permissions: &'static [&'static str],
+    pub available_permissions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }

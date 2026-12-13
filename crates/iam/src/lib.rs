@@ -1,75 +1,27 @@
 //! Built-in project roles and fail-closed Cedar evaluation.
 
-use cedar_policy::{Authorizer, Context, Decision, Entities, EntityUid, PolicySet, Request};
+mod catalog;
 
-const POLICY: &str = r#"
-permit (principal, action in [Action::"apps.read", Action::"apps.create", Action::"apps.update", Action::"apps.delete", Action::"apps.deploy"], resource)
-    when { context.approvedPermission };
-"#;
-pub const WORKSPACE_PERMISSIONS: &[&str] = &[
-    "apps.read",
-    "apps.create",
-    "apps.update",
-    "apps.delete",
-    APP_DEPLOY,
-];
+use catalog::{CATALOG, PermissionKind};
+pub use catalog::{CATALOG_JSON, known_role, workspace_permissions, workspace_role_id};
+use cedar_policy::{
+    Authorizer, Context, Decision, Entities, EntityUid, PolicySet, Request, RestrictedExpression,
+};
+use std::fmt::Write as _;
+
 pub const APP_DEPLOY: &str = "apps.deploy";
 pub const APP_LOGS_READ: &str = "apps.logs.read";
 pub const BUILD_LOGS_READ: &str = "builds.logs.read";
-const LOG_POLICY: &str = r#"
-permit (principal, action in [Action::"apps.logs.read", Action::"builds.logs.read"], resource is App)
-    when { context.approvedAppGrant };
-"#;
+
 const EXTENSION_POLICY: &str = r#"
 permit (principal, action, resource) when { context.approvedProjectGrant };
 "#;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    Viewer,
-    Operator,
-    Deployer,
-    Owner,
-}
-
-impl Role {
-    pub const PREDEFINED: [Self; 4] = [Self::Viewer, Self::Operator, Self::Deployer, Self::Owner];
-
-    pub fn from_database(value: &str) -> Option<Self> {
-        match value {
-            "viewer" => Some(Self::Viewer),
-            "operator" => Some(Self::Operator),
-            "deployer" => Some(Self::Deployer),
-            "owner" => Some(Self::Owner),
-            _ => None,
-        }
-    }
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Viewer => "viewer",
-            Self::Operator => "operator",
-            Self::Deployer => "deployer",
-            Self::Owner => "owner",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Viewer => "Reader",
-            Self::Operator => "Writer",
-            Self::Deployer => "Admin",
-            Self::Owner => "Owner",
-        }
-    }
-
-    pub fn permissions(self) -> &'static [&'static str] {
-        match self {
-            Self::Viewer => &["apps.read"],
-            Self::Operator => &["apps.read", "apps.update", APP_DEPLOY],
-            Self::Deployer | Self::Owner => WORKSPACE_PERMISSIONS,
-        }
-    }
+fn actions(ids: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    ids.into_iter()
+        .map(|id| format!(r#"Action::"{}""#, id.as_ref()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub struct Evaluator {
@@ -79,16 +31,33 @@ pub struct Evaluator {
 }
 
 impl Evaluator {
-    pub fn new() -> Result<Self, Box<cedar_policy::ParseErrors>> {
+    pub fn new() -> anyhow::Result<Self> {
+        CATALOG.validate()?;
+        let workspace_actions = actions(CATALOG.actions(PermissionKind::Workspace));
+        let log_actions = actions(CATALOG.actions(PermissionKind::Log));
+        let mut built_in = format!(
+            "permit (principal, action in [{workspace_actions}], resource is Project)
+              when {{ context.approvedCustomRole }};"
+        );
+        for role in &CATALOG.roles {
+            let actions = actions(&role.permissions);
+            writeln!(
+                built_in,
+                r#"permit (principal, action in [{actions}], resource is Project)
+                   when {{ context.roles.contains("{}") }};"#,
+                role.id
+            )?;
+        }
         Ok(Self {
-            built_in: POLICY.parse().map_err(Box::new)?,
+            built_in: built_in.parse().map_err(Box::new)?,
             extension: EXTENSION_POLICY.parse().map_err(Box::new)?,
-            logs: LOG_POLICY.parse().map_err(Box::new)?,
+            logs: format!(
+                "permit (principal, action in [{log_actions}], resource is App)
+                  when {{ context.approvedAppGrant }};"
+            )
+            .parse()
+            .map_err(Box::new)?,
         })
-    }
-
-    pub fn allows(&self, principal: i64, action: &str, project: i64, roles: &[Role]) -> bool {
-        self.allows_workspace(principal, action, project, roles, false)
     }
 
     pub fn allows_workspace(
@@ -96,19 +65,26 @@ impl Evaluator {
         principal: i64,
         action: &str,
         project: i64,
-        roles: &[Role],
+        roles: &[&str],
         custom_granted: bool,
     ) -> bool {
-        let approved = custom_granted
-            || roles
+        let roles = RestrictedExpression::new_set(
+            roles
                 .iter()
-                .any(|role| role.permissions().contains(&action));
+                .map(|role| RestrictedExpression::new_string((*role).to_owned())),
+        );
         Self::evaluate(
             &self.built_in,
             principal,
             action,
             ("Project", project),
-            [("approvedPermission", approved)],
+            [
+                ("roles", roles),
+                (
+                    "approvedCustomRole",
+                    RestrictedExpression::new_bool(custom_granted),
+                ),
+            ],
         )
     }
 
@@ -125,7 +101,10 @@ impl Evaluator {
             principal,
             action,
             ("Project", project),
-            [("approvedProjectGrant", approved_project_grant)],
+            [(
+                "approvedProjectGrant",
+                RestrictedExpression::new_bool(approved_project_grant),
+            )],
         )
     }
 
@@ -143,7 +122,7 @@ impl Evaluator {
             principal,
             action,
             ("App", app),
-            [("approvedAppGrant", granted)],
+            [("approvedAppGrant", RestrictedExpression::new_bool(granted))],
         )
     }
 
@@ -152,7 +131,7 @@ impl Evaluator {
         principal: i64,
         action: &str,
         (kind, resource): (&str, i64),
-        attributes: impl IntoIterator<Item = (&'static str, bool)>,
+        attributes: impl IntoIterator<Item = (&'static str, RestrictedExpression)>,
     ) -> bool {
         let request = (|| {
             let uid = |kind, id| EntityUid::from_type_name_and_id(kind, id);
@@ -162,12 +141,11 @@ impl Evaluator {
             );
             let action = uid("Action".parse().ok()?, action.parse().ok()?);
             let resource = uid(kind.parse().ok()?, resource.to_string().parse().ok()?);
-            let context = Context::from_pairs(attributes.into_iter().map(|(key, value)| {
-                (
-                    key.into(),
-                    cedar_policy::RestrictedExpression::new_bool(value),
-                )
-            }))
+            let context = Context::from_pairs(
+                attributes
+                    .into_iter()
+                    .map(|(key, value)| (key.into(), value)),
+            )
             .ok()?;
             Request::new(principal, action, resource, context, None).ok()
         })();
@@ -183,16 +161,35 @@ impl Evaluator {
 mod tests {
     use super::*;
 
+    fn allows(
+        policy: &Evaluator,
+        principal: i64,
+        action: &str,
+        project: i64,
+        roles: &[&str],
+    ) -> bool {
+        policy.allows_workspace(principal, action, project, roles, false)
+    }
+
     #[test]
     fn workspace_roles_grant_only_registered_actions() {
         let policy = Evaluator::new().unwrap();
-        assert!(policy.allows(42, "apps.read", 43, &[Role::Operator]));
-        assert!(policy.allows(42, "apps.update", 43, &[Role::Operator]));
-        assert!(!policy.allows(42, "apps.delete", 43, &[Role::Operator]));
-        assert!(policy.allows(42, APP_DEPLOY, 43, &[Role::Operator]));
-        assert!(policy.allows(42, APP_DEPLOY, 43, &[Role::Deployer]));
-        assert!(policy.allows(42, APP_DEPLOY, 43, &[Role::Owner]));
-        assert!(!policy.allows(42, APP_DEPLOY, 43, &[Role::Viewer]));
+        assert!(allows(&policy, 42, "apps.read", 43, &["operator"]));
+        assert!(allows(&policy, 42, "apps.update", 43, &["operator"]));
+        assert!(!allows(&policy, 42, "apps.delete", 43, &["operator"]));
+        assert!(allows(&policy, 42, APP_DEPLOY, 43, &["operator"]));
+        assert!(allows(&policy, 42, APP_DEPLOY, 43, &["deployer"]));
+        assert!(allows(&policy, 42, APP_DEPLOY, 43, &["owner"]));
+        assert!(!allows(&policy, 42, APP_DEPLOY, 43, &["viewer"]));
+        assert!(allows(&policy, 42, APP_DEPLOY, 43, &["project.deployer"]));
+        assert!(!allows(
+            &policy,
+            42,
+            "apps.update",
+            43,
+            &["project.deployer"]
+        ));
+        assert!(!allows(&policy, 42, "apps.read", 43, &["unknown"]));
         assert!(policy.allows_workspace(42, "apps.create", 43, &[], true));
         assert!(!policy.allows_workspace(42, APP_LOGS_READ, 43, &[], true));
     }
@@ -202,21 +199,41 @@ mod tests {
         let policy = Evaluator::new().unwrap();
         let principal = 42;
         let project = 43;
-        assert!(policy.allows(principal, "apps.read", project, &[Role::Viewer]));
-        assert!(!policy.allows(principal, "apps.create", project, &[Role::Viewer]));
-        assert!(policy.allows(principal, "apps.create", project, &[Role::Deployer]));
-        assert!(!policy.allows(
+        assert!(allows(
+            &policy,
+            principal,
+            "apps.read",
+            project,
+            &["viewer"]
+        ));
+        assert!(!allows(
+            &policy,
+            principal,
+            "apps.create",
+            project,
+            &["viewer"]
+        ));
+        assert!(allows(
+            &policy,
+            principal,
+            "apps.create",
+            project,
+            &["deployer"]
+        ));
+        assert!(!allows(
+            &policy,
             principal,
             "example.plugin.v1.run",
             project,
-            &[Role::Deployer]
+            &["deployer"]
         ));
-        assert!(!policy.allows(principal, "apps.read", project, &[]));
-        assert!(!policy.allows(
+        assert!(!allows(&policy, principal, "apps.read", project, &[]));
+        assert!(!allows(
+            &policy,
             principal,
             APP_LOGS_READ,
             project,
-            &[Role::Viewer, Role::Deployer]
+            &["viewer", "deployer"]
         ));
         assert!(!policy.allows_logs(principal, 44, false));
         assert!(policy.allows_logs(principal, 44, true));
@@ -232,8 +249,8 @@ mod tests {
                 .parse()
                 .unwrap(),
             extension: EXTENSION_POLICY.parse().unwrap(),
-            logs: LOG_POLICY.parse().unwrap(),
+            logs: PolicySet::new(),
         };
-        assert!(!policy.allows(42, "apps.read", 43, &[Role::Viewer]));
+        assert!(!allows(&policy, 42, "apps.read", 43, &["viewer"]));
     }
 }
