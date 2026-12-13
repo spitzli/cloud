@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "mcpVersion": "2026-07-28",
   "digestAlgorithm": "SHA-256",
-  "sourceDigest": "dd99676f69f6aa36fe5963cd0e6a249bcfe544ee173c878ead293c361c12a612",
+  "sourceDigest": "bc660097936446b1baf8f192a22479c8dc45a77d418e27d8ab282068d629dacc",
   "artifacts": {
     "docs/reference/cli.md": "daf9140b5509284a4fbcbefc1a57593651698879ef8c66711d2be96b5317e324",
-    "crates/cloud-sdk/schema/spitzli/iam/v1/iam.proto": "f88296d3d06c05d63585f88215dd7f867a2e58082b94182d7c8cc23aed8e7042",
+    "crates/cloud-sdk/schema/spitzli/iam/v1/iam.proto": "ef7fed590c46ac7ed58415d6a9eeac0e955ceb56637d4a8e7b58bac8b463d5d3",
     "crates/cloud-sdk/schema/spitzli/cloud/v1/cloud.proto": "4b52c8674bee9e159140f93b9c457ef900fbd0fb26024a8a92824fe78860b46e",
     "docs/reference/openapi.json": "b0d851b12169554864869532890483153c5656dca318dd71e803b82fd6edcc16",
     "docs/reference/asyncapi.json": "d5442a4f992cae02d56a9fad3881d6b4159945ff2d86f8849e3e404d3213f9cc",
@@ -15,6 +15,6 @@
     "docs/reference/README.md": "0b169a5d6beaedcd1be7b881a39f29110fd047ec27f005e87751c5ec71d5a6c1",
     "packages/client/src/gen/catalog.ts": "781b60a2d9f35b21930dd972467be8ab6ef524794dbd20fb21fff8233abd2678",
     "packages/client/src/gen/spitzli/cloud/v1/cloud_pb.ts": "e24595c487930d3986e1db3a915e7c5e880890e81aa71087857daaae469e6633",
-    "packages/client/src/gen/spitzli/iam/v1/iam_pb.ts": "d4dfa01a4ba31e7cb81e9a97801cf1f93f358abc7d2df602d57e7978771f89df"
+    "packages/client/src/gen/spitzli/iam/v1/iam_pb.ts": "39438e217e5d953ab2b58074f7b1da14e0d3496e9d955df15c4e8eb1bc3a6ef6"
   }
 }

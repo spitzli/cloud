@@ -40,9 +40,11 @@ impl PostgresStore {
             .ok_or(FailureCode::Forbidden)?;
         tracing::Span::current().record("principal", principal);
         let granted = tx.query_opt(
-            "SELECT g.project FROM project_action_grants g JOIN extension_revisions r ON r.action=g.action
-             WHERE g.project=$1 AND g.principal=$2 AND r.action=$3 AND r.manifest_sha256=$4 AND r.approved
-               AND NOT public.iam_extension_denied(g.project,g.principal,g.action)",
+            "SELECT 1 FROM extension_revisions r
+             WHERE r.action=$3 AND r.manifest_sha256=$4 AND r.approved
+               AND (EXISTS (SELECT 1 FROM project_action_grants g WHERE (g.project,g.principal,g.action)=($1,$2,$3))
+                 OR EXISTS (SELECT 1 FROM public.iam_extension_role_projects($3,$2) g WHERE g.project=$1))
+               AND NOT public.iam_extension_denied($1,$2,$3)",
             &[&project.0, &principal, &binding.action, &binding.manifest_sha256],
         ).await.map_err(sql_error)?.is_some();
         if !self
@@ -76,7 +78,7 @@ impl PostgresStore {
         };
         anyhow::ensure!(
             tx.query_opt(
-                "SELECT action FROM read_extensions WHERE action=$1 FOR UPDATE",
+                "SELECT action FROM read_extensions WHERE action=$1 FOR NO KEY UPDATE",
                 &[&action],
             )
             .await?
@@ -236,6 +238,52 @@ impl PostgresStore {
                     },
                 )
             }
+            ExtensionChange::ProjectIam { project, enabled } => {
+                let workspace: i64 = tx
+                    .query_opt(
+                        "SELECT organization FROM projects WHERE id=$1",
+                        &[&project.0],
+                    )
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("project does not exist"))?
+                    .try_get(0)?;
+                tx.query_one(
+                    "SELECT id FROM organizations WHERE id=$1 FOR SHARE",
+                    &[&workspace],
+                )
+                .await?;
+                anyhow::ensure!(
+                    tx.query_opt(
+                        "SELECT id FROM projects WHERE (id,organization)=($1,$2) FOR UPDATE",
+                        &[&project.0, &workspace],
+                    )
+                    .await?
+                    .is_some(),
+                    "project changed while updating extension availability"
+                );
+                let (sql, event) = if enabled {
+                    (
+                        "INSERT INTO project_extension_permissions (project,action)
+                      VALUES ($1,$2) ON CONFLICT DO NOTHING",
+                        "project_iam_enabled",
+                    )
+                } else {
+                    (
+                        "DELETE FROM project_extension_permissions WHERE (project,action)=($1,$2)",
+                        "project_iam_disabled",
+                    )
+                };
+                let changed = tx.execute(sql, &[&project.0, &action]).await?;
+                (
+                    changed,
+                    Audit {
+                        event,
+                        project: Some(project.0),
+                        revision: Some(revision),
+                        ..Audit::default()
+                    },
+                )
+            }
             ExtensionChange::Grant {
                 project,
                 identity,
@@ -383,15 +431,21 @@ impl ExtensionStore for PostgresStore {
         )
         .await
         .map_err(sql_error)?;
-        // The current extension policy allows any matching project grant.
-        let grant = tx.query_opt(
-            "SELECT g.project FROM project_action_grants g JOIN extension_revisions r ON r.action=g.action
-             WHERE g.principal=$1 AND r.action=$2 AND r.manifest_sha256=$3 AND r.approved
-               AND NOT public.workspace_project_blocked(g.project)
-               AND NOT public.iam_extension_denied(g.project,g.principal,g.action)
+        // A project may authorize the action directly or through its custom IAM roles.
+        let grant = tx
+            .query_opt(
+                "SELECT g.project FROM (
+                SELECT d.project FROM project_action_grants d WHERE (d.principal,d.action)=($1,$2)
+                UNION
+                SELECT p.project FROM public.iam_extension_role_projects($2,$1) p
+             ) g JOIN extension_revisions r ON r.action=$2 AND r.manifest_sha256=$3 AND r.approved
+             WHERE NOT public.workspace_project_blocked(g.project)
+               AND NOT public.iam_extension_denied(g.project,$1,$2)
              ORDER BY g.project LIMIT 1",
-            &[&principal, &binding.action, &binding.manifest_sha256],
-        ).await.map_err(sql_error)?;
+                &[&principal, &binding.action, &binding.manifest_sha256],
+            )
+            .await
+            .map_err(sql_error)?;
         let Some(grant) = grant else {
             return Ok(false);
         };

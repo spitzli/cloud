@@ -311,6 +311,7 @@ impl rpc::Iam for IamRpc {
                     })
                     .collect(),
                 permissions: value.permissions,
+                grantable_permissions: value.grantable_permissions,
             })
         }
     );

@@ -27,6 +27,7 @@ export type IamGroups = { items: IamGroup[]; nextCursor?: string };
 export type IamOptions = {
   roles: { id: string; title: string; permissions: string[] }[];
   permissions: string[];
+  grantablePermissions: string[];
 };
 
 export class IamError extends Error {

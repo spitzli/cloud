@@ -563,6 +563,12 @@ async fn run() -> anyhow::Result<()> {
             }
             ["retire-version"] => ExtensionChange::RetireRevision,
             ["restore-version"] => ExtensionChange::RestoreRevision,
+            [verb @ ("enable-iam" | "disable-iam"), project] => ExtensionChange::ProjectIam {
+                project: Project::parse(Some(ProjectId {
+                    value: (*project).to_owned(),
+                }))?,
+                enabled: *verb == "enable-iam",
+            },
             [verb @ ("grant" | "revoke"), project, subject] => {
                 issuer = config.required_identity_issuer()?;
                 ExtensionChange::Grant {
@@ -574,7 +580,7 @@ async fn run() -> anyhow::Result<()> {
                 }
             }
             _ => anyhow::bail!(
-                "usage: server --config PATH extension [--namespace NAMESPACE] install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
+                "usage: server --config PATH extension [--namespace NAMESPACE] install|add-provider INSTANCE|enable-provider [INSTANCE]|drain-provider [INSTANCE]|disable-provider [INSTANCE]|remove-provider INSTANCE|upgrade OLD_MANIFEST OLD_DESCRIPTOR|retire-version|restore-version|enable-iam PROJECT|disable-iam PROJECT|grant PROJECT SUBJECT|revoke PROJECT SUBJECT"
             ),
         };
         PostgresStore::open_admin(&env::var("CLOUD_ADMIN_DSN")?)

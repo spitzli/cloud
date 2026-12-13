@@ -726,7 +726,21 @@ impl IamPolicyStore for PostgresStore {
              ORDER BY position,id",&[&target.scope.path(),&target.resource],
         ).await.map_err(sql_error)?.into_iter().map(|row|row.try_get(0).map_err(sql_error))
             .collect::<Result<Vec<_>>>()?;
-        Ok(PolicyOptions { roles, permissions })
+        let grantable_permissions = tx
+            .query(
+                "SELECT id FROM public.iam_list_grantable_permissions($1,$2)",
+                &[&target.scope.path(), &target.resource],
+            )
+            .await
+            .map_err(sql_error)?
+            .into_iter()
+            .map(|row| row.try_get(0).map_err(sql_error))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(PolicyOptions {
+            roles,
+            permissions,
+            grantable_permissions,
+        })
     }
 
     async fn get_iam_policy(&self, account: &AccountActor, target: PolicyTarget) -> Result<Policy> {

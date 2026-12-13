@@ -285,6 +285,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "additional_iam_denies",
         sql: include_str!("../migrations/0056_additional_iam_denies.sql"),
     },
+    Migration {
+        version: 57,
+        name: "plugin_iam_permissions",
+        sql: include_str!("../migrations/0057_plugin_iam_permissions.sql"),
+    },
 ];
 
 impl Migration {

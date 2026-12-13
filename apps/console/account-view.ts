@@ -277,7 +277,7 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
     const path = `${home}/custom-roles/${role?.id ?? "new"}`;
     const version = role ? `<input type="hidden" name="revision" value="${e(role.revision)}">` : "";
     const title = labelInput("Rollenname", "title", role?.title ?? "", "maxlength=100 required");
-    const permissions = options.permissions.map(permission =>
+    const permissions = options.grantablePermissions.map(permission =>
       `<label><input type="checkbox" name="permission" value="${e(permission)}"${role?.permissions.includes(permission)
         ? " checked" : ""}>${e(permissionNames[permission] ?? permission)}</label>`).join("");
     return form(role ? path + "/update" : path, version + title + `<fieldset><legend>Berechtigungen</legend>${permissions}</fieldset>`, "Rolle speichern")

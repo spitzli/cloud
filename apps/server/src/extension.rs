@@ -383,14 +383,19 @@ impl ReadExtension {
             self.namespace.len() <= 100
                 && !package.is_empty()
                 && package.split('.').all(identifier)
-                && !["spitzli.cloud", "spitzli.provider"]
-                    .iter()
-                    .any(|reserved| {
-                        package == *reserved
-                            || package
-                                .strip_prefix(reserved)
-                                .is_some_and(|suffix| suffix.starts_with('.'))
-                    })
+                && ![
+                    "spitzli.cloud",
+                    "spitzli.iam",
+                    "spitzli.provider",
+                    "spitzli.plugin"
+                ]
+                .iter()
+                .any(|reserved| {
+                    package == *reserved
+                        || package
+                            .strip_prefix(reserved)
+                            .is_some_and(|suffix| suffix.starts_with('.'))
+                })
                 && version.strip_prefix('v').is_some_and(|version| {
                     version
                         .as_bytes()

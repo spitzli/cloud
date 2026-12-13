@@ -146,7 +146,10 @@ message GrantableRole {
 
 message GrantableRoles {
   repeated GrantableRole roles = 1;
+  // Permissions that can be used in a Deny policy on this resource.
   repeated string permissions = 2;
+  // Permissions selectable when defining a custom role in this scope.
+  repeated string grantable_permissions = 3;
 }
 
 message TestIamPermissionsRequest {

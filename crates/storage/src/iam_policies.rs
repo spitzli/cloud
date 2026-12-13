@@ -150,9 +150,11 @@ pub struct PermissionDecision {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PolicyOptions {
     pub roles: Vec<GrantableRole>,
     pub permissions: Vec<String>,
+    pub grantable_permissions: Vec<String>,
 }
 
 #[derive(Serialize)]

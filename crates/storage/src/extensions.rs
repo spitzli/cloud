@@ -30,6 +30,10 @@ pub enum ExtensionChange<'a> {
     },
     RetireRevision,
     RestoreRevision,
+    ProjectIam {
+        project: Project,
+        enabled: bool,
+    },
     Grant {
         project: Project,
         identity: IdentityBinding<'a>,

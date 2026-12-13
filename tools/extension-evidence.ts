@@ -378,6 +378,24 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   await checkSocket(liveOnlySocket, 'FAILURE_CODE_FORBIDDEN');
   await checkDiscovery(false);
   await checkMcp('FAILURE_CODE_FORBIDDEN');
+
+  admin('enable-iam', ctx.project);
+  ctx.run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', ctx.adminDsn, '-c', `
+    INSERT INTO iam_roles(id,title,scope,position,release_owned) VALUES ('custom.99001','Extension fixture','workspace',99001,false);
+    INSERT INTO iam_custom_roles(id,scope,resource) VALUES ('custom.99001','projects',${ctx.project});
+    INSERT INTO iam_role_extension_permissions(role,project,action,position)
+      VALUES ('custom.99001',${ctx.project},'example.projectstatus.v1.status.read',1);
+    INSERT INTO iam_policies(scope,resource,effect,revision) VALUES ('projects',${ctx.project},'allow',1);
+    INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,role)
+      SELECT 'projects',${ctx.project},'allow',1,principal,'custom.99001' FROM identities WHERE subject='developer-a';
+  `]);
+  await checkSocket(liveOnlySocket);
+  await checkDiscovery(true);
+  await checkMcp();
+  admin('disable-iam', ctx.project);
+  await checkSocket(liveOnlySocket, 'FAILURE_CODE_FORBIDDEN');
+  await checkDiscovery(false);
+  await checkMcp('FAILURE_CODE_FORBIDDEN');
   liveOnlySocket.close();
 
   const audit = ctx.run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', ctx.adminDsn, '-c',
@@ -388,7 +406,7 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   assert(Array.isArray(auditRows));
   assert.deepEqual(auditRows.map(row => asRecord(row).event), [
     'installed', 'granted', 'provider_enabled', 'granted', 'revoked', 'provider_disabled', 'provider_enabled', 'revoked',
-    'granted', 'revoked', 'granted', 'revoked',
+    'granted', 'revoked', 'granted', 'revoked', 'project_iam_enabled', 'project_iam_disabled',
   ]);
   for (const event of auditRows.map(asRecord).filter(row => row.event === 'granted' || row.event === 'revoked')) {
     assert.equal(event.project, ctx.project);

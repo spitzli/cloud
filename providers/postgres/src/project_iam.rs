@@ -109,6 +109,210 @@ mod tests {
     };
     use spitzli_storage::workspace_roles::WorkspaceRoleStore as _;
 
+    async fn test_plugin_permission(
+        admin: &PostgresStore,
+        store: &PostgresStore,
+        actor: &impl Fn(i64) -> Actor,
+        owner: i64,
+        member: i64,
+        project: i64,
+        peer_project: i64,
+    ) -> anyhow::Result<()> {
+        use spitzli_storage::{
+            extensions::{ExtensionBinding, ExtensionChange, ExtensionStore, ProviderBinding},
+            iam_policies::{
+                Binding, CustomRoleChange, IamPolicyStore, PolicyEffect, PolicyScope, PolicyTarget,
+            },
+        };
+        let account = AccountActor::new(actor(owner), None);
+        let revision = "1".repeat(64);
+        let extension = || ExtensionBinding {
+            action: "example.iamfixture.v1.status.read",
+            manifest_sha256: &revision,
+        };
+        let permission = extension().action;
+        let target = PolicyTarget {
+            scope: PolicyScope::Project,
+            resource: project,
+            effect: PolicyEffect::Allow,
+        };
+        let neighbor = PolicyTarget {
+            resource: peer_project,
+            ..target
+        };
+        let change = || CustomRoleChange {
+            id: None,
+            expected: 0,
+            title: "Plugin reader".to_owned(),
+            permissions: vec![permission.to_owned()],
+            disabled: false,
+        };
+        const REQUEST_ID: &str = "0123456789abcdef0123456789abcdef";
+        admin
+            .change_extension(
+                extension(),
+                ExtensionChange::Install(ProviderBinding {
+                    instance: "default",
+                    endpoint: "http://127.0.0.1:19876",
+                }),
+            )
+            .await?;
+        assert!(
+            !store
+                .policy_options(&account, target)
+                .await?
+                .grantable_permissions
+                .iter()
+                .any(|id| id == permission)
+        );
+        assert!(
+            store
+                .write_custom_role(&account, target, change(), REQUEST_ID)
+                .await
+                .is_err()
+        );
+        admin
+            .change_extension(
+                extension(),
+                ExtensionChange::ProjectIam {
+                    project: Project(project),
+                    enabled: true,
+                },
+            )
+            .await?;
+        assert!(
+            store
+                .policy_options(&account, target)
+                .await?
+                .grantable_permissions
+                .iter()
+                .any(|id| id == permission)
+        );
+        assert!(
+            !store
+                .policy_options(&account, neighbor)
+                .await?
+                .grantable_permissions
+                .iter()
+                .any(|id| id == permission)
+        );
+        assert!(
+            store
+                .write_custom_role(&account, neighbor, change(), REQUEST_ID)
+                .await
+                .is_err()
+        );
+        let role = store
+            .write_custom_role(&account, target, change(), REQUEST_ID)
+            .await?;
+        assert_eq!(role.permissions, vec![permission]);
+        store
+            .set_iam_policy(
+                &account,
+                target,
+                0,
+                vec![Binding {
+                    principal: member.to_string(),
+                    grant: role.id.clone(),
+                    expires_at: None,
+                    tag: None,
+                }],
+                REQUEST_ID,
+            )
+            .await?;
+        store
+            .reauthorize_extension(&actor(member), Project(project), extension())
+            .await?;
+        assert!(
+            store
+                .reauthorize_extension(&actor(member), Project(peer_project), extension())
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .discover_extension(&actor(member), extension(), None)
+                .await?
+        );
+        let deny = PolicyTarget {
+            effect: PolicyEffect::Deny,
+            ..target
+        };
+        store
+            .set_iam_policy(
+                &account,
+                deny,
+                0,
+                vec![Binding {
+                    principal: member.to_string(),
+                    grant: permission.to_owned(),
+                    expires_at: None,
+                    tag: None,
+                }],
+                REQUEST_ID,
+            )
+            .await?;
+        assert!(
+            store
+                .reauthorize_extension(&actor(member), Project(project), extension())
+                .await
+                .is_err()
+        );
+        assert!(
+            !store
+                .discover_extension(&actor(member), extension(), None)
+                .await?
+        );
+        store
+            .set_iam_policy(&account, deny, 1, Vec::new(), REQUEST_ID)
+            .await?;
+        admin
+            .change_extension(
+                extension(),
+                ExtensionChange::ProjectIam {
+                    project: Project(project),
+                    enabled: false,
+                },
+            )
+            .await?;
+        assert!(
+            !store
+                .discover_extension(&actor(member), extension(), None)
+                .await?
+        );
+        let stored = store.list_custom_roles(&account, target).await?;
+        let edited = stored.iter().find(|r| r.id == role.id).unwrap();
+        assert_eq!(edited.revision, role.revision + 1);
+        assert!(edited.permissions.is_empty());
+        admin
+            .change_extension(
+                extension(),
+                ExtensionChange::ProjectIam {
+                    project: Project(project),
+                    enabled: true,
+                },
+            )
+            .await?;
+        assert!(
+            !store
+                .discover_extension(&actor(member), extension(), None)
+                .await?
+        );
+        store
+            .set_iam_policy(&account, target, 1, Vec::new(), REQUEST_ID)
+            .await?;
+        admin
+            .change_extension(
+                extension(),
+                ExtensionChange::ProjectIam {
+                    project: Project(project),
+                    enabled: false,
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL sandbox"]
     async fn project_iam_is_scoped_and_workspace_revocation_clears_grants() -> anyhow::Result<()> {
@@ -201,6 +405,8 @@ mod tests {
             scopes: None,
             mcp_token_hash: None,
         };
+        test_plugin_permission(&admin, &store, &actor, owner, member, project, peer_project)
+            .await?;
         let catalog = store
             .list_workspace_roles(&AccountActor::new(actor(owner), None), workspace, 0)
             .await?;

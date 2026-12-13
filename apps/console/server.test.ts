@@ -438,6 +438,7 @@ test("policy editor sends its ETag and rejects stale or cross-origin form submis
     if (path.endsWith("iam-options")) return Response.json({
       roles: [{ id: "project.deployer", title: "Deployer", permissions: ["apps.deploy"] }],
       permissions: ["apps.deploy"],
+      grantablePermissions: ["apps.deploy"],
     });
     if (path.endsWith("iam-deny-policy")) return Response.json({ etag: "projects-123-deny-0", bindings: [] });
     if (path.endsWith("iam-inherited-policies") || path.endsWith("iam-roles")) return Response.json([]);
