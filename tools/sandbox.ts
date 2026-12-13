@@ -639,7 +639,8 @@ try {
       mixedApi.username = 'sandbox_api_mixed';
       const mixedWorker = new URL(CLOUD_WORKER_DSN);
       mixedWorker.username = 'sandbox_worker_mixed';
-      await launch(['cargo', 'test', '--locked', '-p', 'server', '-p', 'spitzli-postgres', '--', '--ignored', '--test-threads=1'], {
+      // RabbitMQ's stream integration test needs the dedicated broker fixture.
+      await launch(['cargo', 'test', '--locked', '--lib', '-p', 'server', '-p', 'spitzli-postgres', '--', '--ignored', '--test-threads=1'], {
         ...test, ...remoteConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored`,
         CLOUD_ADMIN_DSN: adminDsn,
         CLOUD_MIXED_API_DSN: mixedApi.href,
