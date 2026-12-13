@@ -17,7 +17,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'rabbitmq-topic', 'rabbitmq-stream', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'organization-onboarding', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'rabbitmq-topic', 'rabbitmq-stream', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
 const embeddedHosting = process.env.SPITZLI_TEST_EMBEDDED_KUBERNETES === '1' && mode === 'domain-routing';
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
@@ -237,8 +237,10 @@ try {
   } else if (mode === 'zitadel' || mode === 'demo-console' || mode === 'identity-zitadel') {
     await zitadelEvidence(issuer);
   } else {
-    const project = run([server, 'bootstrap', 'developer-a', '64'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
-    const neighbor = run([server, 'bootstrap', 'developer-b', '8'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+    const clean = mode === 'organization-onboarding';
+    if (clean) run([server, 'migrate'], { CLOUD_ADMIN_DSN: adminDsn });
+    const project = clean ? '1' : run([server, 'bootstrap', 'developer-a', '64'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
+    const neighbor = clean ? '2' : run([server, 'bootstrap', 'developer-b', '8'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
     const fixture = { FIXTURE_DSN: `${dbAuthority}/fixture` };
     const token = randomBytes(32).toString('hex');
     const test = {
@@ -263,7 +265,106 @@ try {
     const ready = async () => until('Cloud API', async () => (await fetch(`${publicOrigin}/healthz`, {
       tls: { ca: await Bun.file(trust).text() },
     })).ok);
-    if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
+    if (mode === 'organization-onboarding') {
+      const onboarding = resolve(dir, 'organization-onboarding.yml');
+      const secret = randomBytes(32).toString('hex');
+      const credential = resolve(dir, 'organization-onboarding.secret');
+      writeFileSync(credential, secret, { mode: 0o600 });
+      const portalAudience = 'sandbox-onboarding-audience';
+      const portalClient = 'sandbox-onboarding-client';
+      writeFileSync(onboarding, JSON.stringify({
+        organization_only: true,
+        organization_onboarding_identity: {
+          audience: portalAudience, client_id: portalClient, userinfo_url: `${issuer.origin}/userinfo`,
+        },
+        organization_onboarding_token_file: credential,
+        accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
+      }));
+      await launch([server, '--config', onboarding, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1' });
+      await ready();
+      const ca = await Bun.file(trust).text();
+      const owner = issuer.accountToken('portal-owner', true, {}, 'owner@example.invalid');
+      const other = issuer.accountToken('portal-other', true, {}, 'other@example.invalid');
+      const tokenFor = (subject: string, verified = true) => issuer.userInfoToken(subject, portalAudience,
+        { azp: portalClient, client_id: portalClient }, { email_verified: verified, email: `${subject}@example.invalid` });
+      const portalOwner = tokenFor('portal-owner');
+      const portalOther = tokenFor('portal-other');
+      const endpoint = '/internal/v1/organization-onboarding';
+      const input = {
+        operationKey: 'sandbox-organization-001',
+        name: 'Sandbox organization',
+        slug: 'sandbox-organization',
+        workspace: 'Primary workspace',
+        project: 'Primary project',
+      };
+      const send = (path: string, token: string, payload: unknown, key?: string) =>
+        fetch(publicOrigin + path, { method: 'POST', tls: { ca }, headers: {
+          'authorization': `Bearer ${token}`,
+          'content-type': 'application/json',
+          ...(key ? { 'x-spitzli-onboarding-token': key } : {}),
+        }, body: JSON.stringify(payload) });
+      const statuses = [
+        [endpoint, owner, input, undefined, 404],
+        [endpoint, test.TEST_TOKEN, input, secret, 401],
+        [endpoint, owner, input, secret, 401],
+        [endpoint, tokenFor('portal-unverified', false), input, secret, 403],
+        [endpoint, owner, { ...input, subject: 'portal-other' }, secret, 422],
+      ] as const;
+      for (const [path, token, body, key, status] of statuses) {
+        const response = await send(path, token, body, key);
+        if (response.status !== status) throw new Error(`Unexpected onboarding rejection ${response.status} (expected ${status})`);
+      }
+      const responses = await Promise.all(Array.from({ length: 6 }, () => send(endpoint, portalOwner, input, secret)));
+      const receipts = await Promise.all(responses.map(async response => {
+        if (!response.ok) throw new Error(`Onboarding failed with ${response.status}`);
+        return asRecord(await response.json());
+      }));
+      const receipt = receipts[0];
+      if (!receipt || !['organization', 'workspace', 'project'].every(key => typeof receipt[key] === 'string')
+          || receipts.some(value => JSON.stringify(receipt) !== JSON.stringify(value))) {
+        throw new Error('Onboarding did not converge on one receipt');
+      }
+      if ((await send(endpoint, portalOwner, { ...input, project: 'Changed' }, secret)).status !== 409) {
+        throw new Error('Changed onboarding unexpectedly reused a receipt');
+      }
+      if ((await send(endpoint, portalOther, input, secret)).status !== 409) {
+        throw new Error('Cross-account slug reuse unexpectedly succeeded');
+      }
+      if ((await send(endpoint, portalOther, { ...input, slug: 'other-organization' }, secret)).status !== 200) {
+        throw new Error('Separate organization onboarding failed');
+      }
+      const workspace = `/v1/account/workspaces/${receipt.workspace}`;
+      const otherRead = await fetch(publicOrigin + workspace, { tls: { ca }, headers: { authorization: `Bearer ${other}` } });
+      if (otherRead.status !== 404) throw new Error('Workspace crossed customer boundary');
+      const wrongAudience = await fetch(publicOrigin + workspace, { tls: { ca }, headers: { authorization: `Bearer ${portalOwner}` } });
+      if (wrongAudience.status !== 401) throw new Error('Portal token crossed account API audience');
+
+      for (const path of ['/v1/account/personal-workspace', '/v1/account/register', '/v1/account/workspaces', workspace + '/transfers']) {
+        const response = await send(path, owner, path.endsWith('transfers')
+          ? { destinationKind: 'account', destinationId: '1' } : { name: 'Personal' });
+        if (response.status !== (path === '/v1/account/workspaces' ? 405 : 404)) throw new Error(`Org-only permitted or unexpectedly rejected ${path}: ${response.status}`);
+      }
+      const count = run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+        'SELECT count(*) FROM organization_onboardings']);
+      if (count !== '2') throw new Error('Unexpected durable onboarding count');
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
+        DO $policy$
+        BEGIN
+          ASSERT NOT public.verify_workspace_ownership_policy(false);
+          BEGIN
+            UPDATE public.workspace_ownership SET organization=NULL,
+              account=(SELECT principal FROM public.organization_onboardings WHERE workspace=${receipt.workspace})
+              WHERE workspace=${receipt.workspace};
+            RAISE EXCEPTION 'organization-only accepted a direct personal ownership write';
+          EXCEPTION WHEN check_violation THEN
+            NULL;
+          END;
+        END
+        $policy$;
+      `]);
+
+      log('organization-only mode passed concurrent onboarding, replay, identity isolation and personal-workspace denial');
+    } else if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
       const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
       await (mode === 'database-queue' ? testDatabaseQueue : testRabbitMq)({
         dir, server, project, token: test.TEST_TOKEN, publicOrigin, ca: await Bun.file(trust).text(),

@@ -36,6 +36,10 @@ test-api: plugin-sources
     cargo build --locked --workspace
     bun tools/sandbox.ts test
 
+test-organization-onboarding: plugin-sources
+    cargo build --locked -p server
+    bun tools/sandbox.ts organization-onboarding
+
 test-rollout previous="": plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rollout {{quote(previous)}}

@@ -3,6 +3,18 @@
 database:
   backend: postgres
 
+# Require organization-owned workspaces. Enable on a fresh database or after
+# all account-owned workspaces have been migrated. The policy persists in
+# PostgreSQL and must match the configuration of every API replica.
+# organization_only: true
+# Optional BFF onboarding. Protect /internal/* at the ingress and use a
+# private 0600 file with a 32-byte random credential encoded as lowercase hex.
+# organization_onboarding_token_file: /run/secrets/organization-onboarding
+# organization_onboarding_identity:
+#   audience: portal-onboarding-audience
+#   client_id: portal-onboarding-client
+#   userinfo_url: https://auth.example.com/oidc/v1/userinfo
+
 # Concurrent provisioning lanes in one worker process. Defaults to 1.
 worker_concurrency: 1
 # Opt in after qualifying the account profile and a staging GitHub Actions exchange.

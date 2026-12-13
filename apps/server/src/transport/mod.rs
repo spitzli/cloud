@@ -14,6 +14,7 @@ mod identity_settings;
 pub mod installation_config;
 pub mod mcp;
 pub mod mcp_delegations;
+pub mod organization_onboarding;
 mod organizations;
 mod project_iam;
 pub mod rpc;

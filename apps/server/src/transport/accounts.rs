@@ -19,14 +19,19 @@ use crate::{
 
 pub(super) type Accounts = (Arc<dyn AccountStore>, Identity);
 
-pub fn router(store: Arc<dyn AccountStore>, identity: Identity) -> Router {
-    Router::new()
-        .route("/v1/account/personal-workspace", post(ensure))
-        .route("/v1/account/register", post(register))
-        .route(
-            "/v1/account/workspaces",
-            get(list).post(super::organizations::create_personal_workspace),
-        )
+pub fn router(store: Arc<dyn AccountStore>, identity: Identity, organization_only: bool) -> Router {
+    let router = if organization_only {
+        Router::new().route("/v1/account/workspaces", get(list))
+    } else {
+        Router::new()
+            .route("/v1/account/personal-workspace", post(ensure))
+            .route("/v1/account/register", post(register))
+            .route(
+                "/v1/account/workspaces",
+                get(list).post(super::organizations::create_personal_workspace),
+            )
+    };
+    router
         .route("/v1/account/workspaces/{workspace}", get(workspace))
         .route(
             "/v1/account/workspaces/{workspace}/projects",

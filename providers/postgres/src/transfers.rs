@@ -101,6 +101,9 @@ impl TransferStore for PostgresStore {
         destination: TransferDestination,
         request_id: &str,
     ) -> Result<Transfer> {
+        if self.organization_only && matches!(destination, TransferDestination::Account(_)) {
+            return Err(FailureCode::NotFound.into());
+        }
         let (workspace, project) = match source {
             TransferSource::Workspace(id) => (Some(id), None),
             TransferSource::Project(id) => (None, Some(id)),
@@ -165,6 +168,12 @@ impl TransferStore for PostgresStore {
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = account(&tx, actor).await?;
         let command = if accept {
+            if self.organization_only && tx.query_opt(
+                "SELECT 1 FROM public.list_resource_transfers($1,0) WHERE destination_kind='account' AND can_accept",
+                &[&id],
+            ).await.map_err(sql_error)?.is_some() {
+                return Err(FailureCode::NotFound.into());
+            }
             if let Some(offer) = tx
                 .query_opt(
                     "SELECT resource_id FROM public.list_resource_transfers($1,0) WHERE kind='project' AND can_accept",

@@ -46,8 +46,29 @@ pub struct IssuedInvitation {
     pub expires_at: i64,
 }
 
+pub struct OrganizationOnboarding<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub slug: &'a str,
+    pub workspace: &'a str,
+    pub project: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct OnboardedOrganization {
+    pub organization: String,
+    pub workspace: String,
+    pub project: String,
+}
+
 #[async_trait::async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn onboard_organization(
+        &self,
+        actor: &AccountActor,
+        input: OrganizationOnboarding<'_>,
+        request_id: &str,
+    ) -> Result<OnboardedOrganization>;
     async fn organizations(
         &self,
         actor: &AccountActor,

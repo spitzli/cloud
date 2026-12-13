@@ -114,6 +114,7 @@ struct ProductIdentity {
     api_clients: Vec<String>,
     mcp: String,
     accounts: Option<AccountIdentityConfig>,
+    onboarding: Option<AccountIdentityConfig>,
     delegated_mcp_client: Option<String>,
     operator_audience: Option<String>,
     staff_accounts: Option<StaffAccountAdmission>,
@@ -246,10 +247,46 @@ impl Identity {
             api_clients: Vec::new(),
             mcp,
             accounts,
+            onboarding: None,
             delegated_mcp_client,
             operator_audience,
             staff_accounts,
         })))
+    }
+
+    pub fn with_onboarding(
+        mut self,
+        profile: Option<AccountIdentityConfig>,
+        operator: Option<&OperatorIdentityConfig>,
+    ) -> anyhow::Result<Self> {
+        if let Some(profile) = &profile {
+            self.0.verifier.validate_profile(profile)?;
+            let overlaps = |value: &str| {
+                value == self.0.api
+                    || value == self.0.mcp
+                    || self
+                        .0
+                        .accounts
+                        .as_ref()
+                        .is_some_and(|p| value == p.audience || value == p.client_id)
+                    || self.0.api_clients.iter().any(|id| id == value)
+                    || self.0.delegated_mcp_client.as_deref() == Some(value)
+                    || operator.is_some_and(|p| value == p.audience || value == p.client_id)
+            };
+            anyhow::ensure!(
+                !overlaps(&profile.audience) && !overlaps(&profile.client_id),
+                "onboarding requires its own client and resource audience"
+            );
+        }
+        Arc::get_mut(&mut self.0)
+            .ok_or_else(|| anyhow::anyhow!("configure onboarding before sharing identity"))?
+            .onboarding = profile;
+        Ok(self)
+    }
+
+    pub(crate) async fn onboarding_account(&self, headers: &HeaderMap) -> Result<AccountActor> {
+        let profile = self.0.onboarding.as_ref().ok_or(FailureCode::Forbidden)?;
+        self.verified_profile(headers, profile, false).await
     }
 
     pub fn with_api_clients(
@@ -367,13 +404,33 @@ impl Identity {
         headers: &HeaderMap,
         registering: bool,
     ) -> Result<AccountActor> {
+        let profile = self.0.accounts.as_ref().ok_or(FailureCode::Forbidden)?;
+        self.verified_profile(headers, profile, !registering).await
+    }
+
+    async fn verified_profile(
+        &self,
+        headers: &HeaderMap,
+        profile: &AccountIdentityConfig,
+        allow_staff: bool,
+    ) -> Result<AccountActor> {
         let verifier = &self.0;
-        let profile = verifier.accounts.as_ref().ok_or(FailureCode::Forbidden)?;
         let auth = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok());
         let token = bearer_token(auth)?;
         let claims = self.verify_token(token, &profile.audience).await?;
+        if self
+            .0
+            .onboarding
+            .as_ref()
+            .is_some_and(|p| p.audience == profile.audience)
+            && !claims
+                .aud
+                .only_resource_and_client(&profile.audience, &profile.client_id)
+        {
+            return Err(FailureCode::Unauthenticated.into());
+        }
         let info = verifier
             .verifier
             .verify_userinfo(profile, token, &claims)
@@ -383,7 +440,7 @@ impl Identity {
             .as_ref()
             .is_some_and(|home| !home.matches(&info))
         {
-            let admitted_staff = !registering
+            let admitted_staff = allow_staff
                 && verifier.staff_accounts.as_ref().is_some_and(|staff| {
                     staff.subjects.contains(&claims.sub) && staff.home.matches(&info)
                 });
@@ -406,7 +463,13 @@ impl Identity {
         let claims = self.0.verifier.verify_token(token, audience).await?;
         let other_resource = [&self.0.api, &self.0.mcp]
             .into_iter()
-            .chain(self.0.accounts.iter().map(|profile| &profile.audience))
+            .chain(
+                self.0
+                    .accounts
+                    .iter()
+                    .chain(&self.0.onboarding)
+                    .map(|profile| &profile.audience),
+            )
             .any(|candidate| candidate != audience && claims.aud.contains(candidate));
         if other_resource
             || self

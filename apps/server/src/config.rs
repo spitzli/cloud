@@ -34,6 +34,9 @@ pub struct Config {
     cache: Option<CacheConfig>,
     pub worker_concurrency: Option<usize>,
     pub accounts: Option<AccountIdentityConfig>,
+    pub organization_only: bool,
+    pub organization_onboarding_identity: Option<AccountIdentityConfig>,
+    pub organization_onboarding_token_file: Option<PathBuf>,
     pub api_clients: Vec<String>,
     pub operator_identity: Option<OperatorIdentityConfig>,
     #[cfg(feature = "zitadel")]
@@ -146,6 +149,19 @@ impl Config {
             validate_source_offer(url)?;
         }
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        anyhow::ensure!(
+            config.organization_onboarding_identity.is_some()
+                == config.organization_onboarding_token_file.is_some(),
+            "configure both organization onboarding identity and token file"
+        );
+        if let Some(token_file) = &mut config.organization_onboarding_token_file {
+            anyhow::ensure!(
+                config.organization_only,
+                "organization onboarding requires organization_only"
+            );
+            *token_file = directory.join(&*token_file);
+        }
+
         #[cfg(feature = "dragonfly")]
         if let Some(CacheConfig::Dragonfly {
             password_file,
@@ -210,8 +226,21 @@ impl Config {
         Ok(config)
     }
 
+    pub fn onboarding_secret(
+        &self,
+    ) -> anyhow::Result<Option<server::transport::organization_onboarding::OnboardingSecret>> {
+        self.organization_onboarding_token_file
+            .as_deref()
+            .map(|path| {
+                let secret = crate::identity_plugins::credential(path)?;
+                server::transport::organization_onboarding::OnboardingSecret::from_secret(&secret)
+            })
+            .transpose()
+    }
+
     pub fn validate_runtime_secrets(self) -> anyhow::Result<()> {
         self.cache()?;
+        self.onboarding_secret()?;
         #[cfg(feature = "rabbitmq")]
         if let Some(EventQueue::Rabbitmq(settings)) = self.event_queue {
             rabbitmq_queue_provider::RabbitMq::open(settings)?;

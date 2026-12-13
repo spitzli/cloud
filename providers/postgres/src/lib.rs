@@ -75,6 +75,7 @@ pub struct PostgresStore {
     max_replicas: u32,
     private_http_provider: Option<String>,
     build_sources: Option<Arc<BuildSources>>,
+    organization_only: bool,
 }
 
 fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
@@ -160,6 +161,7 @@ impl PostgresStore {
             max_replicas: provider::MAX_REPLICAS,
             private_http_provider: None,
             build_sources: None,
+            organization_only: false,
         })
     }
 

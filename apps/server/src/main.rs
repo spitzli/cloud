@@ -655,6 +655,10 @@ async fn run() -> anyhow::Result<()> {
             .with_api_clients(
                 std::mem::take(&mut config.api_clients),
                 config.operator_identity.as_ref(),
+            )?
+            .with_onboarding(
+                config.organization_onboarding_identity.take(),
+                config.operator_identity.as_ref(),
             )?,
         ),
         None => {
@@ -717,6 +721,8 @@ async fn run() -> anyhow::Result<()> {
     let store: Arc<dyn CoreStore> = Arc::new(
         PostgresStore::open(&dsn, offering)
             .await?
+            .with_organization_only(config.organization_only)
+            .await?
             .with_replica_limit(max_replicas)
             .with_private_http(private_http.then(|| instance.clone()))
             .with_build_sources(build_sources),
@@ -736,6 +742,12 @@ async fn run() -> anyhow::Result<()> {
 
     let rest_enabled = env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1");
     let grpc_enabled = env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1");
+    let onboarding_secret = config.onboarding_secret()?;
+    anyhow::ensure!(
+        onboarding_secret.is_none() || (rest_enabled && identity.is_some()),
+        "organization onboarding requires a REST listener and identity issuer"
+    );
+
     anyhow::ensure!(
         !config.workload_exchange
             || (rest_enabled && identity.as_ref().is_some_and(Identity::accounts_enabled)),
@@ -807,11 +819,21 @@ async fn run() -> anyhow::Result<()> {
             );
         }
         if rest_enabled {
+            if let Some(secret) = onboarding_secret {
+                router = router.merge(server::transport::organization_onboarding::router(
+                    store.clone(),
+                    identity.clone(),
+                    secret,
+                ));
+            }
             if identity.accounts_enabled() {
                 router = router
-                    .merge(accounts::router(store.clone(), identity.clone()).layer(
-                        axum::Extension(workload_exchange::Availability(config.workload_exchange)),
-                    ))
+                    .merge(
+                        accounts::router(store.clone(), identity.clone(), config.organization_only)
+                            .layer(axum::Extension(workload_exchange::Availability(
+                                config.workload_exchange,
+                            ))),
+                    )
                     .merge(file_areas::router(store.clone(), identity.clone()));
                 #[cfg(feature = "file-storage")]
                 if let Some(secrets) = config.file_secret_dir.take() {

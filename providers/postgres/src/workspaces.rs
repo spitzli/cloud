@@ -47,6 +47,9 @@ impl WorkspaceStore for PostgresStore {
         account: &AccountActor,
         request_id: &str,
     ) -> Result<PersonalWorkspace> {
+        if self.organization_only {
+            return Err(FailureCode::NotFound.into());
+        }
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         if let Some(principal) =

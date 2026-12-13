@@ -101,8 +101,116 @@ fn mutation(result: Option<i32>, conflict: &'static str) -> Result<()> {
     }
 }
 
+impl PostgresStore {
+    pub async fn with_organization_only(mut self, enabled: bool) -> anyhow::Result<Self> {
+        let client = self.pool.get().await?;
+        let row = client
+            .query_one(
+                "SELECT public.verify_workspace_ownership_policy($1)",
+                &[&enabled],
+            )
+            .await?;
+        anyhow::ensure!(
+            row.get::<_, bool>(0),
+            "workspace ownership policy differs from configuration or personal workspaces already exist"
+        );
+        self.organization_only = enabled;
+        Ok(self)
+    }
+}
+
 #[async_trait::async_trait]
 impl OrganizationStore for PostgresStore {
+    async fn onboard_organization(
+        &self,
+        actor: &AccountActor,
+        input: OrganizationOnboarding<'_>,
+        request_id: &str,
+    ) -> Result<OnboardedOrganization> {
+        if !self.organization_only {
+            return Err(FailureCode::NotFound.into());
+        }
+        if !(16..=128).contains(&input.key.len())
+            || !input
+                .key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(Error::invalid("operationKey"));
+        }
+        let org_name = name(input.name)?;
+        let org_slug = slug(input.slug)?;
+        let workspace_name = name(input.workspace)?;
+        let project_name = name(input.project)?;
+        if project_name.chars().count() > 80 {
+            return Err(Error::invalid("project"));
+        }
+        let email = actor
+            .email()
+            .and_then(normalized_email)
+            .ok_or(FailureCode::Forbidden)?;
+        let mut hash = Sha256::new();
+        for field in [org_name, org_slug, workspace_name, project_name] {
+            hash.update((field.len() as u32).to_be_bytes());
+            hash.update(field);
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        let mut client = self.pool.get().await.map_err(pool_error)?;
+        let allocation = client.transaction().await.map_err(sql_error)?;
+        let [principal, org, workspace, project] = snowflake::reserve(&allocation).await?;
+        allocation.commit().await.map_err(sql_error)?;
+        let tx = client.transaction().await.map_err(sql_error)?;
+        PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
+        let row = tx
+            .query_opt(
+                "SELECT * FROM public.onboard_organization($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                &[
+                    &principal,
+                    &org,
+                    &workspace,
+                    &project,
+                    &input.key,
+                    &&digest[..],
+                    &org_name,
+                    &org_slug,
+                    &workspace_name,
+                    &project_name,
+                    &email,
+                    &request_id,
+                ],
+            )
+            .await
+            .map_err(sql_error)?
+            .ok_or(FailureCode::NotFound)?;
+        let status: i32 = row.try_get(0).map_err(sql_error)?;
+        if let Some(field) = match status {
+            -2 => Some("onboardingRecovery"),
+            -1 => Some("slug"),
+            0 => Some("operationKey"),
+            _ => None,
+        } {
+            return Err(Error {
+                code: FailureCode::IdempotencyConflict,
+                field: Some(field),
+            });
+        }
+        let result = OnboardedOrganization {
+            organization: row.try_get::<_, i64>(1).map_err(sql_error)?.to_string(),
+            workspace: row.try_get::<_, i64>(2).map_err(sql_error)?.to_string(),
+            project: row.try_get::<_, i64>(3).map_err(sql_error)?.to_string(),
+        };
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            organization = result.organization,
+            workspace = result.workspace,
+            project = result.project,
+            request_id,
+            replay = (status == 2),
+            "organization onboarding recorded"
+        );
+        Ok(result)
+    }
+
     async fn organizations(
         &self,
         actor: &AccountActor,
@@ -246,6 +354,9 @@ impl OrganizationStore for PostgresStore {
         workspace_name: &str,
         request_id: &str,
     ) -> Result<OwnedWorkspace> {
+        if self.organization_only && organization.is_none() {
+            return Err(FailureCode::NotFound.into());
+        }
         let name = name(workspace_name)?;
         let id = snowflake::next_detached(&self.pool).await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
