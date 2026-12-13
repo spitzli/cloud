@@ -12,6 +12,125 @@ const ACCOUNT_ACTION: &str = "account.workspaces";
 
 #[async_trait::async_trait]
 impl IamPolicyStore for PostgresStore {
+    async fn list_custom_roles(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+    ) -> Result<Vec<CustomIamRole>> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        if tx
+            .query_opt(
+                "SELECT revision FROM public.iam_get_policy($1,$2,'allow')",
+                &[&target.scope.path(), &target.resource],
+            )
+            .await
+            .map_err(sql_error)?
+            .is_none()
+        {
+            return Err(FailureCode::NotFound.into());
+        }
+        tx.query(
+            "SELECT * FROM public.iam_custom_roles_for($1,$2,false)",
+            &[&target.scope.path(), &target.resource],
+        )
+        .await
+        .map_err(sql_error)?
+        .into_iter()
+        .map(|row| {
+            Ok(CustomIamRole {
+                id: row.try_get(0).map_err(sql_error)?,
+                title: row.try_get(1).map_err(sql_error)?,
+                revision: row.try_get(2).map_err(sql_error)?,
+                disabled: row.try_get(3).map_err(sql_error)?,
+                permissions: row.try_get(4).map_err(sql_error)?,
+            })
+        })
+        .collect()
+    }
+
+    async fn write_custom_role(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+        mut change: CustomRoleChange,
+        request_id: &str,
+    ) -> Result<CustomIamRole> {
+        change.title = change.title.trim().to_owned();
+        if !(1..=100).contains(&change.title.chars().count())
+            || change.title.chars().any(char::is_control)
+        {
+            return Err(Error::invalid("title"));
+        }
+        change.permissions.sort_unstable();
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let (id, position) = match change.id {
+            None if change.expected == 0 && !change.disabled => {
+                let position = crate::snowflake::next(&tx).await?;
+                (format!("custom.{position}"), position)
+            }
+            Some(id)
+                if change.expected > 0
+                    && id
+                        .strip_prefix("custom.")
+                        .and_then(wire::id::parse)
+                        .is_some() =>
+            {
+                (id, 0)
+            }
+            _ => return Err(Error::invalid("role")),
+        };
+        let revision: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_write_custom_role($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                &[
+                    &target.scope.path(),
+                    &target.resource,
+                    &id,
+                    &position,
+                    &change.expected,
+                    &change.title,
+                    &change.permissions,
+                    &change.disabled,
+                    &request_id,
+                ],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let revision = match revision {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(-1) => return Err(FailureCode::StaleGeneration.into()),
+            Some(-2) => return Err(Error::invalid("permissions")),
+            Some(revision) => revision,
+        };
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            actor,
+            scope = target.scope.path(),
+            resource = target.resource,
+            role = id,
+            revision,
+            request_id,
+            "Custom IAM role changed"
+        );
+        Ok(CustomIamRole {
+            id,
+            title: change.title,
+            permissions: change.permissions,
+            revision,
+            disabled: change.disabled,
+        })
+    }
+
     async fn get_project_tags(&self, account: &AccountActor, project: i64) -> Result<ProjectTags> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -340,13 +459,13 @@ impl IamPolicyStore for PostgresStore {
             .query(
                 "SELECT r.id,r.title,array_agg(p.permission ORDER BY p.position)
              FROM public.iam_roles r JOIN public.iam_role_permissions p ON p.role=r.id
-             WHERE r.id<>'owner' AND (r.scope='workspace' OR ($1 AND r.scope='project'))
+             WHERE r.release_owned AND r.id<>'owner' AND (r.scope='workspace' OR ($1 AND r.scope='project'))
              GROUP BY r.id ORDER BY r.position",
                 &[&(target.scope == PolicyScope::Project)],
             )
             .await
             .map_err(sql_error)?;
-        let roles = rows
+        let mut roles = rows
             .into_iter()
             .map(|row| {
                 Ok(GrantableRole {
@@ -356,6 +475,20 @@ impl IamPolicyStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        for row in tx
+            .query(
+                "SELECT * FROM public.iam_custom_roles_for($1,$2,true)",
+                &[&target.scope.path(), &target.resource],
+            )
+            .await
+            .map_err(sql_error)?
+        {
+            roles.push(GrantableRole {
+                id: row.try_get(0).map_err(sql_error)?,
+                title: row.try_get(1).map_err(sql_error)?,
+                permissions: row.try_get(4).map_err(sql_error)?,
+            });
+        }
         let permissions = iam::workspace_permissions().map(str::to_owned).collect();
         Ok(PolicyOptions { roles, permissions })
     }
@@ -427,8 +560,15 @@ impl IamPolicyStore for PostgresStore {
             )
             .await
             .map_err(|error| {
-                if error.as_db_error().and_then(|db| db.constraint())
-                    == Some("iam_binding_group_scope")
+                if error
+                    .as_db_error()
+                    .and_then(|db| db.constraint())
+                    .is_some_and(|constraint| {
+                        matches!(
+                            constraint,
+                            "iam_binding_group_scope" | "iam_binding_custom_role_scope"
+                        )
+                    })
                 {
                     Error::invalid("bindings")
                 } else {
@@ -461,13 +601,13 @@ impl IamPolicyStore for PostgresStore {
         })
     }
 
-    async fn test_iam_permissions(
+    async fn explain_iam_permissions(
         &self,
         account: &AccountActor,
         project: i64,
         mut permissions: Vec<String>,
-    ) -> Result<Vec<String>> {
-        if permissions.len() > 32 {
+    ) -> Result<Vec<PermissionDecision>> {
+        if permissions.len() > 32 || permissions.iter().any(|permission| permission.len() > 128) {
             return Err(Error::invalid("permissions"));
         }
         let mut connection = self.pool.get().await.map_err(pool_error)?;
@@ -475,30 +615,60 @@ impl IamPolicyStore for PostgresStore {
         let project = Project(project);
         let principal =
             match Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, Some(&project)).await {
-                Ok(Some(principal)) => principal,
-                Ok(None) => return Ok(Vec::new()),
-                Err(error) if error.code == FailureCode::Forbidden => return Ok(Vec::new()),
+                Ok(principal) => principal,
+                Err(error) if error.code == FailureCode::Forbidden => None,
                 Err(error) => return Err(error),
             };
-        tx.query_opt(
-            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
-            &[&project.0],
-        )
-        .await
-        .map_err(sql_error)?;
-        let mut allowed = Vec::new();
+        if principal.is_some() {
+            tx.query_opt(
+                "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+                &[&project.0],
+            )
+            .await
+            .map_err(sql_error)?;
+        }
         permissions.sort_unstable();
         permissions.dedup();
-        for action in permissions {
-            if !iam::workspace_permissions().any(|known| known == action) {
-                continue;
-            }
-            match self.authorize(&tx, principal, &project, &action).await {
-                Ok(()) => allowed.push(action),
-                Err(error) if error.code == FailureCode::Forbidden => {}
-                Err(error) => return Err(error),
-            }
+        let mut decisions = Vec::new();
+        for permission in permissions {
+            let reason = if !iam::workspace_permissions().any(|known| known == permission) {
+                PermissionReason::UnsupportedPermission
+            } else if let Some(principal) = principal {
+                match self.authorize(&tx, principal, &project, &permission).await {
+                    Ok(()) => PermissionReason::Allowed,
+                    Err(error)
+                        if error.code == FailureCode::Forbidden
+                            && error.field == Some("iamDeny") =>
+                    {
+                        PermissionReason::DenyPolicy
+                    }
+                    Err(error) if error.code == FailureCode::Forbidden => PermissionReason::NoGrant,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                PermissionReason::NoGrant
+            };
+            decisions.push(PermissionDecision {
+                permission,
+                allowed: matches!(reason, PermissionReason::Allowed),
+                reason,
+            });
         }
-        Ok(allowed)
+        Ok(decisions)
+    }
+
+    async fn test_iam_permissions(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        permissions: Vec<String>,
+    ) -> Result<Vec<String>> {
+        Ok(self
+            .explain_iam_permissions(account, project, permissions)
+            .await?
+            .into_iter()
+            .filter(|decision| decision.allowed)
+            .map(|decision| decision.permission)
+            .collect())
     }
 }

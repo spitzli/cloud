@@ -440,7 +440,7 @@ test("policy editor sends its ETag and rejects stale or cross-origin form submis
       permissions: ["apps.deploy"],
     });
     if (path.endsWith("iam-deny-policy")) return Response.json({ etag: "projects-123-deny-0", bindings: [] });
-    if (path.endsWith("iam-inherited-policies")) return Response.json([]);
+    if (path.endsWith("iam-inherited-policies") || path.endsWith("iam-roles")) return Response.json([]);
     return Response.json(allow);
   };
   const expired = () => new Response(null, { status: 401 });

@@ -1,4 +1,8 @@
 import { asRecord } from '../tests/client';
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { iamClient } from '../packages/client/src/iam';
 
 type Fixture = {
   firstOrigin: string;
@@ -86,6 +90,10 @@ export async function testOrganizations(ctx: Fixture) {
   const principal = key(ctx.sql("SELECT principal FROM identities WHERE subject='workspace-second'"));
   const memberGrant = { principal, grant: 'project.deployer' };
   const org = await result(await call(orgPolicy, ctx.ownerAccount), 200, 'read organization policy');
+  const sdk = iamClient(ctx.secondOrigin, {accessToken: () => ctx.ownerAccount});
+  if ((await sdk.getIamPolicy({scope:'organizations', id:first})).etag !== org.etag) {
+    throw new Error('SDK policy ETag disagrees across replicas');
+  }
   await result(await call(`${orgs}/${second}/iam-policy`, ctx.ownerAccount), 404, 'member cannot read foreign policy');
   await result(await call(orgPolicy, ctx.ownerAccount, 'PUT', {
     etag:org.etag, bindings: [{principal, grant:'owner'}],
@@ -123,6 +131,14 @@ export async function testOrganizations(ctx: Fixture) {
   }), 200, 'inherited workspace Deny');
   const after = await result(await call(effective, ctx.memberAccount, 'POST', actions, ctx.secondOrigin), 200, 'Deny overrides direct and inherited Allow');
   if (JSON.stringify(after.permissions)!=='[]') throw new Error('Deny lost against Allow');
+  const explanation = await result(await call(`/v1/account/projects/${teamProject}/explain-iam-access`,
+    ctx.memberAccount,'POST',{permissions:['apps.deploy','apps.delete']},ctx.secondOrigin),200,'explain active decision');
+  if (!Array.isArray(explanation.decisions) ||
+      !explanation.decisions.some(item => asRecord(item).permission==='apps.deploy' && asRecord(item).reason==='deny_policy') ||
+      !explanation.decisions.some(item => asRecord(item).permission==='apps.delete' && asRecord(item).reason==='no_grant')) {
+    throw new Error('IAM explanation did not distinguish Deny from an absent Allow');
+  }
+
   const hidden = await result(await call(policyProjects, ctx.memberAccount, 'GET', undefined, ctx.secondOrigin),
     200, 'Deny also filters project discovery');
   if (listIds(hidden.items).length !== 0 || hidden.nextCursor !== undefined) throw new Error('Deny leaked a project in discovery');
@@ -153,6 +169,31 @@ export async function testOrganizations(ctx: Fixture) {
     'project-only access does not expose its workspace catalog');
   const policyAudit = ctx.sql(`SELECT count(*) FROM iam_policy_audit WHERE resource IN (${first},${organizationWorkspace},${teamProject},${personalProject})`);
   if (Number(policyAudit)!==6) throw new Error(`Unexpected IAM policy audit count: ${policyAudit}`);
+  const rolesPath = `${orgs}/${first}/iam-roles`;
+  const custom = await result(await call(rolesPath,ctx.ownerAccount,'POST',{
+    title:'Deployment tester', permissions:['apps.delete'],
+  }),201,'create an organization custom role');
+  const customId = String(custom.id);
+  if (!/^custom\.[1-9][0-9]{0,18}$/.test(customId)) throw new Error('invalid custom role ID');
+  const source = await result(await call(orgPolicy,ctx.ownerAccount),200,'read active policy for custom role');
+  await result(await call(personalPolicy,ctx.ownerAccount,'PUT',{
+    etag:(await result(await call(personalPolicy,ctx.ownerAccount),200,'read personal policy before custom role attempt')).etag,
+    bindings:[{principal,grant:customId}],
+  }),400,'custom role cannot cross its owning organization');
+  await result(await call(orgPolicy,ctx.ownerAccount,'PUT',{
+    etag:source.etag, bindings:[{principal,grant:'viewer'},{principal,grant:customId}],
+  }),200,'bind custom role on organization');
+  const customEffective = await result(await call(effective,ctx.memberAccount,'POST',actions,ctx.secondOrigin),200,'effective custom role');
+  if (!Array.isArray(customEffective.permissions) || !customEffective.permissions.includes('apps.delete')) {
+    throw new Error('custom role did not grant its own permission');
+  }
+  await result(await call(rolesPath+'/'+customId,ctx.ownerAccount,'PUT',{
+    title:custom.title, permissions:[], disabled:true, revision:custom.revision,
+  }),200,'disable custom role');
+  const customRevoked = await result(await call(effective,ctx.memberAccount,'POST',actions,ctx.secondOrigin),200,'disabled role revoke visible');
+  if (!Array.isArray(customRevoked.permissions) || customRevoked.permissions.includes('apps.delete')) {
+    throw new Error('disabled custom role still grants permissions');
+  }
   const groups = `${orgs}/${first}/iam-groups`;
   const group = await result(await call(groups, ctx.ownerAccount,'POST',{name:'Operators'}), 201, 'create an IAM group');
   const groupId = key(group.id);
@@ -186,7 +227,26 @@ export async function testOrganizations(ctx: Fixture) {
     403, 'organization offboarding removes all related policy grants');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct),
     200, 'organization offboarding preserves access to a different root');
-  console.log('sandbox: hierarchical IAM, ETag race, expiry, Deny precedence, offboarding and project-only access passed');
+  const directory = mkdtempSync(resolve(tmpdir(), 'spitzli-iam-cli-'));
+  const tokenFile = resolve(directory, 'account.token');
+  try {
+    writeFileSync(tokenFile, ctx.memberAccount, { mode: 0o600 });
+    // The test issuer must stay able to answer the Core UserInfo request.
+    const child = Bun.spawn([
+      resolve('target/debug/spitzli'), '--endpoint', ctx.secondOrigin, '--token-file', tokenFile,
+      '--output', 'json', 'iam', 'explain', personalProject, 'apps.read', 'apps.delete',
+    ], { stdout: 'pipe', stderr: 'pipe' });
+    const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    if (exit !== 0) throw new Error(`CLI IAM explanation failed with exit code ${exit}`);
+    const decisions = asRecord(JSON.parse(stdout)).decisions;
+    if (!Array.isArray(decisions) || !decisions.some(item => asRecord(item).permission === 'apps.read' && asRecord(item).allowed === true)) {
+      throw new Error('CLI IAM explanation returned the wrong decision');
+    }
+  } finally {
+    unlinkSync(tokenFile);
+    rmdirSync(directory);
+  }
+  console.log('sandbox: hierarchical IAM, ETags, Conditions, Deny, groups, custom roles, SDK and CLI passed');
   const adminCount = ctx.sql(`SELECT count(*) FROM organization_audit WHERE organization=${first} AND request_id IS NOT NULL`);
   if (Number(adminCount) < 4) throw new Error('Organization audit was incomplete');
 }

@@ -110,10 +110,43 @@ pub struct InheritedPolicy {
 }
 
 #[derive(Serialize)]
+pub struct CustomIamRole {
+    pub id: String,
+    pub title: String,
+    pub permissions: Vec<String>,
+    pub revision: i64,
+    pub disabled: bool,
+}
+
+pub struct CustomRoleChange {
+    pub id: Option<String>,
+    pub expected: i64,
+    pub title: String,
+    pub permissions: Vec<String>,
+    pub disabled: bool,
+}
+
+#[derive(Serialize)]
 pub struct GrantableRole {
     pub id: String,
     pub title: String,
     pub permissions: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionReason {
+    Allowed,
+    DenyPolicy,
+    NoGrant,
+    UnsupportedPermission,
+}
+
+#[derive(Serialize)]
+pub struct PermissionDecision {
+    pub permission: String,
+    pub allowed: bool,
+    pub reason: PermissionReason,
 }
 
 #[derive(Serialize)]
@@ -136,6 +169,20 @@ pub fn group_etag(org: i64, group: i64, revision: i64) -> String {
 
 #[async_trait::async_trait]
 pub trait IamPolicyStore: Send + Sync {
+    async fn list_custom_roles(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+    ) -> Result<Vec<CustomIamRole>>;
+
+    async fn write_custom_role(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+        change: CustomRoleChange,
+        request_id: &str,
+    ) -> Result<CustomIamRole>;
+
     async fn get_project_tags(&self, account: &AccountActor, project: i64) -> Result<ProjectTags>;
 
     async fn set_project_tags(
@@ -200,6 +247,13 @@ pub trait IamPolicyStore: Send + Sync {
         bindings: Vec<Binding>,
         request_id: &str,
     ) -> Result<Policy>;
+
+    async fn explain_iam_permissions(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        permissions: Vec<String>,
+    ) -> Result<Vec<PermissionDecision>>;
 
     async fn test_iam_permissions(
         &self,

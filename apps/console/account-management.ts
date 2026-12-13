@@ -4,7 +4,7 @@ import {
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { fail, go, id } from "./view.js";
-import type { IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
+import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type Entity = { id: string };
@@ -264,11 +264,28 @@ export async function accountManagement(
     const target = policyTarget();
     const prefix = `${API}/${target.scope}/${target.id}`;
     const home = `/account/${target.scope}/${target.id}`;
-    const [allow, deny, options, inherited] = await Promise.all([
+    const [allow, deny, options, inherited, roles] = await Promise.all([
       get<IamPolicy>(prefix + "/iam-policy"), get<IamPolicy>(prefix + "/iam-deny-policy"),
       get<IamOptions>(prefix + "/iam-options"), get<InheritedIamPolicy[]>(prefix + "/iam-inherited-policies"),
+      get<CustomIamRole[]>(prefix + "/iam-roles"),
     ]);
-    return iamPoliciesView(home + "/iam-policies", target.scope === "organizations" ? home : home + "/iam", allow, deny, options, inherited);
+    return iamPoliciesView(home + "/iam-policies", target.scope === "organizations" ? home : home + "/iam", allow, deny, options, inherited, roles);
+  }
+
+  async function customRoleAction(form: FormData): Promise<Response> {
+    const target = policyTarget();
+    const prefix = `${API}/${target.scope}/${target.id}/iam-roles`;
+    const back = `/account/${target.scope}/${target.id}/iam-policies`;
+    const title = field(form, "title", 100);
+    const permissions = form.getAll("permission");
+    if (!permissions.every((permission): permission is string => typeof permission === "string")) return invalid();
+    if (parts.length === 5 && command === "new") return change(prefix, "POST", back, { title, permissions });
+    if (parts.length !== 6 || !command || !/^custom\.[1-9][0-9]{0,18}$/.test(command)) return invalid();
+    const disabled = parts[5] === "disable";
+    if (!disabled && parts[5] !== "update") return invalid();
+    return change(prefix + "/" + command, "PUT", back, {
+      revision: revision(form), title, permissions: disabled ? [] : permissions, disabled,
+    });
   }
 
   async function policyAction(form: FormData): Promise<Response> {
@@ -341,7 +358,9 @@ export async function accountManagement(
     if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return invalid();
     const form = await request.formData().catch(invalid);
     if (invitation) return await accept(invitation, form);
-    if (action === "iam-policies") return await policyAction(form);
+    if (action === "iam-policies") {
+      return actor === "custom-roles" ? await customRoleAction(form) : await policyAction(form);
+    }
     if (parts.length === 3 && scope === "projects" && action === "iam-tags") {
       const project = routeId(resource);
       const input = form.get("tags");

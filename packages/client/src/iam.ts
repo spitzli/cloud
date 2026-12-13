@@ -16,6 +16,12 @@ export type ProjectIamTags = { etag: string; tags: Record<string, string> };
 export type IamPolicy = { etag: string; bindings: IamBinding[] };
 export type InheritedIamPolicy = { scope: IamResource['scope']; resourceId: string; effect: IamEffect; policy: IamPolicy };
 export type IamProjects = { items: { id: string; name?: string; icon: string }[]; nextCursor?: string };
+export type PermissionDecision = {
+  permission: string;
+  allowed: boolean;
+  reason: 'allowed' | 'deny_policy' | 'no_grant' | 'unsupported_permission';
+};
+export type CustomIamRole = { id: string; title: string; permissions: string[]; revision: number; disabled: boolean };
 export type IamGroup = { id: string; name: string; etag: string; members: string[] };
 export type IamGroups = { items: IamGroup[]; nextCursor?: string };
 export type IamOptions = {
@@ -65,6 +71,13 @@ export function iamClient(baseUrl: string, options: {
   const path = (effect: IamEffect) => effect === 'deny' ? 'iam-deny-policy' : 'iam-policy';
   const groups = (organization: string) => `/v1/account/organizations/${decimal(organization)}/iam-groups`;
   return {
+    listCustomRoles: (target: IamResource, signal?: AbortSignal) =>
+      send<CustomIamRole[]>(resourcePath(target, 'iam-roles'), 'GET', undefined, signal),
+    createCustomRole: (target: IamResource, definition: Pick<CustomIamRole, 'title' | 'permissions'>, signal?: AbortSignal) =>
+      send<CustomIamRole>(resourcePath(target, 'iam-roles'), 'POST', definition, signal),
+    updateCustomRole: (target: IamResource, role: CustomIamRole, signal?: AbortSignal) =>
+      send<CustomIamRole>(resourcePath(target, 'iam-roles/custom.' + decimal(role.id.replace(/^custom\./, ''))),
+        'PUT', { title: role.title, permissions: role.permissions, disabled: role.disabled, revision: role.revision }, signal),
     getProjectTags: (project: string, signal?: AbortSignal) =>
       send<ProjectIamTags>(resourcePath({ scope: 'projects', id: project }, 'iam-tags'), 'GET', undefined, signal),
     setProjectTags: (project: string, replacement: ProjectIamTags, signal?: AbortSignal) =>
@@ -85,6 +98,8 @@ export function iamClient(baseUrl: string, options: {
       send<IamPolicy>(resourcePath(target, path(effect)), 'GET', undefined, signal),
     setIamPolicy: (target: IamResource, replacement: IamPolicy, effect: IamEffect = 'allow', signal?: AbortSignal) =>
       send<IamPolicy>(resourcePath(target, path(effect)), 'PUT', replacement, signal),
+    explainIamAccess: (project: string, permissions: string[], signal?: AbortSignal) =>
+      send<{ decisions: PermissionDecision[] }>(resourcePath({ scope: 'projects', id: project }, 'explain-iam-access'), 'POST', { permissions }, signal),
     testIamPermissions: (project: string, permissions: string[], signal?: AbortSignal) =>
       send<{ permissions: string[] }>(resourcePath({ scope: 'projects', id: project }, 'test-iam-permissions'), 'POST', { permissions }, signal),
   };

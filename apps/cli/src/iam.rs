@@ -25,18 +25,22 @@ pub struct Target {
 }
 
 impl Target {
-    fn path(&self) -> String {
+    fn resource_path(&self) -> String {
         let scope = match self.scope {
             Scope::Organizations => "organizations",
             Scope::Workspaces => "workspaces",
             Scope::Projects => "projects",
         };
+        format!("/v1/account/{scope}/{}", self.id)
+    }
+
+    fn path(&self) -> String {
         let policy = if self.deny {
             "iam-deny-policy"
         } else {
             "iam-policy"
         };
-        format!("/v1/account/{scope}/{}/{policy}", self.id)
+        format!("{}/{policy}", self.resource_path())
     }
 }
 
@@ -73,6 +77,31 @@ pub enum Command {
         #[arg(value_parser = crate::resource_id)]
         group: String,
         file: PathBuf,
+    },
+    /// List custom roles defined on this resource.
+    Roles {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Create a custom role using a JSON definition.
+    CreateRole {
+        #[command(flatten)]
+        target: Target,
+        file: PathBuf,
+    },
+    /// Update or disable a custom IAM role using a JSON definition and revision.
+    UpdateRole {
+        #[command(flatten)]
+        target: Target,
+        role: String,
+        file: PathBuf,
+    },
+    /// Explain the signed-in account's effective project permissions.
+    Explain {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+        #[arg(required = true, num_args = 1..=32)]
+        permissions: Vec<String>,
     },
     /// Read a project's authorization tags and their ETag.
     Tags {
@@ -149,6 +178,37 @@ impl Command {
                     "/v1/account/organizations/{organization}/iam-groups/{group}"
                 ))?)
                 .json(&read_document(file)?),
+            Self::Roles { target } => {
+                ensure!(!target.deny, "--deny is only valid for policy commands");
+                client.get(origin.join(&format!("{}/iam-roles", target.resource_path()))?)
+            }
+            Self::CreateRole { target, file } => {
+                ensure!(!target.deny, "--deny is only valid for policy commands");
+                client
+                    .post(origin.join(&format!("{}/iam-roles", target.resource_path()))?)
+                    .json(&read_document(file)?)
+            }
+            Self::UpdateRole { target, role, file } => {
+                ensure!(!target.deny, "--deny is only valid for policy commands");
+                let id = role
+                    .strip_prefix("custom.")
+                    .context("expected a custom role ID")?;
+                let id = crate::resource_id(id).map_err(anyhow::Error::msg)?;
+                client
+                    .put(
+                        origin
+                            .join(&format!("{}/iam-roles/custom.{id}", target.resource_path()))?,
+                    )
+                    .json(&read_document(file)?)
+            }
+            Self::Explain {
+                project,
+                permissions,
+            } => client
+                .post(origin.join(&format!(
+                    "/v1/account/projects/{project}/explain-iam-access"
+                ))?)
+                .json(&serde_json::json!({"permissions":permissions})),
             Self::Tags { project } => {
                 client.get(origin.join(&format!("/v1/account/projects/{project}/iam-tags"))?)
             }

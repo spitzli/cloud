@@ -21,6 +21,18 @@ use crate::{
 pub(super) fn router() -> Router<Accounts> {
     Router::new()
         .route(
+            "/v1/account/projects/{project}/explain-iam-access",
+            post(explain),
+        )
+        .route(
+            "/v1/account/{scope}/{resource}/iam-roles",
+            get(custom_roles).post(create_custom_role),
+        )
+        .route(
+            "/v1/account/{scope}/{resource}/iam-roles/{role}",
+            axum::routing::put(update_custom_role),
+        )
+        .route(
             "/v1/account/projects/{project}/iam-tags",
             get(get_tags).put(set_tags),
         )
@@ -341,4 +353,108 @@ async fn set_tags(
         ).into_response()),
         Err(error) => Err(HttpError(error)),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomRoleInput {
+    title: String,
+    permissions: Vec<String>,
+    revision: Option<i64>,
+    #[serde(default)]
+    disabled: bool,
+}
+
+async fn custom_roles(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, resource)): Path<(String, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let target = target(&scope, &resource, PolicyEffect::Allow)?;
+    Ok((
+        [("cache-control", "no-store")],
+        Json(store.list_custom_roles(&account, target).await?),
+    ))
+}
+
+async fn create_custom_role(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, resource)): Path<(String, String)>,
+    Json(input): Json<CustomRoleInput>,
+) -> HttpResult<Response> {
+    change_custom_role(
+        state,
+        headers,
+        target(&scope, &resource, PolicyEffect::Allow)?,
+        None,
+        input,
+    )
+    .await
+}
+
+async fn update_custom_role(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, resource, role)): Path<(String, String, String)>,
+    Json(input): Json<CustomRoleInput>,
+) -> HttpResult<Response> {
+    change_custom_role(
+        state,
+        headers,
+        target(&scope, &resource, PolicyEffect::Allow)?,
+        Some(role),
+        input,
+    )
+    .await
+}
+
+async fn change_custom_role(
+    (store, identity): Accounts,
+    headers: HeaderMap,
+    target: PolicyTarget,
+    role: Option<String>,
+    input: CustomRoleInput,
+) -> HttpResult<Response> {
+    use crate::storage::iam_policies::CustomRoleChange;
+    let account = identity.account(&headers).await?;
+    let request_id = request_id()?;
+    let status = if role.is_none() {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let change = CustomRoleChange {
+        id: role,
+        expected: input.revision.unwrap_or(0),
+        title: input.title,
+        permissions: input.permissions,
+        disabled: input.disabled,
+    };
+    match store.write_custom_role(&account,target,change,&request_id).await {
+        Ok(role) => Ok((status,[("cache-control","no-store".to_owned()),("x-request-id",request_id)],Json(role)).into_response()),
+        Err(error) if error.code==FailureCode::StaleGeneration => Ok((
+            StatusCode::CONFLICT,
+            [("cache-control","no-store".to_owned()),("content-type","application/problem+json".to_owned()),("x-request-id",request_id)],
+            Json(json!({"type":"about:blank","title":"IAM role revision conflict","status":409,"failure":error.wire()})),
+        ).into_response()),
+        Err(error) => Err(HttpError(error)),
+    }
+}
+
+async fn explain(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(body): Json<TestPermissions>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let decisions = store
+        .explain_iam_permissions(&account, workspace_id(&project)?, body.permissions)
+        .await?;
+    Ok((
+        [("cache-control", "no-store")],
+        Json(json!({"decisions":decisions})),
+    ))
 }

@@ -246,7 +246,7 @@ impl PostgresStore {
         principal: i64,
         project: &Project,
         action: &str,
-    ) -> Result<Vec<String>> {
+    ) -> Result<(Vec<String>, bool)> {
         let locked: bool = tx
             .query_one(
                 "SELECT public.iam_lock_project_policies($1,$2)",
@@ -261,22 +261,29 @@ impl PostgresStore {
         }
         let rows = tx
             .query(
-                "SELECT role,denial FROM public.iam_effective_project($1,$2)",
-                &[&project.0, &principal],
+                "SELECT role,denial,custom_granted FROM public.iam_resolve_project_action($1,$2,$3)",
+                &[&project.0, &principal, &action],
             )
             .await
             .map_err(sql_error)?;
         let mut roles = Vec::new();
+        let mut custom_granted = false;
         for row in rows {
             let denial: Option<&str> = row.try_get(1).map_err(sql_error)?;
             if denial == Some(action) {
-                return Err(w::FailureCode::Forbidden.into());
+                return Err(Error {
+                    code: w::FailureCode::Forbidden,
+                    field: Some("iamDeny"),
+                });
             }
-            if let Some(role) = row.try_get::<_, Option<String>>(0).map_err(sql_error)? {
+            if let Some(role) = row.try_get::<_, Option<String>>(0).map_err(sql_error)?
+                && !role.starts_with("custom.")
+            {
                 roles.push(role);
             }
+            custom_granted |= row.try_get::<_, bool>(2).map_err(sql_error)?;
         }
-        Ok(roles)
+        Ok((roles, custom_granted))
     }
 
     async fn authorize(
@@ -286,7 +293,8 @@ impl PostgresStore {
         project: &Project,
         action: &str,
     ) -> Result<()> {
-        let inherited = Self::resolve_project_policy(db, principal, project, action).await?;
+        let (inherited, mut custom_granted) =
+            Self::resolve_project_policy(db, principal, project, action).await?;
         // The project_roles CHECK restricts project.* roles to managed principal grants.
         let rows = db
             .query(
@@ -315,7 +323,6 @@ impl PostgresStore {
             .await
             .map_err(sql_error)?;
         let mut roles: Vec<&str> = inherited.iter().map(String::as_str).collect();
-        let mut custom_granted = false;
         for row in &rows {
             if let Some(role) = row.try_get::<_, Option<&str>>(0).map_err(sql_error)? {
                 if !known_role(role) {

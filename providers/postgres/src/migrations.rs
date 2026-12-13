@@ -265,6 +265,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "iam_tags",
         sql: include_str!("../migrations/0052_iam_tags.sql"),
     },
+    Migration {
+        version: 53,
+        name: "iam_custom_roles",
+        sql: include_str!("../migrations/0053_iam_custom_roles.sql"),
+    },
 ];
 
 impl Migration {

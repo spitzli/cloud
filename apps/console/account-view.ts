@@ -1,5 +1,5 @@
 import { escaping as e, id, page } from "./view.js";
-import type { IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
+import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 
 export type Page<T> = { items: T[]; nextCursor?: string };
@@ -244,7 +244,7 @@ export function projectIamView(project: string, grants: Page<Member> & { workspa
     ? ` <a href="/account/projects/${project}/iam-policies">Richtlinien verwalten</a>` : ""}<section><h2>Direkte Projektrollen</h2><p>Weitere Zugriffe können durch Workspace-Rollen oder separate Freigaben bestehen.</p>${roster}${form(path + "/members/new", selectMember + roleSelect(options), "Projektrolle zuweisen", "actions")}${suggestions}</section>${transfer}`);
 }
 
-export function iamPoliciesView(home: string, back: string, allow: IamPolicy, deny: IamPolicy, options: IamOptions, inherited: InheritedIamPolicy[]): Response {
+export function iamPoliciesView(home: string, back: string, allow: IamPolicy, deny: IamPolicy, options: IamOptions, inherited: InheritedIamPolicy[], roles: CustomIamRole[]): Response {
   function section(effect: IamEffect, policy: IamPolicy): string {
     const allowed = effect === "allow";
     const path = `${home}/${effect}`;
@@ -273,8 +273,21 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
     `<li><strong>${e(binding.grant)}</strong> · ${e(binding.principal)} · ${entry.effect === "allow" ? "Freigabe" : "Sperre"} · ${e(entry.scope)} / ${e(entry.resourceId)}</li>`,
   ));
   const inheritedSection = parents.length ? `<section><h2>Geerbte Regeln</h2><ul>${parents.join("")}</ul></section>` : "";
+  const roleControls = (role?: CustomIamRole) => {
+    const path = `${home}/custom-roles/${role?.id ?? "new"}`;
+    const version = role ? `<input type="hidden" name="revision" value="${e(role.revision)}">` : "";
+    const title = labelInput("Rollenname", "title", role?.title ?? "", "maxlength=100 required");
+    const permissions = options.permissions.map(permission =>
+      `<label><input type="checkbox" name="permission" value="${e(permission)}"${role?.permissions.includes(permission)
+        ? " checked" : ""}>${e(permissionNames[permission] ?? permission)}</label>`).join("");
+    return form(role ? path + "/update" : path, version + title + `<fieldset><legend>Berechtigungen</legend>${permissions}</fieldset>`, "Rolle speichern")
+      + (role && !role.disabled ? form(path + "/disable", version + `<input type="hidden" name="title" value="${e(role.title)}">`, "Rolle deaktivieren") : "");
+  };
+  const rolesSection = `<section><h2>Eigene IAM-Rollen</h2>${roles.map(role =>
+    `<details><summary>${e(role.title)}${role.disabled ? " · deaktiviert" : ""}</summary>${roleControls(role)}</details>`).join("")}
+    <details><summary>Rolle erstellen</summary>${roleControls()}</details></section>`;
   const tags = home.startsWith("/account/projects/") ? ` <a href="${e(home.replace(/iam-policies$/, "iam-tags"))}">Projekt-Tags</a>` : "";
-  return accountPage("IAM-Richtlinien", `<a href="${e(back)}">Zurück</a>${tags}<p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}`);
+  return accountPage("IAM-Richtlinien", `<a href="${e(back)}">Zurück</a>${tags}<p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}${rolesSection}`);
 }
 
 export function iamProjectsView(projects: Page<Project>): Response {
