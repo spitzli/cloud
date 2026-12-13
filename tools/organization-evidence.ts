@@ -79,6 +79,77 @@ export async function testOrganizations(ctx: Fixture) {
   await result(await call(`/v1/projects/${teamProject}/apps`, ctx.ownerProduct), 200, 'workspace owner reads its project');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.ownerProduct), 200, 'account owner can use another project');
   await result(await call(`${workspaces}/${personalWorkspace}/projects`, ctx.memberAccount), 404, 'another account workspace hidden');
+  const orgPolicy = `${orgs}/${first}/iam-policy`;
+  const workspaceDeny = `${workspaces}/${organizationWorkspace}/iam-deny-policy`;
+  const personalPolicy = `/v1/account/projects/${personalProject}/iam-policy`;
+  const teamPolicy = `/v1/account/projects/${teamProject}/iam-policy`;
+  const principal = key(ctx.sql("SELECT principal FROM identities WHERE subject='workspace-second'"));
+  const memberGrant = { principal, grant: 'project.deployer' };
+  const org = await result(await call(orgPolicy, ctx.ownerAccount), 200, 'read organization policy');
+  await result(await call(`${orgs}/${second}/iam-policy`, ctx.ownerAccount), 404, 'member cannot read foreign policy');
+  await result(await call(orgPolicy, ctx.ownerAccount, 'PUT', {
+    etag:org.etag, bindings: [{principal, grant:'owner'}],
+  }), 400, 'policy cannot delegate ownership');
+  const deny = await result(await call(workspaceDeny, ctx.ownerAccount), 200, 'read workspace Deny');
+  const local = await result(await call(teamPolicy, ctx.ownerAccount), 200, 'read direct project policy');
+  const replacements = await Promise.all([ctx.firstOrigin, ctx.secondOrigin].map(replica =>
+    call(orgPolicy, ctx.ownerAccount, 'PUT', {
+      etag:org.etag, bindings:[{principal, grant:'viewer'}],
+    }, replica)));
+  if (replacements.map(item => item.status).sort().join(',') !== '200,409') {
+    throw new Error('Exactly one concurrent IAM replacement must succeed');
+  }
+  await result(await call(`/v1/projects/${teamProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
+    200, 'organization policy grants inherited app access across replicas');
+  await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct), 403, 'organization grant stops at tenant boundary');
+  await result(await call(teamPolicy, ctx.ownerAccount, 'PUT', {etag:local.etag, bindings:[memberGrant]}),
+    200, 'direct project grant');
+  const effective = `/v1/account/projects/${teamProject}/test-iam-permissions`;
+  const ancestorReply = await call(`/v1/account/projects/${teamProject}/iam-inherited-policies`, ctx.ownerAccount);
+  if (!ancestorReply.ok) throw new Error(`ancestor policy discovery returned ${ancestorReply.status}`);
+  const ancestorPolicies: unknown = await ancestorReply.json();
+  if (!Array.isArray(ancestorPolicies) || !ancestorPolicies.some(item => asRecord(item).resourceId === first)) {
+    throw new Error('inherited IAM did not identify organization source');
+  }
+  const policyProjects = "/v1/account/iam-projects";
+  const visible = await result(await call(policyProjects, ctx.memberAccount), 200, 'policy project discovery');
+  if (listIds(visible.items).join(',') !== teamProject) throw new Error('policy project list exposed another tenant');
+
+  const actions = { permissions:['apps.read','apps.deploy','apps.delete'] };
+  const before = await result(await call(effective, ctx.memberAccount, 'POST', actions, ctx.secondOrigin), 200, 'effective project allow');
+  if (JSON.stringify(before.permissions)!=='["apps.deploy","apps.read"]') throw new Error('Direct and inherited IAM grants disagree');
+  const blocked = await result(await call(workspaceDeny, ctx.ownerAccount, 'PUT', {
+    etag:deny.etag, bindings:[{principal, grant:'apps.deploy'}, {principal, grant:'apps.read'}],
+  }), 200, 'inherited workspace Deny');
+  const after = await result(await call(effective, ctx.memberAccount, 'POST', actions, ctx.secondOrigin), 200, 'Deny overrides direct and inherited Allow');
+  if (JSON.stringify(after.permissions)!=='[]') throw new Error('Deny lost against Allow');
+  const hidden = await result(await call(policyProjects, ctx.memberAccount, 'GET', undefined, ctx.secondOrigin),
+    200, 'Deny also filters project discovery');
+  if (listIds(hidden.items).length !== 0 || hidden.nextCursor !== undefined) throw new Error('Deny leaked a project in discovery');
+
+  await result(await call(`/v1/projects/${teamProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
+    403, 'inherited Deny blocks the app API');
+  await result(await call(workspaceDeny, ctx.ownerAccount, 'PUT', {etag:blocked.etag, bindings:[]}), 200, 'clear workspace Deny');
+  const personal = await result(await call(personalPolicy, ctx.ownerAccount), 200, 'read personal project policy');
+  const expired = await result(await call(personalPolicy, ctx.ownerAccount, 'PUT', {
+    etag:personal.etag, bindings:[{principal, grant:'project.reader', expiresAt:1}],
+  }), 200, 'set expired direct binding');
+  await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct), 403, 'expired direct grant has no effect');
+  await result(await call(personalPolicy, ctx.ownerAccount, 'PUT', {
+    etag:expired.etag, bindings:[{principal, grant:'project.reader'}],
+  }), 200, 'grant direct project access without workspace membership');
+  await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
+    200, 'direct project-only grant works');
+  await result(await call(`${workspaces}/${personalWorkspace}/projects`, ctx.memberAccount), 404,
+    'project-only access does not expose its workspace catalog');
+  const policyAudit = ctx.sql(`SELECT count(*) FROM iam_policy_audit WHERE resource IN (${first},${organizationWorkspace},${teamProject},${personalProject})`);
+  if (Number(policyAudit)!==6) throw new Error(`Unexpected IAM policy audit count: ${policyAudit}`);
+  await result(await call(`${orgs}/${first}/members/${principal}`, ctx.ownerAccount, 'DELETE'), 204, 'remove organization membership');
+  await result(await call(`/v1/projects/${teamProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
+    403, 'organization offboarding removes all related policy grants');
+  await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct),
+    200, 'organization offboarding preserves access to a different root');
+  console.log('sandbox: hierarchical IAM, ETag race, expiry, Deny precedence, offboarding and project-only access passed');
   const adminCount = ctx.sql(`SELECT count(*) FROM organization_audit WHERE organization=${first} AND request_id IS NOT NULL`);
   if (Number(adminCount) < 4) throw new Error('Organization audit was incomplete');
 }

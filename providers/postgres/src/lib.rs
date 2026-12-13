@@ -12,6 +12,7 @@ pub(crate) mod app_domains;
 pub mod file_areas;
 mod file_objects;
 pub use file_objects::PostgresFileCleanup;
+mod iam_policies;
 pub(crate) mod mcp_delegations;
 pub(crate) mod organizations;
 pub(crate) mod project_iam;
@@ -240,6 +241,44 @@ impl PostgresStore {
         Ok(Some(row.try_get(0).map_err(sql_error)?))
     }
 
+    async fn resolve_project_policy(
+        tx: &deadpool_postgres::Transaction<'_>,
+        principal: i64,
+        project: &Project,
+        action: &str,
+    ) -> Result<Vec<String>> {
+        let locked: bool = tx
+            .query_one(
+                "SELECT public.iam_lock_project_policies($1,$2)",
+                &[&project.0, &principal],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        if !locked {
+            return Err(w::FailureCode::Forbidden.into());
+        }
+        let rows = tx
+            .query(
+                "SELECT role,denial FROM public.iam_effective_project($1,$2)",
+                &[&project.0, &principal],
+            )
+            .await
+            .map_err(sql_error)?;
+        let mut roles = Vec::new();
+        for row in rows {
+            let denial: Option<&str> = row.try_get(1).map_err(sql_error)?;
+            if denial == Some(action) {
+                return Err(w::FailureCode::Forbidden.into());
+            }
+            if let Some(role) = row.try_get::<_, Option<String>>(0).map_err(sql_error)? {
+                roles.push(role);
+            }
+        }
+        Ok(roles)
+    }
+
     async fn authorize(
         &self,
         db: &deadpool_postgres::Transaction<'_>,
@@ -247,6 +286,7 @@ impl PostgresStore {
         project: &Project,
         action: &str,
     ) -> Result<()> {
+        let inherited = Self::resolve_project_policy(db, principal, project, action).await?;
         // The project_roles CHECK restricts project.* roles to managed principal grants.
         let rows = db
             .query(
@@ -274,7 +314,7 @@ impl PostgresStore {
             )
             .await
             .map_err(sql_error)?;
-        let mut roles = Vec::new();
+        let mut roles: Vec<&str> = inherited.iter().map(String::as_str).collect();
         let mut custom_granted = false;
         for row in &rows {
             if let Some(role) = row.try_get::<_, Option<&str>>(0).map_err(sql_error)? {

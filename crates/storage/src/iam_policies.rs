@@ -1,0 +1,147 @@
+use crate::{
+    domain::Result,
+    identity::AccountActor,
+    workspaces::{AccountPage, WorkspaceProject},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyScope {
+    Organization,
+    Workspace,
+    Project,
+}
+
+impl PolicyScope {
+    pub fn from_path(value: &str) -> Option<Self> {
+        match value {
+            "organizations" => Some(Self::Organization),
+            "workspaces" => Some(Self::Workspace),
+            "projects" => Some(Self::Project),
+            _ => None,
+        }
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Organization => "organizations",
+            Self::Workspace => "workspaces",
+            Self::Project => "projects",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PolicyEffect {
+    Allow,
+    Deny,
+}
+
+impl PolicyEffect {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyTarget {
+    pub scope: PolicyScope,
+    pub resource: i64,
+    pub effect: PolicyEffect,
+}
+
+impl PolicyTarget {
+    pub fn etag(self, revision: i64) -> String {
+        format!(
+            "{}-{}-{}-{revision}",
+            self.scope.path(),
+            self.resource,
+            self.effect.id()
+        )
+    }
+
+    pub fn revision(self, etag: &str) -> Option<i64> {
+        let suffix = etag.rsplit('-').next()?;
+        let revision: i64 = suffix.parse().ok()?;
+        (revision >= 0 && self.etag(revision) == etag).then_some(revision)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Binding {
+    pub principal: String,
+    pub grant: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct Policy {
+    pub etag: String,
+    pub bindings: Vec<Binding>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InheritedPolicy {
+    pub scope: String,
+    pub resource_id: String,
+    pub effect: String,
+    pub policy: Policy,
+}
+
+#[derive(Serialize)]
+pub struct GrantableRole {
+    pub id: String,
+    pub title: String,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct PolicyOptions {
+    pub roles: Vec<GrantableRole>,
+    pub permissions: Vec<String>,
+}
+
+#[async_trait::async_trait]
+pub trait IamPolicyStore: Send + Sync {
+    async fn list_iam_projects(
+        &self,
+        account: &AccountActor,
+        after: i64,
+    ) -> Result<AccountPage<WorkspaceProject>>;
+
+    async fn inherited_iam_policies(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+    ) -> Result<Vec<InheritedPolicy>>;
+
+    async fn policy_options(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+    ) -> Result<PolicyOptions>;
+
+    async fn get_iam_policy(&self, account: &AccountActor, target: PolicyTarget) -> Result<Policy>;
+
+    async fn set_iam_policy(
+        &self,
+        account: &AccountActor,
+        target: PolicyTarget,
+        expected: i64,
+        bindings: Vec<Binding>,
+        request_id: &str,
+    ) -> Result<Policy>;
+
+    async fn test_iam_permissions(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        permissions: Vec<String>,
+    ) -> Result<Vec<String>>;
+}

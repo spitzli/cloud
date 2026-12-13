@@ -148,3 +148,26 @@ file contents after an uncertain upload. Use `--name` to override the local
 filename. Downloads verify the length and SHA-256 before publishing a new file
 at the chosen destination. List accepts `--after` with the previous page's
 `nextCursor`. All five commands also appear in the TUI command palette.
+
+## Resource IAM policies
+
+IAM commands use the account HTTP API. Supply a verified account access token
+via an account session or a token file. An API-audience token used for
+ordinary app commands does not satisfy account authentication.
+
+```sh
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam get projects "$PROJECT_ID" > policy.json
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam set projects "$PROJECT_ID" policy.json
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam test "$PROJECT_ID" apps.read apps.deploy
+```
+
+Edit the exported bindings and keep the ETag. If another admin has already
+changed the policy, fetch it again and merge your edit. Adding `--deny` to
+`iam get` or `iam set` selects the Deny policy. The resource kind can also be
+`organizations` or `workspaces`. Allow bindings use a catalog role as
+`grant` and may have an absolute Unix expiration in `expiresAt`. Deny bindings
+use an app permission as `grant`. Each binding identifies the affected
+principal by its decimal ID.

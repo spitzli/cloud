@@ -423,3 +423,42 @@ test("Account management uses scoped routes and keeps invitation credentials out
     ["POST", api + "/transfers/77/accept", null],
   ]);
 });
+
+test("policy editor sends its ETag and rejects stale or cross-origin form submissions", async () => {
+  const { accountManagement } = await import("./account-management.js");
+  const origin = "https://console.example";
+  const home = new URL("/account/projects/123/iam-policies", origin);
+  const allow = { etag: "projects-123-allow-2", bindings: [] };
+  const writes: unknown[] = [];
+  const core = async (path: string, method = "GET", data?: object) => {
+    if (method === "PUT") {
+      writes.push({ path, data });
+      return Response.json(allow);
+    }
+    if (path.endsWith("iam-options")) return Response.json({
+      roles: [{ id: "project.deployer", title: "Deployer", permissions: ["apps.deploy"] }],
+      permissions: ["apps.deploy"],
+    });
+    if (path.endsWith("iam-deny-policy")) return Response.json({ etag: "projects-123-deny-0", bindings: [] });
+    if (path.endsWith("iam-inherited-policies")) return Response.json([]);
+    return Response.json(allow);
+  };
+  const expired = () => new Response(null, { status: 401 });
+  const html = await accountManagement(new Request(home), home, origin, core, expired);
+  expect(await html.text()).toContain("projects-123-allow-2");
+
+  const action = new URL(home + "/allow/add");
+  const submit = (etag: string, requestOrigin: string) => accountManagement(new Request(action, {
+    method: "POST",
+    headers: { origin: requestOrigin },
+    body: new URLSearchParams({ etag, principal: "124", grant: "project.deployer" }),
+  }), action, origin, core, expired);
+
+  expect((await submit("projects-123-allow-2", "https://other.example")).status).toBe(403);
+  expect((await submit("projects-123-allow-1", origin)).status).toBe(409);
+  expect(writes).toEqual([]);
+  expect((await submit(allow.etag, origin)).status).toBe(303);
+  expect(writes).toEqual([{ path: "/v1/account/projects/123/iam-policy", data: {
+    etag: allow.etag, bindings: [{ principal: "124", grant: "project.deployer", expiresAt: undefined }],
+  } }]);
+});

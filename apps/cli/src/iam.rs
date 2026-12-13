@@ -1,0 +1,133 @@
+use std::{io::Read, path::PathBuf};
+
+use anyhow::{Context as _, ensure};
+use clap::{Args, Subcommand, ValueEnum};
+use serde::Serialize;
+
+use crate::{Format, output};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Scope {
+    Organizations,
+    Workspaces,
+    Projects,
+}
+
+#[derive(Args)]
+pub struct Target {
+    #[arg(value_enum)]
+    scope: Scope,
+    #[arg(value_parser = crate::resource_id)]
+    id: String,
+    /// Manage the resource's Deny policy.
+    #[arg(long)]
+    deny: bool,
+}
+
+impl Target {
+    fn path(&self) -> String {
+        let scope = match self.scope {
+            Scope::Organizations => "organizations",
+            Scope::Workspaces => "workspaces",
+            Scope::Projects => "projects",
+        };
+        let policy = if self.deny {
+            "iam-deny-policy"
+        } else {
+            "iam-policy"
+        };
+        format!("/v1/account/{scope}/{}/{policy}", self.id)
+    }
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Read the direct IAM policy and its ETag.
+    Get {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Replace the policy using the ETag in a JSON file from get.
+    Set {
+        #[command(flatten)]
+        target: Target,
+        file: PathBuf,
+    },
+    /// Test the signed-in account's effective project permissions.
+    Test {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+        #[arg(required = true, num_args = 1..=32)]
+        permissions: Vec<String>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(transparent)]
+struct Document(serde_json::Value);
+impl output::Human for Document {}
+
+impl Command {
+    pub async fn run(
+        self,
+        endpoint: &str,
+        token: &str,
+        ca: Option<&[u8]>,
+        format: Format,
+    ) -> anyhow::Result<()> {
+        let origin = spitzli_cloud_sdk::origin(endpoint)?;
+        spitzli_cloud_sdk::Client::bearer(token)?;
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(spitzli_cloud_sdk::CONNECT_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(pem) = ca {
+            ensure!(origin.scheme() == "https", "--ca-file requires HTTPS");
+            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(pem)?);
+        }
+        let client = builder.build()?;
+        let request = match self {
+            Self::Get { target } => client.get(origin.join(&target.path())?),
+            Self::Set { target, file } => {
+                let mut bytes = Vec::new();
+                std::fs::File::open(file)?
+                    .take(8193)
+                    .read_to_end(&mut bytes)?;
+                ensure!(bytes.len() <= 8192, "IAM policy file exceeds 8192 bytes");
+                let policy: serde_json::Value =
+                    serde_json::from_slice(&bytes).context("invalid IAM policy JSON")?;
+                client.put(origin.join(&target.path())?).json(&policy)
+            }
+            Self::Test {
+                project,
+                permissions,
+            } => client
+                .post(origin.join(&format!(
+                    "/v1/account/projects/{project}/test-iam-permissions"
+                ))?)
+                .json(&serde_json::json!({"permissions":permissions})),
+        };
+        let mut response = request.bearer_auth(token).send().await?;
+        let status = response.status();
+        if !status.is_success() {
+            let id = response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("unknown");
+            anyhow::bail!(
+                "IAM API returned HTTP {} (request ID {})",
+                status.as_u16(),
+                output::clean(id)
+            );
+        }
+        let mut response_bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(
+                response_bytes.len() + chunk.len() <= 64 * 1024,
+                "IAM response exceeds size limit"
+            );
+            response_bytes.extend_from_slice(&chunk);
+        }
+        output::print(format, &Document(serde_json::from_slice(&response_bytes)?))
+    }
+}

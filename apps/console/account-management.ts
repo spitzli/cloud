@@ -1,9 +1,10 @@
 import {
-  issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
+  iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
   type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { fail, go, id } from "./view.js";
+import type { IamEffect, IamOptions, IamPolicy, IamResource, InheritedIamPolicy } from "@spitzli/cloud";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type Entity = { id: string };
@@ -254,13 +255,62 @@ export async function accountManagement(
     return fail(404, true);
   }
 
+  function policyTarget(): IamResource {
+    if (scope !== "organizations" && scope !== "workspaces" && scope !== "projects") return invalid();
+    return { scope, id: routeId(resource) };
+  }
+
+  async function policyPage(): Promise<Response> {
+    const target = policyTarget();
+    const prefix = `${API}/${target.scope}/${target.id}`;
+    const home = `/account/${target.scope}/${target.id}`;
+    const [allow, deny, options, inherited] = await Promise.all([
+      get<IamPolicy>(prefix + "/iam-policy"), get<IamPolicy>(prefix + "/iam-deny-policy"),
+      get<IamOptions>(prefix + "/iam-options"), get<InheritedIamPolicy[]>(prefix + "/iam-inherited-policies"),
+    ]);
+    return iamPoliciesView(home + "/iam-policies", target.scope === "organizations" ? home : home + "/iam", allow, deny, options, inherited);
+  }
+
+  async function policyAction(form: FormData): Promise<Response> {
+    const target = policyTarget();
+    if (parts.length !== 5 || (actor !== "allow" && actor !== "deny")) return invalid();
+    const effect: IamEffect = actor;
+    const prefix = `${API}/${target.scope}/${target.id}`;
+    const path = prefix + (effect === "deny" ? "/iam-deny-policy" : "/iam-policy");
+    const policy = await get<IamPolicy>(path);
+    const etag = field(form, "etag", 96);
+    if (policy.etag !== etag) return fail(409, true);
+    if (command === "add") {
+      const principal = routeId(field(form, "principal", 19));
+      const grant = field(form, "grant", 128);
+      const value = form.get("expiresAt");
+      let expiresAt: number | undefined;
+      if (value !== null && value !== "") {
+        if (effect === "deny" || typeof value !== "string" || !/^[1-9][0-9]{0,12}$/.test(value)) return invalid();
+        expiresAt = Number(value);
+      }
+      policy.bindings.push({ principal, grant, expiresAt });
+    } else if (command === "remove") {
+      const raw = field(form, "index", 2);
+      if (!/^(0|[1-9][0-9]?)$/.test(raw) || Number(raw) >= policy.bindings.length) return invalid();
+      policy.bindings.splice(Number(raw), 1);
+    } else {
+      return fail(404, true);
+    }
+    return change(path, "PUT", `/account/${target.scope}/${target.id}/iam-policies`, policy);
+  }
+
   try {
     const invitation = parts.length === 2 && resource === "accept" &&
       (scope === "organization-invitations" || scope === "workspace-invitations")
       ? (scope === "organization-invitations" ? "organization" : "workspace") : undefined;
     if (request.method === "GET") {
       if (!parts.length) return await overviewPage();
+      if (scope === "iam-projects" && parts.length === 1) {
+        return iamProjectsView(await get<Page<Project>>(API + "/iam-projects" + cursor(url)));
+      }
       if (invitation) return redeemView(invitation);
+      if (parts.length === 3 && action === "iam-policies") return await policyPage();
       if (scope === "transfers" && parts.length === 1) {
         return transfersView(await get<Page<Transfer> & { principal: string }>(API + "/transfers" + cursor(url)));
       }
@@ -276,6 +326,7 @@ export async function accountManagement(
     if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return invalid();
     const form = await request.formData().catch(invalid);
     if (invitation) return await accept(invitation, form);
+    if (action === "iam-policies") return await policyAction(form);
     if (scope === "organizations") return await organizationAction(form);
     if (scope === "workspaces") return await workspaceAction(form);
     if (scope === "projects") return await projectAction(form);

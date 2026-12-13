@@ -9,6 +9,7 @@ pub mod file_areas;
 pub mod file_objects;
 pub mod github_console;
 pub mod http;
+mod iam_policies;
 pub mod identity_organizations;
 mod identity_settings;
 pub mod installation_config;

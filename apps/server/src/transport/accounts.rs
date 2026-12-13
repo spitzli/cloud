@@ -53,6 +53,7 @@ pub fn router(store: Arc<dyn AccountStore>, identity: Identity, organization_onl
         .merge(super::organizations::router())
         .merge(super::workspace_roles::router())
         .merge(super::project_iam::router())
+        .merge(super::iam_policies::router())
         .merge(super::transfers::router())
         .merge(super::workload_identity::router())
         .layer(DefaultBodyLimit::max(4096))

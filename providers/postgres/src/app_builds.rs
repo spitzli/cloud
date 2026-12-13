@@ -286,6 +286,7 @@ impl PostgresStore {
             .map_err(sql_error)?
             .ok_or(FailureCode::Forbidden)?;
         if custom_granted {
+            Self::resolve_project_policy(tx, principal, &project, APP_DEPLOY).await?;
             if !self
                 .iam
                 .allows_workspace(principal, APP_DEPLOY, project.0, &[], true)

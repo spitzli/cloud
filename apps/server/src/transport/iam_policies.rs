@@ -1,0 +1,210 @@
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::json;
+use wire::cloud::FailureCode;
+
+use super::{
+    accounts::{Accounts, Cursor, request_id, workspace_id},
+    http::{HttpError, HttpResult},
+};
+use crate::{
+    domain::Error,
+    storage::iam_policies::{Binding, Policy, PolicyEffect, PolicyScope, PolicyTarget},
+};
+
+pub(super) fn router() -> Router<Accounts> {
+    Router::new()
+        .route("/v1/account/iam-projects", get(list_projects))
+        .route(
+            "/v1/account/{scope}/{resource}/iam-inherited-policies",
+            get(inherited),
+        )
+        .route(
+            "/v1/account/{scope}/{resource}/iam-policy",
+            get(get_allow).put(set_allow),
+        )
+        .route(
+            "/v1/account/{scope}/{resource}/iam-deny-policy",
+            get(get_deny).put(set_deny),
+        )
+        .route("/v1/account/{scope}/{resource}/iam-options", get(options))
+        .route(
+            "/v1/account/projects/{project}/test-iam-permissions",
+            post(test),
+        )
+        .layer(DefaultBodyLimit::max(16 * 1024))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    etag: String,
+    bindings: Vec<Binding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestPermissions {
+    permissions: Vec<String>,
+}
+
+fn target(scope: &str, resource: &str, effect: PolicyEffect) -> HttpResult<PolicyTarget> {
+    Ok(PolicyTarget {
+        scope: PolicyScope::from_path(scope).ok_or(FailureCode::NotFound)?,
+        resource: workspace_id(resource)?,
+        effect,
+    })
+}
+
+fn reply(policy: Policy) -> Response {
+    (
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("etag", format!("\"{}\"", policy.etag)),
+        ],
+        Json(policy),
+    )
+        .into_response()
+}
+
+async fn get_allow(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+) -> HttpResult<Response> {
+    get_policy(state, headers, target(&scope, &id, PolicyEffect::Allow)?).await
+}
+
+async fn get_deny(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+) -> HttpResult<Response> {
+    get_policy(state, headers, target(&scope, &id, PolicyEffect::Deny)?).await
+}
+
+async fn get_policy(
+    (store, identity): Accounts,
+    headers: HeaderMap,
+    target: PolicyTarget,
+) -> HttpResult<Response> {
+    let account = identity.account(&headers).await?;
+    Ok(reply(store.get_iam_policy(&account, target).await?))
+}
+
+async fn set_allow(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+    Json(body): Json<Replacement>,
+) -> HttpResult<Response> {
+    set_policy(
+        state,
+        headers,
+        target(&scope, &id, PolicyEffect::Allow)?,
+        body,
+    )
+    .await
+}
+
+async fn set_deny(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+    Json(body): Json<Replacement>,
+) -> HttpResult<Response> {
+    set_policy(
+        state,
+        headers,
+        target(&scope, &id, PolicyEffect::Deny)?,
+        body,
+    )
+    .await
+}
+
+async fn set_policy(
+    (store, identity): Accounts,
+    headers: HeaderMap,
+    target: PolicyTarget,
+    body: Replacement,
+) -> HttpResult<Response> {
+    let account = identity.account(&headers).await?;
+    let request_id = request_id()?;
+    let expected = target
+        .revision(&body.etag)
+        .ok_or_else(|| Error::invalid("etag"))?;
+    let mut response = match store.set_iam_policy(&account,target,expected,body.bindings,&request_id).await {
+        Ok(policy) => reply(policy),
+        Err(error) if error.code == FailureCode::StaleGeneration => {
+            (
+                StatusCode::CONFLICT,
+                [("cache-control", "no-store"), ("content-type", "application/problem+json")],
+                Json(json!({"type":"about:blank","title":"IAM policy revision conflict","status":409,"failure":error.wire()})),
+            ).into_response()
+        }
+        Err(error) => return Err(HttpError(error)),
+    };
+    response.headers_mut().insert(
+        "x-request-id",
+        request_id.parse().map_err(|_| FailureCode::Unavailable)?,
+    );
+    Ok(response)
+}
+
+async fn test(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(body): Json<TestPermissions>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let permissions = store
+        .test_iam_permissions(&account, workspace_id(&project)?, body.permissions)
+        .await?;
+    Ok((
+        [("cache-control", "no-store")],
+        Json(json!({"permissions":permissions})),
+    ))
+}
+
+async fn options(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let target = target(&scope, &id, PolicyEffect::Allow)?;
+    Ok((
+        [("cache-control", "no-store")],
+        Json(store.policy_options(&account, target).await?),
+    ))
+}
+
+async fn list_projects(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Query(cursor): Query<Cursor>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let page = store.list_iam_projects(&account, cursor.after()?).await?;
+    Ok(([("cache-control", "no-store")], Json(page)))
+}
+
+async fn inherited(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path((scope, id)): Path<(String, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let target = target(&scope, &id, PolicyEffect::Allow)?;
+    Ok((
+        [("cache-control", "no-store")],
+        Json(store.inherited_iam_policies(&account, target).await?),
+    ))
+}

@@ -244,6 +244,12 @@ mod tests {
                    set_config('cloud.subject','source',true),set_config('cloud.principal','71001',true);
             DO $test$
             BEGIN
+              ASSERT public.iam_set_policy('workspaces',72001,'allow',0,
+                '[{"principal":"71003","grant":"writer"}]'::jsonb,
+                '11111111111111111111111111111111') = -2, 'unknown role must not create a policy';
+              ASSERT public.iam_set_policy('workspaces',72001,'allow',0,
+                '[{"principal":"71003","grant":"operator"}]'::jsonb,
+                '11111111111111111111111111111111') = 1;
               ASSERT public.propose_resource_transfer(75001,72001,NULL,'account',71002,
                 '11111111111111111111111111111111') = 1, 'personal owner must be able to propose';
               ASSERT public.propose_resource_transfer(75009,72001,NULL,'account',71003,
@@ -280,6 +286,9 @@ mod tests {
                 '44444444444444444444444444444444') IS NULL, 'explicit workspace membership cannot transfer another owner’s resource';
               ASSERT public.create_workspace_project(72002,73002,'New project',
                 '44444444444444444444444444444444') = 73002;
+              ASSERT public.iam_set_policy('projects',73002,'allow',0,
+                '[{"principal":"71003","grant":"project.deployer"}]'::jsonb,
+                '44444444444444444444444444444444') = 1;
               ASSERT public.propose_resource_transfer(75002,NULL,73002,'workspace',72003,
                 '44444444444444444444444444444444') = 1;
               ASSERT public.propose_resource_transfer(75007,NULL,73005,'workspace',72003,
@@ -328,6 +337,12 @@ mod tests {
               ASSERT (SELECT role FROM workspace_memberships WHERE (workspace,principal)=(72001,71002))='owner';
               ASSERT (SELECT role FROM workspace_memberships WHERE (workspace,principal)=(72003,71003))='viewer';
               ASSERT (SELECT organization FROM projects WHERE id=73002)=72003;
+              ASSERT NOT EXISTS (SELECT 1 FROM iam_bindings
+                WHERE (scope,resource) IN (('projects',73002),('workspaces',72001)));
+              ASSERT (SELECT revision FROM iam_policies WHERE (scope,resource,effect)=('projects',73002,'allow'))=2,
+                'project transfer must retire the previous ETag';
+              ASSERT (SELECT revision FROM iam_policies WHERE (scope,resource,effect)=('workspaces',72001,'allow'))=3,
+                'both workspace transfers must advance its prior policy revision';
               ASSERT (SELECT organization FROM projects WHERE id=73003)=72002;
               ASSERT (SELECT count(*) FROM resource_transfer_audit WHERE transfer=75002)=2;
             END

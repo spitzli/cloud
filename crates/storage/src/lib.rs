@@ -14,6 +14,7 @@ pub mod file_objects;
 pub mod github_console;
 pub mod github_reports;
 pub mod health;
+pub mod iam_policies;
 pub mod identity_organizations;
 pub mod installation_config;
 pub mod mcp_delegations;
@@ -36,6 +37,7 @@ pub trait AccountStore:
     + workspace_roles::WorkspaceRoleStore
     + organizations::OrganizationStore
     + project_iam::ProjectIamStore
+    + iam_policies::IamPolicyStore
     + transfers::TransferStore
     + workload_identity::WorkloadIdentityStore
     + workload_exchange::WorkloadExchangeStore

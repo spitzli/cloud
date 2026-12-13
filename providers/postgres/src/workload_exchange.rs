@@ -178,6 +178,13 @@ impl WorkloadExchangeStore for PostgresStore {
         )
         .await
         .map_err(sql_error)?;
+        tx.query_opt(
+            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+            &[&project.0],
+        )
+        .await
+        .map_err(sql_error)?;
+        PostgresStore::resolve_project_policy(&tx, service_account, &project, "apps.read").await?;
         let rows = tx
             .query(
                 "SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT 51",

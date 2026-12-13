@@ -7,6 +7,7 @@ use tonic::Status;
 
 mod auth;
 mod auth_callback;
+mod iam;
 mod output;
 mod plugin;
 mod storage;
@@ -77,6 +78,9 @@ enum Commands {
     /// Manage files in a workspace file area with an account access token.
     #[command(subcommand)]
     Storage(storage::Command),
+    /// Read, replace and test resource IAM policies with an account token.
+    #[command(subcommand)]
+    Iam(iam::Command),
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
 }
@@ -498,6 +502,15 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
         .transpose()
         .context("read the configured API CA")?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(cli.timeout);
+    if let Commands::Iam(command) = cli.command {
+        tokio::time::timeout_at(
+            deadline,
+            command.run(&endpoint, &token, ca.as_deref(), cli.output),
+        )
+        .await
+        .context("IAM command timed out")??;
+        return Ok(0);
+    }
     if let Commands::Storage(command) = cli.command {
         tokio::time::timeout_at(
             deadline,
