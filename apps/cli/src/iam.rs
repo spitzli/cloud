@@ -53,6 +53,27 @@ pub enum Command {
         target: Target,
         file: PathBuf,
     },
+    /// List groups and their current membership ETags.
+    Groups {
+        #[arg(value_parser = crate::resource_id)]
+        organization: String,
+        #[arg(long, value_parser = crate::resource_id)]
+        after: Option<String>,
+    },
+    /// Create a group in an organization.
+    CreateGroup {
+        #[arg(value_parser = crate::resource_id)]
+        organization: String,
+        name: String,
+    },
+    /// Replace members of a group using an ETag and a JSON member list.
+    SetGroupMembers {
+        #[arg(value_parser = crate::resource_id)]
+        organization: String,
+        #[arg(value_parser = crate::resource_id)]
+        group: String,
+        file: PathBuf,
+    },
     /// Test the signed-in account's effective project permissions.
     Test {
         #[arg(value_parser = crate::resource_id)]
@@ -88,15 +109,35 @@ impl Command {
         let request = match self {
             Self::Get { target } => client.get(origin.join(&target.path())?),
             Self::Set { target, file } => {
-                let mut bytes = Vec::new();
-                std::fs::File::open(file)?
-                    .take(8193)
-                    .read_to_end(&mut bytes)?;
-                ensure!(bytes.len() <= 8192, "IAM policy file exceeds 8192 bytes");
-                let policy: serde_json::Value =
-                    serde_json::from_slice(&bytes).context("invalid IAM policy JSON")?;
+                let policy = read_document(file)?;
                 client.put(origin.join(&target.path())?).json(&policy)
             }
+            Self::Groups {
+                organization,
+                after,
+            } => {
+                let mut url = origin.join(&format!(
+                    "/v1/account/organizations/{organization}/iam-groups"
+                ))?;
+                if let Some(after) = after {
+                    url.query_pairs_mut().append_pair("after", &after);
+                }
+                client.get(url)
+            }
+            Self::CreateGroup { organization, name } => client
+                .post(origin.join(&format!(
+                    "/v1/account/organizations/{organization}/iam-groups"
+                ))?)
+                .json(&serde_json::json!({"name":name})),
+            Self::SetGroupMembers {
+                organization,
+                group,
+                file,
+            } => client
+                .put(origin.join(&format!(
+                    "/v1/account/organizations/{organization}/iam-groups/{group}"
+                ))?)
+                .json(&read_document(file)?),
             Self::Test {
                 project,
                 permissions,
@@ -123,11 +164,20 @@ impl Command {
         let mut response_bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             ensure!(
-                response_bytes.len() + chunk.len() <= 64 * 1024,
+                response_bytes.len() + chunk.len() <= 128 * 1024,
                 "IAM response exceeds size limit"
             );
             response_bytes.extend_from_slice(&chunk);
         }
         output::print(format, &Document(serde_json::from_slice(&response_bytes)?))
     }
+}
+
+fn read_document(file: PathBuf) -> anyhow::Result<serde_json::Value> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?
+        .take(8193)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 8192, "IAM policy file exceeds 8192 bytes");
+    serde_json::from_slice(&bytes).context("invalid IAM policy JSON")
 }

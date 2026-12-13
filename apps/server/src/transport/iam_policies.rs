@@ -20,6 +20,14 @@ use crate::{
 
 pub(super) fn router() -> Router<Accounts> {
     Router::new()
+        .route(
+            "/v1/account/organizations/{org}/iam-groups",
+            get(groups).post(create_group),
+        )
+        .route(
+            "/v1/account/organizations/{org}/iam-groups/{group}",
+            axum::routing::put(set_group_members),
+        )
         .route("/v1/account/iam-projects", get(list_projects))
         .route(
             "/v1/account/{scope}/{resource}/iam-inherited-policies",
@@ -207,4 +215,80 @@ async fn inherited(
         [("cache-control", "no-store")],
         Json(store.inherited_iam_policies(&account, target).await?),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewGroup {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupReplacement {
+    etag: String,
+    members: Vec<String>,
+}
+
+async fn groups(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Query(cursor): Query<Cursor>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let list = store
+        .list_iam_groups(&account, workspace_id(&org)?, cursor.after()?)
+        .await?;
+    Ok(([("cache-control", "no-store")], Json(list)))
+}
+
+async fn create_group(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+    Json(body): Json<NewGroup>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let request_id = request_id()?;
+    let group = store
+        .create_iam_group(&account, workspace_id(&org)?, body.name, &request_id)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request_id),
+        ],
+        Json(group),
+    ))
+}
+
+async fn set_group_members(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path((org, group)): Path<(String, String)>,
+    Json(body): Json<GroupReplacement>,
+) -> HttpResult<Response> {
+    use crate::storage::iam_policies::group_etag;
+    let account = identity.account(&headers).await?;
+    let org = workspace_id(&org)?;
+    let group = workspace_id(&group)?;
+    let revision = body
+        .etag
+        .rsplit('-')
+        .next()
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|rev| *rev > 0 && group_etag(org, group, *rev) == body.etag)
+        .ok_or_else(|| Error::invalid("etag"))?;
+    let request_id = request_id()?;
+    match store.set_iam_group_members(&account,org,group,revision,body.members,&request_id).await {
+        Ok(group) => Ok(([("cache-control","no-store".to_owned()),("x-request-id",request_id)],Json(group)).into_response()),
+        Err(error) if error.code==FailureCode::StaleGeneration => Ok((
+            StatusCode::CONFLICT,
+            [("cache-control","no-store".to_owned()),("content-type","application/problem+json".to_owned()),("x-request-id",request_id)],
+            Json(json!({"type":"about:blank","title":"IAM group revision conflict","status":409,"failure":error.wire()})),
+        ).into_response()),
+        Err(error) => Err(HttpError(error)),
+    }
 }

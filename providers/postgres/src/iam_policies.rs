@@ -5,12 +5,169 @@ use crate::{
     pool_error, sql_error,
 };
 pub(super) use spitzli_storage::iam_policies::*;
+use spitzli_storage::workspaces::AccountPage;
 use wire::cloud::FailureCode;
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
 
 #[async_trait::async_trait]
 impl IamPolicyStore for PostgresStore {
+    async fn create_iam_group(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        name: String,
+        request_id: &str,
+    ) -> Result<IamGroup> {
+        let name = name.trim().to_owned();
+        if !(1..=100).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err(Error::invalid("name"));
+        }
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let group = crate::snowflake::next(&tx).await?;
+        let created: Option<bool> = tx
+            .query_one(
+                "SELECT public.iam_create_group($1,$2,$3,$4)",
+                &[&org, &group, &name, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match created {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(false) => return Err(FailureCode::IdempotencyConflict.into()),
+            Some(true) => {}
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            actor,
+            organization = org,
+            group,
+            request_id,
+            "IAM group created"
+        );
+        Ok(IamGroup {
+            id: group.to_string(),
+            name,
+            etag: group_etag(org, group, 1),
+            members: Vec::new(),
+        })
+    }
+
+    async fn list_iam_groups(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        after: i64,
+    ) -> Result<AccountPage<IamGroup>> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        if tx
+            .query_opt(
+                "SELECT revision FROM public.iam_get_policy('organizations',$1,'allow')",
+                &[&org],
+            )
+            .await
+            .map_err(sql_error)?
+            .is_none()
+        {
+            return Err(FailureCode::NotFound.into());
+        }
+        let rows = tx
+            .query(
+                "SELECT * FROM public.iam_list_groups($1,$2)",
+                &[&org, &after],
+            )
+            .await
+            .map_err(sql_error)?;
+        let items = rows
+            .into_iter()
+            .map(|row| {
+                let group: i64 = row.try_get(0).map_err(sql_error)?;
+                let members: Vec<i64> = row.try_get(3).map_err(sql_error)?;
+                Ok(IamGroup {
+                    id: group.to_string(),
+                    name: row.try_get(1).map_err(sql_error)?,
+                    etag: group_etag(org, group, row.try_get(2).map_err(sql_error)?),
+                    members: members.into_iter().map(|id| id.to_string()).collect(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(AccountPage::new(items, |group| &group.id))
+    }
+
+    async fn set_iam_group_members(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        group: i64,
+        expected: i64,
+        members: Vec<String>,
+        request_id: &str,
+    ) -> Result<IamGroup> {
+        if members.len() > 64 {
+            return Err(Error::invalid("members"));
+        }
+        let mut ids = members
+            .iter()
+            .map(|value| wire::id::parse(value).ok_or_else(|| Error::invalid("members")))
+            .collect::<Result<Vec<_>>>()?;
+        ids.sort_unstable();
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let revision: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_set_group_members($1,$2,$3,$4,$5)",
+                &[&org, &group, &expected, &ids, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let revision = match revision {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(-1) => return Err(FailureCode::StaleGeneration.into()),
+            Some(-2) => return Err(Error::invalid("members")),
+            Some(revision) => revision,
+        };
+        let row = tx
+            .query_one(
+                "SELECT name FROM public.iam_list_groups($1,$2) WHERE id=$3",
+                &[&org, &(group - 1), &group],
+            )
+            .await
+            .map_err(sql_error)?;
+        let name = row.try_get(0).map_err(sql_error)?;
+        tx.commit().await.map_err(sql_error)?;
+        if expected != revision {
+            tracing::info!(
+                actor,
+                organization = org,
+                group,
+                revision,
+                request_id,
+                "IAM group members replaced"
+            );
+        }
+        Ok(IamGroup {
+            id: group.to_string(),
+            name,
+            etag: group_etag(org, group, revision),
+            members: ids.into_iter().map(|id| id.to_string()).collect(),
+        })
+    }
+
     async fn list_iam_projects(
         &self,
         account: &AccountActor,
@@ -201,7 +358,15 @@ impl IamPolicyStore for PostgresStore {
                 ],
             )
             .await
-            .map_err(sql_error)?
+            .map_err(|error| {
+                if error.as_db_error().and_then(|db| db.constraint())
+                    == Some("iam_binding_group_scope")
+                {
+                    Error::invalid("bindings")
+                } else {
+                    sql_error(error)
+                }
+            })?
             .try_get(0)
             .map_err(sql_error)?;
         let revision = match revision {

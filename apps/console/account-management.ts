@@ -1,10 +1,10 @@
 import {
-  iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
+  iamGroupsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
   type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { fail, go, id } from "./view.js";
-import type { IamEffect, IamOptions, IamPolicy, IamResource, InheritedIamPolicy } from "@spitzli/cloud";
+import type { IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy } from "@spitzli/cloud";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type Entity = { id: string };
@@ -311,6 +311,10 @@ export async function accountManagement(
       }
       if (invitation) return redeemView(invitation);
       if (parts.length === 3 && action === "iam-policies") return await policyPage();
+      if (scope === "organizations" && parts.length === 3 && action === "iam-groups") {
+        const org = routeId(resource);
+        return iamGroupsView(org, await get<Page<IamGroup>>(`${API}/organizations/${org}/iam-groups` + cursor(url)));
+      }
       if (scope === "transfers" && parts.length === 1) {
         return transfersView(await get<Page<Transfer> & { principal: string }>(API + "/transfers" + cursor(url)));
       }
@@ -327,6 +331,20 @@ export async function accountManagement(
     const form = await request.formData().catch(invalid);
     if (invitation) return await accept(invitation, form);
     if (action === "iam-policies") return await policyAction(form);
+    if (scope === "organizations" && action === "iam-groups") {
+      const org = routeId(resource);
+      const back = `/account/organizations/${org}/iam-groups`;
+      const path = `/v1${back}`;
+      if (parts.length === 4 && actor === "new") return await change(path, "POST", back, { name: field(form, "name", 100) });
+      if (parts.length === 5 && command === "members") {
+        const value = form.get("members");
+        if (typeof value !== "string" || value.length > 1280) return invalid();
+        const members = value.split(/\s+/).filter(Boolean);
+        if (members.length > 64 || !members.every(id)) return invalid();
+        return await change(path + "/" + routeId(actor), "PUT", back, { etag: field(form, "etag", 96), members });
+      }
+      return fail(404, true);
+    }
     if (scope === "organizations") return await organizationAction(form);
     if (scope === "workspaces") return await workspaceAction(form);
     if (scope === "projects") return await projectAction(form);

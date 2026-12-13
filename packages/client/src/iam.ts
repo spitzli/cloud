@@ -14,6 +14,8 @@ export type IamBinding = {
 export type IamPolicy = { etag: string; bindings: IamBinding[] };
 export type InheritedIamPolicy = { scope: IamResource['scope']; resourceId: string; effect: IamEffect; policy: IamPolicy };
 export type IamProjects = { items: { id: string; name?: string; icon: string }[]; nextCursor?: string };
+export type IamGroup = { id: string; name: string; etag: string; members: string[] };
+export type IamGroups = { items: IamGroup[]; nextCursor?: string };
 export type IamOptions = {
   roles: { id: string; title: string; permissions: string[] }[];
   permissions: string[];
@@ -59,7 +61,14 @@ export function iamClient(baseUrl: string, options: {
     return await response.json() as T;
   }
   const path = (effect: IamEffect) => effect === 'deny' ? 'iam-deny-policy' : 'iam-policy';
+  const groups = (organization: string) => `/v1/account/organizations/${decimal(organization)}/iam-groups`;
   return {
+    listGroups: (organization: string, after?: string, signal?: AbortSignal) =>
+      send<IamGroups>(groups(organization) + (after === undefined ? '' : `?after=${decimal(after)}`), 'GET', undefined, signal),
+    createGroup: (organization: string, name: string, signal?: AbortSignal) =>
+      send<IamGroup>(groups(organization), 'POST', { name }, signal),
+    setGroupMembers: (organization: string, group: string, replacement: Pick<IamGroup, 'etag' | 'members'>, signal?: AbortSignal) =>
+      send<IamGroup>(groups(organization) + '/' + decimal(group), 'PUT', replacement, signal),
     listPolicyProjects: (after?: string, signal?: AbortSignal) =>
       send<IamProjects>('/v1/account/iam-projects' + (after === undefined ? '' : `?after=${decimal(after)}`), 'GET', undefined, signal),
     getInheritedIamPolicies: (target: IamResource, signal?: AbortSignal) =>

@@ -107,8 +107,45 @@ pub struct PolicyOptions {
     pub permissions: Vec<String>,
 }
 
+#[derive(Serialize)]
+pub struct IamGroup {
+    pub id: String,
+    pub name: String,
+    pub etag: String,
+    pub members: Vec<String>,
+}
+
+pub fn group_etag(org: i64, group: i64, revision: i64) -> String {
+    format!("groups-{org}-{group}-{revision}")
+}
+
 #[async_trait::async_trait]
 pub trait IamPolicyStore: Send + Sync {
+    async fn create_iam_group(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        name: String,
+        request_id: &str,
+    ) -> Result<IamGroup>;
+
+    async fn list_iam_groups(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        after: i64,
+    ) -> Result<AccountPage<IamGroup>>;
+
+    async fn set_iam_group_members(
+        &self,
+        account: &AccountActor,
+        org: i64,
+        group: i64,
+        expected: i64,
+        members: Vec<String>,
+        request_id: &str,
+    ) -> Result<IamGroup>;
+
     async fn list_iam_projects(
         &self,
         account: &AccountActor,

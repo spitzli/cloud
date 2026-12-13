@@ -12,7 +12,7 @@ export { BuildState, FailureCode, OperationState, ResourceState } from './gen/sp
 export { Code, ConnectError, connectClient, type ConnectClientOptions } from './connect.js';
 
 export { StorageError, storageClient, type FileArea, type FileAreaInfo, type FileAreaPage, type FilePage, type StoredFile } from './storage.js';
-export { IamError, iamClient, type IamBinding, type IamEffect, type IamOptions, type IamPolicy, type IamProjects, type IamResource, type InheritedIamPolicy } from './iam.js';
+export { IamError, iamClient, type IamBinding, type IamEffect, type IamGroup, type IamGroups, type IamOptions, type IamPolicy, type IamProjects, type IamResource, type InheritedIamPolicy } from './iam.js';
 
 export class CloudError extends Error {
   constructor(public readonly failure: Failure) {

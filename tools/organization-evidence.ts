@@ -144,6 +144,34 @@ export async function testOrganizations(ctx: Fixture) {
     'project-only access does not expose its workspace catalog');
   const policyAudit = ctx.sql(`SELECT count(*) FROM iam_policy_audit WHERE resource IN (${first},${organizationWorkspace},${teamProject},${personalProject})`);
   if (Number(policyAudit)!==6) throw new Error(`Unexpected IAM policy audit count: ${policyAudit}`);
+  const groups = `${orgs}/${first}/iam-groups`;
+  const group = await result(await call(groups, ctx.ownerAccount,'POST',{name:'Operators'}), 201, 'create an IAM group');
+  const groupId = key(group.id);
+  const populated = await result(await call(`${groups}/${groupId}`, ctx.ownerAccount,'PUT', {
+    etag:group.etag, members:[principal],
+  }), 200, 'add group member with ETag');
+  const activeOrg = await result(await call(orgPolicy, ctx.ownerAccount), 200, 'read active organization policy');
+  await result(await call(orgPolicy, ctx.ownerAccount,'PUT',{
+    etag:activeOrg.etag, bindings:[{principal,grant:'viewer'},{principal:groupId,grant:'deployer'}],
+  }), 200, 'grant role to organization-scoped group');
+  const groupEffective = await result(await call(effective, ctx.memberAccount,'POST',actions,ctx.secondOrigin),200,'authorization through group');
+  if (!Array.isArray(groupEffective.permissions) || !groupEffective.permissions.includes('apps.delete')) {
+    throw new Error('inherited group did not grant its catalog permission');
+  }
+  const personalActive = await result(await call(personalPolicy, ctx.ownerAccount),200,'read active personal policy');
+  await result(await call(personalPolicy, ctx.ownerAccount,'PUT',{
+    etag:personalActive.etag,bindings:[{principal:groupId,grant:'viewer'}],
+  }),400,'organization group cannot be bound outside its organization');
+  await result(await call(`${groups}/${groupId}`, ctx.ownerAccount,'PUT',{
+    etag:group.etag,members:[],
+  }),409,'stale group update');
+  await result(await call(`${groups}/${groupId}`, ctx.ownerAccount,'PUT',{
+    etag:populated.etag,members:[],
+  }),200,'remove group membership');
+  const groupRevoked = await result(await call(effective,ctx.memberAccount,'POST',actions,ctx.secondOrigin),200,'group revoke visible on second replica');
+  if (!Array.isArray(groupRevoked.permissions) || groupRevoked.permissions.includes('apps.delete')) {
+    throw new Error('group-granted app access survived revocation');
+  }
   await result(await call(`${orgs}/${first}/members/${principal}`, ctx.ownerAccount, 'DELETE'), 204, 'remove organization membership');
   await result(await call(`/v1/projects/${teamProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
     403, 'organization offboarding removes all related policy grants');

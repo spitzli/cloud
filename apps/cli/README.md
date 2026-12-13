@@ -171,3 +171,9 @@ changed the policy, fetch it again and merge your edit. Adding `--deny` to
 `grant` and may have an absolute Unix expiration in `expiresAt`. Deny bindings
 use an app permission as `grant`. Each binding identifies the affected
 principal by its decimal ID.
+
+Use `iam groups ORGANIZATION_ID` and `iam create-group ORGANIZATION_ID NAME`
+to find or create organization groups. `iam set-group-members ORGANIZATION_ID
+GROUP_ID FILE` takes a JSON object with the group's `etag` and a `members`
+array of decimal principal IDs. Use a group ID in an IAM binding to give the
+group access to a resource in its organization.

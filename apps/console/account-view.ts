@@ -1,5 +1,5 @@
 import { escaping as e, id, page } from "./view.js";
-import type { IamEffect, IamOptions, IamPolicy, InheritedIamPolicy } from "@spitzli/cloud";
+import type { IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy } from "@spitzli/cloud";
 
 
 export type Page<T> = { items: T[]; nextCursor?: string };
@@ -151,7 +151,7 @@ export function organizationView(org: Organization, workspaces: Page<Workspace>,
   const inviteSection = invitations ? `<section><h2>Einladungen</h2>${invitationRows || "<p>Keine Einladungen vorhanden.</p>"}${more(path, invitations.nextCursor, "inviteAfter", current)}${canManage
     ? `<details><summary>Mitglied einladen</summary>${invitationForm(path + "/invitations/new", invites)}</details>` : ""}</section>` : "";
   return accountPage(org.name, '<a href="/account">Zum Konto</a>' + summary + owned + roster + inviteSection +
-    (owner ? `<section><h2>IAM-Richtlinien</h2><a href="${path}/iam-policies">Richtlinien verwalten</a></section>` : ""));
+    (owner ? `<section><h2>IAM-Richtlinien</h2><a href="${path}/iam-policies">Richtlinien verwalten</a> <a href="${path}/iam-groups">Gruppen verwalten</a></section>` : ""));
 }
 
 export function redeemView(kind: "organization" | "workspace"): Response {
@@ -259,7 +259,7 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
         `${path}/remove`, etag + `<input type="hidden" name="index" value="${index}">`, "Regel entfernen",
       )}</div>`;
     }).join("");
-    const principal = labelInput("Principal-ID", "principal", "", 'inputmode="numeric" pattern="[1-9][0-9]{0,18}" required');
+    const principal = labelInput("Principal- oder Gruppen-ID", "principal", "", 'inputmode="numeric" pattern="[1-9][0-9]{0,18}" required');
     const select = `<label>${allowed ? "Rolle" : "Berechtigung"}<select name="grant" required>${choices.map(([value, name]) =>
       `<option value="${e(value)}">${e(name)}</option>`).join("")}</select></label>`;
     const expiry = allowed ? labelInput("Ablaufzeitpunkt in Unix-Sekunden (optional)", "expiresAt", "", 'inputmode="numeric"') : "";
@@ -279,4 +279,18 @@ export function iamProjectsView(projects: Page<Project>): Response {
   return accountPage("IAM-Projektzugriffe", `<a href="/account">Zum Konto</a><section><h2>Freigegebene Projekte</h2>${linkList(
     links, "Keine Projekte über IAM-Richtlinien freigegeben.",
   )}${more("/account/iam-projects", projects.nextCursor, "after")}</section>`);
+}
+
+export function iamGroupsView(org: string, groups: Page<IamGroup>): Response {
+  const orgPath = `/account/organizations/${org}`;
+  const path = `${orgPath}/iam-groups`;
+  const rows = groups.items.filter(group => id(group.id)).map(group =>
+    `<section><h2>${e(group.name)}</h2><p>Gruppen-ID <code>${e(group.id)}</code></p>${form(
+      `${path}/${group.id}/members`,
+      `<input type="hidden" name="etag" value="${e(group.etag)}"><label>Principal-IDs, eine pro Zeile<textarea name="members" rows="5" spellcheck="false">${e(group.members.join("\n"))}</textarea></label>`,
+      "Mitglieder speichern",
+    )}</section>`).join("");
+  return accountPage("IAM-Gruppen", `<a href="${orgPath}">Zur Organisation</a><section><h2>Gruppe erstellen</h2>${form(
+    `${path}/new`, labelInput("Name", "name", "", "maxlength=100 required"), "Gruppe erstellen",
+  )}</section>${rows}${more(path, groups.nextCursor, "after")}`);
 }
