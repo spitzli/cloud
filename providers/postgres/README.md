@@ -145,6 +145,33 @@ file and the private credential state in the deployment environment.
 
 Repeated provisioning preserves credentials and job migration state. If
 PostgreSQL committed before the mountable files were written, repeating
-the command republishes them from private state. Back up that state with
-the plugin database. A missing credential record for a previously
-registered installation requires operator recovery.
+the command republishes them from private state. A missing credential record
+for a previously registered installation requires operator recovery.
+
+### Recover a plugin database
+
+Schedule an encrypted off-host copy of the complete plugin database, its
+PostgreSQL global roles with their password verifiers, and the private
+`credentials_directory`. Take these as one recovery set while plugin
+provisioning and credential changes are paused. Keep the corresponding
+configuration, release and operator authentication available for recovery.
+The database contains the schema registry and IDs that tie the credentials to
+the installations. A table-only dump cannot recover those bindings.
+
+For logical backups, send the output of `pg_dumpall --globals-only`,
+`pg_dump --format=custom` for the plugin database and a tar stream of the
+private directory straight into `age` with the approved recovery recipient.
+The globals capture includes cluster-wide roles. Restrict its backup key
+and access to operators for that PostgreSQL instance. Publish a recovery
+set after all three streams succeed, and store the decryption identity
+separately from both backup hosts.
+
+Restore into an isolated PostgreSQL instance with a fresh administrative
+login. Restore globals before the database. Use `pg_restore --create` so
+the database-level grants and role search paths are recovered. Restore the
+private files with their ownership and modes, point `admin_dsn_file` at
+the restored database, then run `plugin-database sync` to reissue the DSN
+files for the restored endpoint using the same credentials. Verify native
+runtime login, known data and cross-schema denial before opening traffic.
+`just test-plugin-database-recovery` exercises this sequence with Docker,
+PostgreSQL 18, `psql`, `age` and `jq`.

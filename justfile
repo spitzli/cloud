@@ -44,6 +44,10 @@ test-rollout previous="": plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rollout {{quote(previous)}}
 
+test-plugin-database-recovery: plugin-sources
+    cargo build --locked -p server
+    bash tools/test-plugin-database-recovery.sh
+
 test-zitadel: plugin-sources extension-descriptor
     cargo build --locked -p server
     cargo build --locked -p m5-project-status-provider
