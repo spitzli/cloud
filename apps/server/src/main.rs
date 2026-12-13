@@ -29,6 +29,7 @@ use wire::hosting::Capabilities;
 mod config;
 mod event_dispatch;
 mod identity_plugins;
+mod mail;
 
 const INSTANCE: &str = "reference-container-v1";
 const SOCKET_CAPACITY: u32 = 128;
@@ -89,6 +90,23 @@ async fn run() -> anyhow::Result<()> {
         migrate(&env::var("CLOUD_ADMIN_DSN")?).await?;
         println!("Cloud schema is up to date");
         return Ok(());
+    }
+    if command.as_deref() == Some("mail-serve") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH mail-serve"
+        );
+        let config = config::Config::load(config_path.as_deref())?;
+        let runtime = config
+            .mail_runtime
+            .ok_or_else(|| anyhow::anyhow!("mail_runtime is required"))?;
+        let listen = local_address("CLOUD_MAIL_LISTEN", "127.0.0.1:8097")?;
+        let queue = spitzli_postgres::mail::Queue::open(&env::var("CLOUD_MAIL_DSN")?).await?;
+        let shutdown = process_shutdown()?;
+        return mail::serve(runtime, queue, listen, async {
+            let _ = shutdown.await;
+        })
+        .await;
     }
     if command.as_deref() == Some("queue-metrics") {
         anyhow::ensure!(args.next().is_none(), "usage: server queue-metrics");

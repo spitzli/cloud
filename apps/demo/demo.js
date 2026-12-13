@@ -179,6 +179,13 @@ async function refresh() {
       `${area.backend.toUpperCase()} · ${Intl.NumberFormat('de-CH').format(Number(area.quotaBytes))} Bytes`, [
         button('Bereich lesen', 'storage.get', { area: area.id }),
       ])), 'Für diesen Workspace sind noch keine Dateibereiche registriert.');
+  } else if (page === 'mail') {
+    const result = await call('mail.config', {}, key);
+    if (!current() || result.status >= 400) return;
+    const smtp = result.body.smtp;
+    byId('mail-endpoint').textContent = smtp ? `${smtp.sender_address} · ${smtp.host}:${smtp.port} · Mailpit` : 'SMTP ist noch nicht eingerichtet.';
+    byId('mail-sender-name').value = smtp?.sender_name ?? '';
+    byId('mail-revision').value = result.body.revision;
   } else if (page === 'operations') {
     const result = await call('metrics.get', {}, key);
     if (!current()) return;
@@ -222,6 +229,32 @@ async function run(action, fields, trigger) {
   }
 }
 
+async function sendMail(fields, button) {
+  button.disabled = true;
+  const indicator = byId('mail-state');
+  indicator.textContent = 'Wird eingereiht …';
+  try {
+    const accepted = await call('mail.send', fields);
+    preview(accepted);
+    if (accepted.status !== 202) {
+      indicator.textContent = 'Die Testnachricht wurde abgelehnt.';
+      return;
+    }
+    indicator.textContent = 'In der Warteschlange';
+    const labels = { accepted: 'Vom Testpostfach angenommen', failed: 'Versand fehlgeschlagen', unknown: 'Versandstatus unklar' };
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 750));
+      const result = await call('mail.status', { id: accepted.body.id });
+      if (result.status === 200 && labels[result.body.state]) {
+        indicator.textContent = labels[result.body.state];
+        return;
+      }
+    }
+  } catch (error) {
+    message(error.message, true);
+  } finally { button.disabled = false; }
+}
+
 function route() {
   const hash = location.hash.slice(1);
   active = [...document.querySelectorAll('[data-section]')].some(link => link.dataset.section === hash) ? hash : 'apps';
@@ -238,7 +271,12 @@ for (const form of document.querySelectorAll('form[data-action]')) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
     if (form.dataset.action.startsWith('domains.')) fields.app = domainApp.value;
-    void run(form.dataset.action, fields, event.submitter);
+    if (form.dataset.action === 'mail.save') fields.revision = Number(fields.revision);
+    if (form.dataset.action === 'mail.send') {
+      void sendMail(fields, event.submitter);
+    } else {
+      void run(form.dataset.action, fields, event.submitter);
+    }
   });
 }
 window.addEventListener('hashchange', route);
@@ -249,6 +287,7 @@ byId('metrics-refresh').addEventListener('click', event => void run('metrics.get
 
 try {
   const setup = await fetch('/api/demo').then(response => response.json());
+  byId('mail-inbox').href = setup.mailInbox;
   setOptions(workspace, setup.workspaces, item => item.name, item => item.key);
   workspace.disabled = false;
   byId('isolation').disabled = false;

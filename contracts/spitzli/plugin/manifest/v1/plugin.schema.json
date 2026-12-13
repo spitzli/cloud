@@ -99,6 +99,15 @@
       "properties": {
         "id": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/id" },
         "kind": { "$ref": "#/$defs/backendKind" },
+        "mail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "required"],
+          "properties": {
+            "mode": { "enum": ["core", "smtp"] },
+            "required": { "type": "boolean" }
+          }
+        },
         "service": { "$ref": "#/$defs/contract" },
         "artifact": { "$ref": "#/$defs/backendArtifact" },
         "descriptor": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact" },

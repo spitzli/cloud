@@ -4,7 +4,12 @@ use serde::Serialize;
 use serde_json::Value;
 use spitzli_file_storage::config::FileStorageConfig;
 
-pub const SECTIONS: &[&str] = &["file_storage", "worker_concurrency", "plugin_events"];
+pub const SECTIONS: &[&str] = &[
+    "file_storage",
+    "worker_concurrency",
+    "plugin_events",
+    "smtp",
+];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
@@ -17,10 +22,75 @@ pub struct Snapshot {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManagedSettings {
+    pub smtp: Option<SmtpProfile>,
     pub file_storage: Option<FileStorageConfig>,
     pub worker_concurrency: Option<usize>,
     #[serde(rename = "plugin_events")]
     pub _plugin_events: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmtpProfile {
+    pub host: String,
+    pub port: u16,
+    pub tls: SmtpTls,
+    pub sender_address: String,
+    pub sender_name: String,
+    pub credential_ref: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpTls {
+    Starttls,
+    Implicit,
+    LocalPlain,
+}
+
+pub fn mail_reference(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn mailbox_address(value: &str) -> bool {
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    (1..=64).contains(&local.len())
+        && value.len() <= 254
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+        && hostname(domain)
+}
+
+fn hostname(value: &str) -> bool {
+    (1..=253).contains(&value.len())
+        && value.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+impl SmtpProfile {
+    pub fn valid(&self) -> bool {
+        hostname(&self.host)
+            && self.port > 0
+            && mailbox_address(&self.sender_address)
+            && (1..=100).contains(&self.sender_name.len())
+            && !self.sender_name.chars().any(char::is_control)
+            && self.credential_ref.as_deref().is_none_or(mail_reference)
+            && (self.tls != SmtpTls::LocalPlain
+                || (self.host == "127.0.0.1" && self.credential_ref.is_none()))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +121,9 @@ impl ManagedSettings {
             .worker_concurrency
             .is_some_and(|count| !(1..=8).contains(&count))
         {
+            return Err(SaveError::Invalid);
+        }
+        if settings.smtp.as_ref().is_some_and(|smtp| !smtp.valid()) {
             return Err(SaveError::Invalid);
         }
         if let Some(storage) = &settings.file_storage {

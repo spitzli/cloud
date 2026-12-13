@@ -17,6 +17,7 @@
         <a href="#domains" data-section="domains">Domains</a>
         <a href="#identity" data-section="identity">Workload-IAM</a>
         <a href="#storage" data-section="storage">Dateibereiche</a>
+        <a href="#mail" data-section="mail">E-Mail-Versand</a>
         <a href="#operations" data-section="operations">Betrieb</a>
       </nav>
     </aside>
@@ -88,6 +89,22 @@
           <section id="storage" data-page aria-labelledby="storage-title" hidden>
             <header><h1 id="storage-title">Dateibereiche</h1><p>Registrierte SFTP- und S3-Bereiche des ausgewählten Workspaces ansehen.</p></header>
             <div class="surface" id="storage-list"></div>
+          </section>
+          <section id="mail" data-page aria-labelledby="mail-title" hidden>
+            <header><h1 id="mail-title">E-Mail-Versand</h1><p>Core versendet Testnachrichten in das lokale Postfach.</p></header>
+            <form class="surface" data-action="mail.save">
+              <h2>SMTP-Profil</h2>
+              <p id="mail-endpoint" class="muted"></p>
+              <input type="hidden" id="mail-revision" name="revision" />
+              <label>Absendername <input id="mail-sender-name" name="sender_name" required maxlength="100"></label>
+              <button type="submit">Profil speichern</button>
+            </form>
+            <form class="surface" data-action="mail.send">
+              <h2>Testnachricht</h2>
+              <label>Testadresse <input name="to" type="email" value="demo@spitzli.test" required></label>
+              <div class="actions"><button type="submit">Testmail senden</button> <a id="mail-inbox" target="_blank" rel="noreferrer">Testpostfach öffnen</a></div>
+              <p id="mail-state" aria-live="polite"></p>
+            </form>
           </section>
           <section id="operations" data-page aria-labelledby="operations-title" hidden>
             <header><h1 id="operations-title">Betrieb</h1><p>Queue-Metriken aus der lokalen Core-Datenbank abrufen.</p></header>

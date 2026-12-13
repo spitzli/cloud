@@ -69,6 +69,10 @@ demo-console: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts demo-console
 
+test-demo-console-mail: plugin-sources
+    cargo build --locked -p server
+    bun tools/sandbox.ts demo-console --test-email
+
 baseline: plugin-sources
     cargo build --locked -p server --no-default-features --features postgres,runtime-adapters --target-dir target/minimal
     bun tools/sandbox.ts baseline

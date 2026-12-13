@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { startMailDemo } from './mail-demo';
 import { createConsole } from '../apps/console/server';
 import { escaping, page } from '../apps/console/view';
 
@@ -11,6 +12,9 @@ type Context = {
   issuer: string;
   loginPort: number;
   server: string;
+  adminDsn: string;
+  smtpTls: { certificateFile: string; keyFile: string };
+  launch: (command: string[], extra: Record<string, string>) => Promise<{ kill(signal?: 'SIGTERM'): void }>;
   coreEnv: Record<string, string>;
   env: NodeJS.ProcessEnv;
   run: (command: string[], extra?: Record<string, string>) => string;
@@ -22,7 +26,6 @@ type Context = {
 
 export async function startConsoleDemo(ctx: Context) {
   const { dir, issuer, admin, field, run, until } = ctx;
-  const inbox = 'spitzli-rebuild-mailpit-' + ctx.suffix;
   const login = 'spitzli-rebuild-login-' + ctx.suffix;
   const loginImage = 'spitzli.local/identity/zitadel-login:v4.21.0-spitzli.14';
   try {
@@ -41,20 +44,18 @@ export async function startConsoleDemo(ctx: Context) {
   }
 
   try {
-    const mailHost = 'mailpit';
-    run(['docker', 'run', '--detach', '--rm', '--name', inbox, '--network', ctx.network,
-      '--network-alias', mailHost, '-p', '127.0.0.1::8025', 'axllent/mailpit:v1.27.11']);
-    cleanups.push(() => { run(['docker', 'stop', '-t', '2', inbox]); });
-    const mailbox = `http://${run(['docker', 'port', inbox, '8025/tcp'])}`;
-    await until('demo mailbox', async () => (await fetch(mailbox)).ok);
-
+    const delivery = await startMailDemo(ctx, { network: ctx.network, tls: ctx.smtpTls });
+    cleanups.push(delivery.stop);
+    const mailbox = delivery.mailbox;
+    if (!delivery.smtpAccess) throw new Error('Zitadel SMTP ingress is unavailable');
     const smtp = await field(await admin('/admin/v1/email/smtp', 'POST', {
-      description: 'Local demo mailbox',
-      senderAddress: 'noreply@spitzli.test',
+      description: 'Spitzli Core local mail ingress',
+      senderAddress: delivery.sender,
       senderName: 'Spitzli Cloud Demo',
-      host: `${mailHost}:1025`,
-      tls: false,
-      none: {},
+      host: delivery.smtpAccess.host,
+      user: delivery.smtpAccess.user,
+      tls: true,
+      plain: { password: delivery.smtpAccess.password },
     }), 'id');
     if (!(await admin(`/admin/v1/email/${smtp}/_activate`, 'POST', {})).ok) {
       throw new Error('Zitadel could not activate the local demo mailbox');

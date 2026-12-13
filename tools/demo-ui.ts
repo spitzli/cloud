@@ -3,6 +3,7 @@ import { createSocket } from 'node:dgram';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { accountAudience, accountClient, apiAudience, type startIssuer } from '../tests/issuer';
+import { startMailDemo } from './mail-demo';
 import { asRecord, image } from '../tests/client';
 
 type Settings = Record<string, string>;
@@ -82,6 +83,7 @@ export async function localDns() {
 export async function startDemoUi(ctx: DemoContext) {
   const { dir, server, base, adminDsn, issuer, run, launch, until } = ctx;
   const dns = await localDns();
+  let mail: Awaited<ReturnType<typeof startMailDemo>> | undefined;
   try {
     const corePort = await ctx.port();
     const coreOrigin = `http://127.0.0.1:${corePort}`;
@@ -95,17 +97,19 @@ export async function startDemoUi(ctx: DemoContext) {
         backends: {
           'demo-box': {
             backend: 'sftp', endpoint: '127.0.0.1:2222',
-            credentials: { 'demo-lea-key': { user: 'fixture_lea', key_file: 'demo-credentials/lea' } },
+            credentials: { 'demo-lea-key': { user: 'fixture_lea', key_file: 'demo-lea-key' } },
           },
           'demo-objects': {
             backend: 's3', endpoint: 'https://objects.example.test', bucket: 'demo-files', region: 'us-east-1',
             credentials: { 'demo-tim-key': {
-              access_key_file: 'demo-credentials/tim-access', secret_key_file: 'demo-credentials/tim-secret',
+              access_key_file: 'demo-tim-access', secret_key_file: 'demo-tim-secret',
             } },
           },
         },
       },
     };
+    mail = await startMailDemo(ctx, undefined, { file_storage: config.file_storage });
+    const delivery = mail;
     const configFile = resolve(dir, 'demo.yml');
     writeFileSync(configFile, JSON.stringify(config), { mode: 0o600 });
     const launchCore = (apiOnly = false) => launch(
@@ -253,6 +257,35 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
         }
         case 'storage.list': return send(`${workspace}/file-areas`);
         case 'storage.get': return send(`${workspace}/file-areas/${decimal(input.area)}`);
+        case 'mail.config': {
+          const response = await delivery.config();
+          const current = asRecord(await response.json());
+          const settings = asRecord(current.settings);
+          return { status: response.status, method: 'GET', path: '/v1/operator/config', body: { revision: current.revision, smtp: settings.smtp } };
+        }
+        case 'mail.save': {
+          const existing = await delivery.config();
+          if (!existing.ok) throw new Error('Mail settings are unavailable');
+          const current = asRecord(await existing.json());
+          if (typeof current.revision !== 'number' || current.revision !== input.revision) return { status: 412, method: 'PUT', path: '/v1/operator/config', body: { message: 'Die Konfiguration wurde bereits geändert.' } };
+          const response = await delivery.config({ method: 'PUT', headers: { 'if-match': `"${current.revision}"`, 'content-type': 'application/json' },
+            body: JSON.stringify({ ...asRecord(current.settings), smtp: { ...delivery.smtp, sender_name: text(input.sender_name) } }) });
+          const body: unknown = await response.json();
+          return { status: response.status, method: 'PUT', path: '/v1/operator/config', body };
+        }
+        case 'mail.send': {
+          const idempotency_key = randomUUID().replaceAll('-', '');
+          const response = await delivery.request('', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ idempotency_key, to: text(input.to), subject: 'Spitzli Cloud – SMTP-Demo', text: 'Diese Nachricht wurde über den zentralen Versand in Spitzli Core verarbeitet.' }) });
+          const body: unknown = response.status === 202 ? await response.json() : { message: 'Verwende eine lokale Testadresse.' };
+          return { status: response.status, method: 'POST', path: '/internal/v1/mail/demo/messages', body };
+        }
+        case 'mail.status': {
+          if (typeof input.id !== 'string' || !/^[0-9a-f]{32}$/.test(input.id)) throw new Error('invalid mail id');
+          const response = await delivery.request(`/${input.id}`);
+          const body: unknown = await response.json();
+          return { status: response.status, method: 'GET', path: '/internal/v1/mail/demo/messages/*', body };
+        }
         case 'metrics.get': return { status: 200, method: 'CLI', path: 'server queue-metrics', body: metrics() };
         case 'test.isolation': {
           const other = workspaces.find(entry => entry.key !== selected.key);
@@ -271,7 +304,7 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
         if (address.origin !== self.url.origin) return new Response(null, { status: 403 });
         if (request.method === 'GET') {
           if (address.pathname === '/api/demo') {
-            return Response.json({ workspaces: workspaces.map(({ key, name }) => ({ key, name })) },
+            return Response.json({ mailInbox: delivery.mailbox, workspaces: workspaces.map(({ key, name }) => ({ key, name })) },
               { headers: { 'cache-control': 'no-store' } });
           }
           const file = assets[address.pathname];
@@ -293,9 +326,10 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
       },
     });
     return { origin: demo.url.origin, stop: async () => {
-      try { await demo.stop(true); } finally { dns.stop(); }
+      try { await demo.stop(true); } finally { await delivery.stop(); dns.stop(); }
     } };
   } catch (error) {
+    await mail?.stop();
     dns.stop();
     throw error;
   }

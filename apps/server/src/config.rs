@@ -33,6 +33,9 @@ pub struct Config {
     pub source_offer_url: Option<Url>,
     cache: Option<CacheConfig>,
     pub worker_concurrency: Option<usize>,
+    #[serde(rename = "smtp")]
+    _smtp: Option<spitzli_storage::installation_config::SmtpProfile>,
+    pub mail_runtime: Option<super::mail::Settings>,
     pub accounts: Option<AccountIdentityConfig>,
     pub organization_only: bool,
     pub organization_onboarding_identity: Option<AccountIdentityConfig>,
@@ -150,6 +153,9 @@ impl Config {
             validate_source_offer(url)?;
         }
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        if let Some(settings) = &mut config.mail_runtime {
+            settings.resolve_paths(directory);
+        }
         if let Some(settings) = &mut config.plugin_database {
             settings.resolve_paths(directory);
         }

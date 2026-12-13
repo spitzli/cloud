@@ -125,3 +125,25 @@ event_queue:
 #   stream:                   # Optional. Use a fresh name for the retained stream.
 #     max_age_seconds: 3600
 #     max_length_bytes: 1073741824
+
+# Installation-wide outbound mail profile. Seed this through config-import.
+# smtp:
+#   host: pro.eu.turbo-smtp.com
+#   port: 587
+#   tls: starttls
+#   sender_address: noreply@spitzli.cloud
+#   sender_name: Spitzli Cloud
+#   credential_ref: upstream-smtp
+#
+# Run `server --config cloud.yml mail-serve` with a dedicated CLOUD_MAIL_DSN.
+# mail_runtime:
+#   secret_dir: /run/spitzli/mail
+#   queue_key_ref: mail-queue-key
+#   smtp_credentials: [upstream-smtp]
+#   smtp_endpoints: ["pro.eu.turbo-smtp.com:587"]
+#   callers:
+#     zitadel:
+#       credential_ref: zitadel-relay-api
+#       sender_address: noreply@spitzli.cloud
+#       recipient_domains: ["*"]
+#       per_minute: 30

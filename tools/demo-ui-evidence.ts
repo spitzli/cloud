@@ -75,6 +75,17 @@ export async function demoUiEvidence(origin: string) {
     await page.getByRole('combobox', { name: 'Workspace' }).selectOption('tim');
     await expectText('Medien');
     assert.equal(await page.getByText('Teamarchiv', { exact: true }).isVisible(), false);
+    await selectSection('E-Mail-Versand');
+    await page.getByLabel('Absendername').fill('Spitzli Demo Test');
+    await page.getByRole('button', { name: 'Profil speichern' }).click();
+    await responseStatus(200);
+    await page.getByRole('button', { name: 'Testmail senden' }).click();
+    await responseStatus(202);
+    await page.getByText('Vom Testpostfach angenommen', { exact: true }).waitFor({ timeout: 15_000 });
+    const inbox = await page.getByRole('link', { name: 'Testpostfach öffnen' }).getAttribute('href');
+    assert(inbox);
+    const result = await fetch(new URL('/api/v1/messages', inbox)).then(response => response.json()) as { messages: { Subject: string, From: { Name: string } }[] };
+    assert(result.messages.some(mail => mail.Subject === 'Spitzli Cloud – SMTP-Demo' && mail.From.Name === 'Spitzli Demo Test'));
     await selectSection('Betrieb');
     await expectText('Provisionierung');
     await page.getByRole('button', { name: 'Metriken aktualisieren' }).click();

@@ -181,6 +181,9 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
   const instances = Object.keys(record(storage.backends));
   const policies = Object.entries(record(storage.placement));
   const fields = `<input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${current.revision}">`;
+  const fieldValue = (value: unknown, fallback = ""): string =>
+    typeof value === "string" || typeof value === "number" ? String(value) : fallback;
+  const smtp = record(current.settings.smtp);
   const lanes = current.settings.worker_concurrency;
   const saved = typeof lanes === "number" && Number.isInteger(lanes) && lanes >= 1 && lanes <= 8 ? lanes : 1;
   const purposes = policies.length === 0
@@ -201,6 +204,15 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
       <p class="notice">Der Worker übernimmt die Einstellung beim Neustart.</p>
       <button name="action" value="workers">Worker-Einstellung speichern</button>
+    </form></section>
+    <section><h2>E-Mail-Versand</h2><form method="post" action="/setup">${fields}
+      <label for="smtp-host">SMTP-Host</label><input id="smtp-host" name="host" value="${e(fieldValue(smtp.host))}" required maxlength="253">
+      <label for="smtp-port">Port</label><input id="smtp-port" name="port" type="number" min="1" max="65535" value="${e(fieldValue(smtp.port, '587'))}" required>
+      <label for="smtp-tls">Verschlüsselung</label><select id="smtp-tls" name="tls"><option value="starttls">STARTTLS</option><option value="implicit" ${smtp.tls === 'implicit' ? 'selected' : ''}>Implizites TLS</option></select>
+      <label for="smtp-from">Absenderadresse</label><input id="smtp-from" name="sender_address" type="email" value="${e(fieldValue(smtp.sender_address))}" required>
+      <label for="smtp-name">Absendername</label><input id="smtp-name" name="sender_name" value="${e(fieldValue(smtp.sender_name))}" required maxlength="100">
+      <label for="smtp-ref">Secret-Referenz</label><input id="smtp-ref" name="credential_ref" value="${e(fieldValue(smtp.credential_ref))}" maxlength="64">
+      <button name="action" value="smtp">SMTP-Profil speichern</button>
     </form></section>
     <section><h2>Speicherzuordnung</h2>${purposes}</section>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="${e(session.csrf)}"><button type="submit">Abmelden</button></form>
@@ -364,6 +376,14 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch) {
           const lanes = form.get("lanes");
           if (typeof lanes !== "string" || !/^[1-8]$/.test(lanes)) return statusPage(400);
           settings = { ...current.settings, worker_concurrency: Number(lanes) };
+        } else if (action === "smtp") {
+          const host = form.get("host"), port = form.get("port"), tls = form.get("tls");
+          const sender_address = form.get("sender_address"), sender_name = form.get("sender_name"), credential_ref = form.get("credential_ref");
+          if (typeof host !== "string" || typeof port !== "string" || !/^\d{1,5}$/.test(port) ||
+            (tls !== "starttls" && tls !== "implicit") || typeof sender_address !== "string" ||
+            typeof sender_name !== "string" || typeof credential_ref !== "string") return statusPage(400);
+          settings = { ...current.settings, smtp: { host, port: Number(port), tls, sender_address, sender_name,
+            ...(credential_ref ? { credential_ref } : {}) } };
         } else if (action === "placement") {
           const purpose = form.get("purpose");
           const backend = form.get("backend");

@@ -40,6 +40,7 @@ mod github_reports;
 mod identity_links;
 pub(crate) mod identity_organizations;
 pub mod installation_config;
+pub mod mail;
 mod migrations;
 pub mod plugin_database;
 pub mod plugin_events;
@@ -112,7 +113,7 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
           AND pg_has_role(current_user, $1::name, 'USAGE')
           AND NOT EXISTS (
               SELECT 1 FROM pg_roles runtime
-              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher')
+              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher', 'spitzli_mail')
                 AND runtime.rolname <> $1::name
                 AND pg_has_role(current_user, runtime.oid, 'MEMBER')
           )
@@ -128,6 +129,8 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
             WHEN $1::name = 'spitzli_event_dispatcher'
             THEN row_security_active(to_regclass('public.plugin_event_deliveries'))
               AND row_security_active(to_regclass('public.plugin_event_subscriptions'))
+            WHEN $1::name = 'spitzli_mail'
+            THEN row_security_active(to_regclass('public.mail_delivery'))
             WHEN $1::name = 'spitzli_event_relay'
             THEN row_security_active(to_regclass('public.plugin_event_outbox'))
             ELSE row_security_active(to_regclass('public.apps'))

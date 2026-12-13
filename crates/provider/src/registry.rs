@@ -28,6 +28,20 @@ pub enum PluginKind {
     Billing,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum MailMode {
+    Core,
+    Smtp,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailUse {
+    pub mode: MailMode,
+    pub required: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "ManifestFields")]
 pub struct PluginManifest {
@@ -35,6 +49,7 @@ pub struct PluginManifest {
     kinds: BTreeSet<PluginKind>,
     pub version: Version,
     pub requires: Vec<PluginRequirement>,
+    pub mail: Option<MailUse>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +62,7 @@ struct ManifestFields {
     version: Version,
     #[serde(default)]
     requires: Vec<PluginRequirement>,
+    mail: Option<MailUse>,
 }
 
 impl TryFrom<ManifestFields> for PluginManifest {
@@ -70,6 +86,7 @@ impl TryFrom<ManifestFields> for PluginManifest {
             kinds,
             version: fields.version,
             requires: fields.requires,
+            mail: fields.mail,
         })
     }
 }

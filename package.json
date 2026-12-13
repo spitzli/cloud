@@ -34,7 +34,9 @@
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@grpc/grpc-js": "1.14.7",
     "@types/bun": "1.3.8",
+    "@types/mailparser": "3.10.0",
     "@types/node": "24.10.13",
+    "@types/smtp-server": "3.5.13",
     "ajv": "8.20.0",
     "eslint": "9.39.4",
     "eslint-plugin-storybook": "11.0.4",
@@ -46,6 +48,8 @@
   "dependencies": {
     "@scalar/api-reference": "1.87.1",
     "@spitzli/cloud": "workspace:*",
-    "@spitzli/ui": "workspace:*"
+    "@spitzli/ui": "workspace:*",
+    "mailparser": "3.15.5",
+    "smtp-server": "3.21.12"
   }
 }

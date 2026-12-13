@@ -290,6 +290,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "plugin_iam_permissions",
         sql: include_str!("../migrations/0057_plugin_iam_permissions.sql"),
     },
+    Migration {
+        version: 58,
+        name: "mail_delivery",
+        sql: include_str!("../migrations/0058_mail_delivery.sql"),
+    },
 ];
 
 impl Migration {

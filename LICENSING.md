@@ -6,7 +6,7 @@ component follows the table below and its own notices.
 
 | Component | License |
 | --- | --- |
-| Core server, account service and product consoles under `apps/server`, `apps/auth`, `apps/console`, `apps/operator` and `apps/ui` | [AGPL-3.0-only](LICENSE) |
+| Core server, account service, SMTP ingress and product consoles under `apps/server`, `apps/auth`, `apps/mail-relay`, `apps/console`, `apps/operator` and `apps/ui` | [AGPL-3.0-only](LICENSE) |
 | Internal Core domain, storage and authorization crates under `crates/domain`, `crates/storage` and `crates/iam`, and the Core PostgreSQL backend under `providers/postgres` | [AGPL-3.0-only](LICENSE) |
 | Public API and plugin schemas in `contracts`, generated references, CLI and client SDKs | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Wire, reusable provider interfaces and Plugin Server SDK, UI library, provider adapters other than the Core PostgreSQL backend, examples, documentation in this repository and tooling | [Apache-2.0](LICENSES/Apache-2.0.txt) |

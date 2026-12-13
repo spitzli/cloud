@@ -1850,6 +1850,11 @@ try {
     const zitadelPort = await port();
     const issuer = `http://127.0.0.1:${zitadelPort}`;
     const loginPort = mode === 'demo-console' ? await port() : undefined;
+    const smtpTls = loginPort === undefined ? undefined : {
+      certificateFile: resolve(dir, 'smtp-relay.crt'), keyFile: resolve(dir, 'smtp-relay.key'),
+    };
+    if (smtpTls) run(['openssl','req','-x509','-nodes','-newkey','rsa:2048','-days','1','-subj','/CN=core-mail',
+      '-addext','subjectAltName=DNS:core-mail','-keyout', smtpTls.keyFile, '-out', smtpTls.certificateFile], {}, true);
     const patPath = resolve(dir, 'setup.pat');
     const hosts = resolve(dir, 'zitadel-hosts');
     writeFileSync(hosts, '127.0.0.1 localhost\n');
@@ -1860,6 +1865,7 @@ try {
     run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE zitadel']);
     const config = {
       ZITADEL_MASTERKEY: randomBytes(16).toString('hex'),
+      ...(smtpTls ? { SSL_CERT_FILE: '/sandbox/smtp-relay.crt' } : {}),
       ZITADEL_DATABASE_POSTGRES_DSN: `postgresql://postgres:${password}@database:5432/zitadel?sslmode=disable`,
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: 'sandbox-admin',
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: 'Local test bootstrap',
@@ -1911,12 +1917,23 @@ try {
     if (loginPort !== undefined) {
       const { startConsoleDemo } = await import('./console-demo');
       const demo = await startConsoleDemo({
-        dir, network, suffix, issuer, loginPort, server, coreEnv: base, env,
-        run, port, until, admin, field,
+        dir, network, suffix, issuer, loginPort, server, coreEnv: base, env, adminDsn,
+        launch: (command, extra) => {
+          const child = Bun.spawn(command, { env: { ...env, ...extra }, stdout: "inherit", stderr: "inherit" });
+          services.add(child);
+          return Promise.resolve(child);
+        },
+        run, port, until, admin, field, smtpTls: smtpTls!,
       });
       stopDemo = demo.stop;
       log(`Registration demo: ${demo.origin}/`);
       log(`Local test mailbox: ${demo.mailbox}/`);
+      if (process.argv.includes('--test-email')) {
+        const { consoleMailEvidence } = await import('./console-mail-evidence');
+        await consoleMailEvidence(demo.origin, demo.mailbox);
+        log('Zitadel verification delivered through Core and Mailpit');
+        return;
+      }
       await new Promise<void>(() => {});
       return;
     }
