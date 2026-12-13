@@ -167,8 +167,67 @@ pub fn group_etag(org: i64, group: i64, revision: i64) -> String {
     format!("groups-{org}-{group}-{revision}")
 }
 
+#[derive(Clone, Copy)]
+pub struct ServiceAccountProject {
+    pub workspace: i64,
+    pub service_account: i64,
+    pub project: i64,
+}
+
+pub const SERVICE_ACCOUNT_READ_AUDIENCE: &str = "spitzli.workload.apps";
+pub const SERVICE_ACCOUNT_READ_SCOPE: &str = "apps.read";
+
+pub struct DelegatedProjectBinding {
+    pub project: i64,
+    pub recipient: i64,
+    pub role: String,
+    pub expires_at: Option<i64>,
+    pub remove: bool,
+    pub expected: i64,
+}
+
 #[async_trait::async_trait]
 pub trait IamPolicyStore: Send + Sync {
+    async fn set_project_policy_delegate(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        principal: i64,
+        expires_at: Option<i64>,
+        request_id: &str,
+    ) -> Result<()>;
+
+    async fn read_delegated_project_policy(
+        &self,
+        account: &AccountActor,
+        project: i64,
+    ) -> Result<Policy>;
+
+    async fn change_delegated_project_binding(
+        &self,
+        account: &AccountActor,
+        binding: DelegatedProjectBinding,
+        request_id: &str,
+    ) -> Result<Policy>;
+
+    async fn set_service_account_impersonator(
+        &self,
+        account: &AccountActor,
+        target: ServiceAccountProject,
+        issuer: i64,
+        expires_at: i64,
+        enabled: bool,
+        request_id: &str,
+    ) -> Result<i64>;
+
+    async fn issue_service_account_access(
+        &self,
+        account: &AccountActor,
+        target: ServiceAccountProject,
+        digest: &[u8; 32],
+        request_id: &str,
+    ) -> Result<i64>;
+
     async fn list_custom_roles(
         &self,
         account: &AccountActor,

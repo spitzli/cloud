@@ -4,6 +4,7 @@ modules:
     name: buf.build/spitzli/cloud
     includes:
       - contracts/spitzli/cloud/v1
+      - contracts/spitzli/iam/v1
   - path: contracts
     name: buf.build/spitzli/common
     includes:

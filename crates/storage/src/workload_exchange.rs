@@ -29,6 +29,12 @@ pub struct ProjectGrant {
     pub active: bool,
 }
 
+#[derive(Clone, Copy)]
+pub enum WorkloadCredential<'a> {
+    Federated(&'a [u8; 32]),
+    Impersonated(&'a [u8; 32]),
+}
+
 #[async_trait::async_trait]
 pub trait WorkloadExchangeStore: Send + Sync {
     async fn grant_workload_project(
@@ -56,7 +62,7 @@ pub trait WorkloadExchangeStore: Send + Sync {
     ) -> Result<(i64, u64)>;
     async fn workload_apps(
         &self,
-        token_hash: &[u8; 32],
+        credential: WorkloadCredential<'_>,
         project: Project,
         after: i64,
         request_id: &str,

@@ -151,7 +151,7 @@ at the chosen destination. List accepts `--after` with the previous page's
 
 ## Resource IAM policies
 
-IAM commands use the account HTTP API. Supply a verified account access token
+IAM commands use the native Protobuf gRPC service. Supply a verified account access token
 via an account session or a token file. An API-audience token used for
 ordinary app commands does not satisfy account authentication.
 
@@ -177,3 +177,17 @@ to find or create organization groups. `iam set-group-members ORGANIZATION_ID
 GROUP_ID FILE` takes a JSON object with the group's `etag` and a `members`
 array of decimal principal IDs. Use a group ID in an IAM binding to give the
 group access to a resource in its organization.
+
+
+Project owners can use `iam set-delegate PROJECT PRINCIPAL --expires-at UNIX_SECONDS`.
+Delegates use `iam delegated-policy PROJECT` to get the bindings they own and the
+ETag needed by `iam change-delegated-binding FILE`. Only Reader and Deployer
+bindings for other active workspace users are eligible. Omitting `--expires-at`
+revokes the delegation and removes its outstanding grants.
+
+When workload exchange is enabled, `iam set-impersonator FILE` configures a
+project-scoped grant. `iam impersonate WORKSPACE SERVICE_ACCOUNT PROJECT` returns
+a short-lived bearer credential for the `spitzli.workload.apps` audience and
+`apps.read` scope. Treat its stdout as a secret. With that bearer in a protected
+token file, use `iam service-account-apps PROJECT`. Core reevaluates the grant
+and the service account's app access when the credential is used.

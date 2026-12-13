@@ -22,7 +22,7 @@ for directory in "$work" "$work/contracts" "$work/examples/ui-only-plugin"; do
     cp LICENSES/Apache-2.0.txt "$directory/LICENSE"
     cp NOTICE "$directory/NOTICE"
 done
-node_modules/.bin/buf build --path contracts/spitzli/cloud/v1 --as-file-descriptor-set -o "$work/docs/reference/cloud.bin"
+node_modules/.bin/buf build --path contracts/spitzli/cloud/v1 --path contracts/spitzli/iam/v1 --as-file-descriptor-set -o "$work/docs/reference/cloud.bin"
 node_modules/.bin/buf build --path contracts/spitzli/provider/hosting/v1 --as-file-descriptor-set -o "$work/contracts/provider.bin"
 node_modules/.bin/buf build --path contracts/spitzli/provider/identity/v1 --as-file-descriptor-set -o "$work/contracts/identity-provider.bin"
 node_modules/.bin/buf build --path contracts/spitzli/provider/queue/v1 --path contracts/spitzli/plugin/control/v1 --path contracts/spitzli/plugin/events/v1 --as-file-descriptor-set -o "$work/contracts/plugin.bin"

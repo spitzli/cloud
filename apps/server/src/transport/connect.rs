@@ -22,6 +22,7 @@ mod generated {
 }
 
 use generated::spitzli::cloud::v1 as rpc;
+pub(super) use generated::spitzli::iam::v1 as iam_rpc;
 
 const MAX_RPC_MESSAGE_BYTES: usize = 16_384;
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -95,6 +96,10 @@ pub(crate) fn status(error: Error) -> ConnectError {
         StaleGeneration | Busy | ProviderFailed | OutcomeUnknown => ErrorCode::FailedPrecondition,
         Unavailable | OfferingUnavailable | Unspecified => ErrorCode::Unavailable,
     };
+    status_as(error, code)
+}
+
+pub(super) fn status_as(error: Error, code: ErrorCode) -> ConnectError {
     ConnectError::new(code, error.to_string()).with_detail(ErrorDetail {
         type_url: "spitzli.cloud.v1.Failure".into(),
         value: Some(STANDARD_NO_PAD.encode(error.wire().encode_to_vec())),
@@ -104,11 +109,11 @@ pub(crate) fn status(error: Error) -> ConnectError {
 
 // Connect reads JSON and binary messages into the same validated wire format.
 // The Core continues using the Prost types shared by the other transports.
-fn input<T: prost::Message + Default>(bytes: &[u8]) -> Result<T, ConnectError> {
+pub(super) fn input<T: prost::Message + Default>(bytes: &[u8]) -> Result<T, ConnectError> {
     T::decode(bytes).map_err(|_| status(Error::invalid("body")))
 }
 
-fn output<T: buffa::Message>(value: impl prost::Message) -> Result<T, ConnectError> {
+pub(super) fn output<T: buffa::Message>(value: impl prost::Message) -> Result<T, ConnectError> {
     T::decode_from_slice(&value.encode_to_vec())
         .map_err(|_| ConnectError::internal("invalid Core response"))
 }

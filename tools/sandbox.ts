@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { accountAudience, accountClient, allScopes, apiAudience, mcpAudience, startIssuer } from '../tests/issuer';
@@ -747,11 +747,12 @@ try {
       log('account workspace onboarding, concurrent replay, cursor listing, live revocation and tenant isolation passed');
       const [replicaA, replicaB, replicaBGrpc] = await Promise.all([port(), port(), port()]);
       if (!replicaA || !replicaB || !replicaBGrpc) throw new Error('Could not bind workspace evidence replicas');
-      const launchReplica = async (listen: number, grpcPort?: number) => {
+      const launchReplica = async (listen: number, grpcPort?: number, restDisabled = false, configPath = accountsConfig) => {
         const origin = `http://127.0.0.1:${listen}`;
-        await launch([server, '--config', accountsConfig, 'api'], {
+        await launch([server, '--config', configPath, 'api'], {
           ...base, ...fixture, CLOUD_HTTP_LISTEN: `127.0.0.1:${listen}`, CLOUD_PUBLIC_ORIGIN: origin,
           ...(grpcPort ? { CLOUD_GRPC_LISTEN: `127.0.0.1:${grpcPort}` } : { CLOUD_GRPC_DISABLED: '1' }),
+          ...(restDisabled ? { CLOUD_REST_DISABLED: '1' } : {}),
         });
         await until('workspace evidence replica', async () => (await fetch(origin + '/healthz')).ok);
         return origin;
@@ -775,8 +776,15 @@ try {
       });
       log('workspace invitations, concurrent redemption, live revocation and multi-owner checks across two Core replicas passed');
       const { testOrganizations } = await import('./organization-evidence');
+      const [iamHttp, iamGrpc] = await Promise.all([port(), port()]);
+      const nativeConfig = resolve(dir, 'native-iam.yml');
+      writeFileSync(nativeConfig, JSON.stringify({
+        ...JSON.parse(readFileSync(accountsConfig, 'utf8')), workload_exchange: true,
+      }));
+      const iamConnectOrigin = await launchReplica(iamHttp, iamGrpc, true, nativeConfig);
       await testOrganizations({
-        firstOrigin, secondOrigin, ownerAccount: firstAccount, memberAccount: secondAccount,
+        firstOrigin, secondOrigin, iamConnectOrigin, iamGrpc: `127.0.0.1:${iamGrpc}`,
+        ownerAccount: firstAccount, memberAccount: secondAccount,
         ownerProduct: issuer.token('workspace-first', apiAudience), memberProduct: issuer.token('workspace-second', apiAudience),
         sql: query => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]),
       });

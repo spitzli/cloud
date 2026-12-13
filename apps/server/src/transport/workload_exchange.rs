@@ -19,7 +19,7 @@ use crate::{
     domain::{Error, Project, Result},
     storage::{
         workload_exchange::WorkloadExchangeStore,
-        workload_exchange::{ExchangeTarget, VerifiedWorkload},
+        workload_exchange::{ExchangeTarget, VerifiedWorkload, WorkloadCredential},
     },
 };
 
@@ -28,6 +28,7 @@ mod github;
 mod tests;
 
 const TOKEN_PREFIX: &str = "wif1_";
+pub(super) const IMPERSONATION_PREFIX: &str = "sat1_";
 
 /// Availability of the optional exchange data plane for an account catalog.
 #[derive(Clone, Copy)]
@@ -162,7 +163,12 @@ async fn apps(
     Path(project): Path<String>,
     Query(query): Query<AppsQuery>,
 ) -> HttpResult<impl IntoResponse> {
-    let token_hash = token_hash(&headers)?;
+    let (token_hash, impersonated) = token_hash(&headers)?;
+    let credential = if impersonated {
+        WorkloadCredential::Impersonated(&token_hash)
+    } else {
+        WorkloadCredential::Federated(&token_hash)
+    };
     let project = Project::parse(Some(ProjectId { value: project }))?;
     let after = query.after.as_deref().map_or(Ok(0), |value| {
         wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
@@ -172,21 +178,27 @@ async fn apps(
         Duration::from_secs(5),
         exchange
             .store
-            .workload_apps(&token_hash, project, after, &request),
+            .workload_apps(credential, project, after, &request),
     )
     .await
     .map_err(|_| FailureCode::Unavailable)??;
     Ok((response_headers(request), Json(page)))
 }
 
-fn token_hash(headers: &HeaderMap) -> Result<[u8; 32]> {
+pub(super) fn token_hash(headers: &HeaderMap) -> Result<([u8; 32], bool)> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or(FailureCode::Unauthenticated)?;
-    let encoded = token
+    let (encoded, impersonated) = token
         .strip_prefix(TOKEN_PREFIX)
+        .map(|value| (value, false))
+        .or_else(|| {
+            token
+                .strip_prefix(IMPERSONATION_PREFIX)
+                .map(|value| (value, true))
+        })
         .ok_or(FailureCode::Unauthenticated)?;
     if encoded.len() != 43
         || !URL_SAFE_NO_PAD
@@ -195,7 +207,7 @@ fn token_hash(headers: &HeaderMap) -> Result<[u8; 32]> {
     {
         return Err(FailureCode::Unauthenticated.into());
     }
-    Ok(Sha256::digest(token.as_bytes()).into())
+    Ok((Sha256::digest(token.as_bytes()).into(), impersonated))
 }
 
 fn response_headers(request: String) -> [(&'static str, String); 2] {

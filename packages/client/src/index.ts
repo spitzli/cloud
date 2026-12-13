@@ -10,6 +10,7 @@ import type { AppId, BuildId, Failure, OperationId, ProjectId } from './gen/spit
 export type { App, AppBuild, AppId, AppPage, BuildId, EventPage, Failure, Operation, OperationEvent, OperationId, OperationReceipt, ProjectId } from './gen/spitzli/cloud/v1/cloud_pb.js';
 export { BuildState, FailureCode, OperationState, ResourceState } from './gen/spitzli/cloud/v1/cloud_pb.js';
 export { Code, ConnectError, connectClient, type ConnectClientOptions } from './connect.js';
+export * as iamProto from './gen/spitzli/iam/v1/iam_pb.js';
 
 export { StorageError, storageClient, type FileArea, type FileAreaInfo, type FileAreaPage, type FilePage, type StoredFile } from './storage.js';
 export { IamError, iamClient, type CustomIamRole, type IamBinding, type IamEffect, type IamGroup, type IamGroups, type IamOptions, type IamPolicy, type IamProjects, type IamResource, type InheritedIamPolicy, type ProjectIamTags, type PermissionDecision } from './iam.js';

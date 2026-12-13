@@ -107,6 +107,28 @@ async fn workspace_revocation_stops_a_buffered_workload_log() -> anyhow::Result<
     .await?;
     tx.commit().await?;
 
+    use spitzli_storage::workload_logs::WorkloadLogStore as _;
+    db.execute(
+        "INSERT INTO iam_policies (scope,resource,effect,revision) VALUES ('projects',$1,'deny',1)",
+        &[&project.0],
+    )
+    .await?;
+    db.execute(
+        "INSERT INTO iam_bindings (scope,resource,effect,ordinal,principal,permission)
+          VALUES ('projects',$1,'deny',1,$2,'apps.logs.read')",
+        &[&project.0, &principal],
+    )
+    .await?;
+    let denied = store.workload_log_target(&actor, project, app, None).await;
+    assert!(
+        matches!(denied,Err(error) if error.code==w::FailureCode::Forbidden && error.field==Some("iamDeny"))
+    );
+    db.execute(
+        "DELETE FROM iam_policies WHERE (scope,resource,effect)=('projects',$1,'deny')",
+        &[&project.0],
+    )
+    .await?;
+
     let (sender, receiver) = tokio::sync::mpsc::channel(2);
     let logs = WorkloadLogs::new(
         store,

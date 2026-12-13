@@ -1,5 +1,6 @@
 import { createClient } from '@connectrpc/connect';
 import { createConnectTransport, createGrpcWebTransport, type ConnectTransportOptions } from '@connectrpc/connect-web';
+import { Iam } from './gen/spitzli/iam/v1/iam_pb.js';
 import { Apps, Operations } from './gen/spitzli/cloud/v1/cloud_pb.js';
 
 export { Code, ConnectError, type CallOptions } from '@connectrpc/connect';
@@ -22,5 +23,6 @@ export function connectClient(baseUrl: string, options: ConnectClientOptions = {
   return {
     apps: createClient(Apps, transport),
     operations: createClient(Operations, transport),
+    iam: createClient(Iam, transport),
   };
 }

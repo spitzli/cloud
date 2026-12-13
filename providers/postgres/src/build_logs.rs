@@ -60,6 +60,13 @@ impl BuildLogStore for PostgresStore {
         let principal = Self::bind_actor(&tx, actor, BUILD_LOGS_READ, Some(&project))
             .await?
             .ok_or(FailureCode::Forbidden)?;
+        tx.query_opt(
+            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+            &[&project.0],
+        )
+        .await
+        .map_err(sql_error)?;
+        Self::resolve_project_policy(&tx, principal, &project, BUILD_LOGS_READ).await?;
         let grant = tx
             .query_opt(
                 "SELECT 1 FROM build_log_grants WHERE project=$1 AND app=$2 AND principal=$3",

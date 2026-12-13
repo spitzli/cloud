@@ -153,7 +153,7 @@ impl WorkloadExchangeStore for PostgresStore {
 
     async fn workload_apps(
         &self,
-        token_hash: &[u8; 32],
+        credential: WorkloadCredential<'_>,
         project: Project,
         after: i64,
         request_id: &str,
@@ -161,30 +161,65 @@ impl WorkloadExchangeStore for PostgresStore {
         const PAGE_SIZE: usize = 50;
         let mut database = self.pool.get().await.map_err(pool_error)?;
         let tx = database.transaction().await.map_err(sql_error)?;
-        let authority = tx
-            .query_opt(
-                "SELECT * FROM public.authorize_workload_app_list($1,$2)",
-                &[&&token_hash[..], &project.0],
-            )
-            .await
-            .map_err(sql_error)?
-            .ok_or(FailureCode::Unauthenticated)?;
-        let workspace: i64 = authority.try_get("workspace_id").map_err(sql_error)?;
-        let service_account: i64 = authority.try_get("service_account_id").map_err(sql_error)?;
-        let binding: i64 = authority.try_get("binding_id").map_err(sql_error)?;
-        tx.query_one(
-            "SELECT set_config('cloud.project',$1,true), set_config('cloud.principal',$2,true)",
-            &[&project.0.to_string(), &service_account.to_string()],
-        )
-        .await
-        .map_err(sql_error)?;
-        tx.query_opt(
-            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
-            &[&project.0],
-        )
-        .await
-        .map_err(sql_error)?;
-        PostgresStore::resolve_project_policy(&tx, service_account, &project, "apps.read").await?;
+        let (workspace, service_account, binding, issuer): (i64, i64, Option<i64>, Option<i64>) =
+            match credential {
+                WorkloadCredential::Federated(token_hash) => {
+                    let authority = tx
+                        .query_opt(
+                            "SELECT * FROM public.authorize_workload_app_list($1,$2)",
+                            &[&&token_hash[..], &project.0],
+                        )
+                        .await
+                        .map_err(sql_error)?
+                        .ok_or(FailureCode::Unauthenticated)?;
+                    let service_account =
+                        authority.try_get("service_account_id").map_err(sql_error)?;
+                    PostgresStore::bind_policy_subject(&tx, service_account, &project).await?;
+                    tx.query_opt(
+                        "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+                        &[&project.0],
+                    )
+                    .await
+                    .map_err(sql_error)?;
+                    PostgresStore::resolve_project_policy(
+                        &tx,
+                        service_account,
+                        &project,
+                        "apps.read",
+                    )
+                    .await?;
+                    (
+                        authority.try_get("workspace_id").map_err(sql_error)?,
+                        service_account,
+                        Some(authority.try_get("binding_id").map_err(sql_error)?),
+                        None,
+                    )
+                }
+                WorkloadCredential::Impersonated(token_hash) => {
+                    let authority = tx
+                        .query_opt(
+                            "SELECT * FROM public.iam_authorize_service_account_read($1,$2)",
+                            &[&&token_hash[..], &project.0],
+                        )
+                        .await
+                        .map_err(sql_error)?
+                        .ok_or(FailureCode::Unauthenticated)?;
+                    let service_account =
+                        authority.try_get("service_account_id").map_err(sql_error)?;
+                    let issuer = authority.try_get("issuer").map_err(sql_error)?;
+                    PostgresStore::bind_policy_subject(&tx, issuer, &project).await?;
+                    PostgresStore::resolve_project_policy(&tx, issuer, &project, "apps.read")
+                        .await?;
+                    self.authorize_service_account_read(&tx, service_account, &project)
+                        .await?;
+                    (
+                        authority.try_get("workspace_id").map_err(sql_error)?,
+                        service_account,
+                        None,
+                        Some(issuer),
+                    )
+                }
+            };
         let rows = tx
             .query(
                 "SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT 51",
@@ -208,7 +243,8 @@ impl WorkloadExchangeStore for PostgresStore {
         tracing::info!(
             workspace,
             service_account,
-            binding,
+            ?binding,
+            ?issuer,
             project = project.0,
             request_id,
             "workload apps listed"

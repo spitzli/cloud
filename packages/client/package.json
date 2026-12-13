@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./proto": "./src/gen/spitzli/cloud/v1/cloud_pb.ts",
+    "./iam/proto": "./src/gen/spitzli/iam/v1/iam_pb.ts",
     "./browser": "./src/browser.ts",
     "./node": "./src/node.ts"
   },

@@ -147,6 +147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             prost,
             &[
                 format!("{source}/spitzli/cloud/v1/cloud.proto"),
+                format!("{source}/spitzli/iam/v1/iam.proto"),
                 format!("{source}/spitzli/provider/hosting/v1/hosting.proto"),
             ],
             &[source.to_owned()],

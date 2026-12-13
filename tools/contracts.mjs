@@ -62,6 +62,7 @@ try {
   buf(['build', '--path', 'contracts/spitzli/cloud/v1', '--path', 'contracts/spitzli/provider/hosting/v1',
     '--as-file-descriptor-set', '-o', join(work, 'contracts.bin')]);
   const descriptor = readFileSync(join(work, 'contracts.bin'));
+  const iamSource = readFileSync('contracts/spitzli/iam/v1/iam.proto');
   const files = fromBinary(FileDescriptorSetSchema, descriptor).file;
   const file = files.find(item => item.package === 'spitzli.cloud.v1');
   if (!file) throw new Error('Public API descriptor missing');
@@ -84,6 +85,7 @@ try {
     '| Command | RPC |', '| --- | --- |', ...cliRows,
     '', 'Run any command with `--help` for its flags. Each mutation requires an idempotency key.', '',
   ].join('\n'));
+  put('crates/cloud-sdk/schema/spitzli/iam/v1/iam.proto', iamSource.toString());
   put('crates/cloud-sdk/schema/spitzli/cloud/v1/cloud.proto', readFileSync('contracts/spitzli/cloud/v1/cloud.proto', 'utf8'));
 
   const schemas = {};
@@ -255,9 +257,10 @@ try {
   const generated = join(work, 'typescript');
   const opts = JSON.stringify({ version: 'v2', plugins: [{ local: 'node_modules/.bin/protoc-gen-es', out: generated, opt: ['target=ts'] }] });
   // Only public types are shipped in the browser package.
-  buf(['generate', '--template', opts, '--path', 'contracts/spitzli/cloud/v1/cloud.proto']);
+  buf(['generate', '--template', opts, '--path', 'contracts/spitzli/cloud/v1/cloud.proto', '--path', 'contracts/spitzli/iam/v1/iam.proto']);
   function collect(dir) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    for (const entry of entries) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) collect(path);
       else put(join('packages/client/src/gen', relative(generated, path)), readFileSync(path, 'utf8').replace(/^\/\* eslint-disable \*\/\n/m, '').trimEnd() + '\n');
@@ -265,7 +268,7 @@ try {
   }
   collect(generated);
   const digests = Object.fromEntries([...outputs].map(([path,data]) => [path, createHash('sha256').update(data).digest('hex')]));
-  const sourceDigest = createHash('sha256').update(descriptor).update(bindingsSource).update(httpSource).update(cliSource).update(JSON.stringify({ filePaths, fileSchemas })).digest('hex');
+  const sourceDigest = createHash('sha256').update(descriptor).update(iamSource).update(bindingsSource).update(httpSource).update(cliSource).update(JSON.stringify({ filePaths, fileSchemas })).digest('hex');
   put('docs/reference/manifest.json', { ...info, mcpVersion: catalog.mcpVersion, digestAlgorithm: 'SHA-256', sourceDigest, artifacts: digests });
   put('apps/cli/contracts/cli.json', cliSource.toString());
   put('apps/cli/contracts/bindings.json', bindingsSource.toString());

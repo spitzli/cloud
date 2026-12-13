@@ -6,6 +6,12 @@ pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/spitzli.cloud.v1.serde.rs"));
 }
 
+#[allow(clippy::useless_borrows_in_formatting)]
+pub mod iam {
+    tonic::include_proto!("spitzli.iam.v1");
+    include!(concat!(env!("OUT_DIR"), "/spitzli.iam.v1.serde.rs"));
+}
+
 use prost::Message as _;
 use std::{net::IpAddr, time::Duration};
 use tonic::{
@@ -99,6 +105,10 @@ impl Client {
     /// The connected Core channel for generated extension clients.
     pub fn channel(&self) -> Channel {
         self.channel.clone()
+    }
+
+    pub fn iam(&self) -> iam::iam_client::IamClient<Channel> {
+        iam::iam_client::IamClient::new(self.channel.clone())
     }
 
     pub fn apps(&self) -> v1::apps_client::AppsClient<Channel> {

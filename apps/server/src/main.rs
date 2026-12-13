@@ -749,9 +749,8 @@ async fn run() -> anyhow::Result<()> {
     );
 
     anyhow::ensure!(
-        !config.workload_exchange
-            || (rest_enabled && identity.as_ref().is_some_and(Identity::accounts_enabled)),
-        "workload exchange requires the account REST API"
+        !config.workload_exchange || identity.as_ref().is_some_and(Identity::accounts_enabled),
+        "workload exchange requires account identity"
     );
     #[cfg(feature = "app-domains")]
     let app_domains = if rest_enabled && identity.is_some() {
@@ -880,6 +879,13 @@ async fn run() -> anyhow::Result<()> {
                 identity.clone(),
             ));
         }
+        let account_rpc = identity.accounts_enabled().then(|| {
+            server::transport::iam_rpc::router(
+                store.clone(),
+                identity.clone(),
+                config.workload_exchange,
+            )
+        });
         router = router
             .merge(socket::router(
                 store,
@@ -898,6 +904,9 @@ async fn run() -> anyhow::Result<()> {
                 extensions.clone(),
             )?);
         let mut routes = connect::router(api, identity.clone(), receiver.clone());
+        if let Some(account_rpc) = account_rpc {
+            routes = routes.merge(account_rpc);
+        }
         for extension in extensions.iter() {
             routes = routes.merge(extension.clone().rpc_router(identity.clone()));
         }

@@ -7,6 +7,10 @@ pub mod cloud {
     include!(concat!(env!("OUT_DIR"), "/spitzli.cloud.v1.serde.rs"));
 }
 
+pub mod iam {
+    tonic::include_proto!("spitzli.iam.v1");
+}
+
 #[allow(clippy::useless_borrows_in_formatting)]
 pub mod hosting {
     include!(concat!(env!("OUT_DIR"), "/spitzli.provider.hosting.v1.rs"));

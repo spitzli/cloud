@@ -41,7 +41,8 @@ impl PostgresStore {
         tracing::Span::current().record("principal", principal);
         let granted = tx.query_opt(
             "SELECT g.project FROM project_action_grants g JOIN extension_revisions r ON r.action=g.action
-             WHERE g.project=$1 AND g.principal=$2 AND r.action=$3 AND r.manifest_sha256=$4 AND r.approved",
+             WHERE g.project=$1 AND g.principal=$2 AND r.action=$3 AND r.manifest_sha256=$4 AND r.approved
+               AND NOT public.iam_extension_denied(g.project,g.principal,g.action)",
             &[&project.0, &principal, &binding.action, &binding.manifest_sha256],
         ).await.map_err(sql_error)?.is_some();
         if !self
@@ -386,7 +387,9 @@ impl ExtensionStore for PostgresStore {
         let grant = tx.query_opt(
             "SELECT g.project FROM project_action_grants g JOIN extension_revisions r ON r.action=g.action
              WHERE g.principal=$1 AND r.action=$2 AND r.manifest_sha256=$3 AND r.approved
-               AND NOT public.workspace_project_blocked(g.project) ORDER BY g.project LIMIT 1",
+               AND NOT public.workspace_project_blocked(g.project)
+               AND NOT public.iam_extension_denied(g.project,g.principal,g.action)
+             ORDER BY g.project LIMIT 1",
             &[&principal, &binding.action, &binding.manifest_sha256],
         ).await.map_err(sql_error)?;
         let Some(grant) = grant else {

@@ -7,10 +7,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_prost_build::configure()
         .build_server(false)
         .file_descriptor_set_path(&descriptor)
-        .compile_with_config(prost, &["schema/spitzli/cloud/v1/cloud.proto"], &["schema"])?;
+        .compile_with_config(
+            prost,
+            &[
+                "schema/spitzli/cloud/v1/cloud.proto",
+                "schema/spitzli/iam/v1/iam.proto",
+            ],
+            &["schema"],
+        )?;
     pbjson_build::Builder::new()
         .register_descriptors(&fs::read(descriptor)?)?
-        .build(&[".spitzli.cloud.v1"])?;
+        .build(&[".spitzli.cloud.v1", ".spitzli.iam.v1"])?;
     println!("cargo:rerun-if-changed=schema/spitzli/cloud/v1/cloud.proto");
+    println!("cargo:rerun-if-changed=schema/spitzli/iam/v1/iam.proto");
     Ok(())
 }

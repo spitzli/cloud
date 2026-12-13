@@ -1,4 +1,5 @@
-use std::{io::Read, path::PathBuf};
+use spitzli_cloud_sdk::{Client, iam as w};
+use std::{io::Read, path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, ensure};
 use clap::{Args, Subcommand, ValueEnum};
@@ -25,22 +26,25 @@ pub struct Target {
 }
 
 impl Target {
-    fn resource_path(&self) -> String {
+    fn resource(self) -> w::Resource {
         let scope = match self.scope {
-            Scope::Organizations => "organizations",
-            Scope::Workspaces => "workspaces",
-            Scope::Projects => "projects",
+            Scope::Organizations => w::Scope::Organization,
+            Scope::Workspaces => w::Scope::Workspace,
+            Scope::Projects => w::Scope::Project,
         };
-        format!("/v1/account/{scope}/{}", self.id)
+        w::Resource {
+            scope: scope.into(),
+            id: self.id,
+        }
     }
 
-    fn path(&self) -> String {
-        let policy = if self.deny {
-            "iam-deny-policy"
+    fn effect(&self) -> i32 {
+        if self.deny {
+            w::PolicyEffect::Deny
         } else {
-            "iam-policy"
-        };
-        format!("{}/{policy}", self.resource_path())
+            w::PolicyEffect::Allow
+        }
+        .into()
     }
 }
 
@@ -114,6 +118,40 @@ pub enum Command {
         project: String,
         file: PathBuf,
     },
+    /// Set a project's bounded policy delegate, or revoke by omitting expiry.
+    SetDelegate {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+        #[arg(value_parser = crate::resource_id)]
+        principal: String,
+        #[arg(long)]
+        expires_at: Option<i64>,
+    },
+    /// Get the bindings this delegate can manage and their policy ETag.
+    DelegatedPolicy {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+    },
+    /// Make a bounded delegated grant or removal described in JSON.
+    ChangeDelegatedBinding { file: PathBuf },
+    /// Configure an explicit service account impersonator from JSON.
+    SetImpersonator { file: PathBuf },
+    /// Issue a short-lived, read-only credential for a service account.
+    Impersonate {
+        #[arg(value_parser = crate::resource_id)]
+        workspace: String,
+        #[arg(value_parser = crate::resource_id)]
+        service_account: String,
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+    },
+    /// List apps using an impersonation credential.
+    ServiceAccountApps {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+        #[arg(long,value_parser = crate::resource_id)]
+        after: Option<String>,
+    },
     /// Test the signed-in account's effective project permissions.
     Test {
         #[arg(value_parser = crate::resource_id)]
@@ -136,117 +174,168 @@ impl Command {
         ca: Option<&[u8]>,
         format: Format,
     ) -> anyhow::Result<()> {
-        let origin = spitzli_cloud_sdk::origin(endpoint)?;
-        spitzli_cloud_sdk::Client::bearer(token)?;
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(spitzli_cloud_sdk::CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none());
-        if let Some(pem) = ca {
-            ensure!(origin.scheme() == "https", "--ca-file requires HTTPS");
-            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(pem)?);
+        let client = Client::connect(endpoint, token, ca).await?;
+        let mut rpc = client.iam();
+        let timeout = Duration::from_secs(30);
+        macro_rules! invoke {
+            ($method:ident, $input:expr) => {{
+                let request = client.request($input, timeout, None)?;
+                let response = rpc.$method(request).await?;
+                serde_json::to_value(response.into_inner())?
+            }};
         }
-        let client = builder.build()?;
-        let request = match self {
-            Self::Get { target } => client.get(origin.join(&target.path())?),
-            Self::Set { target, file } => {
-                let policy = read_document(file)?;
-                client.put(origin.join(&target.path())?).json(&policy)
-            }
+
+        let value = match self {
+            Self::Get { target } => invoke!(
+                get_iam_policy,
+                w::GetIamPolicyRequest {
+                    effect: target.effect(),
+                    resource: Some(target.resource()),
+                }
+            ),
+            Self::Set { target, file } => invoke!(
+                set_iam_policy,
+                w::SetIamPolicyRequest {
+                    effect: target.effect(),
+                    resource: Some(target.resource()),
+                    policy: Some(serde_json::from_value(read_document(file)?)?),
+                }
+            ),
             Self::Groups {
                 organization,
                 after,
-            } => {
-                let mut url = origin.join(&format!(
-                    "/v1/account/organizations/{organization}/iam-groups"
-                ))?;
-                if let Some(after) = after {
-                    url.query_pairs_mut().append_pair("after", &after);
+            } => invoke!(
+                list_groups,
+                w::ListGroupsRequest {
+                    organization,
+                    after: after.unwrap_or_default(),
                 }
-                client.get(url)
+            ),
+            Self::CreateGroup { organization, name } => {
+                invoke!(create_group, w::CreateGroupRequest { organization, name })
             }
-            Self::CreateGroup { organization, name } => client
-                .post(origin.join(&format!(
-                    "/v1/account/organizations/{organization}/iam-groups"
-                ))?)
-                .json(&serde_json::json!({"name":name})),
             Self::SetGroupMembers {
                 organization,
                 group,
                 file,
-            } => client
-                .put(origin.join(&format!(
-                    "/v1/account/organizations/{organization}/iam-groups/{group}"
-                ))?)
-                .json(&read_document(file)?),
+            } => {
+                let mut input: w::SetGroupMembersRequest =
+                    serde_json::from_value(read_document(file)?)?;
+                input.organization = organization;
+                input.group = group;
+                invoke!(set_group_members, input)
+            }
             Self::Roles { target } => {
                 ensure!(!target.deny, "--deny is only valid for policy commands");
-                client.get(origin.join(&format!("{}/iam-roles", target.resource_path()))?)
+                invoke!(
+                    list_custom_roles,
+                    w::ListCustomRolesRequest {
+                        resource: Some(target.resource())
+                    }
+                )
             }
             Self::CreateRole { target, file } => {
                 ensure!(!target.deny, "--deny is only valid for policy commands");
-                client
-                    .post(origin.join(&format!("{}/iam-roles", target.resource_path()))?)
-                    .json(&read_document(file)?)
+                let mut input: w::CreateCustomRoleRequest =
+                    serde_json::from_value(read_document(file)?)?;
+                input.resource = Some(target.resource());
+                invoke!(create_custom_role, input)
             }
             Self::UpdateRole { target, role, file } => {
                 ensure!(!target.deny, "--deny is only valid for policy commands");
-                let id = role
-                    .strip_prefix("custom.")
-                    .context("expected a custom role ID")?;
-                let id = crate::resource_id(id).map_err(anyhow::Error::msg)?;
-                client
-                    .put(
-                        origin
-                            .join(&format!("{}/iam-roles/custom.{id}", target.resource_path()))?,
-                    )
-                    .json(&read_document(file)?)
+                let mut input: w::CustomRole = serde_json::from_value(read_document(file)?)?;
+                input.id = role;
+                invoke!(
+                    update_custom_role,
+                    w::UpdateCustomRoleRequest {
+                        resource: Some(target.resource()),
+                        role: Some(input),
+                    }
+                )
             }
             Self::Explain {
                 project,
                 permissions,
-            } => client
-                .post(origin.join(&format!(
-                    "/v1/account/projects/{project}/explain-iam-access"
-                ))?)
-                .json(&serde_json::json!({"permissions":permissions})),
+            } => invoke!(
+                explain_iam_access,
+                w::ExplainIamAccessRequest {
+                    project,
+                    permissions
+                }
+            ),
             Self::Tags { project } => {
-                client.get(origin.join(&format!("/v1/account/projects/{project}/iam-tags"))?)
+                invoke!(get_project_tags, w::GetProjectTagsRequest { project })
             }
-            Self::SetTags { project, file } => client
-                .put(origin.join(&format!("/v1/account/projects/{project}/iam-tags"))?)
-                .json(&read_document(file)?),
+            Self::SetTags { project, file } => invoke!(
+                set_project_tags,
+                w::SetProjectTagsRequest {
+                    project,
+                    tags: Some(serde_json::from_value(read_document(file)?)?),
+                }
+            ),
+            Self::SetDelegate {
+                project,
+                principal,
+                expires_at,
+            } => invoke!(
+                set_project_policy_delegate,
+                w::SetProjectPolicyDelegateRequest {
+                    project,
+                    principal,
+                    expires_at
+                }
+            ),
+            Self::DelegatedPolicy { project } => invoke!(
+                get_delegated_project_policy,
+                w::GetDelegatedProjectPolicyRequest { project }
+            ),
+            Self::ChangeDelegatedBinding { file } => invoke!(
+                change_delegated_project_binding,
+                serde_json::from_value::<w::ChangeDelegatedProjectBindingRequest>(read_document(
+                    file
+                )?)?
+            ),
+            Self::SetImpersonator { file } => invoke!(
+                set_service_account_impersonator,
+                serde_json::from_value::<w::SetServiceAccountImpersonatorRequest>(read_document(
+                    file
+                )?)?
+            ),
+            Self::Impersonate {
+                workspace,
+                service_account,
+                project,
+            } => invoke!(
+                generate_service_account_access_token,
+                w::GenerateServiceAccountAccessTokenRequest {
+                    target: Some(w::ServiceAccountProject {
+                        workspace,
+                        service_account,
+                        project
+                    }),
+                    audience: "spitzli.workload.apps".into(),
+                    scopes: vec!["apps.read".into()],
+                }
+            ),
+            Self::ServiceAccountApps { project, after } => invoke!(
+                list_service_account_apps,
+                w::ListServiceAccountAppsRequest {
+                    project,
+                    after: after.unwrap_or_default()
+                }
+            ),
             Self::Test {
                 project,
                 permissions,
-            } => client
-                .post(origin.join(&format!(
-                    "/v1/account/projects/{project}/test-iam-permissions"
-                ))?)
-                .json(&serde_json::json!({"permissions":permissions})),
+            } => invoke!(
+                test_iam_permissions,
+                w::TestIamPermissionsRequest {
+                    project,
+                    permissions
+                }
+            ),
         };
-        let mut response = request.bearer_auth(token).send().await?;
-        let status = response.status();
-        if !status.is_success() {
-            let id = response
-                .headers()
-                .get("x-request-id")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("unknown");
-            anyhow::bail!(
-                "IAM API returned HTTP {} (request ID {})",
-                status.as_u16(),
-                output::clean(id)
-            );
-        }
-        let mut response_bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                response_bytes.len() + chunk.len() <= 128 * 1024,
-                "IAM response exceeds size limit"
-            );
-            response_bytes.extend_from_slice(&chunk);
-        }
-        output::print(format, &Document(serde_json::from_slice(&response_bytes)?))
+        output::print(format, &Document(value))
     }
 }
 

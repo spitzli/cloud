@@ -84,6 +84,13 @@ impl WorkloadLogStore for PostgresStore {
         let principal = Self::bind_actor(&tx, actor, APP_LOGS_READ, Some(&project))
             .await?
             .ok_or(FailureCode::Forbidden)?;
+        tx.query_opt(
+            "SELECT id FROM projects WHERE id=$1 FOR SHARE",
+            &[&project.0],
+        )
+        .await
+        .map_err(sql_error)?;
+        Self::resolve_project_policy(&tx, principal, &project, APP_LOGS_READ).await?;
         let grant = tx.query_opt(
             "SELECT a.provider, a.generation, a.state, EXISTS (
                 SELECT 1 FROM operations o WHERE (o.project,o.app,o.generation)=(a.project,a.id,a.generation)

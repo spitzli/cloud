@@ -270,6 +270,21 @@ const MIGRATIONS: &[Migration] = &[
         name: "iam_custom_roles",
         sql: include_str!("../migrations/0053_iam_custom_roles.sql"),
     },
+    Migration {
+        version: 54,
+        name: "service_account_impersonation",
+        sql: include_str!("../migrations/0054_service_account_impersonation.sql"),
+    },
+    Migration {
+        version: 55,
+        name: "project_policy_delegation",
+        sql: include_str!("../migrations/0055_project_policy_delegation.sql"),
+    },
+    Migration {
+        version: 56,
+        name: "additional_iam_denies",
+        sql: include_str!("../migrations/0056_additional_iam_denies.sql"),
+    },
 ];
 
 impl Migration {

@@ -10,8 +10,238 @@ use wire::cloud::FailureCode;
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
 
+async fn delegated_project_policy(
+    tx: &deadpool_postgres::Transaction<'_>,
+    project: i64,
+) -> Result<Policy> {
+    let row = tx
+        .query_opt(
+            "SELECT revision,bindings FROM public.iam_read_delegated_project_policy($1)",
+            &[&project],
+        )
+        .await
+        .map_err(sql_error)?
+        .ok_or(FailureCode::NotFound)?;
+    let target = PolicyTarget {
+        scope: PolicyScope::Project,
+        resource: project,
+        effect: PolicyEffect::Allow,
+    };
+    let value: serde_json::Value = row.try_get(1).map_err(sql_error)?;
+    Ok(Policy {
+        etag: target.etag(row.try_get(0).map_err(sql_error)?),
+        bindings: serde_json::from_value(value).map_err(|_| FailureCode::Unavailable)?,
+    })
+}
+
 #[async_trait::async_trait]
 impl IamPolicyStore for PostgresStore {
+    async fn set_project_policy_delegate(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        principal: i64,
+        expires_at: Option<i64>,
+        request_id: &str,
+    ) -> Result<()> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let updated: Option<bool> = tx
+            .query_one(
+                "SELECT public.iam_set_project_delegate($1,$2,$3,$4)",
+                &[&project, &principal, &expires_at, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match updated {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(false) => return Err(Error::invalid("delegation")),
+            Some(true) => {}
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            actor,
+            project,
+            principal,
+            enabled = expires_at.is_some(),
+            request_id,
+            "project policy delegation changed"
+        );
+        Ok(())
+    }
+
+    async fn read_delegated_project_policy(
+        &self,
+        account: &AccountActor,
+        project: i64,
+    ) -> Result<Policy> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        delegated_project_policy(&tx, project).await
+    }
+
+    async fn change_delegated_project_binding(
+        &self,
+        account: &AccountActor,
+        binding: DelegatedProjectBinding,
+        request_id: &str,
+    ) -> Result<Policy> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let revision: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_write_delegated_project_binding($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &binding.project,
+                    &binding.recipient,
+                    &binding.role,
+                    &binding.expires_at,
+                    &binding.remove,
+                    &binding.expected,
+                    &request_id,
+                ],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let revision = match revision {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(-1) => return Err(FailureCode::StaleGeneration.into()),
+            Some(-2) => return Err(Error::invalid("binding")),
+            Some(revision) => revision,
+        };
+        let policy = delegated_project_policy(&tx, binding.project).await?;
+        tx.commit().await.map_err(sql_error)?;
+        if revision != binding.expected {
+            tracing::info!(
+                actor,
+                project = binding.project,
+                recipient = binding.recipient,
+                role = binding.role,
+                revision,
+                request_id,
+                "delegated project policy binding changed"
+            );
+        }
+        Ok(policy)
+    }
+
+    async fn set_service_account_impersonator(
+        &self,
+        account: &AccountActor,
+        target: ServiceAccountProject,
+        issuer: i64,
+        expires_at: i64,
+        enabled: bool,
+        request_id: &str,
+    ) -> Result<i64> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let revision: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_set_service_account_impersonator($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &target.workspace,
+                    &target.service_account,
+                    &target.project,
+                    &issuer,
+                    &expires_at,
+                    &enabled,
+                    &request_id,
+                ],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let revision = match revision {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(-1) => return Err(Error::invalid("expiresAt")),
+            Some(revision) => revision,
+        };
+        tx.commit().await.map_err(sql_error)?;
+        if revision != 0 {
+            tracing::info!(
+                actor,
+                issuer,
+                workspace = target.workspace,
+                service_account = target.service_account,
+                project = target.project,
+                enabled,
+                revision,
+                request_id,
+                "service account impersonator changed"
+            );
+        }
+        Ok(revision)
+    }
+
+    async fn issue_service_account_access(
+        &self,
+        account: &AccountActor,
+        target: ServiceAccountProject,
+        digest: &[u8; 32],
+        request_id: &str,
+    ) -> Result<i64> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let credential_expiry =
+            i64::try_from(account.actor().expiry).map_err(|_| FailureCode::Unauthenticated)?;
+        let expires: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_issue_service_account_token($1,$2,$3,$4,$5,$6)",
+                &[
+                    &target.workspace,
+                    &target.service_account,
+                    &target.project,
+                    &&digest[..],
+                    &credential_expiry,
+                    &request_id,
+                ],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let expires = expires.ok_or(FailureCode::NotFound)?;
+        if expires == 0 {
+            return Err(FailureCode::QuotaExhausted.into());
+        }
+        let project = Project(target.project);
+        Self::bind_policy_subject(&tx, actor, &project).await?;
+        Self::resolve_project_policy(&tx, actor, &project, SERVICE_ACCOUNT_READ_SCOPE).await?;
+        self.authorize_service_account_read(&tx, target.service_account, &project)
+            .await?;
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            issuer = actor,
+            workspace = target.workspace,
+            service_account = target.service_account,
+            project = target.project,
+            request_id,
+            "service account access credential issued"
+        );
+        Ok(expires)
+    }
+
     async fn list_custom_roles(
         &self,
         account: &AccountActor,
@@ -489,7 +719,13 @@ impl IamPolicyStore for PostgresStore {
                 permissions: row.try_get(4).map_err(sql_error)?,
             });
         }
-        let permissions = iam::workspace_permissions().map(str::to_owned).collect();
+        let permissions = tx.query(
+            "SELECT id,position FROM public.iam_permissions
+             UNION ALL SELECT g.id,9223372036854775807
+             FROM public.iam_project_extension_permissions(CASE WHEN $1='projects' THEN $2::bigint END) g
+             ORDER BY position,id",&[&target.scope.path(),&target.resource],
+        ).await.map_err(sql_error)?.into_iter().map(|row|row.try_get(0).map_err(sql_error))
+            .collect::<Result<Vec<_>>>()?;
         Ok(PolicyOptions { roles, permissions })
     }
 

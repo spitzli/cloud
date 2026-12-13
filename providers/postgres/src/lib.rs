@@ -241,6 +241,40 @@ impl PostgresStore {
         Ok(Some(row.try_get(0).map_err(sql_error)?))
     }
 
+    async fn bind_policy_subject(
+        tx: &deadpool_postgres::Transaction<'_>,
+        principal: i64,
+        project: &Project,
+    ) -> Result<()> {
+        tx.query_one(
+            "SELECT set_config('cloud.project',$1,true), set_config('cloud.principal',$2,true)",
+            &[&project.0.to_string(), &principal.to_string()],
+        )
+        .await
+        .map_err(sql_error)?;
+        Ok(())
+    }
+
+    async fn authorize_service_account_read(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+        principal: i64,
+        project: &Project,
+    ) -> Result<()> {
+        Self::bind_policy_subject(tx, principal, project).await?;
+        let (roles, custom) =
+            Self::resolve_project_policy(tx, principal, project, "apps.read").await?;
+        let roles: Vec<_> = roles.iter().map(String::as_str).collect();
+        if self
+            .iam
+            .allows_workspace(principal, "apps.read", project.0, &roles, custom)
+        {
+            Ok(())
+        } else {
+            Err(w::FailureCode::Forbidden.into())
+        }
+    }
+
     async fn resolve_project_policy(
         tx: &deadpool_postgres::Transaction<'_>,
         principal: i64,

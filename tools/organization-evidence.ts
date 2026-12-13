@@ -3,10 +3,15 @@ import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { iamClient } from '../packages/client/src/iam';
+import { connectClient, Code } from '../packages/client/src/connect';
+import { grpcTransport } from '../packages/client/src/node';
+import { PolicyEffect, Scope } from '../packages/client/src/gen/spitzli/iam/v1/iam_pb';
 
 type Fixture = {
   firstOrigin: string;
   secondOrigin: string;
+  iamConnectOrigin: string;
+  iamGrpc: string;
   ownerAccount: string;
   memberAccount: string;
   ownerProduct: string;
@@ -90,6 +95,27 @@ export async function testOrganizations(ctx: Fixture) {
   const principal = key(ctx.sql("SELECT principal FROM identities WHERE subject='workspace-second'"));
   const memberGrant = { principal, grant: 'project.deployer' };
   const org = await result(await call(orgPolicy, ctx.ownerAccount), 200, 'read organization policy');
+  const target = { scope: Scope.ORGANIZATION, id: first };
+  const grpc = grpcTransport({target:ctx.iamGrpc, accessToken:() => ctx.ownerAccount, insecureLoopback:true});
+  const ownerHeaders = { authorization: `Bearer ${ctx.ownerAccount}` };
+  const productHeaders = { authorization: `Bearer ${ctx.ownerProduct}` };
+  const connect = connectClient(ctx.iamConnectOrigin).iam;
+  try {
+    if ((await call(orgPolicy,ctx.ownerAccount,'GET',undefined,ctx.iamConnectOrigin)).status !== 404) {
+      throw new Error('IAM REST is mounted on the REST-disabled listener');
+    }
+    const native = await grpc.iam.getIamPolicy({resource:target,effect:PolicyEffect.ALLOW});
+    const web = await connect.getIamPolicy({resource:target,effect:PolicyEffect.ALLOW},{headers:ownerHeaders});
+    if (native.etag !== org.etag || web.etag !== org.etag) throw new Error('IAM transports disagree on the policy revision');
+    let rejected = false;
+    try {
+      await connect.getIamPolicy({resource:target,effect:PolicyEffect.ALLOW},{headers:productHeaders});
+    } catch (error) {
+      rejected = asRecord(error).code === Code.Unauthenticated;
+    }
+    if (!rejected) throw new Error('IAM RPC accepted a product token');
+  } finally { grpc.close(); }
+
   const sdk = iamClient(ctx.secondOrigin, {accessToken: () => ctx.ownerAccount});
   if ((await sdk.getIamPolicy({scope:'organizations', id:first})).etag !== org.etag) {
     throw new Error('SDK policy ETag disagrees across replicas');
@@ -110,8 +136,51 @@ export async function testOrganizations(ctx: Fixture) {
   await result(await call(`/v1/projects/${teamProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
     200, 'organization policy grants inherited app access across replicas');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct), 403, 'organization grant stops at tenant boundary');
-  await result(await call(teamPolicy, ctx.ownerAccount, 'PUT', {etag:local.etag, bindings:[memberGrant]}),
-    200, 'direct project grant');
+  const direct = {resource:{scope:Scope.PROJECT,id:teamProject},effect:PolicyEffect.ALLOW,
+    policy:{etag:String(local.etag),bindings:[memberGrant]}};
+  await connect.setIamPolicy(direct,{headers:ownerHeaders});
+  let stale = false;
+  try { await connect.setIamPolicy(direct,{headers:ownerHeaders}); }
+  catch (error) { stale = asRecord(error).code === Code.Aborted; }
+  if (!stale) throw new Error('IAM RPC did not map an ETag conflict to ABORTED');
+  const serviceAccount=key((await result(await call(
+    `/v1/account/workspaces/${organizationWorkspace}/workload-identity/service-accounts`, ctx.ownerAccount,'POST',
+    {name:'Native impersonation fixture'},
+  ),201,'create an impersonatable service account')).id);
+  const scope={workspace:organizationWorkspace,project:teamProject,serviceAccount};
+  const policy=await connect.getIamPolicy({resource:direct.resource,effect:PolicyEffect.ALLOW},{headers:ownerHeaders});
+  await connect.setIamPolicy({
+    ...direct,policy:{etag:policy.etag,bindings:[...policy.bindings,{principal:serviceAccount,grant:'project.reader'}]},
+  },{headers:ownerHeaders});
+  const ownerPrincipal=key(ctx.sql("SELECT principal FROM identities WHERE subject='workspace-first'"));
+  const request={target:scope,scopes:['apps.read'],audience:'spitzli.workload.apps'};
+  const rejected = async (operation: Promise<unknown>, code: Code) => {
+    try { await operation; } catch (error) { if (asRecord(error).code === code) return; }
+    throw new Error(`IAM operation should reject with Connect code ${code}`);
+  };
+  await rejected(connect.generateServiceAccountAccessToken(request,{headers:ownerHeaders}),Code.NotFound);
+  await connect.setServiceAccountImpersonator({
+    target:scope,principal:ownerPrincipal,expiresAt:BigInt(Math.floor(Date.now()/1000)+300),enabled:true,
+  },{headers:ownerHeaders});
+  await rejected(connect.generateServiceAccountAccessToken({...request,audience:'foreign'},{headers:ownerHeaders}),Code.InvalidArgument);
+  const token=await connect.generateServiceAccountAccessToken(request,{headers:ownerHeaders});
+  if (!token.accessToken.startsWith('sat1_') || token.expiresIn<1n || token.expiresIn>120n) {
+    throw new Error('Invalid bounded impersonation credential');
+  }
+  const impersonated={authorization:`Bearer ${token.accessToken}`};
+  await connect.listServiceAccountApps({project:teamProject},{headers:impersonated});
+  await rejected(connect.listServiceAccountApps({project:personalProject},{headers:impersonated}),Code.Unauthenticated);
+  await rejected(connect.getIamPolicy({resource:target,effect:PolicyEffect.ALLOW},{headers:impersonated}),Code.Unauthenticated);
+  await connect.setServiceAccountImpersonator({
+    target:scope,principal:ownerPrincipal,enabled:false,
+  },{headers:ownerHeaders});
+  await rejected(connect.listServiceAccountApps({project:teamProject},{headers:impersonated}),Code.Unauthenticated);
+  await connect.setServiceAccountImpersonator({
+    target:scope,principal:ownerPrincipal,expiresAt:BigInt(Math.floor(Date.now()/1000)+300),enabled:true,
+  },{headers:ownerHeaders});
+  await rejected(connect.listServiceAccountApps({project:teamProject},{headers:impersonated}),Code.Unauthenticated);
+
+
   const effective = `/v1/account/projects/${teamProject}/test-iam-permissions`;
   const ancestorReply = await call(`/v1/account/projects/${teamProject}/iam-inherited-policies`, ctx.ownerAccount);
   if (!ancestorReply.ok) throw new Error(`ancestor policy discovery returned ${ancestorReply.status}`);
@@ -168,7 +237,7 @@ export async function testOrganizations(ctx: Fixture) {
   await result(await call(`${workspaces}/${personalWorkspace}/projects`, ctx.memberAccount), 404,
     'project-only access does not expose its workspace catalog');
   const policyAudit = ctx.sql(`SELECT count(*) FROM iam_policy_audit WHERE resource IN (${first},${organizationWorkspace},${teamProject},${personalProject})`);
-  if (Number(policyAudit)!==6) throw new Error(`Unexpected IAM policy audit count: ${policyAudit}`);
+  if (Number(policyAudit)!==7) throw new Error(`Unexpected IAM policy audit count: ${policyAudit}`);
   const rolesPath = `${orgs}/${first}/iam-roles`;
   const custom = await result(await call(rolesPath,ctx.ownerAccount,'POST',{
     title:'Deployment tester', permissions:['apps.delete'],
@@ -227,13 +296,41 @@ export async function testOrganizations(ctx: Fixture) {
     403, 'organization offboarding removes all related policy grants');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct),
     200, 'organization offboarding preserves access to a different root');
+  const memberHeaders = {authorization:`Bearer ${ctx.memberAccount}`};
+  const membershipInvitation = await result(await call(`${workspaces}/${personalWorkspace}/invitations`,
+    ctx.ownerAccount,'POST',{email:'workspace-second@example.invalid',role:'viewer'}),201,'invite a bounded delegate');
+  await result(await call('/v1/account/workspace-invitations/accept',ctx.memberAccount,'POST',
+    {token:membershipInvitation.token}),200,'delegate joins the workspace');
+  await connect.setProjectPolicyDelegate({
+    project:personalProject,principal,expiresAt:BigInt(Math.floor(Date.now()/1000)+300),
+  },{headers:ownerHeaders});
+  await rejected(connect.getIamPolicy({resource:{scope:Scope.PROJECT,id:personalProject},effect:PolicyEffect.ALLOW},
+    {headers:memberHeaders}),Code.NotFound);
+  const delegated=await connect.getDelegatedProjectPolicy({project:personalProject},{headers:memberHeaders});
+  if (delegated.bindings.length!==0) throw new Error('Delegate could see an owner binding');
+  const binding={project:personalProject,principal:ownerPrincipal,role:'project.deployer',
+    etag:delegated.etag,expiresAt:BigInt(Math.floor(Date.now()/1000)+120)};
+  await rejected(connect.changeDelegatedProjectBinding({...binding,principal},{headers:memberHeaders}),Code.InvalidArgument);
+  await rejected(connect.changeDelegatedProjectBinding({...binding,role:'project.admin'},{headers:memberHeaders}),Code.InvalidArgument);
+  const edited=await connect.changeDelegatedProjectBinding(binding,{headers:memberHeaders});
+  if (edited.bindings.length!==1 || edited.bindings[0]?.grant!=='project.deployer') {
+    throw new Error('Delegate could not write a bounded grant');
+  }
+  await rejected(connect.changeDelegatedProjectBinding(binding,{headers:memberHeaders}),Code.Aborted);
+  await connect.setProjectPolicyDelegate({project:personalProject,principal},{headers:ownerHeaders});
+  await rejected(connect.getDelegatedProjectPolicy({project:personalProject},{headers:memberHeaders}),Code.NotFound);
+  const afterDelegation=await connect.getIamPolicy({resource:{scope:Scope.PROJECT,id:personalProject},effect:PolicyEffect.ALLOW},
+    {headers:ownerHeaders});
+  if (afterDelegation.bindings.length!==1 || afterDelegation.bindings[0]?.grant!=='project.reader') {
+    throw new Error('Delegate revocation did not preserve the owner policy exactly');
+  }
   const directory = mkdtempSync(resolve(tmpdir(), 'spitzli-iam-cli-'));
   const tokenFile = resolve(directory, 'account.token');
   try {
     writeFileSync(tokenFile, ctx.memberAccount, { mode: 0o600 });
     // The test issuer must stay able to answer the Core UserInfo request.
     const child = Bun.spawn([
-      resolve('target/debug/spitzli'), '--endpoint', ctx.secondOrigin, '--token-file', tokenFile,
+      resolve('target/debug/spitzli'), '--endpoint', `http://${ctx.iamGrpc}`, '--token-file', tokenFile,
       '--output', 'json', 'iam', 'explain', personalProject, 'apps.read', 'apps.delete',
     ], { stdout: 'pipe', stderr: 'pipe' });
     const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);

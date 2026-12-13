@@ -1,5 +1,7 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageShape } from '@bufbuild/protobuf';
 import { credentials, Client, Metadata, type ServiceError } from '@grpc/grpc-js';
+import { Code, ConnectError, createClient, type Transport as ConnectTransport } from '@connectrpc/connect';
+import { Iam } from './gen/spitzli/iam/v1/iam_pb.js';
 import { CloudError, type CallOptions, type ExtensionBinding, type ExtensionTransport, type Transport, type WatchInput, type OperationEvent } from './index.js';
 import { grpcFailure } from './grpc-error.js';
 import { ListEventsRequestSchema, OperationEventSchema } from './gen/spitzli/cloud/v1/cloud_pb.js';
@@ -24,24 +26,26 @@ export function grpcTransport(settings: {
   }
   const grpc = new Client(settings.target,
     settings.insecureLoopback ? credentials.createInsecure() : credentials.createSsl(settings.rootCertificate),
-    { 'grpc.max_receive_message_length': 65536 },
+    { 'grpc.max_receive_message_length': 128 * 1024 },
   );
-  async function call<I extends DescMessage, O extends DescMessage>(
-    binding: Parameters<Transport['call']>[0] | ExtensionBinding, inputType: I, outputType: O, input: MessageShape<I>,
-    options?: CallOptions & { idempotencyKey?: string },
-  ): Promise<MessageShape<O>> {
+  async function unary<I extends DescMessage, O extends DescMessage>(
+    rpc: string, inputType: I, outputType: O, input: MessageShape<I>,
+    options?: CallOptions & { idempotencyKey?: string; timeoutMs?: number; headers?: HeadersInit },
+  ): Promise<{ message: MessageShape<O>; header: Headers; trailer: Headers }> {
     options?.signal?.throwIfAborted();
     const metadata = new Metadata();
+    for (const [name, value] of new Headers(options?.headers)) metadata.set(name, value);
     metadata.set('authorization', `Bearer ${await settings.accessToken()}`);
     if (options?.idempotencyKey) metadata.set('idempotency-key', options.idempotencyKey);
     options?.signal?.throwIfAborted();
-    const rpc = 'rpc' in binding ? binding.rpc : coreRpc(binding.method);
+    const header = new Headers();
+    const trailer = new Headers();
     return new Promise((resolve, reject) => {
       const cancel = () => call.cancel();
       const call = grpc.makeUnaryRequest(
         rpc,
         message => Buffer.from(toBinary(inputType, message)), bytes => fromBinary(outputType, bytes),
-        input, metadata, { deadline: Date.now() + 8_000 },
+        input, metadata, { deadline: Date.now() + (options?.timeoutMs ?? 8_000) },
         (error, output) => {
           options?.signal?.removeEventListener('abort', cancel);
           if (options?.signal?.aborted) {
@@ -49,16 +53,35 @@ export function grpcTransport(settings: {
           } else if (error) {
             reject(domainError(error));
           } else if (output) {
-            resolve(output);
+            resolve({ message: output, header, trailer });
           } else {
             reject(new Error('Missing gRPC response'));
           }
         },
       );
+      call.on('metadata', (metadata: Metadata) => copyTextMetadata(metadata, header));
+      call.on('status', (status: { metadata: Metadata }) => copyTextMetadata(status.metadata, trailer));
       options?.signal?.addEventListener('abort', cancel, { once: true });
       if (options?.signal?.aborted) cancel();
     });
   }
+  async function call<I extends DescMessage, O extends DescMessage>(
+    binding: Parameters<Transport['call']>[0] | ExtensionBinding, inputType: I, outputType: O, input: MessageShape<I>,
+    options?: CallOptions & { idempotencyKey?: string },
+  ): Promise<MessageShape<O>> {
+    const rpc = 'rpc' in binding ? binding.rpc : coreRpc(binding.method);
+    return (await unary(rpc, inputType, outputType, input, options)).message;
+  }
+  const iamTransport: ConnectTransport = {
+    async unary(method, signal, timeoutMs, headers, input) {
+      const rpc = `/${method.parent.typeName}/${method.name}`;
+      const response = await unary(rpc, method.input, method.output, create(method.input, input), {signal, timeoutMs, headers});
+      return { ...response, stream: false, service: method.parent, method };
+    },
+    async stream() {
+      throw new ConnectError("IAM exposes unary methods", Code.Unimplemented);
+    },
+  };
   const transport: ExtensionTransport = { call, callExtension: call };
   async function watch(input: WatchInput, onEvent: (event: OperationEvent) => void, signal?: AbortSignal) {
     const metadata = new Metadata();
@@ -91,7 +114,13 @@ export function grpcTransport(settings: {
       if (signal?.aborted) cancel();
     });
   }
-  return { ...transport, watch, close: () => grpc.close() };
+  return { ...transport, iam: createClient(Iam, iamTransport), watch, close: () => grpc.close() };
+}
+
+function copyTextMetadata(metadata: Metadata, destination: Headers) {
+  for (const [name, value] of Object.entries(metadata.getMap())) {
+    if (typeof value === 'string') destination.append(name, value);
+  }
 }
 
 function coreRpc(binding: string): string {

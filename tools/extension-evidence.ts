@@ -360,6 +360,20 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   await checkSocket(liveOnlySocket);
   await checkDiscovery(true);
   await checkMcp();
+  ctx.run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', ctx.adminDsn, '-c', `
+    INSERT INTO iam_policies(scope,resource,effect,revision) VALUES ('projects',${ctx.project},'deny',1);
+    INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,extension_permission)
+      SELECT 'projects',g.project,'deny',1,g.principal,g.action
+      FROM project_action_grants g JOIN identities i ON i.principal=g.principal
+      WHERE g.project=${ctx.project} AND i.subject='developer-a' AND g.action='example.projectstatus.v1.status.read';
+  `]);
+  await checkSocket(liveOnlySocket, 'FAILURE_CODE_FORBIDDEN');
+  await checkDiscovery(false);
+  await checkMcp('FAILURE_CODE_FORBIDDEN');
+  ctx.run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', ctx.adminDsn, '-c', `
+    DELETE FROM iam_policies WHERE (scope,resource,effect)=('projects',${ctx.project},'deny');
+  `]);
+  await checkDiscovery(true);
   admin('revoke', ctx.project, 'developer-a');
   await checkSocket(liveOnlySocket, 'FAILURE_CODE_FORBIDDEN');
   await checkDiscovery(false);
