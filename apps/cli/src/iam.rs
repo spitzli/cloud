@@ -74,6 +74,17 @@ pub enum Command {
         group: String,
         file: PathBuf,
     },
+    /// Read a project's authorization tags and their ETag.
+    Tags {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+    },
+    /// Replace project authorization tags from an ETag-bearing JSON document.
+    SetTags {
+        #[arg(value_parser = crate::resource_id)]
+        project: String,
+        file: PathBuf,
+    },
     /// Test the signed-in account's effective project permissions.
     Test {
         #[arg(value_parser = crate::resource_id)]
@@ -137,6 +148,12 @@ impl Command {
                 .put(origin.join(&format!(
                     "/v1/account/organizations/{organization}/iam-groups/{group}"
                 ))?)
+                .json(&read_document(file)?),
+            Self::Tags { project } => {
+                client.get(origin.join(&format!("/v1/account/projects/{project}/iam-tags"))?)
+            }
+            Self::SetTags { project, file } => client
+                .put(origin.join(&format!("/v1/account/projects/{project}/iam-tags"))?)
                 .json(&read_document(file)?),
             Self::Test {
                 project,

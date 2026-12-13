@@ -12,6 +12,74 @@ const ACCOUNT_ACTION: &str = "account.workspaces";
 
 #[async_trait::async_trait]
 impl IamPolicyStore for PostgresStore {
+    async fn get_project_tags(&self, account: &AccountActor, project: i64) -> Result<ProjectTags> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let row = tx
+            .query_opt(
+                "SELECT revision,tags FROM public.iam_get_project_tags($1)",
+                &[&project],
+            )
+            .await
+            .map_err(sql_error)?
+            .ok_or(FailureCode::NotFound)?;
+        let revision: i64 = row.try_get(0).map_err(sql_error)?;
+        let value: serde_json::Value = row.try_get(1).map_err(sql_error)?;
+        let tags = serde_json::from_value(value).map_err(|_| FailureCode::Unavailable)?;
+        Ok(ProjectTags {
+            etag: format!("tags-{project}-{revision}"),
+            tags,
+        })
+    }
+
+    async fn set_project_tags(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        expected: i64,
+        tags: std::collections::BTreeMap<String, String>,
+        request_id: &str,
+    ) -> Result<ProjectTags> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::NotFound)?;
+        let value = serde_json::to_value(&tags).map_err(|_| FailureCode::Unavailable)?;
+        let revision: Option<i64> = tx
+            .query_one(
+                "SELECT public.iam_set_project_tags($1,$2,$3,$4)",
+                &[&project, &expected, &value, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        let revision = match revision {
+            None => return Err(FailureCode::NotFound.into()),
+            Some(-1) => return Err(FailureCode::StaleGeneration.into()),
+            Some(-2) => return Err(Error::invalid("tags")),
+            Some(revision) => revision,
+        };
+        tx.commit().await.map_err(sql_error)?;
+        if revision != expected {
+            tracing::info!(
+                actor,
+                project,
+                revision,
+                request_id,
+                "IAM project tags replaced"
+            );
+        }
+        Ok(ProjectTags {
+            etag: format!("tags-{project}-{revision}"),
+            tags,
+        })
+    }
+
     async fn create_iam_group(
         &self,
         account: &AccountActor,
@@ -347,7 +415,7 @@ impl IamPolicyStore for PostgresStore {
         let value = serde_json::to_value(&bindings).map_err(|_| FailureCode::Unavailable)?;
         let revision: Option<i64> = tx
             .query_one(
-                "SELECT public.iam_set_policy($1,$2,$3,$4,$5,$6)",
+                "SELECT public.iam_set_tagged_policy($1,$2,$3,$4,$5,$6)",
                 &[
                     &target.scope.path(),
                     &target.resource,

@@ -21,6 +21,10 @@ use crate::{
 pub(super) fn router() -> Router<Accounts> {
     Router::new()
         .route(
+            "/v1/account/projects/{project}/iam-tags",
+            get(get_tags).put(set_tags),
+        )
+        .route(
             "/v1/account/organizations/{org}/iam-groups",
             get(groups).post(create_group),
         )
@@ -288,6 +292,52 @@ async fn set_group_members(
             StatusCode::CONFLICT,
             [("cache-control","no-store".to_owned()),("content-type","application/problem+json".to_owned()),("x-request-id",request_id)],
             Json(json!({"type":"about:blank","title":"IAM group revision conflict","status":409,"failure":error.wire()})),
+        ).into_response()),
+        Err(error) => Err(HttpError(error)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplaceTags {
+    etag: String,
+    tags: std::collections::BTreeMap<String, String>,
+}
+
+async fn get_tags(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> HttpResult<impl IntoResponse> {
+    let account = identity.account(&headers).await?;
+    let tags = store
+        .get_project_tags(&account, workspace_id(&project)?)
+        .await?;
+    Ok(([("cache-control", "no-store")], Json(tags)))
+}
+
+async fn set_tags(
+    State((store, identity)): State<Accounts>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(body): Json<ReplaceTags>,
+) -> HttpResult<Response> {
+    let account = identity.account(&headers).await?;
+    let project = workspace_id(&project)?;
+    let revision = body
+        .etag
+        .rsplit('-')
+        .next()
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|rev| *rev >= 0 && format!("tags-{project}-{rev}") == body.etag)
+        .ok_or_else(|| Error::invalid("etag"))?;
+    let request_id = request_id()?;
+    match store.set_project_tags(&account,project,revision,body.tags,&request_id).await {
+        Ok(tags) => Ok(([("cache-control","no-store".to_owned()),("x-request-id",request_id)],Json(tags)).into_response()),
+        Err(error) if error.code==FailureCode::StaleGeneration => Ok((
+            StatusCode::CONFLICT,
+            [("cache-control","no-store".to_owned()),("content-type","application/problem+json".to_owned()),("x-request-id",request_id)],
+            Json(json!({"type":"about:blank","title":"IAM tag revision conflict","status":409,"failure":error.wire()})),
         ).into_response()),
         Err(error) => Err(HttpError(error)),
     }

@@ -244,10 +244,10 @@ mod tests {
                    set_config('cloud.subject','source',true),set_config('cloud.principal','71001',true);
             DO $test$
             BEGIN
-              ASSERT public.iam_set_policy('workspaces',72001,'allow',0,
+              ASSERT public.iam_set_tagged_policy('workspaces',72001,'allow',0,
                 '[{"principal":"71003","grant":"writer"}]'::jsonb,
                 '11111111111111111111111111111111') = -2, 'unknown role must not create a policy';
-              ASSERT public.iam_set_policy('workspaces',72001,'allow',0,
+              ASSERT public.iam_set_tagged_policy('workspaces',72001,'allow',0,
                 '[{"principal":"71003","grant":"operator"}]'::jsonb,
                 '11111111111111111111111111111111') = 1;
               ASSERT public.propose_resource_transfer(75001,72001,NULL,'account',71002,
@@ -286,7 +286,7 @@ mod tests {
                 '44444444444444444444444444444444') IS NULL, 'explicit workspace membership cannot transfer another owner’s resource';
               ASSERT public.create_workspace_project(72002,73002,'New project',
                 '44444444444444444444444444444444') = 73002;
-              ASSERT public.iam_set_policy('projects',73002,'allow',0,
+              ASSERT public.iam_set_tagged_policy('projects',73002,'allow',0,
                 '[{"principal":"71003","grant":"project.deployer"}]'::jsonb,
                 '44444444444444444444444444444444') = 1;
               ASSERT public.propose_resource_transfer(75002,NULL,73002,'workspace',72003,

@@ -1,5 +1,5 @@
 import { escaping as e, id, page } from "./view.js";
-import type { IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy } from "@spitzli/cloud";
+import type { IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 
 export type Page<T> = { items: T[]; nextCursor?: string };
@@ -253,9 +253,10 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
       ? options.roles.map(role => [role.id, `${role.title} (${role.id})`])
       : options.permissions.map(permission => [permission, permissionNames[permission] ?? permission]);
     const rows = policy.bindings.map((binding, index) => {
+      const condition = binding.tag ? ` · ${e(binding.tag.key)}=${e(binding.tag.value)}` : "";
       const expiration = binding.expiresAt === undefined ? "" : ` · bis ${e(date(binding.expiresAt))}`;
       const label = choices.find(([key]) => key === binding.grant)?.[1] ?? binding.grant;
-      return `<div class="iam-row"><strong>${e(label)}</strong> <span class="notice">${e(binding.principal)}${expiration}</span>${form(
+      return `<div class="iam-row"><strong>${e(label)}</strong> <span class="notice">${e(binding.principal)}${expiration}${condition}</span>${form(
         `${path}/remove`, etag + `<input type="hidden" name="index" value="${index}">`, "Regel entfernen",
       )}</div>`;
     }).join("");
@@ -263,14 +264,17 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
     const select = `<label>${allowed ? "Rolle" : "Berechtigung"}<select name="grant" required>${choices.map(([value, name]) =>
       `<option value="${e(value)}">${e(name)}</option>`).join("")}</select></label>`;
     const expiry = allowed ? labelInput("Ablaufzeitpunkt in Unix-Sekunden (optional)", "expiresAt", "", 'inputmode="numeric"') : "";
+    const tag = labelInput("Tag-Schlüssel (optional)", "tagKey", "", "maxlength=32") +
+      labelInput("Tag-Wert (optional)", "tagValue", "", "maxlength=64");
     return `<section><h2>${allowed ? "Direkte Freigaben" : "Direkte Sperren"}</h2>${rows || "<p>Keine Regeln vorhanden.</p>"}
-      <details><summary>Regel hinzufügen</summary>${form(`${path}/add`, etag + principal + select + expiry, "Regel hinzufügen", "actions")}</details></section>`;
+      <details><summary>Regel hinzufügen</summary>${form(`${path}/add`, etag + principal + select + expiry + tag, "Regel hinzufügen", "actions")}</details></section>`;
   }
   const parents = inherited.flatMap(entry => entry.policy.bindings.map(binding =>
     `<li><strong>${e(binding.grant)}</strong> · ${e(binding.principal)} · ${entry.effect === "allow" ? "Freigabe" : "Sperre"} · ${e(entry.scope)} / ${e(entry.resourceId)}</li>`,
   ));
   const inheritedSection = parents.length ? `<section><h2>Geerbte Regeln</h2><ul>${parents.join("")}</ul></section>` : "";
-  return accountPage("IAM-Richtlinien", `<a href="${e(back)}">Zurück</a><p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}`);
+  const tags = home.startsWith("/account/projects/") ? ` <a href="${e(home.replace(/iam-policies$/, "iam-tags"))}">Projekt-Tags</a>` : "";
+  return accountPage("IAM-Richtlinien", `<a href="${e(back)}">Zurück</a>${tags}<p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}`);
 }
 
 export function iamProjectsView(projects: Page<Project>): Response {
@@ -293,4 +297,14 @@ export function iamGroupsView(org: string, groups: Page<IamGroup>): Response {
   return accountPage("IAM-Gruppen", `<a href="${orgPath}">Zur Organisation</a><section><h2>Gruppe erstellen</h2>${form(
     `${path}/new`, labelInput("Name", "name", "", "maxlength=100 required"), "Gruppe erstellen",
   )}</section>${rows}${more(path, groups.nextCursor, "after")}`);
+}
+
+export function iamProjectTagsView(project: string, policy: ProjectIamTags): Response {
+  const values = Object.entries(policy.tags).map(([key, value]) => `${key}=${value}`).join("\n");
+  const home = `/account/projects/${project}`;
+  return accountPage("IAM-Projekt-Tags", `<a href="${home}/iam-policies">Zur IAM-Richtlinie</a><section><h2>Projekt-Tags</h2>${form(
+    home + "/iam-tags",
+    `<input type="hidden" name="etag" value="${e(policy.etag)}"><label>Tags als Schlüssel=Wert, eine Zeile pro Tag<textarea name="tags" rows="5" spellcheck="false">${e(values)}</textarea></label>`,
+    "Tags speichern",
+  )}</section>`);
 }

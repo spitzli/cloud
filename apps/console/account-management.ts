@@ -1,10 +1,10 @@
 import {
-  iamGroupsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
+  iamGroupsView, iamProjectTagsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
   type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { fail, go, id } from "./view.js";
-import type { IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy } from "@spitzli/cloud";
+import type { IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type Entity = { id: string };
@@ -289,7 +289,14 @@ export async function accountManagement(
         if (effect === "deny" || typeof value !== "string" || !/^[1-9][0-9]{0,12}$/.test(value)) return invalid();
         expiresAt = Number(value);
       }
-      policy.bindings.push({ principal, grant, expiresAt });
+      const key = form.get("tagKey");
+      const tagValue = form.get("tagValue");
+      let tag: { key: string; value: string } | undefined;
+      if ((key !== null && key !== "") || (tagValue !== null && tagValue !== "")) {
+        if (typeof key !== "string" || typeof tagValue !== "string" || !key || !tagValue) return invalid();
+        tag = { key, value: tagValue };
+      }
+      policy.bindings.push({ principal, grant, expiresAt, ...(tag ? { tag } : {}) });
     } else if (command === "remove") {
       const raw = field(form, "index", 2);
       if (!/^(0|[1-9][0-9]?)$/.test(raw) || Number(raw) >= policy.bindings.length) return invalid();
@@ -311,6 +318,10 @@ export async function accountManagement(
       }
       if (invitation) return redeemView(invitation);
       if (parts.length === 3 && action === "iam-policies") return await policyPage();
+      if (parts.length === 3 && scope === "projects" && action === "iam-tags") {
+        const project = routeId(resource);
+        return iamProjectTagsView(project, await get<ProjectIamTags>(`${API}/projects/${project}/iam-tags`));
+      }
       if (scope === "organizations" && parts.length === 3 && action === "iam-groups") {
         const org = routeId(resource);
         return iamGroupsView(org, await get<Page<IamGroup>>(`${API}/organizations/${org}/iam-groups` + cursor(url)));
@@ -331,6 +342,20 @@ export async function accountManagement(
     const form = await request.formData().catch(invalid);
     if (invitation) return await accept(invitation, form);
     if (action === "iam-policies") return await policyAction(form);
+    if (parts.length === 3 && scope === "projects" && action === "iam-tags") {
+      const project = routeId(resource);
+      const input = form.get("tags");
+      if (typeof input !== "string" || input.length > 4096) return invalid();
+      const tags: Record<string, string> = Object.create(null);
+      for (const raw of input.split(/\r?\n/)) {
+        if (!raw.trim()) continue;
+        const [key, value, ...extra] = raw.trim().split("=");
+        if (!key || !value || extra.length || Object.hasOwn(tags, key)) return invalid();
+        tags[key] = value;
+      }
+      const path = `/account/projects/${project}/iam-tags`;
+      return await change(`/v1${path}`, "PUT", path, { etag: field(form, "etag", 96), tags });
+    }
     if (scope === "organizations" && action === "iam-groups") {
       const org = routeId(resource);
       const back = `/account/organizations/${org}/iam-groups`;

@@ -10,7 +10,9 @@ export type IamBinding = {
   grant: string;
   /** Optional absolute Unix time in seconds for Allow. */
   expiresAt?: number;
+  tag?: { key: string; value: string };
 };
+export type ProjectIamTags = { etag: string; tags: Record<string, string> };
 export type IamPolicy = { etag: string; bindings: IamBinding[] };
 export type InheritedIamPolicy = { scope: IamResource['scope']; resourceId: string; effect: IamEffect; policy: IamPolicy };
 export type IamProjects = { items: { id: string; name?: string; icon: string }[]; nextCursor?: string };
@@ -63,6 +65,10 @@ export function iamClient(baseUrl: string, options: {
   const path = (effect: IamEffect) => effect === 'deny' ? 'iam-deny-policy' : 'iam-policy';
   const groups = (organization: string) => `/v1/account/organizations/${decimal(organization)}/iam-groups`;
   return {
+    getProjectTags: (project: string, signal?: AbortSignal) =>
+      send<ProjectIamTags>(resourcePath({ scope: 'projects', id: project }, 'iam-tags'), 'GET', undefined, signal),
+    setProjectTags: (project: string, replacement: ProjectIamTags, signal?: AbortSignal) =>
+      send<ProjectIamTags>(resourcePath({ scope: 'projects', id: project }, 'iam-tags'), 'PUT', replacement, signal),
     listGroups: (organization: string, after?: string, signal?: AbortSignal) =>
       send<IamGroups>(groups(organization) + (after === undefined ? '' : `?after=${decimal(after)}`), 'GET', undefined, signal),
     createGroup: (organization: string, name: string, signal?: AbortSignal) =>

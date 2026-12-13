@@ -136,8 +136,17 @@ export async function testOrganizations(ctx: Fixture) {
   }), 200, 'set expired direct binding');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct), 403, 'expired direct grant has no effect');
   await result(await call(personalPolicy, ctx.ownerAccount, 'PUT', {
-    etag:expired.etag, bindings:[{principal, grant:'project.reader'}],
-  }), 200, 'grant direct project access without workspace membership');
+    etag:expired.etag, bindings:[{principal, grant:'project.reader', tag:{key:'environment',value:'staging'}}],
+  }), 200, 'grant direct project access with a tag condition');
+  await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct),403,'Allow condition fails on missing tag');
+  const tagsPath = `/v1/account/projects/${personalProject}/iam-tags`;
+  const tags=await result(await call(tagsPath,ctx.ownerAccount),200,'read project tag revision');
+  await result(await call(tagsPath,ctx.memberAccount,'PUT',{etag:tags.etag,tags:{environment:'staging'}}),404,
+    'principal cannot alter their own access by setting tags');
+  await result(await call(tagsPath,ctx.ownerAccount,'PUT',{etag:tags.etag,tags:{environment:'staging'}}),200,
+    'owner sets an authorization tag');
+  await result(await call(tagsPath,ctx.ownerAccount,'PUT',{etag:tags.etag,tags:{environment:'prod'}}),409,
+    'old tag ETag rejected');
   await result(await call(`/v1/projects/${personalProject}/apps`, ctx.memberProduct, 'GET', undefined, ctx.secondOrigin),
     200, 'direct project-only grant works');
   await result(await call(`${workspaces}/${personalWorkspace}/projects`, ctx.memberAccount), 404,

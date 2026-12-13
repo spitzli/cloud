@@ -77,6 +77,21 @@ pub struct Binding {
     pub grant: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IamTag>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IamTag {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Serialize)]
+pub struct ProjectTags {
+    pub etag: String,
+    pub tags: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -121,6 +136,17 @@ pub fn group_etag(org: i64, group: i64, revision: i64) -> String {
 
 #[async_trait::async_trait]
 pub trait IamPolicyStore: Send + Sync {
+    async fn get_project_tags(&self, account: &AccountActor, project: i64) -> Result<ProjectTags>;
+
+    async fn set_project_tags(
+        &self,
+        account: &AccountActor,
+        project: i64,
+        expected: i64,
+        tags: std::collections::BTreeMap<String, String>,
+        request_id: &str,
+    ) -> Result<ProjectTags>;
+
     async fn create_iam_group(
         &self,
         account: &AccountActor,
