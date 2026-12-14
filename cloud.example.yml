@@ -110,6 +110,7 @@ event_queue:
 #     # Recovery checks the saved target or provisioning permission before claiming the operation.
 #     allow_provisioning: false     # Requires provider opt-in and instance-wide scope when true.
 #     allow_account_invitations: false # Requires provisioning and provider invitation support.
+#     allow_organization_archive: false # Lets these staff archive onboarded organizations; instance-wide scope.
 
 # RabbitMQ is an optional event transport. Durable job queues already use PostgreSQL.
 # RabbitMQ publishes Core plugin events from a PostgreSQL outbox.

@@ -365,40 +365,128 @@ try {
 
       const readWorkspace = (id: string, token: string) =>
         fetch(`${publicOrigin}/v1/account/workspaces/${id}`, { tls: { ca }, headers: { authorization: `Bearer ${token}` } });
-      const otherWorkspace = run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
-        `SELECT workspace FROM organization_onboardings WHERE organization<>${receipt.organization}`]);
+      const sql = (query: string) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]);
+      const otherWorkspace = sql(`SELECT workspace FROM organization_onboardings WHERE organization<>${receipt.organization}`);
       if ((await readWorkspace(String(receipt.workspace), owner)).status !== 200) throw new Error('Owner could not read the onboarded workspace');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Other owner could not read its workspace');
-      const org = receipt.organization;
+      const [org, ws, project] = [receipt.organization, receipt.workspace, receipt.project].map(String);
       const rid = (n: number) => n.toString(16).padStart(32, '0');
-      const archive = (id: string | number, n: number) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
-        `SELECT public.operator_archive_onboarded_organization(${id},'${rid(n)}','https://staff.example.invalid','staff-subject')`]);
-      const sql = (query: string) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]);
+      const directory = 'https://directory.example.invalid';
+      const archive = (id: string | number, n: number, expected = 'NULL', instance = 'zitadel') => sql(`
+        SELECT status||':'||coalesce(external_id,'-') FROM operator_archive_onboarded_organization(
+          ${id},'${rid(n)}','https://staff.example.invalid','staff-subject','${instance}','${directory}',${expected})`);
+      // Grants of every kind on the onboarded organization, its workspace and project.
+      const [groupMember, direct, legacy, group, service, team] = [1, 2, 3, 4, 5, 6].map(n => String(8100000000000000 + n));
+      const digest = (value: string) => `sha256('${value}'::bytea)`;
+      const audience = `urn:spitzli:workload:${'a'.repeat(48)}`;
+      sql(`
+        INSERT INTO principals(id,kind) VALUES (${groupMember},'user'),(${direct},'user'),(${legacy},'user'),(${group},'group'),(${service},'service');
+        INSERT INTO organization_memberships(organization,principal,role) VALUES (${org},${groupMember},'member');
+        INSERT INTO iam_groups(id,organization,name) VALUES (${group},${org},'Archive group');
+        INSERT INTO iam_group_members VALUES (${group},${groupMember});
+        INSERT INTO iam_policies(scope,resource,effect,revision) VALUES
+          ('workspaces',${ws},'allow',1),('projects',${project},'allow',1),('organizations',${org},'deny',1);
+        INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,role) VALUES
+          ('workspaces',${ws},'allow',1,${group},'viewer'),('projects',${project},'allow',1,${direct},'project.reader');
+        INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,permission) VALUES
+          ('organizations',${org},'deny',1,${direct},'apps.delete');
+        INSERT INTO teams(id,organization) VALUES (${team},${ws});
+        INSERT INTO members(team,principal) VALUES (${team},${legacy});
+        INSERT INTO project_roles(project,principal,team,role) VALUES (${project},${legacy},NULL,'deployer'),(${project},NULL,${team},'viewer');
+        INSERT INTO workload_service_accounts(workspace,id,name) VALUES (${ws},${service},'archive-sa');
+        INSERT INTO workload_identity_providers(workspace,id,name,audience) VALUES (${ws},1,'github','${audience}');
+        INSERT INTO workload_identity_bindings(workspace,id,service_account,provider,repository_owner_id,repository_id,subject)
+          VALUES (${ws},1,${service},1,'1','2','repo:owner/repo:ref:refs/heads/main');
+        INSERT INTO workload_identity_grants(workspace,binding,project) VALUES (${ws},1,${project});
+        INSERT INTO workload_identity_tokens(token_hash,assertion_hash,assertion_id_hash,workspace,binding,expires_at,assertion_expires_at)
+          VALUES (${digest('t')},${digest('a')},${digest('i')},${ws},1,now()+interval '1 minute',now()+interval '2 minutes');`);
+      // resolved denial : actor binding blocked : project visible to spitzli_api : group subjects : org deny kept
+      const probe = (principal: string) => sql(`
+        SELECT set_config('cloud.project','${project}',false), set_config('cloud.principal','${principal}',false);
+        SELECT concat_ws(':',
+          (SELECT count(*) FROM iam_resolve_project_action(${project},${principal},'apps.read') WHERE denial='apps.read'),
+          coalesce((SELECT role FROM iam_resolve_project_action(${project},${principal},'apps.read') WHERE role IS NOT NULL LIMIT 1),'-'),
+          coalesce(workspace_project_membership(${project},${principal}),false),
+          (SELECT count(*) FROM iam_policy_subjects(${principal})),
+          (SELECT count(*) FROM iam_effective_project(${project},${principal}) WHERE denial='apps.delete'));
+        SET ROLE spitzli_api;
+        SELECT count(*) FROM projects WHERE id=${project};`).split('\n').slice(1);
+      const workloadApps = () => sql(`SELECT count(*) FROM authorize_workload_app_list(${digest('t')},${project})`);
+      const before = [probe(groupMember).join(' '), probe(direct).join(' '), workloadApps()].join(',');
+      if (before !== '0:viewer:f:2:0 1,0:project.reader:f:1:1 1,1') {
+        throw new Error(`Archive fixture grants are not effective: ${before}`);
+      }
+
       sql(`INSERT INTO cloud_organizations(id,slug,name) VALUES (9000000000000001,'plain-organization','Plain')`);
-      if (archive('9000000000000001', 1) !== 'missing' || archive(1, 2) !== 'missing'
+      if (archive('9000000000000001', 1) !== 'missing:-' || archive(1, 2) !== 'missing:-'
           || sql('SELECT archived_at IS NULL FROM cloud_organizations WHERE id=9000000000000001') !== 't') {
         throw new Error('Archive accepted an organization without an onboarding receipt');
       }
       sql(`INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,state,operation,request_id)
-        VALUES (${org},'zitadel','https://directory.example.invalid',1,'${rid(3)}','pending','provision','${rid(3)}')`);
-      if (archive(org, 4) !== 'busy' || sql(`SELECT archived_at IS NULL FROM cloud_organizations WHERE id=${org}`) !== 't') {
+        VALUES (${org},'zitadel','${directory}',1,'${rid(3)}','pending','provision','${rid(3)}')`);
+      if (archive(org, 4) !== 'busy:-' || sql(`SELECT archived_at IS NULL FROM cloud_organizations WHERE id=${org}`) !== 't') {
         throw new Error('Archive ignored an unfinished identity organization operation');
       }
       sql(`UPDATE identity_organization_links SET state='linked',operation=NULL,external_id='external-sandbox',
         external_name='Sandbox',revision=2 WHERE organization=${org}`);
-      if (archive(org, 5) !== 'archived' || archive(org, 6) !== 'archived') throw new Error('Archive was not idempotent');
+      if (archive(org, 7, `'external-sandbox'`, 'other-connector') !== 'conflict:-' || archive(org, 8) !== 'mismatch:-'
+          || archive(org, 9, `'external-other'`) !== 'mismatch:-') {
+        throw new Error('Archive accepted a foreign or mismatched identity organization');
+      }
+      if (archive(org, 5, `'external-sandbox'`) !== 'archived:external-sandbox'
+          || archive(org, 6, `'external-sandbox'`) !== 'archived:external-sandbox' || archive(org, 10) !== 'mismatch:-') {
+        throw new Error('Archive was not idempotent');
+      }
       const evidence = sql(`SELECT concat_ws(',',
         (SELECT archived_at IS NOT NULL FROM cloud_organizations WHERE id=${org}),
         (SELECT state||':'||coalesce(external_id,'-') FROM identity_organization_links WHERE organization=${org}),
         (SELECT count(*) FROM identity_organization_link_audit WHERE organization=${org} AND operation='detach'
           AND staff_subject='staff-subject' AND request_id='${rid(5)}'),
-        (SELECT string_agg(request_id||':'||staff_subject||':'||(revoked_memberships>0),';') FROM operator_organization_audit WHERE organization=${org}),
-        (SELECT count(*) FROM workspace_memberships WHERE workspace=${receipt.workspace} AND revoked_at IS NULL),
+        (SELECT string_agg(concat_ws(':',request_id,staff_subject,external_organization,revoked_memberships>0,
+           closed_invitations,removed_bindings>0,revoked_credentials>0),';') FROM operator_organization_audit WHERE organization=${org}),
+        (SELECT count(*) FROM workspace_memberships WHERE workspace=${ws} AND revoked_at IS NULL),
+        (SELECT count(*) FROM organization_memberships WHERE organization=${org}),
+        (SELECT count(*) FROM iam_bindings WHERE effect='allow' AND resource IN (${org},${ws},${project})),
+        (SELECT count(*) FROM iam_bindings WHERE effect='deny' AND resource=${org}),
+        (SELECT count(*) FROM project_roles WHERE project=${project}) + (SELECT count(*) FROM members WHERE team=${team}),
+        (SELECT count(*) FROM workload_identity_tokens WHERE workspace=${ws}),
+        (SELECT count(*) FROM workload_service_accounts WHERE workspace=${ws} AND disabled_at IS NULL),
         (SELECT count(*) FROM cloud_organizations WHERE archived_at IS NOT NULL))`);
-      if (evidence !== `t,detached:-,1,${rid(5)}:staff-subject:true,0,1`) throw new Error(`Unexpected archive evidence ${evidence}`);
-      if ((await readWorkspace(String(receipt.workspace), owner)).status !== 404) throw new Error('Archived workspace remained readable');
+      if (evidence !== `t,detached:-,1,${rid(5)}:staff-subject:external-sandbox:t:0:t:t,0,0,0,1,0,0,0,1`) {
+        throw new Error(`Unexpected archive evidence ${evidence}`);
+      }
+      // Re-add every grant kind behind the archive's back: the archived parent still denies.
+      sql(`INSERT INTO organization_memberships(organization,principal,role) VALUES (${org},${groupMember},'member');
+        INSERT INTO iam_group_members VALUES (${group},${groupMember});
+        INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,role) VALUES
+          ('workspaces',${ws},'allow',2,${group},'viewer'),('projects',${project},'allow',2,${direct},'project.reader');
+        INSERT INTO members(team,principal) VALUES (${team},${legacy});
+        INSERT INTO project_roles(project,principal,team,role) VALUES (${project},${legacy},NULL,'deployer');
+        UPDATE workload_identity_grants SET disabled_at=NULL; UPDATE workload_identity_bindings SET disabled_at=NULL;
+        UPDATE workload_identity_providers SET disabled_at=NULL; UPDATE workload_service_accounts SET disabled_at=NULL;
+        INSERT INTO workload_identity_tokens(token_hash,assertion_hash,assertion_id_hash,workspace,binding,expires_at,assertion_expires_at)
+          VALUES (${digest('t')},${digest('a')},${digest('i')},${ws},1,now()+interval '1 minute',now()+interval '2 minutes');`);
+      for (const principal of [groupMember, direct, legacy]) {
+        const [decision, visibleAfter] = probe(principal);
+        const [denied, , blocked, subjects, orgDeny] = (decision ?? '').split(':');
+        if (denied !== '1' || blocked !== 't' || visibleAfter !== '0'
+            || (principal === groupMember && subjects !== '1') || (principal === direct && orgDeny !== '1')) {
+          throw new Error(`Archived parent did not deny ${principal}: ${decision} ${visibleAfter}`);
+        }
+      }
+      const exchanged = sql(`SELECT count(*) FROM issue_workload_token(${ws},1,1,'${audience}','1','2',
+        'repo:owner/repo:ref:refs/heads/main',extract(epoch FROM now()+interval '5 minutes')::bigint,
+        ${digest('a2')},${digest('i2')},${digest('t2')},'${rid(11)}')`);
+      if (workloadApps() !== '0' || exchanged !== '0') throw new Error('Archived workload credential still authorized');
+      if ((await readWorkspace(ws, owner)).status !== 404) throw new Error('Archived workspace remained readable');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Archive crossed customer boundary');
+      if (sql(`SELECT count(*) FROM cloud_organizations WHERE archived_at IS NULL AND id IN (SELECT organization FROM organization_onboardings)`) !== '1') {
+        throw new Error('Archive affected another customer');
+      }
       if ((await send(endpoint, portalOwner, input, secret)).status !== 409) throw new Error('Archived onboarding receipt was replayed');
+      if (sql(`SELECT has_function_privilege('spitzli_api','operator_archive_onboarded_organization(bigint,text,text,text,text,text,text)','EXECUTE')`) !== 'f') {
+        throw new Error('The API role can archive organizations');
+      }
 
       log('organization-only mode passed concurrent onboarding, replay, identity isolation, personal-workspace denial and operator archive');
     } else if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {

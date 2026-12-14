@@ -28,8 +28,8 @@ use super::{
 use crate::{
     identity::IdentityBinding,
     storage::identity_organizations::{
-        BindingDecision, BindingIntent, BindingResult, BindingWrite, OrganizationBinding,
-        PendingOrganization,
+        BindingDecision, BindingIntent, BindingResult, BindingWrite, OrganizationArchive,
+        OrganizationBinding, PendingOrganization,
     },
 };
 
@@ -43,6 +43,7 @@ pub struct ExternalOrganizationConnector {
     organization_ids: Option<BTreeSet<String>>,
     allow_provisioning: bool,
     allow_account_invitations: bool,
+    allow_organization_archive: bool,
 }
 
 impl ExternalOrganizationConnector {
@@ -110,6 +111,7 @@ impl ExternalOrganizationConnector {
             organization_ids,
             allow_provisioning,
             allow_account_invitations: false,
+            allow_organization_archive: false,
         })
     }
 
@@ -119,6 +121,16 @@ impl ExternalOrganizationConnector {
             "identity invitations require organization provisioning and instance-wide scope"
         );
         self.allow_account_invitations = true;
+        Ok(self)
+    }
+
+    /// Lets the configured staff archive any onboarded Core organization.
+    pub fn with_organization_archive(mut self) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.organization_ids.is_none(),
+            "organization archive requires instance-wide scope"
+        );
+        self.allow_organization_archive = true;
         Ok(self)
     }
 
@@ -382,43 +394,89 @@ async fn remove_account(
     Ok(with_correlation(response, &request_id))
 }
 
-/// Archives an onboarded Core organization and revokes access to its workspaces.
-/// Shares the invitation gate because it is the end of that customer lifecycle.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ArchiveOrganization {
+    /// Must be present; `null` asserts that no provider organization is linked.
+    #[serde(default, deserialize_with = "present")]
+    expected_identity_organization_id: Option<Option<String>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// Archives an onboarded Core organization and retires all access to what it owns.
 async fn archive_onboarded(
     State(admin): State<Admin>,
     Path(organization): Path<String>,
     headers: HeaderMap,
+    Json(input): Json<ArchiveOrganization>,
 ) -> Result<Response, Response> {
     let (connector, actor) = access(&admin, &headers).await?;
-    if !connector.allow_account_invitations {
+    if !connector.allow_organization_archive {
         return Err(unavailable_capability());
     }
     let org = parse_organization(&organization)?;
+    let expected = input.expected_identity_organization_id.ok_or_else(|| {
+        reply(
+            StatusCode::BAD_REQUEST,
+            "expectedIdentityOrganizationId is required",
+        )
+    })?;
+    if expected.as_deref().is_some_and(|id| !valid_text(id, 256)) {
+        return Err(reply(
+            StatusCode::BAD_REQUEST,
+            "invalid expected identity organization",
+        ));
+    }
     let request_id =
         request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
     let result = admin
         .settings
-        .archive_onboarded_organization(org, &request_id, &actor)
+        .archive_onboarded_organization(&OrganizationArchive {
+            organization: org,
+            request_id: &request_id,
+            actor: &actor,
+            instance: &connector.instance,
+            issuer: &connector.issuer,
+            expected_external_id: expected.as_deref(),
+        })
         .await;
+    let outcome = match &result {
+        Ok(BindingDecision::Accepted(_)) => "archived",
+        Ok(BindingDecision::Missing) => "missing",
+        Ok(BindingDecision::Conflict) => "conflict",
+        Ok(BindingDecision::Stale) => "mismatch",
+        Ok(BindingDecision::Denied) => "denied",
+        Err(_) => "error",
+    };
     tracing::info!(
         request_id,
         organization = org,
         staff_subject = actor.subject(),
-        accepted = matches!(result, Ok(BindingDecision::Accepted(()))),
+        provider_instance = connector.instance,
+        outcome,
         "onboarded organization archive requested"
     );
     let response = match result {
+        Ok(BindingDecision::Accepted(external)) => directory_response(json!({
+            "organizationId": org.to_string(),
+            "archived": true,
+            "externalOrganizationId": external,
+        })),
         Ok(BindingDecision::Conflict) => reply(
             StatusCode::CONFLICT,
-            "an identity organization operation is unfinished",
+            "identity organization link is unfinished or belongs to another connector",
         ),
-        Ok(decision) => match accepted(decision) {
-            Ok(()) => directory_response(json!({
-                "organizationId": org.to_string(),
-                "archived": true,
-            })),
-            Err(response) => response,
-        },
+        Ok(BindingDecision::Stale) => reply(
+            StatusCode::CONFLICT,
+            "expected identity organization does not match the link",
+        ),
+        Ok(BindingDecision::Missing) => not_found(),
+        Ok(BindingDecision::Denied) => unavailable_capability(),
         Err(error) => log_database_error(error),
     };
     Ok(with_correlation(response, &request_id))

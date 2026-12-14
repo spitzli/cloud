@@ -22,6 +22,15 @@ pub enum BindingIntent<'a> {
     Reconcile,
 }
 
+pub struct OrganizationArchive<'a> {
+    pub organization: i64,
+    pub request_id: &'a str,
+    pub actor: &'a IdentityBinding<'a>,
+    pub instance: &'a str,
+    pub issuer: &'a str,
+    pub expected_external_id: Option<&'a str>,
+}
+
 pub struct BindingWrite<'a> {
     pub organization: i64,
     pub revision: i64,
@@ -75,11 +84,11 @@ pub trait IdentityOrganizationStore: Send + Sync {
         &self,
         write: &BindingWrite<'_>,
     ) -> anyhow::Result<BindingDecision<()>>;
-    /// Archives an organization created by onboarding and revokes its workspace access.
+    /// Archives an organization created by onboarding and retires all access it owns.
+    /// Returns the detached provider organization ID. `Conflict` means an unfinished
+    /// or foreign link, `Stale` a mismatched expected provider organization.
     async fn archive_onboarded_organization(
         &self,
-        organization: i64,
-        request_id: &str,
-        actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<BindingDecision<()>>;
+        archive: &OrganizationArchive<'_>,
+    ) -> anyhow::Result<BindingDecision<Option<String>>>;
 }

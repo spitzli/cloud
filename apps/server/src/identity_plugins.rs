@@ -77,6 +77,8 @@ struct OrganizationBinding {
     allow_provisioning: bool,
     #[serde(default)]
     allow_account_invitations: bool,
+    #[serde(default)]
+    allow_organization_archive: bool,
 }
 
 pub fn configured_issuer(
@@ -250,6 +252,11 @@ impl Registry {
                     "selected identity organization provider does not enable account invitations",
                 )?;
             connector.with_account_invitations()?
+        } else {
+            connector
+        };
+        let connector = if binding.allow_organization_archive {
+            connector.with_organization_archive()?
         } else {
             connector
         };

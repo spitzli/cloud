@@ -83,7 +83,8 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     sql, launch, port, until } = fixture;
   const [subject] = operatorIdentity.subjects;
   assert(subject);
-  const [grpcPort, operatorPort, scopedPort, disabledPort, readOnlyPort] = await Promise.all([port(), port(), port(), port(), port()]);
+  const [grpcPort, operatorPort, scopedPort, disabledPort, readOnlyPort, archivePort] =
+    await Promise.all([port(), port(), port(), port(), port(), port()]);
   const directoryToken = randomBytes(32).toString('hex');
   const grpcToken = resolve(dir, 'identity-organization-grpc.token');
   const upstreamToken = resolve(dir, 'identity-organization-upstream.token');
@@ -127,6 +128,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     await startOperator(scopedPort, { ...mainBinding, organization_ids: ['external-a'] });
     await startOperator(disabledPort);
     await startOperator(readOnlyPort, mainBinding);
+    await startOperator(archivePort, { ...mainBinding, allow_organization_archive: true });
     const origin = `http://127.0.0.1:${operatorPort}`;
     const endpoint = '/v1/operator/identity-organizations';
     const call = (path: string, method = 'GET', revision?: string, value?: object, token = staff) =>
@@ -146,11 +148,13 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal((await call('/invitations', 'POST', undefined, invite, customer)).status, 401);
     assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE')).status, 404);
     assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE', undefined, undefined, customer)).status, 401);
-    const archive = (token: string) => fetch(`${origin}/v1/operator/onboarded-organizations/1`,
-      { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
-    assert.equal((await archive(staff)).status, 404);
-    assert.equal((await archive(customer)).status, 401);
-    assert.equal((await archive(otherStaff)).status, 403);
+    const archive = (port: number, org: string, body: object = { expectedIdentityOrganizationId: null }, token = staff) =>
+      fetch(`http://127.0.0.1:${port}/v1/operator/onboarded-organizations/${org}`, { method: 'DELETE', headers: {
+        authorization: `Bearer ${token}`, 'content-type': 'application/json',
+      }, body: JSON.stringify(body) });
+    assert.equal((await archive(operatorPort, '1')).status, 404);
+    assert.equal((await archive(operatorPort, '1', undefined, customer)).status, 401);
+    assert.equal((await archive(operatorPort, '1', undefined, otherStaff)).status, 403);
 
     const listed = asRecord(await (await call('?limit=1')).json());
     assert(Array.isArray(listed.organizations) && listed.organizations.length === 1);
@@ -243,6 +247,46 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal(directory.creates(), 1);
     assert.equal(sql(`SELECT outcome FROM identity_organization_link_audit WHERE request_id='${uncertainId}'`), 'unknown');
     assert.equal(sql('SELECT count(*) FROM organization_memberships WHERE organization IN (98210,98211)'), '0');
+
+    // Enabled archive under the least-privileged configuration role.
+    sql(`INSERT INTO principals(id,kind) VALUES (98230,'user'),(98231,'user');
+      INSERT INTO cloud_organizations(id,slug,name) VALUES (98220,'archive-a','Archive A'),(98221,'archive-b','Archive B');
+      INSERT INTO organizations(id) VALUES (98222),(98223);
+      INSERT INTO workspace_ownership(workspace,name,organization) VALUES (98222,'A',98220),(98223,'B',98221);
+      INSERT INTO projects(id,organization,quota,name) VALUES (98224,98222,1,'A'),(98225,98223,1,'B');
+      INSERT INTO organization_memberships(organization,principal,role) VALUES (98220,98230,'owner'),(98221,98231,'owner');
+      INSERT INTO workspace_memberships(workspace,principal,email,role,joined_at)
+        VALUES (98222,98230,'a@example.test','owner',now()),(98223,98231,'b@example.test','owner',now());
+      INSERT INTO organization_onboardings VALUES
+        (98230,'archive-fixture-a-0001',sha256('a'),98220,98222,98224),(98231,'archive-fixture-b-0001',sha256('b'),98221,98223,98225);
+      INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,
+        external_id,external_name,state,request_id) VALUES
+        (98220,'fixture-directory','${new URL(issuer).href}',1,'${randomBytes(16).toString('hex')}','external-archive','Archive A','linked','${randomBytes(16).toString('hex')}');
+      INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,state,operation,request_id)
+        VALUES (98221,'fixture-directory','${new URL(issuer).href}',1,'${randomBytes(16).toString('hex')}','pending','provision','${randomBytes(16).toString('hex')}')`);
+    await until('archive organization endpoint', async () => (await archive(archivePort, '98210')).status === 404);
+    assert.equal((await archive(archivePort, '98220', {})).status, 400);
+    assert.equal((await archive(archivePort, '98220', { expectedIdentityOrganizationId: null, extra: 1 })).status, 422);
+    assert.equal((await archive(archivePort, '98220')).status, 409);
+    assert.equal((await archive(archivePort, '98220', { expectedIdentityOrganizationId: 'external-a' })).status, 409);
+    assert.equal((await archive(archivePort, '98221')).status, 409);
+    assert.equal((await archive(scopedPort, '98220', { expectedIdentityOrganizationId: 'external-archive' })).status, 404);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const archived = await archive(archivePort, '98220', { expectedIdentityOrganizationId: 'external-archive' });
+      assert.equal(archived.status, 200);
+      assert.match(archived.headers.get('x-request-id') ?? '', /^[0-9a-f]{32}$/);
+      assert.deepEqual(await archived.json(),
+        { organizationId: '98220', archived: true, externalOrganizationId: 'external-archive' });
+    }
+    assert.equal(sql(`SELECT concat_ws(',',
+      (SELECT count(*) FROM operator_organization_audit WHERE organization=98220 AND staff_subject='${subject}'),
+      (SELECT state FROM identity_organization_links WHERE organization=98220),
+      (SELECT count(*) FROM workspace_memberships WHERE workspace=98222 AND revoked_at IS NULL),
+      (SELECT count(*) FROM cloud_organizations WHERE id IN (98220,98221) AND archived_at IS NOT NULL),
+      (SELECT count(*) FROM workspace_memberships WHERE workspace=98223 AND revoked_at IS NULL),
+      (SELECT state FROM identity_organization_links WHERE organization=98221))`), '1,detached,0,1,1,pending');
+    assert.equal(sql(`SELECT has_function_privilege('spitzli_api',
+      'operator_archive_onboarded_organization(bigint,text,text,text,text,text,text)','EXECUTE')`), 'f');
   } finally {
     await directory.server.stop(true);
   }

@@ -1,7 +1,6 @@
 pub(super) use spitzli_storage::identity_organizations::*;
 
 use super::installation_config::InstallationConfig;
-use crate::identity::IdentityBinding;
 
 #[async_trait::async_trait]
 impl IdentityOrganizationStore for InstallationConfig {
@@ -148,28 +147,30 @@ impl IdentityOrganizationStore for InstallationConfig {
 
     async fn archive_onboarded_organization(
         &self,
-        organization: i64,
-        request_id: &str,
-        actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<BindingDecision<()>> {
+        archive: &OrganizationArchive<'_>,
+    ) -> anyhow::Result<BindingDecision<Option<String>>> {
         let row = self
             .pool
             .get()
             .await?
             .query_one(
-                "SELECT public.operator_archive_onboarded_organization($1,$2,$3,$4)",
+                "SELECT status,external_id FROM public.operator_archive_onboarded_organization($1,$2,$3,$4,$5,$6,$7)",
                 &[
-                    &organization,
-                    &request_id,
-                    &actor.issuer(),
-                    &actor.subject(),
+                    &archive.organization,
+                    &archive.request_id,
+                    &archive.actor.issuer(),
+                    &archive.actor.subject(),
+                    &archive.instance,
+                    &archive.issuer,
+                    &archive.expected_external_id,
                 ],
             )
             .await?;
         Ok(match row.try_get::<_, &str>(0)? {
             "missing" => BindingDecision::Missing,
-            "busy" => BindingDecision::Conflict,
-            "archived" => BindingDecision::Accepted(()),
+            "busy" | "conflict" => BindingDecision::Conflict,
+            "mismatch" => BindingDecision::Stale,
+            "archived" => BindingDecision::Accepted(row.try_get(1)?),
             _ => anyhow::bail!("invalid onboarded organization archive result"),
         })
     }
