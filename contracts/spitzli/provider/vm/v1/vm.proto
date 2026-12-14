@@ -38,4 +38,8 @@ service VirtualMachines {
   rpc Observe(VmRequest) returns (VmObservation);
   // Ensure one VM for this installation, reconciling ambiguous create effects.
   rpc Ensure(VmRequest) returns (VmObservation);
+  // Delete the VM owned by this installation. Never touches a VM without the
+  // installation's ownership label. Returns ABSENT once it is gone; repeat the
+  // call until then.
+  rpc Delete(VmRequest) returns (VmObservation);
 }

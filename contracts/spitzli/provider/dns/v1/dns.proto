@@ -29,4 +29,16 @@ service Dns {
   rpc Inspect(InspectRequest) returns (InspectResponse);
   // Create or update the installation's owned IPv4 record.
   rpc EnsureAddress(AddressRequest) returns (AddressRecord);
+  // Delete the installation's owned IPv4 record. Succeeds when it is absent.
+  rpc DeleteAddress(AddressRef) returns (AddressRemoval);
+}
+
+message AddressRef {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+}
+
+message AddressRemoval {
+  // False when no owned record existed.
+  bool removed = 1;
 }
