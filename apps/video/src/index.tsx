@@ -8,6 +8,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import { Diagram } from './diagram';
 import { beat, seconds } from './timing';
 
 const mint = '#2dd4bf';
@@ -18,16 +19,16 @@ const scenes = [
   [32, 'Follow the', 'rollout.'],
   [40, 'Your infrastructure.', 'Your rules.'],
   [48, 'Docker or', 'Kubernetes.'],
-  [56, 'Extend it', 'with plugins.'],
+  [54, 'Extend it', 'with plugins.'],
   [64, 'Who can', 'deploy?'],
-  [72, 'Who can', 'read the logs?'],
+  [69, 'Who can', 'read the logs?'],
   [80, 'Open source.', 'Self-hostable.'],
   [88, 'Spitzli Cloud', 'spitzli.cloud'],
 ] as const;
 const ease = (n: number) => 1 - (1 - Math.min(1, Math.max(0, n))) ** 4;
 
 function Stack({ time, scene }: { time: number; scene: number }) {
-  const count = scene === 6 ? 5 : 3;
+  const count = scene === 1 ? 1 : 3;
   const spread = 112 + 24 * Math.sin((time * Math.PI) / 4);
   return (
     <svg width="960" height="1080" viewBox="-480 -540 960 1080">
@@ -42,7 +43,9 @@ function Stack({ time, scene }: { time: number; scene: number }) {
         </pattern>
       </defs>
       {Array.from({ length: count }, (_, i) => {
-        const y = ((count - 1) / 2 - i) * spread + 420 * (1 - ease(time - i * 0.25));
+        const y =
+          ((count - 1) / 2 - i) * spread +
+          420 * (1 - ease(time - (scene === 1 ? 8 : scene === 2 ? 16 : 0) - i * 0.5));
         const angle = 45 + 12 * Math.sin(time * 0.23) + 90 * ease((time - 48) / 6);
         return (
           <g key={i} transform={'translate(0 ' + y + ') scale(1 .52) rotate(' + angle + ')'}>
@@ -126,7 +129,7 @@ function Promo() {
         />
         {!centered && (
           <div style={{ position: 'absolute', right: 60, opacity: ease(local) * ease(end - t) }}>
-            <Stack time={t} scene={index} />
+            {index >= 6 && index <= 8 ? <Diagram time={t} scene={index} /> : <Stack time={t} scene={index} />}
           </div>
         )}
         <AbsoluteFill
@@ -136,15 +139,20 @@ function Promo() {
             paddingLeft: centered ? 0 : 120,
             opacity: ease((end - t) * 1.6),
             fontWeight: 600,
-            letterSpacing: '-.055em',
-            lineHeight: 1.04,
+            letterSpacing: '-.04em',
+            lineHeight: 1.12,
             fontSize: centered ? 148 : 116,
           }}
         >
           {centered && (
             <Img
               src={staticFile('favicon.svg')}
-              style={{ width: 164, marginBottom: 48, transform: 'scale(' + ease(local * 1.6) + ')' }}
+              style={{
+                height: 164,
+                width: 164,
+                marginBottom: 48,
+                transform: 'scale(' + ease(local * 1.6) + ')',
+              }}
             />
           )}
           {[first, second].map((line, i) => {
