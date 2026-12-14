@@ -28,6 +28,10 @@ service IdentityProvider {
   // Prepare an organization and its first ordinary account. When requested,
   // issue an invitation to that account without verifying its email in advance.
   rpc InviteOrganizationAccount(InviteOrganizationAccountRequest) returns (OrganizationAccountInvitation);
+  // Permanently remove the organization, including its accounts, that the
+  // provider created for this provisioning key. Never removes another
+  // organization. Succeeds when it is already gone.
+  rpc RemoveOrganizationAccount(RemoveOrganizationAccountRequest) returns (OrganizationAccountRemoval);
   // Read a directory account by its immutable provider-issued subject.
   rpc GetAccount(AccountRef) returns (DirectoryMember);
   // Return a page of directory members in the requested organization.
@@ -131,6 +135,18 @@ message InviteOrganizationAccountRequest {
 message OrganizationAccountInvitation {
   string external_organization_id = 1;
   string subject = 2;
+}
+
+message RemoveOrganizationAccountRequest {
+  // Same key as the InviteOrganizationAccount call that created the organization.
+  string provisioning_key = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+}
+
+message OrganizationAccountRemoval {
+  string external_organization_id = 1;
+  // False when the organization had already been removed.
+  bool removed = 2;
 }
 
 message EnsureOrganizationRequest {

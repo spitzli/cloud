@@ -144,6 +144,8 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     };
     assert.equal((await call('/invitations', 'POST', undefined, invite)).status, 404);
     assert.equal((await call('/invitations', 'POST', undefined, invite, customer)).status, 401);
+    assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE')).status, 404);
+    assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE', undefined, undefined, customer)).status, 401);
 
     const listed = asRecord(await (await call('?limit=1')).json());
     assert(Array.isArray(listed.organizations) && listed.organizations.length === 1);

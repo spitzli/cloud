@@ -14,8 +14,8 @@ use wire::identity::{
     DirectoryGroup, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization, GroupPage,
     InviteOrganizationAccountRequest, ListGroupMembersRequest, ListGroupsRequest,
     ListMembersRequest, ListOrganizationsRequest, MemberPage, OrganizationAccountInvitation,
-    OrganizationAccountInvitationSupport, OrganizationPage, OrganizationRef, SettingKey,
-    SettingSnapshot,
+    OrganizationAccountInvitationSupport, OrganizationAccountRemoval, OrganizationPage,
+    OrganizationRef, RemoveOrganizationAccountRequest, SettingKey, SettingSnapshot,
     identity_provider_client::IdentityProviderClient,
     identity_provider_server::{IdentityProvider, IdentityProviderServer},
 };
@@ -89,6 +89,12 @@ pub trait Provider: Send + Sync + 'static {
         &self,
         _input: InviteOrganizationAccountRequest,
     ) -> Call<'_, OrganizationAccountInvitation> {
+        unsupported()
+    }
+    fn remove_organization_account(
+        &self,
+        _input: RemoveOrganizationAccountRequest,
+    ) -> Call<'_, OrganizationAccountRemoval> {
         unsupported()
     }
     fn get_account(&self, _input: AccountRef) -> Call<'_, DirectoryMember> {
@@ -318,6 +324,7 @@ rpc! {
     ensure_organization(EnsureOrganizationRequest) -> ExternalOrganization, true;
     check_organization_account_invitations(DescribeRequest) -> OrganizationAccountInvitationSupport, false;
     invite_organization_account(InviteOrganizationAccountRequest) -> OrganizationAccountInvitation, true;
+    remove_organization_account(RemoveOrganizationAccountRequest) -> OrganizationAccountRemoval, true;
     get_account(AccountRef) -> DirectoryMember, false;
     list_organization_members(ListMembersRequest) -> MemberPage, false;
     list_organization_groups(ListGroupsRequest) -> GroupPage, false;
@@ -520,6 +527,23 @@ impl Valid for InviteOrganizationAccountRequest {
 impl Valid for OrganizationAccountInvitation {
     fn valid(&self) -> bool {
         nonempty(&self.external_organization_id, 256) && nonempty(&self.subject, 256)
+    }
+}
+
+impl Valid for RemoveOrganizationAccountRequest {
+    fn valid(&self) -> bool {
+        EnsureOrganizationRequest {
+            provisioning_key: self.provisioning_key.clone(),
+            name: "removal".into(),
+            context: self.context.clone(),
+        }
+        .valid()
+    }
+}
+
+impl Valid for OrganizationAccountRemoval {
+    fn valid(&self) -> bool {
+        nonempty(&self.external_organization_id, 256)
     }
 }
 

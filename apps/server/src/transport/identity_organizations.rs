@@ -16,6 +16,7 @@ use wire::{
         Capabilities, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization,
         InviteOrganizationAccountRequest, ListGroupMembersRequest, ListGroupsRequest,
         ListMembersRequest, ListOrganizationsRequest, OrganizationRef,
+        RemoveOrganizationAccountRequest,
     },
     provider_common::{PageRequest, RequestContext},
 };
@@ -214,6 +215,10 @@ pub(super) fn router() -> Router<Admin> {
             post(invite_account).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route(
+            "/v1/operator/identity-organizations/invitations/{key}",
+            axum::routing::delete(remove_account),
+        )
+        .route(
             "/v1/operator/identity-organizations/{organization}",
             get(binding).put(bind).delete(detach),
         )
@@ -277,16 +282,7 @@ async fn invite_account(
         return Err(unavailable_capability());
     }
     let key = &input.provisioning_key;
-    if key.len() != 32
-        || !key
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(reply(
-            StatusCode::BAD_REQUEST,
-            "invalid invitation operation key",
-        ));
-    }
+    invitation_key(key)?;
     let request_id =
         request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
     let result = connector
@@ -316,6 +312,66 @@ async fn invite_account(
             "issuer": connector.issuer.trim_end_matches('/'),
             "organizationId": invitation.external_organization_id,
             "subject": invitation.subject,
+        })),
+        Err(error) => provider_error(error),
+    };
+    Ok(with_correlation(response, &request_id))
+}
+
+fn invitation_key(key: &str) -> Result<(), Response> {
+    if key.len() == 32
+        && key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        Ok(())
+    } else {
+        Err(reply(
+            StatusCode::BAD_REQUEST,
+            "invalid invitation operation key",
+        ))
+    }
+}
+
+/// Permanently removes the provider organization created for an invitation key.
+async fn remove_account(
+    State(admin): State<Admin>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    invitation_key(&key)?;
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
+    let result = connector
+        .provider
+        .remove_organization_account(RemoveOrganizationAccountRequest {
+            provisioning_key: format!("organization-invite-{key}"),
+            context: Some(RequestContext {
+                request_id: request_id.clone(),
+            }),
+        })
+        .await;
+    tracing::info!(
+        request_id,
+        staff_subject = actor.subject(),
+        provider_instance = connector.instance,
+        organization_id = result
+            .as_ref()
+            .ok()
+            .map(|r| r.external_organization_id.as_str()),
+        removed = result.as_ref().ok().map(|r| r.removed),
+        accepted = result.is_ok(),
+        "identity organization account removal requested"
+    );
+    let response = match result {
+        Ok(removal) => directory_response(json!({
+            "issuer": connector.issuer.trim_end_matches('/'),
+            "organizationId": removal.external_organization_id,
+            "removed": removal.removed,
         })),
         Err(error) => provider_error(error),
     };
