@@ -223,6 +223,10 @@ pub(super) fn router() -> Router<Admin> {
             get(binding).put(bind).delete(detach),
         )
         .route(
+            "/v1/operator/onboarded-organizations/{organization}",
+            axum::routing::delete(archive_onboarded),
+        )
+        .route(
             "/v1/operator/identity-organizations/{organization}/reconcile",
             post(reconcile),
         )
@@ -374,6 +378,48 @@ async fn remove_account(
             "removed": removal.removed,
         })),
         Err(error) => provider_error(error),
+    };
+    Ok(with_correlation(response, &request_id))
+}
+
+/// Archives an onboarded Core organization and revokes access to its workspaces.
+/// Shares the invitation gate because it is the end of that customer lifecycle.
+async fn archive_onboarded(
+    State(admin): State<Admin>,
+    Path(organization): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    let org = parse_organization(&organization)?;
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
+    let result = admin
+        .settings
+        .archive_onboarded_organization(org, &request_id, &actor)
+        .await;
+    tracing::info!(
+        request_id,
+        organization = org,
+        staff_subject = actor.subject(),
+        accepted = matches!(result, Ok(BindingDecision::Accepted(()))),
+        "onboarded organization archive requested"
+    );
+    let response = match result {
+        Ok(BindingDecision::Conflict) => reply(
+            StatusCode::CONFLICT,
+            "an identity organization operation is unfinished",
+        ),
+        Ok(decision) => match accepted(decision) {
+            Ok(()) => directory_response(json!({
+                "organizationId": org.to_string(),
+                "archived": true,
+            })),
+            Err(response) => response,
+        },
+        Err(error) => log_database_error(error),
     };
     Ok(with_correlation(response, &request_id))
 }

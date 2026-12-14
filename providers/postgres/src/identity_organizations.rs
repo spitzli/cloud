@@ -1,6 +1,7 @@
 pub(super) use spitzli_storage::identity_organizations::*;
 
 use super::installation_config::InstallationConfig;
+use crate::identity::IdentityBinding;
 
 #[async_trait::async_trait]
 impl IdentityOrganizationStore for InstallationConfig {
@@ -142,6 +143,34 @@ impl IdentityOrganizationStore for InstallationConfig {
             "conflict" => BindingDecision::Conflict,
             "detached" => BindingDecision::Accepted(()),
             _ => anyhow::bail!("invalid identity organization detach result"),
+        })
+    }
+
+    async fn archive_onboarded_organization(
+        &self,
+        organization: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<BindingDecision<()>> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_archive_onboarded_organization($1,$2,$3,$4)",
+                &[
+                    &organization,
+                    &request_id,
+                    &actor.issuer(),
+                    &actor.subject(),
+                ],
+            )
+            .await?;
+        Ok(match row.try_get::<_, &str>(0)? {
+            "missing" => BindingDecision::Missing,
+            "busy" => BindingDecision::Conflict,
+            "archived" => BindingDecision::Accepted(()),
+            _ => anyhow::bail!("invalid onboarded organization archive result"),
         })
     }
 }

@@ -146,6 +146,11 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal((await call('/invitations', 'POST', undefined, invite, customer)).status, 401);
     assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE')).status, 404);
     assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE', undefined, undefined, customer)).status, 401);
+    const archive = (token: string) => fetch(`${origin}/v1/operator/onboarded-organizations/1`,
+      { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+    assert.equal((await archive(staff)).status, 404);
+    assert.equal((await archive(customer)).status, 401);
+    assert.equal((await archive(otherStaff)).status, 403);
 
     const listed = asRecord(await (await call('?limit=1')).json());
     assert(Array.isArray(listed.organizations) && listed.organizations.length === 1);

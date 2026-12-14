@@ -75,4 +75,11 @@ pub trait IdentityOrganizationStore: Send + Sync {
         &self,
         write: &BindingWrite<'_>,
     ) -> anyhow::Result<BindingDecision<()>>;
+    /// Archives an organization created by onboarding and revokes its workspace access.
+    async fn archive_onboarded_organization(
+        &self,
+        organization: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<BindingDecision<()>>;
 }

@@ -295,6 +295,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "mail_delivery",
         sql: include_str!("../migrations/0058_mail_delivery.sql"),
     },
+    Migration {
+        version: 59,
+        name: "operator_organization_archive",
+        sql: include_str!("../migrations/0059_operator_organization_archive.sql"),
+    },
 ];
 
 impl Migration {

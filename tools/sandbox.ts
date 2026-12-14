@@ -363,7 +363,44 @@ try {
         $policy$;
       `]);
 
-      log('organization-only mode passed concurrent onboarding, replay, identity isolation and personal-workspace denial');
+      const readWorkspace = (id: string, token: string) =>
+        fetch(`${publicOrigin}/v1/account/workspaces/${id}`, { tls: { ca }, headers: { authorization: `Bearer ${token}` } });
+      const otherWorkspace = run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+        `SELECT workspace FROM organization_onboardings WHERE organization<>${receipt.organization}`]);
+      if ((await readWorkspace(String(receipt.workspace), owner)).status !== 200) throw new Error('Owner could not read the onboarded workspace');
+      if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Other owner could not read its workspace');
+      const org = receipt.organization;
+      const rid = (n: number) => n.toString(16).padStart(32, '0');
+      const archive = (id: string | number, n: number) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c',
+        `SELECT public.operator_archive_onboarded_organization(${id},'${rid(n)}','https://staff.example.invalid','staff-subject')`]);
+      const sql = (query: string) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]);
+      sql(`INSERT INTO cloud_organizations(id,slug,name) VALUES (9000000000000001,'plain-organization','Plain')`);
+      if (archive('9000000000000001', 1) !== 'missing' || archive(1, 2) !== 'missing'
+          || sql('SELECT archived_at IS NULL FROM cloud_organizations WHERE id=9000000000000001') !== 't') {
+        throw new Error('Archive accepted an organization without an onboarding receipt');
+      }
+      sql(`INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,state,operation,request_id)
+        VALUES (${org},'zitadel','https://directory.example.invalid',1,'${rid(3)}','pending','provision','${rid(3)}')`);
+      if (archive(org, 4) !== 'busy' || sql(`SELECT archived_at IS NULL FROM cloud_organizations WHERE id=${org}`) !== 't') {
+        throw new Error('Archive ignored an unfinished identity organization operation');
+      }
+      sql(`UPDATE identity_organization_links SET state='linked',operation=NULL,external_id='external-sandbox',
+        external_name='Sandbox',revision=2 WHERE organization=${org}`);
+      if (archive(org, 5) !== 'archived' || archive(org, 6) !== 'archived') throw new Error('Archive was not idempotent');
+      const evidence = sql(`SELECT concat_ws(',',
+        (SELECT archived_at IS NOT NULL FROM cloud_organizations WHERE id=${org}),
+        (SELECT state||':'||coalesce(external_id,'-') FROM identity_organization_links WHERE organization=${org}),
+        (SELECT count(*) FROM identity_organization_link_audit WHERE organization=${org} AND operation='detach'
+          AND staff_subject='staff-subject' AND request_id='${rid(5)}'),
+        (SELECT string_agg(request_id||':'||staff_subject||':'||(revoked_memberships>0),';') FROM operator_organization_audit WHERE organization=${org}),
+        (SELECT count(*) FROM workspace_memberships WHERE workspace=${receipt.workspace} AND revoked_at IS NULL),
+        (SELECT count(*) FROM cloud_organizations WHERE archived_at IS NOT NULL))`);
+      if (evidence !== `t,detached:-,1,${rid(5)}:staff-subject:true,0,1`) throw new Error(`Unexpected archive evidence ${evidence}`);
+      if ((await readWorkspace(String(receipt.workspace), owner)).status !== 404) throw new Error('Archived workspace remained readable');
+      if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Archive crossed customer boundary');
+      if ((await send(endpoint, portalOwner, input, secret)).status !== 409) throw new Error('Archived onboarding receipt was replayed');
+
+      log('organization-only mode passed concurrent onboarding, replay, identity isolation, personal-workspace denial and operator archive');
     } else if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
       const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
       await (mode === 'database-queue' ? testDatabaseQueue : testRabbitMq)({
