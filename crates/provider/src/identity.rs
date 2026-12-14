@@ -12,8 +12,10 @@ use tonic::{
 use wire::identity::{
     AccountRef, Catalog, CatalogRequest, ChangeSettingRequest, DescribeRequest, Description,
     DirectoryGroup, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization, GroupPage,
-    ListGroupMembersRequest, ListGroupsRequest, ListMembersRequest, ListOrganizationsRequest,
-    MemberPage, OrganizationPage, OrganizationRef, SettingKey, SettingSnapshot,
+    InviteOrganizationAccountRequest, ListGroupMembersRequest, ListGroupsRequest,
+    ListMembersRequest, ListOrganizationsRequest, MemberPage, OrganizationAccountInvitation,
+    OrganizationAccountInvitationSupport, OrganizationPage, OrganizationRef, SettingKey,
+    SettingSnapshot,
     identity_provider_client::IdentityProviderClient,
     identity_provider_server::{IdentityProvider, IdentityProviderServer},
 };
@@ -75,6 +77,18 @@ pub trait Provider: Send + Sync + 'static {
         &self,
         _input: EnsureOrganizationRequest,
     ) -> Call<'_, ExternalOrganization> {
+        unsupported()
+    }
+    fn check_organization_account_invitations(
+        &self,
+        _input: DescribeRequest,
+    ) -> Call<'_, OrganizationAccountInvitationSupport> {
+        unsupported()
+    }
+    fn invite_organization_account(
+        &self,
+        _input: InviteOrganizationAccountRequest,
+    ) -> Call<'_, OrganizationAccountInvitation> {
         unsupported()
     }
     fn get_account(&self, _input: AccountRef) -> Call<'_, DirectoryMember> {
@@ -302,6 +316,8 @@ rpc! {
     list_organizations(ListOrganizationsRequest) -> OrganizationPage, false;
     get_organization(OrganizationRef) -> ExternalOrganization, false;
     ensure_organization(EnsureOrganizationRequest) -> ExternalOrganization, true;
+    check_organization_account_invitations(DescribeRequest) -> OrganizationAccountInvitationSupport, false;
+    invite_organization_account(InviteOrganizationAccountRequest) -> OrganizationAccountInvitation, true;
     get_account(AccountRef) -> DirectoryMember, false;
     list_organization_members(ListMembersRequest) -> MemberPage, false;
     list_organization_groups(ListGroupsRequest) -> GroupPage, false;
@@ -471,6 +487,39 @@ impl Valid for ExternalOrganization {
 impl Valid for OrganizationPage {
     fn valid(&self) -> bool {
         page_result(&self.next_cursor, &self.organizations)
+    }
+}
+
+impl Valid for OrganizationAccountInvitationSupport {
+    fn valid(&self) -> bool {
+        true
+    }
+}
+
+impl Valid for InviteOrganizationAccountRequest {
+    fn valid(&self) -> bool {
+        EnsureOrganizationRequest {
+            provisioning_key: self.provisioning_key.clone(),
+            name: self.organization_name.clone(),
+            context: self.context.clone(),
+        }
+        .valid()
+            && self.email.len() <= 254
+            && self.email.bytes().all(|byte| byte.is_ascii_graphic())
+            && self.email.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && local.len() <= 64
+                    && domain.contains('.')
+                    && !domain.contains('@')
+            })
+            && nonempty(&self.given_name, 100)
+            && nonempty(&self.family_name, 100)
+    }
+}
+
+impl Valid for OrganizationAccountInvitation {
+    fn valid(&self) -> bool {
+        nonempty(&self.external_organization_id, 256) && nonempty(&self.subject, 256)
     }
 }
 

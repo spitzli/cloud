@@ -1872,6 +1872,7 @@ try {
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: new Date(Date.now() + 86400000).toISOString(),
       ZITADEL_FIRSTINSTANCE_PATPATH: '/sandbox/setup.pat',
       ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: `Z!${randomBytes(16).toString('hex')}`,
+      ...(mode === 'identity-zitadel' ? { ZITADEL_DEFAULTINSTANCE_DOMAINPOLICY_SMTPSENDERADDRESSMATCHESINSTANCEDOMAIN: 'false' } : {}),
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: 'false',
       ...(loginPort === undefined ? {} : {
         ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: `http://localhost:${loginPort}/ui/v2/login/`,
@@ -1938,6 +1939,20 @@ try {
       return;
     }
     if (mode === 'identity-zitadel') {
+      const mailbox = `spitzli-identity-mail-${suffix}`;
+      run(['docker', 'run', '--detach', '--rm', '--name', mailbox, '--network', network,
+        '--network-alias', 'identity-mail', '-p', '127.0.0.1::8025', 'axllent/mailpit:v1.27.11']);
+      stopDemo = async () => { run(['docker', 'stop', '-t', '1', mailbox], {}, true); };
+      const mailboxOrigin = `http://${run(['docker', 'port', mailbox, '8025/tcp'])}`;
+      await until('identity test mailbox', async () => (await fetch(mailboxOrigin + '/api/v1/messages')).ok);
+      const smtp = await field(await admin('/admin/v1/email/smtp', 'POST', {
+        description: 'Disposable invitation mailbox',
+        senderAddress: 'pachtify@example.test', senderName: 'Pachtify test',
+        host: 'identity-mail:1025', tls: false,
+      }), 'id');
+      if (!(await admin(`/admin/v1/email/${smtp}/_activate`, 'POST', {})).ok) {
+        throw new Error('Zitadel could not activate the identity test mailbox');
+      }
       const account = await field(await admin('/v2/users/human', 'POST', {
         username: 'identity-fixture', profile: { givenName: 'Identity', familyName: 'Fixture' },
         email: { email: 'identity-fixture@example.invalid', isVerified: true },
@@ -1955,6 +1970,7 @@ try {
           ...env,
           SPITZLI_IDENTITY_FIXTURE_ORIGIN: issuer, SPITZLI_IDENTITY_FIXTURE_ACCOUNT: account,
           SPITZLI_IDENTITY_FIXTURE_HOME: home, SPITZLI_IDENTITY_FIXTURE_TOKEN_FILE: privatePat,
+          SPITZLI_IDENTITY_FIXTURE_MAILBOX: mailboxOrigin,
         },
         stdout: 'inherit', stderr: 'inherit',
       });

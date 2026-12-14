@@ -138,6 +138,13 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     await until('identity organization Core operator endpoint', async () => (await call('')).ok);
     assert.equal((await call('', 'GET', undefined, undefined, customer)).status, 401);
     assert.equal((await call('', 'GET', undefined, undefined, otherStaff)).status, 403);
+    const invite = {
+      provisioningKey: randomBytes(16).toString('hex'), organizationName: 'Invited Company',
+      email: 'tenant@example.test', givenName: 'Lea', familyName: 'Test', sendInvitation: false,
+    };
+    assert.equal((await call('/invitations', 'POST', undefined, invite)).status, 404);
+    assert.equal((await call('/invitations', 'POST', undefined, invite, customer)).status, 401);
+
     const listed = asRecord(await (await call('?limit=1')).json());
     assert(Array.isArray(listed.organizations) && listed.organizations.length === 1);
     assert.equal(asRecord(listed.organizations[0]).external_id, 'external-a');

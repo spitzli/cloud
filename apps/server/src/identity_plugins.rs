@@ -19,7 +19,7 @@ use server::{
     transport::identity_organizations::ExternalOrganizationConnector,
 };
 use url::Url;
-use wire::identity::Capabilities;
+use wire::identity::{Capabilities, DescribeRequest};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +75,8 @@ struct OrganizationBinding {
     organization_ids: Option<BTreeSet<String>>,
     #[serde(default)]
     allow_provisioning: bool,
+    #[serde(default)]
+    allow_account_invitations: bool,
 }
 
 pub fn configured_issuer(
@@ -222,26 +224,36 @@ impl Registry {
             .transpose()
     }
 
-    pub fn organizations(
+    pub async fn organizations(
         &self,
         config: &Selection,
     ) -> anyhow::Result<Option<ExternalOrganizationConnector>> {
-        config
-            .organizations
-            .as_ref()
-            .map(|binding| {
-                let provider = self.provider(&binding.plugin)?;
-                ExternalOrganizationConnector::new(
-                    provider.remote.clone(),
-                    provider.capabilities,
-                    binding.plugin.clone(),
-                    Url::parse(&provider.issuer)?,
-                    binding.subjects.clone(),
-                    binding.organization_ids.clone(),
-                    binding.allow_provisioning,
-                )
-            })
-            .transpose()
+        let Some(binding) = config.organizations.as_ref() else {
+            return Ok(None);
+        };
+        let provider = self.provider(&binding.plugin)?;
+        let connector = ExternalOrganizationConnector::new(
+            provider.remote.clone(),
+            provider.capabilities,
+            binding.plugin.clone(),
+            Url::parse(&provider.issuer)?,
+            binding.subjects.clone(),
+            binding.organization_ids.clone(),
+            binding.allow_provisioning,
+        )?;
+        let connector = if binding.allow_account_invitations {
+            provider
+                .remote
+                .check_organization_account_invitations(DescribeRequest {})
+                .await
+                .context(
+                    "selected identity organization provider does not enable account invitations",
+                )?;
+            connector.with_account_invitations()?
+        } else {
+            connector
+        };
+        Ok(Some(connector))
     }
 }
 

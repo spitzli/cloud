@@ -155,7 +155,7 @@ async fn run() -> anyhow::Result<()> {
                 config.identity_provider.operator_plugins(),
             )
             .await?;
-            let organization_connector = identities.organizations(&config.identity_provider)?;
+            let organization_connector = identities.organizations(&config.identity_provider).await?;
             let administration = identities.administration(&config.identity_provider)?;
             #[cfg(feature = "zitadel")]
             anyhow::ensure!(

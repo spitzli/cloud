@@ -14,8 +14,8 @@ use serde_json::json;
 use wire::{
     identity::{
         Capabilities, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization,
-        ListGroupMembersRequest, ListGroupsRequest, ListMembersRequest, ListOrganizationsRequest,
-        OrganizationRef,
+        InviteOrganizationAccountRequest, ListGroupMembersRequest, ListGroupsRequest,
+        ListMembersRequest, ListOrganizationsRequest, OrganizationRef,
     },
     provider_common::{PageRequest, RequestContext},
 };
@@ -41,6 +41,7 @@ pub struct ExternalOrganizationConnector {
     subjects: BTreeSet<String>,
     organization_ids: Option<BTreeSet<String>>,
     allow_provisioning: bool,
+    allow_account_invitations: bool,
 }
 
 impl ExternalOrganizationConnector {
@@ -107,7 +108,17 @@ impl ExternalOrganizationConnector {
             subjects,
             organization_ids,
             allow_provisioning,
+            allow_account_invitations: false,
         })
+    }
+
+    pub fn with_account_invitations(mut self) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.can_provision(),
+            "identity invitations require organization provisioning and instance-wide scope"
+        );
+        self.allow_account_invitations = true;
+        Ok(self)
     }
 
     fn permits(&self, external_id: &str) -> bool {
@@ -199,6 +210,10 @@ pub(super) fn router() -> Router<Admin> {
             get(external_organizations),
         )
         .route(
+            "/v1/operator/identity-organizations/invitations",
+            post(invite_account).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/v1/operator/identity-organizations/{organization}",
             get(binding).put(bind).delete(detach),
         )
@@ -239,6 +254,72 @@ async fn access<'a>(
         ));
     }
     Ok((connector, actor))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InviteAccount {
+    provisioning_key: String,
+    organization_name: String,
+    email: String,
+    given_name: String,
+    family_name: String,
+    send_invitation: bool,
+}
+
+async fn invite_account(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Json(input): Json<InviteAccount>,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    let key = &input.provisioning_key;
+    if key.len() != 32
+        || !key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(reply(
+            StatusCode::BAD_REQUEST,
+            "invalid invitation operation key",
+        ));
+    }
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
+    let result = connector
+        .provider
+        .invite_organization_account(InviteOrganizationAccountRequest {
+            provisioning_key: format!("organization-invite-{key}"),
+            organization_name: input.organization_name,
+            email: input.email,
+            given_name: input.given_name,
+            family_name: input.family_name,
+            context: Some(RequestContext {
+                request_id: request_id.clone(),
+            }),
+            send_invitation: input.send_invitation,
+        })
+        .await;
+    tracing::info!(
+        request_id,
+        staff_subject = actor.subject(),
+        provider_instance = connector.instance,
+        send_invitation = input.send_invitation,
+        accepted = result.is_ok(),
+        "identity organization account invitation requested"
+    );
+    let response = match result {
+        Ok(invitation) => directory_response(json!({
+            "issuer": connector.issuer.trim_end_matches('/'),
+            "organizationId": invitation.external_organization_id,
+            "subject": invitation.subject,
+        })),
+        Err(error) => provider_error(error),
+    };
+    Ok(with_correlation(response, &request_id))
 }
 
 async fn binding(
