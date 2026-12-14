@@ -14,6 +14,8 @@ message InspectResponse {
 message VmRequest {
   string installation_id = 1;
   spitzli.provider.common.v1.RequestContext context = 2;
+  // Optional customer address label for the bootstrap (Ensure only).
+  string host_label = 3;
 }
 
 enum VmState {
