@@ -78,8 +78,8 @@ export function grpcTransport(settings: {
       const response = await unary(rpc, method.input, method.output, create(method.input, input), {signal, timeoutMs, headers});
       return { ...response, stream: false, service: method.parent, method };
     },
-    async stream() {
-      throw new ConnectError("IAM exposes unary methods", Code.Unimplemented);
+    stream() {
+      return Promise.reject(new ConnectError("IAM exposes unary methods", Code.Unimplemented));
     },
   };
   const transport: ExtensionTransport = { call, callExtension: call };
