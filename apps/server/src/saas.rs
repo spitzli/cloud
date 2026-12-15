@@ -10,17 +10,10 @@ use std::{
 use anyhow::{Context, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use provider::registry::PluginManifest;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use server::transport::saas::{Engine, Specification};
 use sha2::{Digest, Sha256};
 use spitzli_postgres::saas::Queue;
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Engine {
-    Helm,
-    Compose,
-    Iac,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,17 +27,16 @@ pub struct Settings {
     plugins: BTreeMap<String, PathBuf>,
 }
 
-#[derive(Serialize)]
-pub struct Plan {
-    engine: Engine,
-    sha256: String,
-    plugins: BTreeMap<String, String>,
-    #[serde(skip)]
-    bundle: Vec<u8>,
-    #[serde(skip)]
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Runner {
     token_file: PathBuf,
-    #[serde(skip)]
     endpoint: url::Url,
+}
+
+pub struct Plan {
+    pub spec: Specification,
+    pub bundle: Vec<u8>,
 }
 
 fn read(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
@@ -62,12 +54,8 @@ fn read(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-impl Settings {
-    pub fn load(&self, root: &Path, config: &crate::config::Config) -> anyhow::Result<Plan> {
-        ensure!(
-            config.organization_only && config.organization_onboarding_token_file.is_some(),
-            "SaaS requires private organization onboarding"
-        );
+impl Runner {
+    fn resolve(&mut self, root: &Path) -> anyhow::Result<()> {
         let local = match self.endpoint.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
@@ -84,97 +72,174 @@ impl Settings {
                 && self.endpoint.port().is_some_and(|port| port > 0),
             "SaaS reconciler needs a loopback HTTP origin with an explicit port"
         );
-        let bundle = read(&root.join(&self.artifact), 16 * 1024 * 1024)?;
+        self.token_file = root.join(&self.token_file);
+        Ok(())
+    }
+}
+
+pub fn prepare(config: &mut crate::config::Config, root: &Path) -> anyhow::Result<()> {
+    let seed = config.saas.take();
+    if let Some(settings) = &seed {
         ensure!(
-            hex::encode(Sha256::digest(&bundle)) == self.sha256,
-            "SaaS bundle digest mismatch"
+            config
+                .saas_runners
+                .insert(
+                    "default".into(),
+                    Runner {
+                        endpoint: settings.endpoint.clone(),
+                        token_file: settings.token_file.clone()
+                    }
+                )
+                .is_none(),
+            "duplicate default SaaS runner"
         );
-        let mut plugins = BTreeMap::new();
-        for (id, path) in self.plugins.iter().map(|(id, p)| (id, root.join(p))).chain(
+        for (id, path) in &settings.plugins {
+            ensure!(
+                config
+                    .saas_plugins
+                    .insert(id.clone(), path.clone())
+                    .is_none(),
+                "duplicate SaaS plugin"
+            );
+        }
+    }
+    if config.saas_runners.is_empty() && config.saas_plugins.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        config.organization_only
+            && config.organization_onboarding_token_file.is_some()
+            && !config.saas_runners.is_empty(),
+        "SaaS requires private organization onboarding and a runner"
+    );
+    for (name, runner) in &mut config.saas_runners {
+        ensure!(
+            spitzli_storage::installation_config::mail_reference(name),
+            "invalid runner ID"
+        );
+        runner.resolve(root)?;
+        config.saas_catalog.runners.insert(name.clone());
+    }
+    let mut plugins = BTreeMap::new();
+    for (id, path) in config
+        .saas_plugins
+        .iter()
+        .map(|(id, p)| (id, root.join(p)))
+        .chain(
             config
                 .identity_plugins
                 .iter()
                 .map(|(id, p)| (id, p.manifest.clone())),
-        ) {
-            ensure!(
-                !id.is_empty()
-                    && id.len() <= 128
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')),
-                "invalid SaaS plugin ID"
-            );
-            let bytes = read(&path, 65536)?;
-            let manifest: PluginManifest =
-                yaml_serde::from_slice(&bytes).context("invalid SaaS plugin manifest")?;
-            ensure!(
-                manifest.saas == Some(true),
-                "plugin {id} must declare saas: true"
-            );
-            ensure!(
-                plugins
-                    .insert(id.clone(), hex::encode(Sha256::digest(bytes)))
-                    .is_none(),
-                "duplicate SaaS installation {id}"
-            );
-        }
-        for files in config.extension.iter().chain(&config.extensions) {
-            let ext = server::extension::validate(&files.manifest, &files.descriptors)?;
-            ensure!(
-                ext.supports_saas(),
-                "extension {} must declare saas: true",
-                ext.namespace()
-            );
-            ensure!(
-                plugins
-                    .insert(ext.namespace().to_owned(), ext.manifest_sha256().to_owned())
-                    .is_none(),
-                "duplicate SaaS installation"
-            );
-        }
-        Ok(Plan {
-            engine: self.engine,
-            sha256: self.sha256.clone(),
-            plugins,
-            bundle,
-            token_file: root.join(&self.token_file),
-            endpoint: self.endpoint.clone(),
-        })
+        )
+    {
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')),
+            "invalid SaaS plugin ID"
+        );
+        let bytes = read(&path, 65536)?;
+        let manifest: PluginManifest =
+            yaml_serde::from_slice(&bytes).context("invalid SaaS plugin manifest")?;
+        ensure!(
+            manifest.saas == Some(true),
+            "plugin {id} must declare saas: true"
+        );
+        ensure!(
+            plugins
+                .insert(id.clone(), hex::encode(Sha256::digest(bytes)))
+                .is_none(),
+            "duplicate SaaS installation {id}"
+        );
     }
+    for files in config.extension.iter().chain(&config.extensions) {
+        let ext = server::extension::validate(&files.manifest, &files.descriptors)?;
+        ensure!(
+            ext.supports_saas(),
+            "extension {} must declare saas: true",
+            ext.namespace()
+        );
+        ensure!(
+            plugins
+                .insert(ext.namespace().to_owned(), ext.manifest_sha256().to_owned())
+                .is_none(),
+            "duplicate SaaS installation"
+        );
+    }
+
+    for id in config.saas_plugins.keys() {
+        config
+            .saas_catalog
+            .optional
+            .insert(id.clone(), plugins.remove(id).context("missing plugin")?);
+    }
+    config.saas_catalog.required = plugins;
+    if let Some(settings) = seed {
+        let bundle = read(&root.join(&settings.artifact), 16 * 1024 * 1024)?;
+        ensure!(
+            hex::encode(Sha256::digest(&bundle)) == settings.sha256,
+            "SaaS bundle digest mismatch"
+        );
+        let mut plugins = config.saas_catalog.required.clone();
+        for id in settings.plugins.keys() {
+            plugins.insert(id.clone(), config.saas_catalog.optional[id].clone());
+        }
+        let spec = Specification {
+            engine: settings.engine,
+            sha256: settings.sha256,
+            plugins,
+            runner: None,
+        };
+        config.saas_catalog.fallback = Some(spec.pin());
+        config.saas_plan = Some(Plan { spec, bundle });
+    }
+    Ok(())
 }
 
-impl Plan {
-    pub fn pin(&self) -> String {
-        hex::encode(Sha256::digest(
-            serde_json::to_vec(self).expect("serializable SaaS plan"),
-        ))
-    }
+pub async fn run(config: crate::config::Config, once: bool) -> anyhow::Result<()> {
+    ensure!(!config.saas_runners.is_empty(), "configure SaaS runners");
+    let runners: Vec<_> = config.saas_catalog.runners.iter().cloned().collect();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let queue = Queue::open(&std::env::var("CLOUD_WORKER_DSN")?).await?;
 
-    pub async fn run(self, once: bool) -> anyhow::Result<()> {
-        let token = crate::identity_plugins::credential(&self.token_file)?;
-        ensure!(
-            token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()),
-            "invalid SaaS worker token"
-        );
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()?;
-        let queue = Queue::open(&std::env::var("CLOUD_WORKER_DSN")?).await?;
-        let pin = self.pin();
-        let artifact = STANDARD.encode(&self.bundle);
-        let shutdown = crate::process_shutdown()?;
-        tokio::pin!(shutdown);
-        loop {
+    let shutdown = crate::process_shutdown()?;
+    tokio::pin!(shutdown);
+    loop {
+        let due = queue
+            .due_plan(&runners)
+            .await?
+            .map(|(pin, value, bundle)| -> anyhow::Result<Plan> {
+                let spec: Specification = serde_json::from_value(value)?;
+                ensure!(
+                    spec.pin() == pin && hex::encode(Sha256::digest(&bundle)) == spec.sha256,
+                    "invalid stored SaaS plan"
+                );
+                Ok(Plan { spec, bundle })
+            })
+            .transpose()?;
+        if let Some(plan) = due.as_ref().or(config.saas_plan.as_ref()) {
+            let pin = plan.spec.pin();
+            let runner = &config.saas_runners[plan.spec.runner.as_deref().unwrap_or("default")];
+            let token = crate::identity_plugins::credential(&runner.token_file)?;
+            ensure!(
+                token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()),
+                "invalid SaaS worker token"
+            );
             if let Some(job) = queue.claim(&pin).await? {
-                let target = self
+                let artifact = STANDARD.encode(&plan.bundle);
+                let target = runner
                     .endpoint
                     .join(&format!("v1/installations/{}", job.organization))?;
                 let key = format!("{}-{pin}", job.organization);
                 let request = serde_json::json!({
                     "tenant": job,
-                    "plan": self,
+                    "plan": plan.spec,
                     "pin": pin,
                     "artifact": artifact,
                 });
@@ -215,13 +280,13 @@ impl Plan {
                     "SaaS provisioning attempt"
                 );
             }
-            if once {
-                return Ok(());
-            }
-            tokio::select! {
-                _ = &mut shutdown => return Ok(()),
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-            }
+        }
+        if once {
+            return Ok(());
+        }
+        tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
     }
 }

@@ -84,6 +84,7 @@ impl InstallationConfig {
     async fn change(
         &self,
         revision: Option<i64>,
+        seed: Option<SaasSeed>,
         value: Value,
         request: &str,
         staff: Option<IdentityBinding<'_>>,
@@ -116,7 +117,20 @@ impl InstallationConfig {
             typed.file_storage.as_ref(),
         )
         .await?;
+        if let Some(seed) = seed {
+            let saved: Option<Value> = tx
+                .query_one(
+                    "SELECT public.change_saas_control(NULL,'file',$1,$2,$3,$4)",
+                    &[&seed.pin, &seed.spec, &seed.bundle, &request],
+                )
+                .await
+                .map_err(anyhow::Error::from)?
+                .try_get(0)
+                .map_err(anyhow::Error::from)?;
+            saved.ok_or_else(|| SaveError::Conflict("saas".into()))?;
+        }
         if proposed == current.settings && imported == current.last_import {
+            tx.commit().await.map_err(anyhow::Error::from)?;
             return Ok(current);
         }
         let sections: Vec<_> = SECTIONS
@@ -252,6 +266,50 @@ async fn validate_bound_destinations(
 
 #[async_trait::async_trait]
 impl SettingsStore for InstallationConfig {
+    async fn saas_control(&self) -> anyhow::Result<Value> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.read_saas_control()", &[])
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn change_saas(
+        &self,
+        expected: Option<i64>,
+        operation: &str,
+        pin: Option<&str>,
+        plan: Option<(&Value, Option<&[u8]>)>,
+        request: &str,
+        staff: Option<IdentityBinding<'_>>,
+    ) -> Result<Value, SaveError> {
+        let mut db = self.pool.get().await.map_err(anyhow::Error::from)?;
+        let tx = db.transaction().await.map_err(anyhow::Error::from)?;
+        bind_staff(&*tx, staff).await?;
+        let (spec, bundle) = plan.unzip();
+        let bundle = bundle.flatten();
+        let result: Option<Value> = tx
+            .query_one(
+                "SELECT public.change_saas_control($1,$2,$3,$4,$5,$6)",
+                &[&expected, &operation, &pin, &spec, &bundle, &request],
+            )
+            .await
+            .map_err(anyhow::Error::from)?
+            .try_get(0)
+            .map_err(anyhow::Error::from)?;
+        let document = result.ok_or(SaveError::Stale)?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        tracing::info!(
+            request_id = request,
+            operation,
+            pin,
+            "SaaS configuration saved"
+        );
+        Ok(document)
+    }
+
     async fn snapshot(&self) -> anyhow::Result<Snapshot> {
         read(&**self.pool.get().await?).await
     }
@@ -361,11 +419,17 @@ impl SettingsStore for InstallationConfig {
         request: &str,
         staff: Option<IdentityBinding<'_>>,
     ) -> Result<Snapshot, SaveError> {
-        self.change(Some(revision), document, request, staff).await
+        self.change(Some(revision), None, document, request, staff)
+            .await
     }
 
-    async fn import(&self, fields: Value, request: &str) -> Result<Snapshot, SaveError> {
-        self.change(None, fields, request, None).await
+    async fn import(
+        &self,
+        fields: Value,
+        saas: Option<SaasSeed>,
+        request: &str,
+    ) -> Result<Snapshot, SaveError> {
+        self.change(None, saas, fields, request, None).await
     }
 }
 

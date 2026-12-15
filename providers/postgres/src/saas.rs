@@ -16,6 +16,17 @@ impl Queue {
         Ok(Self(super::runtime_pool(dsn, "spitzli_worker").await?))
     }
 
+    pub async fn due_plan(
+        &self,
+        runners: &[String],
+    ) -> anyhow::Result<Option<(String, serde_json::Value, Vec<u8>)>> {
+        let db = self.0.get().await?;
+        db.query_opt("SELECT * FROM public.due_saas_plan($1)", &[&runners])
+            .await?
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+            .transpose()
+    }
+
     pub async fn claim(&self, pin: &str) -> anyhow::Result<Option<Job>> {
         let db = self.0.get().await?;
         let row = db

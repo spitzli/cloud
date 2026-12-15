@@ -40,7 +40,7 @@ saas:
   token_file: token
 YAML
 target/debug/server --config "$work/cloud.yml" saas-plan > "$work/approval"
-bun examples/saas/reconciler.ts "$work/approval" "$work/token" "$work/state" "$port" &
+bun examples/saas/reconciler.ts "${1:-$work/approval}" "$work/token" "$work/state" "$port" &
 runner=$!
 python3 - "$work" "$org" "$port" <<'PY'
 import base64, json, pathlib, sys, time, urllib.error, urllib.request

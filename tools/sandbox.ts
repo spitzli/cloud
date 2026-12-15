@@ -298,6 +298,7 @@ try {
       const plugin = resolve(dir, 'tenant-plugin.yml');
       const declaration = 'name: tenant\nversion: 1.0.0\nkind: hosting\n';
       writeFileSync(onboarding, JSON.stringify({
+        saas_runners: { eu: { endpoint: runner.url.origin, token_file: 'runner.secret' } },
         saas: {
           engine: 'compose', artifact: 'compose.yml', sha256: createHash('sha256').update(bundle).digest('hex'),
           endpoint: runner.url.origin, token_file: 'runner.secret', plugins: { tenant: 'tenant-plugin.yml' },
@@ -318,6 +319,54 @@ try {
       await launch([server, '--config', onboarding, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1' });
       await ready();
       const ca = await Bun.file(trust).text();
+      const operatorAddress = '127.0.0.1:' + String(await port());
+      const api = 'http://' + operatorAddress + '/v1/operator/saas';
+      const configDsn = new URL(adminDsn);
+      configDsn.username = 'sandbox_config';
+      configDsn.password = randomBytes(24).toString('hex');
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
+        CREATE ROLE sandbox_config LOGIN PASSWORD '${configDsn.password}';
+        GRANT USAGE ON SCHEMA public TO sandbox_config;
+        GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
+        GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
+          save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations() TO sandbox_config;`]);
+      const opToken = randomBytes(32).toString('hex');
+      const opFile = resolve(dir, 'saas-admin.secret');
+      writeFileSync(opFile, opToken, { mode: 0o600 });
+      const opEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_TOKEN_FILE: opFile, CLOUD_CONFIG_LISTEN: operatorAddress };
+      run([server, '--config', onboarding, 'config-import'], opEnv);
+      await launch([server, '--config', onboarding, 'config-serve'], opEnv);
+      const admin = (body?: object, revision?: number) => fetch(api, {
+        method: body ? 'PUT' : 'GET', headers: {
+          authorization: 'Bearer ' + opToken, 'content-type': 'application/json',
+          ...(revision === undefined ? {} : { 'if-match': JSON.stringify(String(revision)) }),
+        }, body: body ? JSON.stringify(body) : undefined,
+      });
+      await until('SaaS operator API', async () => (await admin()).ok);
+      assert.equal((await fetch(api)).status, 401);
+      const initial = await admin();
+      assert.equal(initial.headers.get('etag'), '"1"');
+      const initialPlan = asRecord(await initial.json());
+      const stage = { action: 'stage', engine: 'compose', runner: 'eu', plugins: [],
+        sha256: createHash('sha256').update(bundle).digest('hex'), artifact: Buffer.from(bundle).toString('base64') };
+      assert.equal((await admin(stage)).status, 428);
+      assert.equal((await admin({ action: 'activate', pin: 'unknown' }, 1)).status, 400);
+      assert.equal((await admin({ ...stage, plugins: ['tenant', 'tenant'] }, 1)).status, 400);
+      for (const bad of [{ runner: 'bad' }, { plugins: ['unknown'] }, { token_file: '/tmp/test' }, { sha256: '0'.repeat(64) }]) {
+        assert.equal((await admin({ ...stage, ...bad }, 1)).status, 400);
+      }
+      const staged = await admin({ ...stage, artifact: undefined }, 1);
+      const draft = asRecord(await staged.json());
+      assert.equal(draft.active, initialPlan.active);
+      assert.equal(typeof draft.pin, 'string');
+      assert.notEqual(draft.pin, draft.active);
+      const activate = { action: 'activate', pin: draft.pin };
+      const writes = await Promise.all([admin(activate, 2), admin(activate, 2)]);
+      assert.deepEqual(writes.map(r => r.status).sort(), [200, 412]);
+      run([server, '--config', onboarding, 'config-import'], opEnv);
+      const current = asRecord(await (await admin()).json());
+      assert.equal(current.active, draft.pin);
+      assert(!JSON.stringify(current).includes(stage.artifact) && !JSON.stringify(current).includes(runnerToken));
       const owner = issuer.accountToken('portal-owner', true, {}, 'owner@example.invalid');
       const other = issuer.accountToken('portal-other', true, {}, 'other@example.invalid');
       const tokenFor = (subject: string, verified = true) => issuer.userInfoToken(subject, portalAudience,
@@ -407,8 +456,26 @@ try {
       const otherWorkspace = sql(`SELECT workspace FROM organization_onboardings WHERE organization<>${org}`);
       if ((await readWorkspace(ws, owner)).status !== 200) throw new Error('Owner could not read the onboarded workspace');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Other owner could not read its workspace');
-      const reconcile = () => launch([server, '--config', onboarding, 'saas-worker', '--once'], base, true);
+      const workerConfig = resolve(dir, 'saas-worker.yml');
+      const workerSettings = asRecord(JSON.parse(readFileSync(onboarding, 'utf8')));
+      delete workerSettings.saas;
+      writeFileSync(workerConfig, JSON.stringify(workerSettings));
+      const reconcile = () => launch([server, '--config', workerConfig, 'saas-worker', '--once'], base, true);
       assert.equal(sql('SELECT count(*) FROM saas_installations'), '2');
+      assert.equal(sql('SELECT DISTINCT plan FROM saas_installations'), draft.pin);
+      assert.equal((await admin({ action: 'disable' }, 3)).status, 200);
+      const third = await send(endpoint, tokenFor('portal-third'), { ...input, slug: 'third-organization' }, secret);
+      assert.equal(third.status, 200);
+      assert.equal(asRecord(await third.json()).provisioning, undefined);
+      assert.equal(sql('SELECT count(*) FROM saas_installations'), '2');
+      assert.equal((await admin({ action: 'activate', pin: initialPlan.active }, 4)).status, 200);
+      assert.equal(sql('SELECT count(*) FROM saas_plan_audit'), '5');
+      const uploaded = Buffer.from('services: {tenant: {image: example.invalid/v2}}');
+      const upload = await admin({ ...stage, artifact: uploaded.toString('base64'),
+        sha256: createHash('sha256').update(uploaded).digest('hex') }, 5);
+      assert.equal(upload.status, 200);
+      assert.equal(asRecord(await upload.json()).active, initialPlan.active);
+      log('SaaS operator plan import, staging, rollback, access and revision checks passed');
       sql(`UPDATE saas_installations SET due_at=now()+interval '1 hour' WHERE organization<>${org}`);
       await reconcile();
       assert.equal(sql(`SELECT state FROM saas_installations WHERE organization=${org}`), 'queued');
@@ -535,7 +602,7 @@ try {
       if (workloadApps() !== '0' || exchanged !== '0') throw new Error('Archived workload credential still authorized');
       if ((await readWorkspace(ws, owner)).status !== 404) throw new Error('Archived workspace remained readable');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Archive crossed customer boundary');
-      if (sql(`SELECT count(*) FROM cloud_organizations WHERE archived_at IS NULL AND id IN (SELECT organization FROM organization_onboardings)`) !== '1') {
+      if (sql(`SELECT count(*) FROM cloud_organizations WHERE archived_at IS NULL AND id IN (SELECT organization FROM organization_onboardings)`) !== '2') {
         throw new Error('Archive affected another customer');
       }
       if ((await send(endpoint, portalOwner, input, secret)).status !== 409) throw new Error('Archived onboarding receipt was replayed');

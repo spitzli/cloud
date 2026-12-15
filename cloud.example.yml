@@ -35,6 +35,16 @@ database:
 #   plugins:
 #     hosting: providers/hosting.yml  # must declare saas: true
 #
+# For plans managed entirely from the operator API, the saas block can be
+# omitted. Define the trusted runner aliases and available plugin manifests
+# on the deployment. Organization-only portal settings are still required.
+# saas_runners:
+#   eu:
+#     endpoint: http://127.0.0.1:8181
+#     token_file: saas-runner.secret
+# saas_plugins:
+#   hosting: providers/hosting.yml
+#
 # Concurrent provisioning lanes in one worker process. Defaults to 1.
 worker_concurrency: 1
 # Opt in after qualifying the account profile and a staging GitHub Actions exchange.

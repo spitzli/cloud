@@ -20,6 +20,7 @@ pub mod organization_onboarding;
 mod organizations;
 mod project_iam;
 pub mod rpc;
+pub mod saas;
 pub mod socket;
 mod transfers;
 pub mod workload_exchange;

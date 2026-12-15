@@ -39,6 +39,10 @@ pub struct Config {
     pub accounts: Option<AccountIdentityConfig>,
     pub organization_only: bool,
     pub saas: Option<crate::saas::Settings>,
+    pub saas_runners: BTreeMap<String, crate::saas::Runner>,
+    pub saas_plugins: BTreeMap<String, PathBuf>,
+    #[serde(skip)]
+    pub saas_catalog: server::transport::saas::Catalog,
     #[serde(skip)]
     pub saas_plan: Option<crate::saas::Plan>,
     pub organization_onboarding_identity: Option<AccountIdentityConfig>,
@@ -143,8 +147,12 @@ impl Config {
         };
         let yaml =
             fs::read(path).with_context(|| format!("read server config {}", path.display()))?;
+        Self::parse(path, &yaml)
+    }
+
+    fn parse(path: &Path, yaml: &[u8]) -> anyhow::Result<Self> {
         let mut config: Self =
-            yaml_serde::from_slice(&yaml).map_err(|error| match error.location() {
+            yaml_serde::from_slice(yaml).map_err(|error| match error.location() {
                 Some(location) => anyhow::anyhow!(
                     "invalid server YAML at line {}, column {}",
                     location.line(),
@@ -237,9 +245,7 @@ impl Config {
                 "event_queue memory capacity must be 1–65536"
             );
         }
-        if let Some(settings) = config.saas.take() {
-            config.saas_plan = Some(settings.load(directory, &config)?);
-        }
+        crate::saas::prepare(&mut config, directory)?;
         Ok(config)
     }
 
@@ -308,10 +314,28 @@ pub fn read_seed(path: &Path) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
+pub fn managed_seed(
+    path: &Path,
+    bytes: &[u8],
+) -> anyhow::Result<(
+    serde_json::Value,
+    Option<spitzli_storage::installation_config::SaasSeed>,
+)> {
     use server::storage::installation_config::SECTIONS;
 
-    yaml_serde::from_slice::<Config>(bytes).map_err(|_| anyhow::anyhow!("invalid server YAML"))?;
+    let parsed = yaml_serde::from_slice::<Config>(bytes)
+        .map_err(|_| anyhow::anyhow!("invalid server YAML"))?;
+    let seed = if parsed.saas.is_some() {
+        Config::parse(path, bytes)?.saas_plan.map(|plan| {
+            spitzli_storage::installation_config::SaasSeed {
+                pin: plan.spec.pin(),
+                spec: serde_json::json!(plan.spec),
+                bundle: plan.bundle,
+            }
+        })
+    } else {
+        None
+    };
     let input: serde_json::Value = yaml_serde::from_slice(bytes)
         .map_err(|_| anyhow::anyhow!("invalid YAML for configuration import"))?;
     let settings = SECTIONS
@@ -322,7 +346,7 @@ pub fn managed_seed(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
                 .map(|value| ((*key).to_owned(), value.clone()))
         })
         .collect::<serde_json::Map<_, _>>();
-    Ok(settings.into())
+    Ok((settings.into(), seed))
 }
 
 #[cfg(feature = "dragonfly")]

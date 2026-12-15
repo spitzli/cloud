@@ -7,9 +7,26 @@ const [approvalFile, tokenFile, stateDirectory, port] = Bun.argv.slice(2);
 if (!approvalFile || !tokenFile || !stateDirectory || !port || !/^[1-9][0-9]{0,4}$/.test(port)) {
   throw new Error('Usage: bun reconciler.ts APPROVAL TOKEN_FILE PRIVATE_STATE_DIR PORT');
 }
-const { plan, pin } = JSON.parse(readFileSync(approvalFile, 'utf8'));
-if (!['helm', 'compose', 'iac'].includes(plan.engine) || !/^[a-f0-9]{64}$/.test(pin)
-    || !/^[a-f0-9]{64}$/.test(plan.sha256)) throw new Error('Invalid approved plan');
+type Plan = { engine: string; sha256: string; plugins: Record<string, string>; runner?: string };
+type Approval = { plan: Plan; pin: string };
+
+function verify(input: Approval) {
+  const { plan, pin } = input;
+  if (!plan || !['helm', 'compose', 'iac'].includes(plan.engine) || !/^[a-f0-9]{64}$/.test(pin)
+    || !/^[a-f0-9]{64}$/.test(plan.sha256) || !plan.plugins || typeof plan.plugins !== 'object') return false;
+  const plugins = Object.keys(plan.plugins).sort().map(id => JSON.stringify(id) + ':' + JSON.stringify(plan.plugins[id]));
+  const runner = plan.runner === undefined ? '' : ',"runner":' + JSON.stringify(plan.runner);
+  const canonical = '{"engine":"' + plan.engine + '","sha256":"' + plan.sha256 + '","plugins":{' + plugins.join(',') + '}' + runner + '}';
+  return createHash('sha256').update(canonical).digest('hex') === pin;
+}
+
+// Managed execution is an explicit trust grant to the authenticated Core worker.
+let fixed: Approval | undefined;
+if (approvalFile !== '--managed') {
+  const approval = JSON.parse(readFileSync(approvalFile, 'utf8'));
+  if (!approval || !verify(approval)) throw new Error('Invalid approved plan');
+  fixed = approval;
+}
 const token = readFileSync(tokenFile, 'utf8').trimEnd();
 if (token.length < 32 || (statSync(tokenFile).mode & 0o077)) throw new Error('Require a private token file');
 const expected = Buffer.from('Bearer ' + token);
@@ -17,7 +34,7 @@ const root = resolve(stateDirectory);
 mkdirSync(root, { mode: 0o700, recursive: true });
 if (statSync(root).mode & 0o077) throw new Error('Require a private state directory');
 
-async function provision(organization: string, artifact: Buffer) {
+async function provision(organization: string, artifact: Buffer, { plan, pin }: Approval) {
   const name = 'spitzli-' + organization;
   const cwd = join(root, name);
   mkdirSync(cwd, { mode: 0o700, recursive: true });
@@ -60,15 +77,17 @@ Bun.serve({
     if (request.method !== 'PUT' || !organization || auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
       return new Response(null, { status: 404 });
     }
-    const key = organization + '-' + pin;
     const body = await request.json().catch(() => null);
-    if (body?.tenant?.organization !== organization || body.pin !== pin || typeof body.artifact !== 'string'
+    if (!body || !verify(body)) return new Response(null, { status: 409 });
+    const { plan, pin }: Approval = fixed ?? body;
+    const key = organization + '-' + pin;
+    if (body.tenant?.organization !== organization || body.pin !== pin || typeof body.artifact !== 'string'
       || request.headers.get('idempotency-key') !== key) return new Response(null, { status: 409 });
     const artifact = Buffer.from(body.artifact, 'base64');
     if (createHash('sha256').update(artifact).digest('hex') !== plan.sha256) return new Response(null, { status: 409 });
     let job = active.get(key);
     if (!job) {
-      job = provision(organization, artifact).then(() => true, () => false);
+      job = provision(organization, artifact, { plan, pin }).then(() => true, () => false);
       active.set(key, job);
     }
     const done = await Promise.race([job, Bun.sleep(20000).then(() => undefined)]);

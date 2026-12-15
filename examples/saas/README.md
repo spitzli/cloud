@@ -1,7 +1,7 @@
 # Provision an organization from an approved bundle
 
 One Core installation selects a plan for new organizations admitted by its
-private portal. Configure organization-only onboarding, apply migration 60,
+private portal. Configure organization-only onboarding, apply migrations through 61,
 then enable the `saas` block in [cloud.example.yml](../../cloud.example.yml).
 The portal supplies its usual organization, workspace, project and operation
 key. Core adds a durable job in the same transaction. Repeating the request
@@ -15,9 +15,64 @@ Choose a trusted artifact up to 16 MiB. Calculate its SHA-256 with
 plugins and read extensions. Each of these manifests must declare
 `saas: true`. Opt-in describes compatibility. Core IAM, provider bindings and
 release approval still apply. The plan pin covers the engine, artifact
-digest and exact manifest digests. Keep the original artifacts, configuration
-and matching worker available until its queue drains. A different pin only
-claims jobs for that pin.
+digest and exact manifest digests. Keep the runner bindings and approvals available until all jobs for the
+old pin finish. API-managed plans include the bundle in PostgreSQL.
+
+## Manage plans from an operator UI
+
+Start the private `config-serve` listener with operator authentication.
+Grant its dedicated database login the two additional functions below,
+substituting the actual configuration role. The API and worker keep their
+own roles.
+
+```sql
+GRANT EXECUTE ON FUNCTION read_saas_control(),
+  change_saas_control(bigint,text,text,jsonb,bytea,text)
+  TO installation_operator;
+```
+
+For API-only setup configure `saas_runners` and optional `saas_plugins` as in
+[cloud.example.yml](../../cloud.example.yml) alongside the private portal.
+Use consistent bindings across operator and worker processes. A named runner
+maps to a fixed loopback origin and private credential. The host controls
+those bindings. Restart the affected processes after changing host bindings.
+The file-seeded block `saas` also registers a runner named `default`.
+`config-import` and the configuration watcher import its plan with the other
+settings in a single transaction. A repeated seed preserves API edits.
+Conflicting file edits are rejected. Use the disable action to turn off
+provisioning explicitly.
+
+Fetch `GET /v1/operator/saas` with the operator bearer credential. The
+response contains the current revision, active pin or null, stored plans by
+pin, available engines, and a catalog of runner aliases and required and
+optional plugins. Required plugins are included automatically. Send the
+quoted ETag in `If-Match` on each `PUT /v1/operator/saas`. Use the latest
+response ETag for the next operation. A missing precondition returns 428,
+a concurrent edit returns 412. Reload the document on conflict.
+
+Stage an immutable plan with this JSON shape. The API verifies the digest,
+runner and plugin selection. The engine validates the deployment syntax at
+execution time. Upload only reviewed templates with secret references.
+The plan table and its backups contain the exact artifact bytes.
+
+```json
+{
+  "action": "stage",
+  "engine": "helm",
+  "runner": "eu",
+  "plugins": ["hosting"],
+  "sha256": "<64 lowercase hexadecimal characters>",
+  "artifact": "<base64 of the packaged chart>"
+}
+```
+
+Omit `artifact` to reuse a stored digest while changing engine, runner or
+plugin selection. The response includes the resulting `pin`. Use
+`{"action":"activate","pin":"<pin>"}` to switch new orders or roll back to an
+earlier plan. Use `{"action":"disable"}` to stop creating provisioning jobs.
+Organization creation stays enabled. Accepted jobs retain their pin and
+continue after a switch or disable. Each write returns `x-request-id` and
+records the revision and actor in `saas_plan_audit`.
 
 ## Run the reference adapter
 
@@ -36,6 +91,12 @@ bun examples/saas/reconciler.ts approved.json saas-runner.secret /var/lib/spitzl
 ```sh
 server --config cloud.yml saas-worker
 ```
+
+For UI-managed plans you can replace the approval filename with
+`--managed`. This explicitly delegates deployment authority to the worker
+and to operators allowed to activate plans. Use an isolated runner, a
+dedicated token for each installation and only trusted operators. A fixed
+approval file limits execution to a single reviewed pin.
 
 The distribution launcher exposes the optional role as `./start saas`.
 Use `saas-worker --once` to process at most one due job. The single-process

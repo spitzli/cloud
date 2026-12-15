@@ -131,11 +131,13 @@ async fn run() -> anyhow::Result<()> {
             let path = config_path
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("config-import requires --config PATH"))?;
-            let fields = config::managed_seed(&config::read_seed(path)?)?;
+            let (fields, seed) = config::managed_seed(path, &config::read_seed(path)?)?;
             let mut correlation = [0; 16];
             getrandom::fill(&mut correlation)
                 .map_err(|_| anyhow::anyhow!("configuration audit ID unavailable"))?;
-            let updated = settings.import(fields, &hex::encode(correlation)).await?;
+            let updated = settings
+                .import(fields, seed, &hex::encode(correlation))
+                .await?;
             println!("{}", serde_json::to_string(&updated)?);
         } else {
             let bind = local_address("CLOUD_CONFIG_LISTEN", "127.0.0.1:8090")?;
@@ -175,6 +177,7 @@ async fn run() -> anyhow::Result<()> {
                 token.as_deref(),
                 operator,
                 plugins,
+                config.saas_catalog,
                 administration,
                 organization_connector,
             )?;
@@ -383,7 +386,10 @@ async fn run() -> anyhow::Result<()> {
             .saas_plan
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("configure saas"))?;
-        println!("{}", serde_json::json!({"pin":plan.pin(),"plan":plan}));
+        println!(
+            "{}",
+            serde_json::json!({"pin":plan.spec.pin(),"plan":plan.spec})
+        );
         return Ok(());
     }
     if command.as_deref() == Some("saas-worker") {
@@ -392,12 +398,7 @@ async fn run() -> anyhow::Result<()> {
             Some("--once") if args.next().is_none() => true,
             _ => anyhow::bail!("usage: server --config PATH saas-worker [--once]"),
         };
-        return config
-            .saas_plan
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("configure saas"))?
-            .run(once)
-            .await;
+        return saas::run(config, once).await;
     }
     if command.as_deref() == Some("check-config") {
         let secrets = match args.next().as_deref() {
@@ -955,7 +956,7 @@ async fn run() -> anyhow::Result<()> {
                     store.clone(),
                     identity.clone(),
                     secret,
-                    config.saas_plan.as_ref().map(saas::Plan::pin),
+                    config.saas_plan.as_ref().map(|plan| plan.spec.pin()),
                 ));
             }
             if identity.accounts_enabled() {
@@ -1246,7 +1247,7 @@ async fn sync_config_file(settings: Arc<dyn InstallationStore>, path: PathBuf) {
         if last_seen.as_ref() == Some(&bytes) {
             continue;
         }
-        let Ok(fields) = config::managed_seed(&bytes) else {
+        let Ok((fields, seed)) = config::managed_seed(&path, &bytes) else {
             tracing::warn!("managed configuration seed is invalid");
             last_seen = Some(bytes);
             continue;
@@ -1256,7 +1257,7 @@ async fn sync_config_file(settings: Arc<dyn InstallationStore>, path: PathBuf) {
             continue;
         }
         let request_id = hex::encode(correlation);
-        match settings.import(fields, &request_id).await {
+        match settings.import(fields, seed, &request_id).await {
             Ok(_) => {}
             Err(SaveError::Storage(_)) => {
                 tracing::warn!(%request_id, "configuration import temporarily unavailable");

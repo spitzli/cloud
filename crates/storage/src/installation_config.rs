@@ -141,8 +141,24 @@ impl Snapshot {
     }
 }
 
+pub struct SaasSeed {
+    pub pin: String,
+    pub spec: Value,
+    pub bundle: Vec<u8>,
+}
+
 #[async_trait::async_trait]
 pub trait SettingsStore: Send + Sync {
+    async fn saas_control(&self) -> anyhow::Result<Value>;
+    async fn change_saas(
+        &self,
+        expected: Option<i64>,
+        operation: &str,
+        pin: Option<&str>,
+        plan: Option<(&Value, Option<&[u8]>)>,
+        request: &str,
+        staff: Option<IdentityBinding<'_>>,
+    ) -> Result<Value, SaveError>;
     async fn snapshot(&self) -> anyhow::Result<Snapshot>;
     async fn begin_identity_change(
         &self,
@@ -179,5 +195,10 @@ pub trait SettingsStore: Send + Sync {
         request: &str,
         staff: Option<IdentityBinding<'_>>,
     ) -> Result<Snapshot, SaveError>;
-    async fn import(&self, fields: Value, request: &str) -> Result<Snapshot, SaveError>;
+    async fn import(
+        &self,
+        fields: Value,
+        saas: Option<SaasSeed>,
+        request: &str,
+    ) -> Result<Snapshot, SaveError>;
 }

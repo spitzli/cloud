@@ -34,6 +34,7 @@ pub(super) struct Admin {
     pub(super) settings: Arc<dyn InstallationStore>,
     credential: Option<Arc<[u8]>>,
     operator: Option<OperatorIdentity>,
+    pub(super) saas: Arc<super::saas::Catalog>,
     plugins: Arc<BTreeMap<String, OperatorPlugin>>,
     pub(super) identity_management: Option<crate::identity_management::IdentityManagement>,
 }
@@ -48,6 +49,7 @@ pub fn operator_router(
     token_file: Option<&Path>,
     operator: Option<OperatorIdentity>,
     plugin_files: Vec<ExtensionFiles>,
+    saas: super::saas::Catalog,
     identity_management: Option<crate::identity_management::IdentityManagement>,
     organization_connector: Option<super::identity_organizations::ExternalOrganizationConnector>,
 ) -> anyhow::Result<Router> {
@@ -98,7 +100,9 @@ pub fn operator_router(
         .merge(super::identity_settings::router())
         .merge(super::identity_organizations::router())
         .layer(DefaultBodyLimit::max(128 * 1024))
+        .merge(super::saas::router())
         .with_state(Admin {
+            saas: Arc::new(saas),
             settings,
             credential,
             operator,
@@ -209,7 +213,7 @@ async fn replace(
     }
 }
 
-fn revision(headers: &HeaderMap) -> Option<i64> {
+pub(super) fn revision(headers: &HeaderMap) -> Option<i64> {
     headers
         .get(header::IF_MATCH)
         .and_then(|value| value.to_str().ok())
@@ -430,7 +434,7 @@ fn document(snapshot: Snapshot) -> Response {
     versioned(snapshot.revision, snapshot)
 }
 
-fn versioned(revision: i64, document: impl serde::Serialize) -> Response {
+pub(super) fn versioned(revision: i64, document: impl serde::Serialize) -> Response {
     (
         [
             (header::CACHE_CONTROL, "no-store".to_owned()),
