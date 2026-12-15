@@ -30,6 +30,7 @@ mod config;
 mod event_dispatch;
 mod identity_plugins;
 mod mail;
+mod saas;
 
 const INSTANCE: &str = "reference-container-v1";
 const SOCKET_CAPACITY: u32 = 128;
@@ -155,7 +156,8 @@ async fn run() -> anyhow::Result<()> {
                 config.identity_provider.operator_plugins(),
             )
             .await?;
-            let organization_connector = identities.organizations(&config.identity_provider).await?;
+            let organization_connector =
+                identities.organizations(&config.identity_provider).await?;
             let administration = identities.administration(&config.identity_provider)?;
             #[cfg(feature = "zitadel")]
             anyhow::ensure!(
@@ -372,6 +374,31 @@ async fn run() -> anyhow::Result<()> {
     }
 
     let mut config = config::Config::load(config_path.as_deref())?;
+    if command.as_deref() == Some("saas-plan") {
+        anyhow::ensure!(
+            args.next().is_none(),
+            "usage: server --config PATH saas-plan"
+        );
+        let plan = config
+            .saas_plan
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("configure saas"))?;
+        println!("{}", serde_json::json!({"pin":plan.pin(),"plan":plan}));
+        return Ok(());
+    }
+    if command.as_deref() == Some("saas-worker") {
+        let once = match args.next().as_deref() {
+            None => false,
+            Some("--once") if args.next().is_none() => true,
+            _ => anyhow::bail!("usage: server --config PATH saas-worker [--once]"),
+        };
+        return config
+            .saas_plan
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("configure saas"))?
+            .run(once)
+            .await;
+    }
     if command.as_deref() == Some("check-config") {
         let secrets = match args.next().as_deref() {
             None => false,
@@ -928,6 +955,7 @@ async fn run() -> anyhow::Result<()> {
                     store.clone(),
                     identity.clone(),
                     secret,
+                    config.saas_plan.as_ref().map(saas::Plan::pin),
                 ));
             }
             if identity.accounts_enabled() {

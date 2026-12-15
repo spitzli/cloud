@@ -50,6 +50,7 @@ pub struct PluginManifest {
     pub version: Version,
     pub requires: Vec<PluginRequirement>,
     pub mail: Option<MailUse>,
+    pub saas: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +64,7 @@ struct ManifestFields {
     #[serde(default)]
     requires: Vec<PluginRequirement>,
     mail: Option<MailUse>,
+    saas: Option<bool>,
 }
 
 impl TryFrom<ManifestFields> for PluginManifest {
@@ -87,6 +89,7 @@ impl TryFrom<ManifestFields> for PluginManifest {
             version: fields.version,
             requires: fields.requires,
             mail: fields.mail,
+            saas: fields.saas,
         })
     }
 }

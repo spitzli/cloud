@@ -23,6 +23,7 @@
     "packages/client/**/*.ts",
     "packages/ui/**/*.ts",
     "examples/ui-only-plugin/**/*.ts",
+    "examples/saas/**/*.ts",
     "tests/**/*.ts",
     "tools/sandbox.ts",
     "tools/distribution.ts",

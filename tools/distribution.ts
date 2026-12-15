@@ -67,6 +67,7 @@ function distribution(input: unknown) {
     { name: 'api', command: ['server', 'api'], replicas: 1 },
     ...(hosting === 'none' ? [] : [{ name: 'provisioning', command: ['server', 'worker'], replicas: 1 }]),
     ...(domains ? [{ name: 'domain-routes', command: ['server', 'domain-route-worker'], replicas: 1 }] : []),
+    { name: 'saas', command: ['server', 'saas-worker'], replicas: 0 },
     { name: 'event-dispatcher', command: ['server', 'plugin-event-dispatcher'], replicas: 0 },
     { name: 'event-relay', command: ['server', 'plugin-event-relay'], replicas: 0 },
     ...(files ? [{ name: 'file-cleanup', command: ['server', 'file-cleanup-worker'], replicas: 1 }] : []),
@@ -137,6 +138,7 @@ case "\${1:-}" in
   combined) shift; exec ./server --config cloud.yml "\$@" ;;
   provisioning) shift; exec ./server --config cloud.yml worker "\$@" ;;
   ${plan.app_domains ? 'domain-routes) shift; exec ./server --config cloud.yml domain-route-worker "$@" ;;' : ''}
+  saas) shift; exec ./server --config cloud.yml saas-worker "$@" ;;
   event-dispatcher) shift; exec ./server --config cloud.yml plugin-event-dispatcher "$@" ;;
   ${plan.files ? 'file-cleanup) shift; exec ./server --config cloud.yml file-cleanup-worker "$@" ;;' : ''}
   event-relay) shift; exec ./server --config cloud.yml plugin-event-relay "\$@" ;;

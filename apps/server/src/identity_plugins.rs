@@ -24,7 +24,7 @@ use wire::identity::{Capabilities, DescribeRequest};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Installation {
-    manifest: PathBuf,
+    pub(crate) manifest: PathBuf,
     endpoint: String,
     issuer: String,
     token_file: PathBuf,

@@ -47,6 +47,7 @@ pub struct IssuedInvitation {
 }
 
 pub struct OrganizationOnboarding<'a> {
+    pub saas_plan: Option<&'a str>,
     pub key: &'a str,
     pub name: &'a str,
     pub slug: &'a str,
@@ -56,6 +57,8 @@ pub struct OrganizationOnboarding<'a> {
 
 #[derive(Serialize)]
 pub struct OnboardedOrganization {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provisioning: Option<String>,
     pub organization: String,
     pub workspace: String,
     pub project: String,

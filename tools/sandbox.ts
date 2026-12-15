@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -272,7 +272,36 @@ try {
       writeFileSync(credential, secret, { mode: 0o600 });
       const portalAudience = 'sandbox-onboarding-audience';
       const portalClient = 'sandbox-onboarding-client';
+      const bundle = 'services: {app: {image: example.invalid/app:1}}';
+      const runnerToken = randomBytes(32).toString('hex');
+      const attempts: string[] = [];
+      const runner = Bun.serve({
+        hostname: '127.0.0.1', port: 0,
+        async fetch(request) {
+          const body = asRecord(await request.json());
+          const tenant = asRecord(body.tenant);
+          const key = request.headers.get('idempotency-key');
+          if (request.method !== 'PUT' || request.headers.get('authorization') !== 'Bearer ' + runnerToken
+            || new URL(request.url).pathname !== '/v1/installations/' + String(tenant.organization)
+            || request.headers.get('x-request-id') !== tenant.request_id
+            || key !== String(tenant.organization) + '-' + String(body.pin)
+            || asRecord(body.plan).engine !== 'compose' || body.artifact !== Buffer.from(bundle).toString('base64')) {
+            return new Response(null, { status: 403 });
+          }
+          attempts.push(key);
+          return new Response(null, { headers: { 'x-spitzli-ready': attempts.length === 1 ? 'wrong' : key } });
+        },
+      });
+      runner.unref();
+      writeFileSync(resolve(dir, 'compose.yml'), bundle);
+      writeFileSync(resolve(dir, 'runner.secret'), runnerToken, { mode: 0o600 });
+      const plugin = resolve(dir, 'tenant-plugin.yml');
+      const declaration = 'name: tenant\nversion: 1.0.0\nkind: hosting\n';
       writeFileSync(onboarding, JSON.stringify({
+        saas: {
+          engine: 'compose', artifact: 'compose.yml', sha256: createHash('sha256').update(bundle).digest('hex'),
+          endpoint: runner.url.origin, token_file: 'runner.secret', plugins: { tenant: 'tenant-plugin.yml' },
+        },
         organization_only: true,
         organization_onboarding_identity: {
           audience: portalAudience, client_id: portalClient, userinfo_url: `${issuer.origin}/userinfo`,
@@ -280,6 +309,12 @@ try {
         organization_onboarding_token_file: credential,
         accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
       }));
+      for (const flag of ['', 'saas: false']) {
+        writeFileSync(plugin, declaration + flag);
+        assert.notEqual(Bun.spawnSync([server, '--config', onboarding, 'check-config'], { env, stderr: 'ignore' }).exitCode, 0);
+      }
+      writeFileSync(plugin, declaration + 'saas: true');
+      run([server, '--config', onboarding, 'check-config'], base);
       await launch([server, '--config', onboarding, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1' });
       await ready();
       const ca = await Bun.file(trust).text();
@@ -333,7 +368,10 @@ try {
       if ((await send(endpoint, portalOther, { ...input, slug: 'other-organization' }, secret)).status !== 200) {
         throw new Error('Separate organization onboarding failed');
       }
-      const workspace = `/v1/account/workspaces/${receipt.workspace}`;
+      const org = String(receipt.organization);
+      const ws = String(receipt.workspace);
+      const project = String(receipt.project);
+      const workspace = `/v1/account/workspaces/${ws}`;
       const otherRead = await fetch(publicOrigin + workspace, { tls: { ca }, headers: { authorization: `Bearer ${other}` } });
       if (otherRead.status !== 404) throw new Error('Workspace crossed customer boundary');
       const wrongAudience = await fetch(publicOrigin + workspace, { tls: { ca }, headers: { authorization: `Bearer ${portalOwner}` } });
@@ -353,8 +391,8 @@ try {
           ASSERT NOT public.verify_workspace_ownership_policy(false);
           BEGIN
             UPDATE public.workspace_ownership SET organization=NULL,
-              account=(SELECT principal FROM public.organization_onboardings WHERE workspace=${receipt.workspace})
-              WHERE workspace=${receipt.workspace};
+              account=(SELECT principal FROM public.organization_onboardings WHERE workspace=${ws})
+              WHERE workspace=${ws};
             RAISE EXCEPTION 'organization-only accepted a direct personal ownership write';
           EXCEPTION WHEN check_violation THEN
             NULL;
@@ -366,17 +404,34 @@ try {
       const readWorkspace = (id: string, token: string) =>
         fetch(`${publicOrigin}/v1/account/workspaces/${id}`, { tls: { ca }, headers: { authorization: `Bearer ${token}` } });
       const sql = (query: string) => run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', query]);
-      const otherWorkspace = sql(`SELECT workspace FROM organization_onboardings WHERE organization<>${receipt.organization}`);
-      if ((await readWorkspace(String(receipt.workspace), owner)).status !== 200) throw new Error('Owner could not read the onboarded workspace');
+      const otherWorkspace = sql(`SELECT workspace FROM organization_onboardings WHERE organization<>${org}`);
+      if ((await readWorkspace(ws, owner)).status !== 200) throw new Error('Owner could not read the onboarded workspace');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Other owner could not read its workspace');
-      const [org, ws, project] = [receipt.organization, receipt.workspace, receipt.project].map(String);
+      const reconcile = () => launch([server, '--config', onboarding, 'saas-worker', '--once'], base, true);
+      assert.equal(sql('SELECT count(*) FROM saas_installations'), '2');
+      sql(`UPDATE saas_installations SET due_at=now()+interval '1 hour' WHERE organization<>${org}`);
+      await reconcile();
+      assert.equal(sql(`SELECT state FROM saas_installations WHERE organization=${org}`), 'queued');
+      sql(`UPDATE saas_installations SET due_at=now() WHERE organization=${org}`);
+      await Promise.all([reconcile(), reconcile()]);
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[0], attempts[1]);
+      assert.equal(sql(`SELECT state FROM saas_installations WHERE organization=${org}`), 'ready');
+      assert.equal(sql(`SELECT count(*) FROM saas_audit WHERE organization=${org}`), '5');
+      assert.equal(receipt.provisioning, 'queued');
+      assert.equal(asRecord(await (await send(endpoint, portalOwner, input, secret)).json()).provisioning, 'ready');
+      assert.equal(sql("SELECT has_function_privilege('spitzli_api','claim_saas(text)','EXECUTE')"), 'f');
+      assert.equal(sql(`SELECT finish_saas(${org},1,'queued')`), 'f');
+      await runner.stop(true);
+      log('SaaS opt-in, atomic enqueue, provider receipt, concurrent retry and audit passed');
       const rid = (n: number) => n.toString(16).padStart(32, '0');
       const directory = 'https://directory.example.invalid';
       const archive = (id: string | number, n: number, expected = 'NULL', instance = 'zitadel') => sql(`
         SELECT status||':'||coalesce(external_id,'-') FROM operator_archive_onboarded_organization(
           ${id},'${rid(n)}','https://staff.example.invalid','staff-subject','${instance}','${directory}',${expected})`);
       // Grants of every kind on the onboarded organization, its workspace and project.
-      const [groupMember, direct, legacy, group, service, team] = [1, 2, 3, 4, 5, 6].map(n => String(8100000000000000 + n));
+      const [groupMember, direct, legacy, group, service, team] = ['8100000000000001', '8100000000000002',
+        '8100000000000003', '8100000000000004', '8100000000000005', '8100000000000006'] as const;
       const digest = (value: string) => `sha256('${value}'::bytea)`;
       const audience = `urn:spitzli:workload:${'a'.repeat(48)}`;
       sql(`
@@ -2067,7 +2122,7 @@ try {
       const mailbox = `spitzli-identity-mail-${suffix}`;
       run(['docker', 'run', '--detach', '--rm', '--name', mailbox, '--network', network,
         '--network-alias', 'identity-mail', '-p', '127.0.0.1::8025', 'axllent/mailpit:v1.27.11']);
-      stopDemo = async () => { run(['docker', 'stop', '-t', '1', mailbox], {}, true); };
+      stopDemo = () => { run(['docker', 'stop', '-t', '1', mailbox], {}, true); return Promise.resolve(); };
       const mailboxOrigin = `http://${run(['docker', 'port', mailbox, '8025/tcp'])}`;
       await until('identity test mailbox', async () => (await fetch(mailboxOrigin + '/api/v1/messages')).ok);
       const smtp = await field(await admin('/admin/v1/email/smtp', 'POST', {

@@ -38,6 +38,9 @@ pub struct Config {
     pub mail_runtime: Option<super::mail::Settings>,
     pub accounts: Option<AccountIdentityConfig>,
     pub organization_only: bool,
+    pub saas: Option<crate::saas::Settings>,
+    #[serde(skip)]
+    pub saas_plan: Option<crate::saas::Plan>,
     pub organization_onboarding_identity: Option<AccountIdentityConfig>,
     pub organization_onboarding_token_file: Option<PathBuf>,
     pub api_clients: Vec<String>,
@@ -233,6 +236,9 @@ impl Config {
                 (1..=65536).contains(capacity),
                 "event_queue memory capacity must be 1–65536"
             );
+        }
+        if let Some(settings) = config.saas.take() {
+            config.saas_plan = Some(settings.load(directory, &config)?);
         }
         Ok(config)
     }

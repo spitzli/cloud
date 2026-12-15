@@ -55,12 +55,14 @@ struct Onboarding {
     store: Arc<dyn AccountStore>,
     identity: Identity,
     secret: OnboardingSecret,
+    saas_plan: Option<String>,
 }
 
 pub fn router(
     store: Arc<dyn AccountStore>,
     identity: Identity,
     secret: OnboardingSecret,
+    saas_plan: Option<String>,
 ) -> Router {
     Router::new()
         .route("/internal/v1/organization-onboarding", post(onboard))
@@ -69,6 +71,7 @@ pub fn router(
             store,
             identity,
             secret,
+            saas_plan,
         }))
 }
 
@@ -97,6 +100,7 @@ async fn onboard(
         .onboard_organization(
             &actor,
             OrganizationOnboarding {
+                saas_plan: state.saas_plan.as_deref(),
                 key: &input.operation_key,
                 name: &input.name,
                 slug: &input.slug,

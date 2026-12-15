@@ -161,6 +161,12 @@ impl OrganizationStore for PostgresStore {
         allocation.commit().await.map_err(sql_error)?;
         let tx = client.transaction().await.map_err(sql_error)?;
         PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
+        tx.query_one(
+            "SELECT set_config('cloud.saas_plan',$1,true),set_config('cloud.saas_request',$2,true)",
+            &[&input.saas_plan.unwrap_or_default(), &request_id],
+        )
+        .await
+        .map_err(sql_error)?;
         let row = tx
             .query_opt(
                 "SELECT * FROM public.onboard_organization($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
@@ -194,8 +200,16 @@ impl OrganizationStore for PostgresStore {
                 field: Some(field),
             });
         }
+        let organization: i64 = row.try_get(1).map_err(sql_error)?;
+        let provisioning = tx
+            .query_one("SELECT public.onboarding_saas_state($1)", &[&organization])
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
         let result = OnboardedOrganization {
-            organization: row.try_get::<_, i64>(1).map_err(sql_error)?.to_string(),
+            provisioning,
+            organization: organization.to_string(),
             workspace: row.try_get::<_, i64>(2).map_err(sql_error)?.to_string(),
             project: row.try_get::<_, i64>(3).map_err(sql_error)?.to_string(),
         };

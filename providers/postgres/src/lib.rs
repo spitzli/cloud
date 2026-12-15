@@ -49,6 +49,7 @@ mod queue;
 pub mod queue_metrics;
 #[cfg(test)]
 mod rls_tests;
+pub mod saas;
 mod snowflake;
 mod socket_sessions;
 mod workload_logs;

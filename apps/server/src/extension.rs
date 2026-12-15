@@ -45,6 +45,7 @@ pub struct ExtensionProviderFiles {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadExtension {
     namespace: String,
+    saas: Option<bool>,
     descriptor_sha256: String,
     version: Option<String>,
     #[serde(default)]
@@ -142,6 +143,10 @@ pub struct ExtensionContract {
 }
 
 impl ExtensionContract {
+    pub fn supports_saas(&self) -> bool {
+        self.declaration.saas == Some(true)
+    }
+
     pub fn namespace(&self) -> &str {
         &self.declaration.namespace
     }
@@ -244,6 +249,7 @@ impl ExtensionContract {
                 && next.mcp == old.mcp
                 && next.descriptor_sha256 == old.descriptor_sha256
                 && next.private == old.private
+                && next.saas == old.saas
                 && next.configuration == old.configuration
                 && next.cli == old.cli
                 && next
