@@ -35,3 +35,30 @@ contrast-adjusted text tokens. The original status colors remain available.
 Pass `options` to Field for a native select. Tab is a navigation link with
 `active` indicating the current page. For self-contained plugin documents,
 use `PluginButton` and the embedded plugin stylesheet.
+
+## Workspace components
+
+Use `ProjectList` with projects ordered by most recent build. Provide a
+unique `href` per project. The list filters by name or address and can
+sort alphabetically. Set `searchable={false}` for a dashboard summary.
+Use `bind:query` to synchronize search, `onselect` for client-side
+navigation, and `oncreate` and `onguide` for the empty state.
+
+```svelte
+<script lang="ts">
+  import '@spitzli/ui/design.css';
+  import { ProjectList, UsageMeter, type ProjectSummary } from '@spitzli/ui';
+
+  const projects: ProjectSummary[] = [
+    { name: 'Shop', href: '/projects/shop', apps: 2, databases: 1, status: 'building' }
+  ];
+</script>
+
+<UsageMeter label="Memory" value={1.5} limit={4} unit="GiB" />
+<ProjectList {projects} />
+```
+
+`ProjectRow`, `AlertRow` and `SidebarItem` render links. The decorative
+`Icon` accepts names from `consoleIcons`. Give the containing control
+an accessible label. The Workspace stories demonstrate local interaction
+with synthetic data and native popovers and dialogs.
