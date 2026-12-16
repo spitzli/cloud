@@ -1,0 +1,8 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Icon">
+<path id="Main" d="M3.8 2.33334H5.53333C6.34335 2.33334 7 2.98998 7 3.8V5.53334C7 6.34335 6.34335 7 5.53333 7H3.8C2.98998 7 2.33333 6.34335 2.33333 5.53334V3.8C2.33333 2.98998 2.98998 2.33334 3.8 2.33334Z" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="#5EEAD4"/>
+<path id="Main_2" d="M3.8 9H5.53333C6.34335 9 7 9.65665 7 10.4667V12.2C7 13.01 6.34335 13.6667 5.53333 13.6667H3.8C2.98998 13.6667 2.33333 13.01 2.33333 12.2V10.4667C2.33333 9.65665 2.98998 9 3.8 9Z" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="#5EEAD4"/>
+<path id="Main_3" d="M10.4667 9H12.2C13.01 9 13.6667 9.65665 13.6667 10.4667V12.2C13.6667 13.01 13.01 13.6667 12.2 13.6667H10.4667C9.65665 13.6667 9 13.01 9 12.2V10.4667C9 9.65665 9.65665 9 10.4667 9Z" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="#5EEAD4"/>
+<path id="Main_4" d="M13.6667 4.66667C13.6667 5.95533 12.622 7 11.3333 7C10.0447 7 9 5.95533 9 4.66667C9 3.378 10.0447 2.33334 11.3333 2.33334C12.622 2.33334 13.6667 3.378 13.6667 4.66667Z" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="#5EEAD4"/>
+</g>
+</svg>

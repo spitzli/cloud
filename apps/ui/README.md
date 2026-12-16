@@ -2,7 +2,7 @@
 
 Svelte 5, SvelteKit 3, Tailwind 4 and Storybook 11, with Bun 1.4.3. Hosted at
 <https://ui.spitzli.cloud>. The Foundations and Controls stories use the shared design system from
-`@spitzli/ui/svelte` and `@spitzli/ui/design.css`. The original Foundation
+`@spitzli/ui` and `@spitzli/ui/design.css`. The original Foundation
 stories remain the shadcn integration fixtures.
 
 ## Development

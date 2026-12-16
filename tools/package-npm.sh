@@ -30,7 +30,7 @@ for (const [name, source] of Object.entries(manifest.exports)) {
     continue;
   }
   manifest.exports[name] = { types: built + '.d.ts' };
-  if (name === './svelte') manifest.exports[name].svelte = built + '.js';
+  if (manifest.name === '@spitzli/ui' && name === '.') manifest.exports[name].svelte = built + '.js';
   manifest.exports[name].default = built + '.js';
 }
 manifest.files = ['dist', 'NOTICE'];

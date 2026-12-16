@@ -6,6 +6,12 @@ import { Meta } from '@storybook/addon-docs/blocks';
 
 Explore the [Figma design system](https://www.figma.com/design/GBiXN0rk1It0NaPjceemen/Spitzli-Cloud?node-id=3-4) in Svelte 5. Open **Foundations** for the paired color palettes and type scale. Open **Controls** to try buttons, fields, navigation tabs, deployment statuses and avatars. Switch themes in the toolbar.
 
+## Explore a workspace
+
+Open **Workspace / Overview** to switch workspaces and inspect usage and build alerts.
+Choose **View all 6** to search and sort projects. Press **Ctrl+K** or **⌘K** to find
+a page or project. The demo uses local data and resets when you reload it.
+
 ## Use the components
 
 Import the stylesheet once in your app layout. Set the `dark` class on the document root for dark mode.
@@ -13,7 +19,7 @@ Import the stylesheet once in your app layout. Set the `dark` class on the docum
 ```svelte
 <script lang="ts">
 	import '@spitzli/ui/design.css';
-	import { Button, Field, StatusBadge } from '@spitzli/ui/svelte';
+	import { Button, Field, StatusBadge } from '@spitzli/ui';
 
 	let name = $state('');
 </script>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Field, Tab, StatusBadge, Avatar } from '@spitzli/ui/svelte';
+	import { Button, Field, Tab, StatusBadge, Avatar } from '@spitzli/ui';
 </script>
 
 <div class="catalog">

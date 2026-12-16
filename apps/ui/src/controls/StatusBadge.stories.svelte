@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { StatusBadge } from '@spitzli/ui/svelte';
+	import { StatusBadge } from '@spitzli/ui';
 	import preview from '../../.storybook/preview';
 	const { Story } = preview.meta({
 		component: StatusBadge,

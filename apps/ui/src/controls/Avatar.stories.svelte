@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { Avatar } from '@spitzli/ui/svelte';
+	import { Avatar } from '@spitzli/ui';
 	import { expect } from 'storybook/test';
 	import preview from '../../.storybook/preview';
 	const { Story } = preview.meta({ component: Avatar, tags: ['autodocs'] });
