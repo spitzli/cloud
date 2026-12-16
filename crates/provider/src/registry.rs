@@ -16,6 +16,7 @@ pub enum PluginKind {
     Vm,
     Cluster,
     Dns,
+    Bucket,
     Extension,
     Queue,
     Database,

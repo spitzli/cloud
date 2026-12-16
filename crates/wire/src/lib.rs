@@ -52,6 +52,10 @@ pub mod dns {
     pub use super::plugin_generated::spitzli::provider::dns::v1::*;
 }
 
+pub mod bucket {
+    pub use super::plugin_generated::spitzli::provider::bucket::v1::*;
+}
+
 pub mod plugin_control {
     pub use super::plugin_generated::spitzli::plugin::control::v1::*;
 }

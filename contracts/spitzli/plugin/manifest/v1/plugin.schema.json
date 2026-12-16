@@ -80,7 +80,7 @@
   },
   "$defs": {
     "versionRange": { "type": "string", "minLength": 1, "maxLength": 128, "description": "SemVer range checked by the host." },
-    "backendKind": { "enum": ["identity", "hosting", "vm", "cluster", "dns", "queue", "support", "payment", "billing", "extension"] },
+    "backendKind": { "enum": ["identity", "hosting", "vm", "cluster", "dns", "bucket", "queue", "support", "payment", "billing", "extension"] },
     "contract": {
       "type": "string",
       "maxLength": 200,

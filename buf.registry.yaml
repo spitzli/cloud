@@ -34,6 +34,10 @@ modules:
     includes:
       - contracts/spitzli/provider/dns/v1
   - path: contracts
+    name: buf.build/spitzli/bucket
+    includes:
+      - contracts/spitzli/provider/bucket/v1
+  - path: contracts
     name: buf.build/spitzli/control
     includes:
       - contracts/spitzli/plugin/control/v1
