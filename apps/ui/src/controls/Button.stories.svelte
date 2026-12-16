@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { Button } from '@spitzli/ui/svelte';
+	import { Button } from '@spitzli/ui';
 	import { expect, fn } from 'storybook/test';
 	import preview from '../../.storybook/preview';
 	const { Story } = preview.meta({

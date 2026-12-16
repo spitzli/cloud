@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { PluginButton } from '@spitzli/ui/svelte';
+	import { PluginButton } from '@spitzli/ui';
 	import { expect, fn } from 'storybook/test';
 	import preview from '../../.storybook/preview';
 

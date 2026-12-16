@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { Tab } from '@spitzli/ui/svelte';
+	import { Tab } from '@spitzli/ui';
 	import { expect } from 'storybook/test';
 	import preview from '../../.storybook/preview';
 	const { Story } = preview.meta({

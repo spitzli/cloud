@@ -1,8 +1,8 @@
 # Release checklist
 
 This project tool runs entirely in the browser. The checklist is local to the
-page. It uses Svelte 5 for rendering and `@spitzli/ui` for its controls,
-theme and project-context bridge.
+page. It uses Svelte 5 for rendering, `@spitzli/ui` for controls and
+`@spitzli/ui/plugin` for the project-context bridge.
 
 From the Cloud workspace, run:
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { connectPlugin } from '@spitzli/ui';
-  import { PluginButton } from '@spitzli/ui/svelte';
+  import { connectPlugin } from '@spitzli/ui/plugin';
+  import { PluginButton } from '@spitzli/ui';
 
   const steps = [
     'Check the deployment configuration',
