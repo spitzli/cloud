@@ -4,8 +4,24 @@ import { Meta } from '@storybook/addon-docs/blocks';
 
 # Spitzli Design
 
-The development foundation for Svelte 5, SvelteKit and Tailwind CSS.
-This is a technical workbench, not the finished cloud console or a final visual design.
+Explore the [Figma design system](https://www.figma.com/design/GBiXN0rk1It0NaPjceemen/Spitzli-Cloud?node-id=3-4) in Svelte 5. Open **Foundations** for the paired color palettes and type scale. Open **Controls** to try buttons, fields, navigation tabs, deployment statuses and avatars. Switch themes in the toolbar.
+
+## Use the components
+
+Import the stylesheet once in your app layout. Set the `dark` class on the document root for dark mode.
+
+```svelte
+<script lang="ts">
+	import '@spitzli/ui/design.css';
+	import { Button, Field, StatusBadge } from '@spitzli/ui/svelte';
+
+	let name = $state('');
+</script>
+
+<Field label="Project name" bind:value={name} />
+<Button disabled={!name.trim()}>Deploy</Button>
+<StatusBadge status="live" />
+```
 
 ## Start locally
 

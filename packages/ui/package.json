@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
+    "./design.css": "./src/design.css",
     "./styles": "./src/styles.ts",
     "./build": "./src/build.ts",
     "./svelte": "./src/svelte/index.ts"
