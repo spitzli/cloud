@@ -15,6 +15,7 @@ cp NOTICE "$out/NOTICE"
 node_modules/.bin/tsc -p "$source/tsconfig.build.json" --outDir "$out/dist"
 
 if [[ "$package" == ui ]]; then
+    cp -R "$source/src/assets" "$source/src/design.css" "$out/dist/"
     cp "$source"/src/svelte/*.svelte "$out/dist/svelte/"
 fi
 
@@ -24,6 +25,10 @@ const manifest = await Bun.file(manifestPath).json();
 for (const [name, source] of Object.entries(manifest.exports)) {
   if (typeof source !== 'string') continue;
   const built = source.replace('./src/', './dist/').replace(/\.ts$/, '');
+  if (built.endsWith('.css')) {
+    manifest.exports[name] = built;
+    continue;
+  }
   manifest.exports[name] = { types: built + '.d.ts' };
   if (name === './svelte') manifest.exports[name].svelte = built + '.js';
   manifest.exports[name].default = built + '.js';

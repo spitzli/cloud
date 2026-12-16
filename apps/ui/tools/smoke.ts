@@ -88,12 +88,12 @@ try {
 	await expect(page.getByRole('status')).toHaveText('Interactions: 2');
 
 	await expect(page.locator('html')).toHaveClass(/dark/);
-	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(14, 14, 17)');
 
 	await page.goto(new URL('/?path=/story/stories-foundation--default', base).href);
 	await expect(page.getByRole('link', { name: 'Spitzli Design', exact: true })).toBeVisible();
 	const canvas = page.frameLocator('#storybook-preview-iframe');
-	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(14, 14, 17)');
 	const switchToLight = page.getByRole('button', { name: 'Light', exact: true });
 	await expect(switchToLight).toHaveText('Light');
 	await switchToLight.click();
@@ -102,9 +102,9 @@ try {
 	const switchToDark = page.getByRole('button', { name: 'Dark', exact: true });
 	await expect(switchToDark).toHaveText('Dark');
 	await switchToDark.click();
-	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(22, 22, 27)');
+	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(14, 14, 17)');
 	await expect(page.getByRole('button', { name: 'Light', exact: true })).toBeVisible();
-	await page.getByRole('row', { name: 'Light', exact: true }).click();
+	await page.goto(new URL('/?path=/story/stories-foundation--light', base).href);
 	await expect(canvas.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 	await expect(page.getByRole('button', { name: 'Theme set by story' })).toBeDisabled();
 

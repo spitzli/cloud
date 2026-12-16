@@ -1,4 +1,4 @@
-@import url('/spitzli/fonts.css');
+@import '@spitzli/ui/design.css';
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn-svelte/tailwind.css';
@@ -6,25 +6,25 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-	--background: #ffffff;
-	--foreground: #1a1a20;
-	--card: oklch(1 0 0);
+	--background: var(--sz-bg);
+	--foreground: var(--sz-text);
+	--card: var(--sz-surface);
 	--card-foreground: oklch(0.145 0 0);
 	--popover: oklch(1 0 0);
 	--popover-foreground: oklch(0.145 0 0);
-	--primary: #0f766e;
-	--primary-foreground: #ffffff;
+	--primary: var(--sz-ink);
+	--primary-foreground: var(--sz-on-ink);
 	--secondary: oklch(0.97 0 0);
 	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: #6b6b76;
+	--muted: var(--sz-surface);
+	--muted-foreground: var(--sz-text-muted);
 	--accent: oklch(0.97 0 0);
 	--accent-foreground: oklch(0.205 0 0);
 	/* Darker than upstream so small destructive labels meet WCAG AA. */
 	--destructive: oklch(0.5 0.2 27.325);
-	--border: #e6e6ea;
-	--input: oklch(0.922 0 0);
-	--ring: #0f766e;
+	--border: var(--sz-border);
+	--input: var(--sz-border);
+	--ring: var(--sz-teal-700);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
@@ -42,24 +42,24 @@
 }
 
 .dark {
-	--background: #16161b;
-	--foreground: #f5f5f6;
-	--card: oklch(0.205 0 0);
+	--background: var(--sz-bg);
+	--foreground: var(--sz-text);
+	--card: var(--sz-surface);
 	--card-foreground: oklch(0.985 0 0);
 	--popover: oklch(0.205 0 0);
 	--popover-foreground: oklch(0.985 0 0);
-	--primary: #5eebd4;
-	--primary-foreground: #1a1a20;
+	--primary: var(--sz-ink);
+	--primary-foreground: var(--sz-on-ink);
 	--secondary: oklch(0.269 0 0);
 	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.269 0 0);
-	--muted-foreground: #b6b6c0;
+	--muted: var(--sz-surface);
+	--muted-foreground: var(--sz-text-muted);
 	--accent: oklch(0.269 0 0);
 	--accent-foreground: oklch(0.985 0 0);
 	--destructive: oklch(0.704 0.191 22.216);
-	--border: #41414a;
-	--input: oklch(1 0 0 / 15%);
-	--ring: #5eebd4;
+	--border: var(--sz-border);
+	--input: var(--sz-border);
+	--ring: var(--sz-teal-700);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
@@ -109,7 +109,7 @@
 	--color-foreground: var(--foreground);
 	--color-background: var(--background);
 	--radius-sm: calc(var(--radius) * 0.6);
-	--radius-md: calc(var(--radius) * 0.8);
+	--radius-md: var(--sz-radius-md);
 	--radius-lg: var(--radius);
 	--radius-xl: calc(var(--radius) * 1.4);
 	--radius-2xl: calc(var(--radius) * 1.8);
