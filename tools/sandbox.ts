@@ -17,7 +17,7 @@ import { startDomainRoutingEvidence } from './domain-routing-evidence';
 
 const issuer = startIssuer();
 const mode = process.argv[2] ?? 'test';
-if (!['test', 'organization-onboarding', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'rabbitmq-topic', 'rabbitmq-stream', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
+if (!['test', 'organization-onboarding', 'instances', 'serve', 'demo-ui', 'demo-console', 'zitadel', 'identity-zitadel', 'baseline', 'docker', 'kubernetes', 'domain-routing', 'dragonfly', 'dragonfly-tls', 'postgres-load', 'postgres-workers', 'postgres-sustained', 'extension', 'extension-private', 'rollout', 'installation-config', 'file-objects', 'plugin', 'rabbitmq', 'rabbitmq-topic', 'rabbitmq-stream', 'database-queue'].includes(mode)) throw new Error('Unknown sandbox mode');
 const embeddedHosting = process.env.SPITZLI_TEST_EMBEDDED_KUBERNETES === '1' && mode === 'domain-routing';
 const sustainedBenchmark = mode === 'postgres-sustained';
 const splitWorkerBenchmark = mode === 'postgres-workers' || sustainedBenchmark;
@@ -237,7 +237,7 @@ try {
   } else if (mode === 'zitadel' || mode === 'demo-console' || mode === 'identity-zitadel') {
     await zitadelEvidence(issuer);
   } else {
-    const clean = mode === 'organization-onboarding';
+    const clean = mode === 'organization-onboarding' || mode === 'instances';
     if (clean) run([server, 'migrate'], { CLOUD_ADMIN_DSN: adminDsn });
     const project = clean ? '1' : run([server, 'bootstrap', 'developer-a', '64'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
     const neighbor = clean ? '2' : run([server, 'bootstrap', 'developer-b', '8'], { ...base, CLOUD_ADMIN_DSN: adminDsn });
@@ -611,6 +611,11 @@ try {
       }
 
       log('organization-only mode passed concurrent onboarding, replay, identity isolation, personal-workspace denial and operator archive');
+    } else if (mode === 'instances') {
+      const { testInstances } = await import('./instances-evidence');
+      await testInstances({ dir, server, base, adminDsn, publicOrigin, ca: await Bun.file(trust).text(), issuer,
+        ready, run, launch, port, until });
+      log('instances passed operator catalog, tenant isolation, generations, write-only secrets, reveal policy, SaaS mode and archive guard');
     } else if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
       const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
       await (mode === 'database-queue' ? testDatabaseQueue : testRabbitMq)({
