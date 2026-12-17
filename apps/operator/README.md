@@ -194,30 +194,59 @@ update conflict. It runs without a production Fleet credential.
 
 `/customers` invites a customer company: company name, slug, contact email and
 the contact's name. Core asks the identity plugin for a provider organization
-and its first account (`InviteOrganizationAccount`, invitation mail sent) and
+and its first account (`InviteOrganizationAccount` with the provisioning key
+`organization-invite-customer-<operationKey>`, invitation mail sent) and
 records the invitation. Nothing exists in Core yet besides that record.
 
 1. On the contact's first Console sign-in, Core onboards a new organization
    with the invited account as owner and links it to the provider
    organization (`POST /v1/account/customer-setup/join`). The Console calls it
-   after the organization-only sign-in; it answers 404 for anyone else.
+   only while the invitation is `invited`; afterwards a join only reports the
+   state. A refused join (409) is logged and recorded and never blocks the
+   sign-in. The token's admission claim must name the invited provider
+   organization and its email must match the invitation.
 2. **Einrichtung starten** on the Console account page
    (`POST /v1/account/customer-setup/start`) orders the setup once. With an
    active SaaS-mode offering this creates the one instance of the
-   organization, named after the slug; without one, the legacy installation
-   job.
+   organization under the invited slug; without one, the legacy installation
+   job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
+   nothing and the invitation stays joined. An existing instance of the SaaS
+   offering counts as the setup.
 
 The verified token's issuer and subject select the invitation; request
 bodies never name an organization. Slugs must pass the instance slug rules
 and reserved list and may not be used by an organization, instance or other
-invitation. The form carries an operation key, so resubmitting it after a
-provider timeout retries the same invitation; a key reused with other inputs
-answers 409. `customer_invitation_events` records invite, provider
-confirmation, join and start with the staff identity or account and the
-request ID.
+invitation. While an invitation is pending, invited or joined, its slug is
+reserved for organization creation and renames and for instance creation
+(one advisory lock per slug serializes all of them); a joined organization
+keeps its slug until the setup has started. The form carries an operation key;
+a key reused with other inputs answers 409. A failed or lost submission stays
+in the list as **Identitätsanbieter unbestätigt**: **Erneut versuchen**
+(`POST /v1/operator/customer-invitations/{id}/retry`) repeats it with the
+stored key and inputs. The list pages with `?before={id}` (50 per page).
+
+**Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
+pending, invited or expired invitation: the slug is free, the contact data is
+erased, the account is no longer admitted, and Core removes the provider
+organization through the plugin (`RemoveOrganizationAccount`). Repeat the
+request if the plugin is unavailable; the invitation stays revoked. A joined
+invitation is not revoked (409); archive the organization instead.
+Invitations that are not joined within 30 days expire the same way, without
+the provider removal.
+
+`customer_invitation_events` records invite, provider confirmation, join,
+start, revoke, provider removal, expiry and every refusal (finish conflict,
+join and start) with a reason, the staff identity or account and the request
+ID. The join's `identity_organization_link_audit` row names the invited
+account, not the inviting staff member. The raw routes
+`POST /v1/operator/identity-organizations/invitations` and
+`DELETE .../invitations/{key}` use the key space `organization-invite-<key>`
+(32 hex digits), which never reaches a customer invitation, and write
+`identity_account_audit` before and after the provider call.
 
 Enable it on the organization binding of the identity plugin, which must
-implement invitations:
+implement invitations and removal, with provisioning and instance-wide scope
+(no `organization_ids` list; Core refuses that combination at startup):
 
 ```yaml
 identity_provider:
@@ -228,15 +257,35 @@ identity_provider:
     allow_account_invitations: true
 ```
 
-The Console account profile must admit accounts of every customer
-organization (no `required_userinfo_claim` pinning one organization). Grant
-the config database role:
+The Console account profile keeps admission control. Its
+`required_userinfo_claim` names the resource-owner claim and the home
+organization; `admit_linked_organizations` additionally admits accounts whose
+claim names a provider organization the Core links or that holds an open or
+joined invitation. A join requires that claim to equal the invitation's
+provider organization, so invitations need it:
+
+```yaml
+accounts:
+  audience: ACCOUNT_AUDIENCE
+  client_id: ACCOUNT_CLIENT
+  userinfo_url: https://login.example/oidc/v1/userinfo
+  required_userinfo_claim:
+    name: urn:zitadel:iam:user:resourceowner:id
+    value: HOME_ORGANIZATION_ID
+  admit_linked_organizations: true
+```
+
+Grant the config database role:
 
 ```sql
 GRANT EXECUTE ON FUNCTION
   operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
   operator_finish_customer_invitation(text,text,text,text,text,text),
-  operator_list_customer_invitations()
+  operator_list_customer_invitations(bigint),
+  operator_read_customer_invitation(bigint),
+  operator_revoke_customer_invitation(bigint,text,text,text),
+  operator_customer_invitation_removed(bigint,text,text,text,text),
+  operator_audit_identity_account(text,text,text,text,text,text,text,text,text)
 TO your_config_service_role;
 ```
 
