@@ -190,6 +190,56 @@ simulated Fleet reporting. `just test-demo-ui` verifies signature rejection,
 operator authentication at the bridge, explicit confirmation and a stale
 update conflict. It runs without a production Fleet credential.
 
+## Customer invitations
+
+`/customers` invites a customer company: company name, slug, contact email and
+the contact's name. Core asks the identity plugin for a provider organization
+and its first account (`InviteOrganizationAccount`, invitation mail sent) and
+records the invitation. Nothing exists in Core yet besides that record.
+
+1. On the contact's first Console sign-in, Core onboards a new organization
+   with the invited account as owner and links it to the provider
+   organization (`POST /v1/account/customer-setup/join`). The Console calls it
+   after the organization-only sign-in; it answers 404 for anyone else.
+2. **Einrichtung starten** on the Console account page
+   (`POST /v1/account/customer-setup/start`) orders the setup once. With an
+   active SaaS-mode offering this creates the one instance of the
+   organization, named after the slug; without one, the legacy installation
+   job.
+
+The verified token's issuer and subject select the invitation; request
+bodies never name an organization. Slugs must pass the instance slug rules
+and reserved list and may not be used by an organization, instance or other
+invitation. The form carries an operation key, so resubmitting it after a
+provider timeout retries the same invitation; a key reused with other inputs
+answers 409. `customer_invitation_events` records invite, provider
+confirmation, join and start with the staff identity or account and the
+request ID.
+
+Enable it on the organization binding of the identity plugin, which must
+implement invitations:
+
+```yaml
+identity_provider:
+  organizations:
+    plugin: zitadel
+    subjects: [STAFF_SUBJECT]
+    allow_provisioning: true
+    allow_account_invitations: true
+```
+
+The Console account profile must admit accounts of every customer
+organization (no `required_userinfo_claim` pinning one organization). Grant
+the config database role:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
+  operator_finish_customer_invitation(text,text,text,text,text,text),
+  operator_list_customer_invitations()
+TO your_config_service_role;
+```
+
 ## Offerings and instances
 
 `/offerings` lists offerings with visibility, SaaS mode and revisions. Staff

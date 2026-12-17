@@ -1,0 +1,74 @@
+// Customer invitations in the operator panel. Core creates the provider
+// organization and account; the Core organization follows the customer's first
+// sign-in, the SaaS instance the customer's "Einrichtung starten".
+import { randomBytes } from "node:crypto";
+import { date } from "../console/account-view.js";
+import type { ConsoleConfig, Fetch } from "../console/auth.js";
+import { escaping as e, page } from "../console/view.js";
+
+type Session = { accessToken: string; csrf: string };
+type Invitation = { id: string; name: string; slug: string; email: string; state: string; organization?: string | null; createdAt: number };
+
+const states: Record<string, string> = {
+  pending: "Identitätsanbieter unbestätigt – erneut einladen",
+  invited: "Eingeladen",
+  joined: "Angemeldet, Einrichtung offen",
+  started: "Einrichtung gestartet",
+};
+
+function result(status: number, detail?: string): Response {
+  const copy: Record<number, string> = {
+    400: "Prüfe die Eingaben.",
+    401: "Melde dich erneut mit deinem Staff-Konto an.",
+    403: "Dieses Konto darf keine Kunden einladen.",
+    404: "Kundeneinladungen sind für diese Installation nicht eingerichtet.",
+    409: "Die Einladung steht im Konflikt mit einer bestehenden.",
+  };
+  return page("Kunden", `<section><p>${e(copy[status] ?? "Der Identitätsanbieter oder die Operator-API ist gerade nicht verfügbar. Sende das Formular erneut; die Einladung wird nicht doppelt angelegt.")}</p>${
+    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}<a href="/customers">Zurück</a></section>`, status);
+}
+
+function view(items: Invitation[], session: Session): Response {
+  const rows = items.map(item => `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email)}</td><td>${e(states[item.state] ?? item.state)}</td><td>${
+    item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–"}</td><td>${e(date(item.createdAt))}</td></tr>`).join("");
+  // A fresh key per rendered form: resubmitting the same form retries the same invitation.
+  const key = randomBytes(16).toString("hex");
+  return page("Kunden", `<div class="wide-page"><nav><a href="/setup">Zur Installation</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a></nav>
+    <section><h2>Kunden einladen</h2><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
+      <label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
+      <label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
+      <label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="254">
+      <label for="customer-given">Vorname</label><input id="customer-given" name="givenName" required maxlength="100">
+      <label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
+      <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet.</p>
+      <button type="submit">Einladen</button></form></section>
+    <section><h2>Einladungen</h2>${rows ? `<div class="table-scroll"><table><thead><tr><th scope="col">Firma</th><th scope="col">Kurzname</th><th scope="col">E-Mail</th><th scope="col">Status</th><th scope="col">Organisation</th><th scope="col">Erstellt</th></tr></thead><tbody>${rows}</tbody></table></div>` : "<p>Noch keine Einladungen.</p>"}</section></div>`);
+}
+
+export async function customersPanel(
+  config: ConsoleConfig, fetcher: Fetch, request: Request, session: Session,
+  checkCsrf: (given: string, expected: string) => boolean,
+): Promise<Response> {
+  const core = (payload?: object) => fetcher(`${config.coreOrigin}/v1/operator/customer-invitations`, {
+    method: payload ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(40_000),
+    headers: { authorization: `Bearer ${session.accessToken}`, accept: "application/json", ...(payload ? { "content-type": "application/json" } : {}) },
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+  });
+  if (request.method === "GET") {
+    const response = await core();
+    return response.ok ? view((await response.json() as { items: Invitation[] }).items, session) : result(response.status);
+  }
+  if (request.method !== "POST") return result(405);
+  if (request.headers.get("origin") !== config.origin) return result(403);
+  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return result(400);
+  const form = await request.formData();
+  const text = (name: string) => { const value = form.get(name); return typeof value === "string" ? value.trim() : ""; };
+  const csrf = form.get("csrf");
+  if (typeof csrf !== "string" || !checkCsrf(csrf, session.csrf)) return result(403);
+  const response = await core({
+    operationKey: text("operationKey"), name: text("name"), slug: text("slug"), email: text("email"),
+    givenName: text("givenName"), familyName: text("familyName"),
+  });
+  if (response.ok) return new Response(null, { status: 303, headers: { location: "/customers", "cache-control": "no-store" } });
+  return result(response.status, response.status === 409 ? (await response.json().catch(() => ({})) as { error?: string }).error : undefined);
+}

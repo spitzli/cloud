@@ -4,6 +4,7 @@ import {
 } from "../console/auth.js";
 import { copyScript, escaping as e, page, stylesheet } from "../console/view.js";
 import { isOfferingsPath, offeringsPanel, type StepUpState } from "./offerings.js";
+import { customersPanel } from "./customers.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
 import { identitySettings } from "./identity.js";
@@ -236,7 +237,7 @@ function wizard(current: Configuration, session: Session, plugin?: string, updat
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/customers">Kunden</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -331,6 +332,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
       if (path === "/identity") {
         if (!session) return redirect("/");
         return await identitySettings(config, fetcher, request, session, sameSecret);
+      }
+      if (path === "/customers") {
+        if (!session) return redirect("/");
+        return await customersPanel(config, fetcher, request, session, sameSecret);
       }
       if (isOfferingsPath(path)) {
         if (!session) return redirect("/");
