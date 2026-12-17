@@ -184,9 +184,7 @@ async fn run() -> anyhow::Result<()> {
                 organization_connector,
             )?
             .layer(axum::Extension(instance_keys))
-            .layer(axum::Extension(reveal_store().await?.map(|reveal| {
-                reveal as Arc<dyn server::storage::instances::OperatorSecretReveal>
-            })));
+            .layer(axum::Extension(operator_reveal_store().await?));
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
@@ -1336,12 +1334,26 @@ fn process_shutdown() -> std::io::Result<impl Future<Output = std::io::Result<()
     })
 }
 
-/// Secret reveal runs under its own `spitzli_reveal` login (CLOUD_REVEAL_DSN).
-/// Without it, reveal routes answer 503.
+/// Customer secret reveal runs under its own `spitzli_reveal` login
+/// (CLOUD_REVEAL_DSN), used only by `api`. Without it, reveal routes answer 503.
 async fn reveal_store() -> anyhow::Result<Option<Arc<spitzli_postgres::InstanceReveal>>> {
     match env::var("CLOUD_REVEAL_DSN") {
         Ok(dsn) => Ok(Some(Arc::new(
             spitzli_postgres::InstanceReveal::open(&dsn).await?,
+        ))),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Operator break-glass reveal runs under its own `spitzli_operator_reveal`
+/// login (CLOUD_OPERATOR_REVEAL_DSN), used only by `config-serve`. A login of
+/// the customer reveal role is refused at startup. Without it, operator
+/// reveals answer 503.
+async fn operator_reveal_store()
+-> anyhow::Result<Option<Arc<dyn server::storage::instances::OperatorSecretReveal>>> {
+    match env::var("CLOUD_OPERATOR_REVEAL_DSN") {
+        Ok(dsn) => Ok(Some(Arc::new(
+            spitzli_postgres::OperatorInstanceReveal::open(&dsn).await?,
         ))),
         Err(_) => Ok(None),
     }

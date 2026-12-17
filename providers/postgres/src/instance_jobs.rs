@@ -70,12 +70,20 @@ impl InstanceQueue {
         .transpose()
     }
 
-    /// Non-secret values and `(field, sealed, revision)`; `None` once the claim is lost.
+    /// Non-secret values and `(field, sealed, revision)`; `None` once the claim
+    /// is lost or a newer generation fenced it. Both reads share one
+    /// REPEATABLE READ snapshot, so they belong to the same generation.
     pub async fn entries(
         &self,
         job: &ClaimedJob,
     ) -> anyhow::Result<Option<(Map<String, Value>, Vec<(String, Sealed, i64)>)>> {
-        let db = self.0.get().await?;
+        let mut db = self.0.get().await?;
+        let db = db
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
         let values: Option<Value> = db
             .query_one(
                 "SELECT public.instance_job_entries($1,$2)",
@@ -105,6 +113,7 @@ impl InstanceQueue {
                 ))
             })
             .collect::<anyhow::Result<_>>()?;
+        db.commit().await?;
         Ok(Some((values, secrets)))
     }
 

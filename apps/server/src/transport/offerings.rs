@@ -360,7 +360,7 @@ async fn reveal(
     let Some(revealer) = revealer else {
         return reply(
             StatusCode::SERVICE_UNAVAILABLE,
-            "instance secret reveal is not configured (CLOUD_REVEAL_DSN)",
+            "operator secret reveal is not configured (CLOUD_OPERATOR_REVEAL_DSN)",
         );
     };
     let Some(instance) = wire::id::parse(&instance) else {

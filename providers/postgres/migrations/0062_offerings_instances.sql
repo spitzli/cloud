@@ -1,6 +1,9 @@
 -- Offerings and dedicated instances (ADR 0009). Runtime roles have no table
 -- grants: SECURITY DEFINER functions bind the caller to the verified session
 -- (cloud.issuer/subject/principal, cloud.project), never to request bodies.
+-- Migrations 0062-0065 are edited in place until the branch ships: they are
+-- in no tag, release or pushed branch and were applied only to disposable
+-- sandbox databases. Once shipped, changes need forward migrations.
 
 -- IAM catalog v2 (crates/iam/catalog/v2.json): instance permissions.
 INSERT INTO iam_permissions (id,kind,position) VALUES
@@ -86,6 +89,19 @@ END $$;
 REVOKE ALL ON FUNCTION offering_revision_immutable() FROM PUBLIC;
 CREATE TRIGGER offering_revision_immutable BEFORE UPDATE OR DELETE ON offering_revisions
     FOR EACH ROW EXECUTE FUNCTION offering_revision_immutable();
+
+-- Catalog decisions by named staff. Activation writes one row per call.
+CREATE TABLE offering_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    offering bigint NOT NULL,
+    revision integer NOT NULL,
+    action text NOT NULL CHECK (action IN ('activate')),
+    staff_issuer text NOT NULL CHECK (char_length(staff_issuer) BETWEEN 1 AND 2048),
+    staff_subject text NOT NULL CHECK (char_length(staff_subject) BETWEEN 1 AND 256),
+    request_id text NOT NULL CHECK (request_id ~ '^[0-9a-f]{32}$'),
+    at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (offering,revision) REFERENCES offering_revisions
+);
 
 CREATE TABLE instance_reserved_slugs (slug text PRIMARY KEY);
 INSERT INTO instance_reserved_slugs VALUES ('admin'),('api'),('app'),('auth'),('autoconfig'),('autodiscover'),
@@ -174,13 +190,14 @@ CREATE INDEX instance_jobs_due ON instance_jobs (due_at,id) WHERE outcome IS NUL
 
 ALTER TABLE offerings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE offering_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offering_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instance_reserved_slugs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instance_values ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instance_secrets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instance_secret_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE instance_jobs ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON offerings,offering_revisions,instance_reserved_slugs,instances,instance_values,
+REVOKE ALL ON offerings,offering_revisions,offering_events,instance_reserved_slugs,instances,instance_values,
     instance_secrets,instance_secret_events,instance_jobs FROM PUBLIC;
 
 -- Archiving needs every instance of the organization to be deleted. Instance
@@ -306,9 +323,10 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 
 -- Slug syntax and the reserved list; uniqueness is the table's constraint.
+-- `i<digits>` is the SaaS onboarding fallback (enqueue_saas) and never chosen.
 CREATE FUNCTION instance_slug_allowed(candidate text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT coalesce($1 ~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$' AND substr($1,3,2)<>'--'
+    SELECT coalesce($1 ~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$' AND substr($1,3,2)<>'--' AND $1 !~ '^i[0-9]+$'
         AND NOT EXISTS (SELECT 1 FROM public.instance_reserved_slugs s WHERE s.slug=$1),false);
 $$;
 
@@ -421,7 +439,12 @@ DECLARE
     active integer;
 BEGIN
     PERFORM 1 FROM public.cloud_organizations o WHERE o.id=$2 AND o.archived_at IS NULL FOR SHARE;
-    IF NOT FOUND OR caller IS NULL OR NOT public.instance_bound(project_id,$2) THEN RETURN NULL; END IF;
+    IF NOT FOUND OR caller IS NULL THEN RETURN NULL; END IF;
+    -- instance_bound, locked: a concurrent project or workspace transfer waits
+    -- for this insert (and then meets block_transfer_with_instances) or wins first.
+    PERFORM 1 FROM public.projects p JOIN public.workspace_ownership w ON w.workspace=p.organization
+        WHERE p.id=project_id AND w.organization=$2 FOR SHARE OF p,w;
+    IF NOT FOUND THEN RETURN NULL; END IF;
     caller_role := public.instance_locked_role($2);
     IF caller_role IS NULL THEN RETURN NULL; END IF;
     IF caller_role NOT IN ('owner','admin') THEN RETURN -5; END IF;
@@ -599,14 +622,20 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     ORDER BY e.id LIMIT 51;
 $$;
 
--- Ciphertext readers run under their own role: the API login cannot reach them.
+-- Ciphertext readers run under their own roles: the API login cannot reach
+-- them. spitzli_reveal (api, CLOUD_REVEAL_DSN) runs only the customer reveal,
+-- spitzli_operator_reveal (config-serve, CLOUD_OPERATOR_REVEAL_DSN) only the
+-- operator reveal; each process refuses a login holding the other role.
 DO $$ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='spitzli_reveal') THEN
         CREATE ROLE spitzli_reveal NOLOGIN;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='spitzli_operator_reveal') THEN
+        CREATE ROLE spitzli_operator_reveal NOLOGIN;
+    END IF;
 END $$;
-GRANT USAGE ON SCHEMA public TO spitzli_reveal;
-GRANT SELECT ON cloud_schema TO spitzli_reveal;
+GRANT USAGE ON SCHEMA public TO spitzli_reveal, spitzli_operator_reveal;
+GRANT SELECT ON cloud_schema TO spitzli_reveal, spitzli_operator_reveal;
 
 REVOKE ALL ON FUNCTION instance_bound(bigint,bigint), instance_caller_role(bigint), instance_locked_role(bigint),
     customer_offering_spec(jsonb), instance_edit_allowed(jsonb,text,jsonb,text[],text[]), instance_slug_allowed(text),
@@ -699,16 +728,20 @@ BEGIN
     RETURN next_revision;
 END $$;
 
--- Approve once and make the revision active. Existing instances keep their
--- revision. A SaaS-mode offering must pin the active SaaS plan and needs the
--- instance keyring. Returns 1, 0 (unknown revision), -1 (pins another plan than
--- the active SaaS plan), -2 (no instance keyring configured).
+-- Approve once and make the revision active; every activation is an
+-- offering_events row with the staff identity and request ID. Existing
+-- instances keep their revision. A SaaS-mode offering must pin the active SaaS
+-- plan and needs the instance keyring; it takes saas_control FOR UPDATE, so it
+-- serializes with onboardings (enqueue_saas holds it FOR SHARE) and plan
+-- switches. Returns 1, 0 (unknown revision), -1 (pins another plan than the
+-- active SaaS plan), -2 (no instance keyring configured).
 CREATE FUNCTION operator_activate_offering_revision(offering_id bigint, offering_revision integer,
     correlation text, keyring boolean) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     saas boolean;
     pin text;
+    matches boolean;
 BEGIN
     PERFORM public.operator_require_staff();
     SELECT o.saas_mode INTO saas FROM public.offerings o WHERE o.id=$1 FOR UPDATE;
@@ -716,21 +749,24 @@ BEGIN
     IF saas IS NULL OR pin IS NULL THEN RETURN 0; END IF;
     IF saas THEN
         IF $4 IS NOT TRUE THEN RETURN -2; END IF;
-        PERFORM 1 FROM public.saas_control c WHERE c.singleton AND c.managed AND c.active=pin FOR SHARE;
-        IF NOT FOUND THEN RETURN -1; END IF;
+        SELECT c.managed AND c.active=pin INTO matches FROM public.saas_control c WHERE c.singleton FOR UPDATE;
+        IF matches IS NOT TRUE THEN RETURN -1; END IF;
     END IF;
     UPDATE public.offering_revisions r SET approved_at=clock_timestamp(),approval_request_id=$3,
         approved_by_issuer=current_setting('cloud.config_staff_issuer'),
         approved_by_subject=current_setting('cloud.config_staff_subject')
         WHERE (r.offering,r.revision)=($1,$2) AND r.approved_at IS NULL;
     UPDATE public.offerings o SET active_revision=$2 WHERE o.id=$1;
+    INSERT INTO public.offering_events(offering,revision,action,staff_issuer,staff_subject,request_id)
+        VALUES ($1,$2,'activate',current_setting('cloud.config_staff_issuer'),
+            current_setting('cloud.config_staff_subject'),$3);
     RETURN 1;
 END $$;
 
 -- Operator break-glass read: needs staff identity, a reason and the field's
 -- reveal_with_reason policy. Status: ok, denied, deleting, missing. The event
 -- is visible to the customer; the caller commits it only after the
--- ciphertext opened. Executable only by spitzli_reveal.
+-- ciphertext opened. Executable only by spitzli_operator_reveal.
 CREATE FUNCTION operator_reveal_instance_secret(instance_id bigint, field_id text, reveal_reason text, correlation text)
 RETURNS TABLE (status text, key_id text, nonce bytea, ciphertext bytea, revision bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -767,18 +803,22 @@ REVOKE ALL ON FUNCTION operator_require_staff(), offering_spec_entries(jsonb), o
     operator_create_offering(text,text,text,boolean,text), operator_add_offering_revision(bigint,jsonb,text),
     operator_activate_offering_revision(bigint,integer,text,boolean),
     operator_reveal_instance_secret(bigint,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION operator_reveal_instance_secret(bigint,text,text,text) TO spitzli_reveal;
+GRANT EXECUTE ON FUNCTION operator_reveal_instance_secret(bigint,text,text,text) TO spitzli_operator_reveal;
 
--- Optional SaaS mode: with SaaS provisioning active and an active offering
--- marked for it, an accepted onboarding creates a provisioning instance and no
--- legacy saas_installations job (enqueue_saas below): one owner per onboarding.
--- The offering revision must pin the active SaaS plan. Generated values are
+-- One owner per onboarding, decided once (replaces 0061 enqueue_saas, still
+-- fired by the 0060 saas_onboard trigger). With SaaS provisioning active, an
+-- active SaaS-mode offering gets a provisioning instance and no legacy
+-- saas_installations job; without one, the legacy job. saas_control stays held
+-- FOR SHARE until commit and operator_activate_offering_revision takes it FOR
+-- UPDATE, so an activation either precedes this decision or waits for it. The
+-- offering revision must pin the active SaaS plan. Generated values are
 -- materialized by the instance worker's resolve step.
-CREATE FUNCTION enqueue_saas_instance() RETURNS trigger
+CREATE OR REPLACE FUNCTION enqueue_saas() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     pin text;
-    chosen public.offerings%ROWTYPE;
+    chosen bigint;
+    chosen_revision integer;
     spec jsonb;
     revision_plan text;
     new_id bigint;
@@ -787,10 +827,16 @@ BEGIN
     SELECT CASE WHEN managed THEN active ELSE nullif(current_setting('cloud.saas_plan',true),'') END
       INTO STRICT pin FROM public.saas_control WHERE singleton FOR SHARE;
     IF pin IS NULL THEN RETURN NEW; END IF;
-    SELECT o.* INTO chosen FROM public.offerings o WHERE o.saas_mode AND o.active_revision IS NOT NULL;
-    IF NOT FOUND THEN RETURN NEW; END IF;
-    SELECT r.spec,r.plan INTO STRICT spec,revision_plan FROM public.offering_revisions r
-        WHERE (r.offering,r.revision)=(chosen.id,chosen.active_revision) AND r.approved_at IS NOT NULL;
+    SELECT o.id,o.active_revision,r.spec,r.plan INTO chosen,chosen_revision,spec,revision_plan
+        FROM public.offerings o JOIN public.offering_revisions r ON (r.offering,r.revision)=(o.id,o.active_revision)
+        WHERE o.saas_mode AND r.approved_at IS NOT NULL;
+    IF NOT FOUND THEN
+        INSERT INTO public.saas_installations(organization,plan,request_id)
+        VALUES (NEW.organization,pin,current_setting('cloud.saas_request'));
+        INSERT INTO public.saas_audit(organization,attempt,state,request_id)
+        VALUES (NEW.organization,0,'queued',current_setting('cloud.saas_request'));
+        RETURN NEW;
+    END IF;
     IF revision_plan IS DISTINCT FROM pin THEN
         RAISE EXCEPTION 'The SaaS offering pins another plan than the active SaaS plan' USING ERRCODE='object_in_use';
     END IF;
@@ -798,37 +844,18 @@ BEGIN
     SELECT o.slug INTO STRICT candidate FROM public.cloud_organizations o WHERE o.id=NEW.organization;
     IF NOT public.instance_slug_allowed(candidate) THEN candidate := 'i'||new_id; END IF;
     INSERT INTO public.instances(id,organization,project,offering,revision,slug,state,address)
-        VALUES (new_id,NEW.organization,NEW.project,chosen.id,chosen.active_revision,candidate,'provisioning',
+        VALUES (new_id,NEW.organization,NEW.project,chosen,chosen_revision,candidate,'provisioning',
             candidate||'.'||(spec->'target'->>'address_domain'))
         ON CONFLICT (slug) DO NOTHING;
     IF NOT FOUND THEN
-        -- Taken meanwhile, also by a concurrent onboarding: the ID-derived slug is unique.
+        -- Taken by a customer instance meanwhile: the ID-derived slug is unique
+        -- and its namespace is reserved (instance_slug_allowed).
         candidate := 'i'||new_id;
         INSERT INTO public.instances(id,organization,project,offering,revision,slug,state,address)
-            VALUES (new_id,NEW.organization,NEW.project,chosen.id,chosen.active_revision,candidate,'provisioning',
+            VALUES (new_id,NEW.organization,NEW.project,chosen,chosen_revision,candidate,'provisioning',
                 candidate||'.'||(spec->'target'->>'address_domain'));
     END IF;
     PERFORM public.enqueue_instance_job(new_id,'apply',1,NEW.principal,current_setting('cloud.saas_request'));
-    RETURN NEW;
-END $$;
-REVOKE ALL ON FUNCTION enqueue_saas_instance() FROM PUBLIC;
-CREATE TRIGGER saas_onboard_instance AFTER INSERT ON organization_onboardings
-    FOR EACH ROW EXECUTE FUNCTION enqueue_saas_instance();
-
--- 0061 legacy job, now only without an active SaaS-mode offering.
-CREATE OR REPLACE FUNCTION enqueue_saas() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE pin text;
-BEGIN
-    SELECT CASE WHEN managed THEN active ELSE nullif(current_setting('cloud.saas_plan',true),'') END
-      INTO STRICT pin FROM public.saas_control WHERE singleton FOR SHARE;
-    IF pin IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM public.offerings o WHERE o.saas_mode AND o.active_revision IS NOT NULL) THEN
-        INSERT INTO public.saas_installations(organization,plan,request_id)
-        VALUES (NEW.organization,pin,current_setting('cloud.saas_request'));
-        INSERT INTO public.saas_audit(organization,attempt,state,request_id)
-        VALUES (NEW.organization,0,'queued',current_setting('cloud.saas_request'));
-    END IF;
     RETURN NEW;
 END $$;
 

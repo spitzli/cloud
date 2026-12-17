@@ -15,7 +15,7 @@ pub use file_objects::PostgresFileCleanup;
 mod iam_policies;
 pub mod instance_jobs;
 pub(crate) mod instances;
-pub use instances::InstanceReveal;
+pub use instances::{InstanceReveal, OperatorInstanceReveal};
 pub(crate) mod mcp_delegations;
 pub(crate) mod organizations;
 pub(crate) mod project_iam;
@@ -123,7 +123,7 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
           AND pg_has_role(current_user, $1::name, 'USAGE')
           AND NOT EXISTS (
               SELECT 1 FROM pg_roles runtime
-              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher', 'spitzli_mail', 'spitzli_reveal')
+              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher', 'spitzli_mail', 'spitzli_reveal', 'spitzli_operator_reveal')
                 AND runtime.rolname <> $1::name
                 AND pg_has_role(current_user, runtime.oid, 'MEMBER')
           )
@@ -141,7 +141,7 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
               AND row_security_active(to_regclass('public.plugin_event_subscriptions'))
             WHEN $1::name = 'spitzli_mail'
             THEN row_security_active(to_regclass('public.mail_delivery'))
-            WHEN $1::name = 'spitzli_reveal'
+            WHEN $1::name IN ('spitzli_reveal', 'spitzli_operator_reveal')
             THEN row_security_active(to_regclass('public.instance_secrets'))
             WHEN $1::name = 'spitzli_event_relay'
             THEN row_security_active(to_regclass('public.plugin_event_outbox'))

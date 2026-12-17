@@ -480,12 +480,15 @@ impl InstanceStore for PostgresStore {
                 field: Some("revealDatabase"),
             }
         })?;
-        let (principal, project) = {
-            let mut connection = self.pool.get().await.map_err(pool_error)?;
-            let tx = connection.transaction().await.map_err(sql_error)?;
-            self.instance_scope(&tx, actor, org, id, "instances.secrets.reveal")
-                .await?
-        };
+        // The authorizing transaction stays open until the reveal committed: it
+        // holds the project's IAM policy locks (iam_lock_project_policies), so
+        // a policy change revoking instances.secrets.reveal waits for this
+        // reveal or, if it committed first, fails the authorization here.
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, project) = self
+            .instance_scope(&tx, actor, org, id, "instances.secrets.reveal")
+            .await?;
         let plaintext = reveal
             .customer(
                 actor.actor(),
@@ -497,6 +500,7 @@ impl InstanceStore for PostgresStore {
                 request_id,
             )
             .await?;
+        drop(tx);
         tracing::info!(
             instance = id,
             organization = org,
@@ -751,6 +755,7 @@ impl OfferingStore for InstallationConfig {
     ) -> anyhow::Result<Activation> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
+        let (issuer, subject) = (staff.issuer().to_owned(), staff.subject().to_owned());
         super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let status: i32 = tx
             .query_one(
@@ -770,6 +775,8 @@ impl OfferingStore for InstallationConfig {
             offering,
             revision,
             ?activation,
+            staff_issuer = issuer,
+            staff_subject = subject,
             request_id,
             "offering revision activation"
         );
@@ -777,10 +784,27 @@ impl OfferingStore for InstallationConfig {
     }
 }
 
-/// Secret reveal under the dedicated `spitzli_reveal` login. Only this role may
-/// execute the reveal functions; the API and configuration roles cannot.
+/// Customer secret reveal under the dedicated `spitzli_reveal` login
+/// (`CLOUD_REVEAL_DSN`, api only). The role executes only
+/// `reveal_instance_secret`; a login that also holds another runtime role,
+/// such as `spitzli_operator_reveal`, is refused at startup.
 pub struct InstanceReveal {
     pool: Pool,
+}
+
+/// Operator break-glass reveal under the dedicated `spitzli_operator_reveal`
+/// login (`CLOUD_OPERATOR_REVEAL_DSN`, config-serve only). The role executes
+/// only `operator_reveal_instance_secret`.
+pub struct OperatorInstanceReveal {
+    pool: Pool,
+}
+
+impl OperatorInstanceReveal {
+    pub async fn open(dsn: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            pool: super::runtime_pool(dsn, "spitzli_operator_reveal").await?,
+        })
+    }
 }
 
 impl InstanceReveal {
@@ -839,7 +863,7 @@ impl InstanceReveal {
 }
 
 #[async_trait::async_trait]
-impl OperatorSecretReveal for InstanceReveal {
+impl OperatorSecretReveal for OperatorInstanceReveal {
     async fn reveal_instance_secret(
         &self,
         instance: i64,
