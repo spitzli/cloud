@@ -126,7 +126,9 @@ operator panel joins its new organization as owner on its first sign-in
 (only while `GET /v1/account/customer-setup` reports `invited`). A refused
 join, or a timeout or transport error on that read or the join, is logged and
 the sign-in continues with the workspace list.
-`/account` then offers **Einrichtung starten**, which orders the setup once
+`/account` then offers **Einrichtung starten** to the organization's owners
+and admins (the setup status reports the caller's `role`; other members see
+why instead of the button), which orders the setup once
 and opens the organization's instances; when Core refuses it (no active SaaS
 plan, an active plan that does not fit, the account no longer owns the
 organization, the invited slug is no longer free, the previous instance is

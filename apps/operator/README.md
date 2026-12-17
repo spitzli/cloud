@@ -243,44 +243,72 @@ invitation (`inviting_since`, `inviting_request`); a second attempt within two
 minutes answers 409 (busy). Only a definite result ends the claim: success or
 a refusal (`invalid`, `conflict`, `forbidden`, `rejected`, `unsupported`). An
 unknown outcome (`uncertain`, `unavailable`, a Core timeout of 30 s) answers
-502, keeps the claim and marks the invitation ambiguous; retry after two
-minutes.
+502 and keeps the claim; retry after two minutes. A claim that lapses without
+a result counts as ambiguous: the call may have created the organization.
 
 Core and the plugin validate the same way: names (company, given, family) of
 at most 100 bytes, an ASCII email of at most 200 bytes with a local part of at
-most 64 characters and a dotted domain, stored in lower case. The provider
-organization name `<name> · <slug>` must also pass the plugin's 200-character
-rule. The table checks repeat these rules.
+most 64 characters and a dotted domain, normalized to lower case, and no
+control characters in names. The provider organization name `<name> · <slug>`
+must also pass the plugin's 200-character rule. The table checks repeat these
+rules, the operator panel checks them before calling Core, and the raw account
+route applies them too (organization name at most 100 bytes). The shared
+boundary cases live in `tests/customer-invitation-limits.json` and are used by
+the Core unit test, the panel test and the sandbox evidence.
 
 **Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
-pending or invited invitation: the slug is free, the contact data is erased,
-the account is no longer admitted, and Core removes the provider organization
-through the plugin (`RemoveOrganizationAccount`). The plugin removes the whole
-organization, so Core first reads the invited account (`GetAccount`): if it
-verified its email, nothing is removed and Core answers 409 with
-`"code": "accountVerified"`. Staff then archive the organization or remove it
-deliberately (**Bewusst entfernen**, `DELETE …/{id}?confirm=verified-account`).
+pending or invited invitation in Core first, also while the identity provider
+is unavailable: the slug is free, the contact data is erased, the account is
+no longer admitted, and the provider removal is marked. Core then removes the
+provider organization through the plugin (`RemoveOrganizationAccount`).
+
+Before every removal (revoke, sweep, late invitation result, raw route) Core
+calls `CheckOrganizationAccountInvitations` and requires
+`removal_guard: true`; older plugins ignore `allow_verified_accounts` and may
+delete every account of the organization. Core also compares the
+invitation's provider instance and issuer with the configured plugin
+(`provider_changed`) and refuses while another Core organization that is not
+archived is linked to the provider organization (`linked_elsewhere`); these
+calls never happen then. The plugin decides about accounts, and Core sends
+`allow_verified_accounts: false` unless staff confirmed:
+
+| Plugin answer | Core |
+| --- | --- |
+| `FAILED_PRECONDITION`, `spitzli-reason: verified_account` | Held (`verified_account`, **Konto bestätigt**); code `accountVerified`. Only **Bewusst entfernen** (`DELETE …/{id}?confirm=verified-account`) sends `true`. |
+| `FAILED_PRECONDITION`, `spitzli-reason: foreign_account` | Held (`foreign_account`); code `foreignAccount`. No override, also not with a confirmation: resolve it manually in ZITADEL, then **Erneut prüfen**. |
+| no `removal_guard` | Held (`removal_unguarded`); code `removalUnguarded`, nothing called. Upgrade the plugin, then **Erneut prüfen**. |
+| `UNAVAILABLE`, `spitzli-reason: removal_read_unavailable` | Nothing written; retried after a backoff. |
+| `ABORTED`, or `UNAVAILABLE` without a reason | Uncertain; retried after a backoff, and the next "nothing there" waits for its recheck. |
+
+A held cleanup is never retried by the sweep; a staff retry (the same
+`DELETE`) lifts it once the plugin no longer refuses. The confirmation is
+audited (`verified_account_confirmed`) and stays until the removal succeeds,
+also across a blocked or failed attempt; the sweep then removes with it. A
+hold records an event only when it begins or changes.
 
 The answer is 200 once the removal is confirmed and 202 while it is pending
-(`cleanupPending`, `failure`). It stays pending after an uncertain or refused
-removal, while an invitation call may still run, when the configured plugin is
-not the one that invited (`provider_changed`), and after a first "nothing
-there": a provider that sees no organization although an invitation result
-exists or was ambiguous is only a snapshot, so Core confirms it once more five
-minutes later. A pending row shows **Bereinigung wiederholen** (the same
+(`cleanupPending`, `failure`, and `code` for a hold). Every "nothing there"
+(`removed: false`) is only a snapshot, whatever the invitation call answered
+(also after a conflict, a lapsed claim or a late success), so Core confirms it
+once more five minutes later (`cleanup_recheck_at`). A removal does not end
+the cleanup while an invitation call may still run (a claim younger than two
+minutes). A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
+at most one hour). A pending row shows **Bereinigung wiederholen** (the same
 request). A revoke while the invitation call still runs leaves the cleanup
-pending; when that call returns, Core removes its result again and answers
-409. A joined invitation is not revoked (409); once its organization is
-archived, **Beim Anbieter entfernen** removes the provider organization the
-same way.
+pending; when that call returns, Core keeps its provider reference, removes
+its result again and answers 409. A joined invitation is not revoked (409);
+once its organization is archived, **Beim Anbieter entfernen** removes the
+provider organization the same way. A confirmed removal (`providerRemoved` in
+the list) is not repeated: a later request answers 200 without a provider call.
 
 Invitations that are not joined within 30 days expire: the slug is free, the
 contact data erased and the provider removal pending. `config-serve` sweeps
-every 10 minutes (`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests):
-it expires lapsed invitations, logging `customer_invitations_expired` with the
-count and request ID, and repeats up to 20 due removals through the inviting
-plugin. An account that verified its email is held (`cleanup_hold`, shown as
-**Konto bestätigt**) until staff remove it deliberately.
+every 10 minutes (`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests),
+also without an identity connector: it expires lapsed invitations, logging
+`customer_invitations_expired` with the count and request ID, and repeats up
+to 20 due removals through the inviting plugin, the longest-waiting first.
+Database errors of the sweep are logged (`customer_invitation_expiry_failed`,
+`customer_invitation_cleanup_failed`).
 
 `customer_invitation_events` records invite, provider confirmation, join,
 start, revoke, cleanup, provider removal (`removed`, `remove_failed`), expiry
@@ -289,7 +317,8 @@ and every refusal with a fixed code (for example `provider_uncertain`,
 `start_no_saas_plan`), the actor (`staff` with issuer and subject, `account`
 with its principal, or `system` for the sweep) and the request ID. Refusals of
 a key that has no invitation (a taken slug) are recorded under the operation
-key. Identical consecutive refusals within ten minutes count on one row
+key. Identical consecutive refusals within ten minutes (same staff issuer and
+subject) count on one row
 (`repeats`, `last_at`, `last_request_id`). Logs carry a pseudonym of the staff
 subject, never the subject itself. The join's `identity_organization_link_audit` row names the invited
 account, not the inviting staff member. The raw routes
@@ -348,7 +377,6 @@ GRANT EXECUTE ON FUNCTION
   operator_read_customer_invitation(bigint),
   operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
   operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
-  operator_customer_invitation_verified(bigint,text,text,text),
   operator_customer_invitation_cleanups(text,text),
   operator_audit_identity_account(text,text,text,text,text,text,text,text,text),
   expire_customer_invitations(text)

@@ -633,7 +633,7 @@
       "delete": {
         "operationId": "revokeCustomerInvitation",
         "summary": "Revoke an invitation and remove its provider organization",
-        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Pending and invited invitations are revoked; revoked and expired ones repeat the removal; joined ones only once the organization is archived. An account that verified its email is removed only with confirm=verified-account.",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Pending and invited invitations are revoked in Core first; revoked and expired ones repeat a pending removal; joined ones only once the organization is archived; a confirmed removal is not repeated. Before every removal Core requires removal_guard from CheckOrganizationAccountInvitations. confirm=verified-account records an audited staff confirmation that lets the plugin remove a verified invitee; it stays until the removal succeeds and never overrides a foreign account.",
         "parameters": [
           {
             "name": "id",
@@ -668,7 +668,7 @@
             }
           },
           "202": {
-            "description": "Removal pending; the sweep repeats it.",
+            "description": "Revoked; the removal is pending (backoff, recheck, block) or held (code accountVerified, foreignAccount or removalUnguarded). The sweep repeats pending, never held removals.",
             "content": {
               "application/json": {
                 "schema": {
@@ -678,7 +678,7 @@
             }
           },
           "409": {
-            "description": "Joined and not archived, or the account verified its email (code accountVerified).",
+            "description": "Joined and the organization is not archived.",
             "content": {
               "application/json": {
                 "schema": {
@@ -686,12 +686,6 @@
                   "properties": {
                     "error": {
                       "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "enum": [
-                        "accountVerified"
-                      ]
                     }
                   },
                   "required": [
@@ -700,9 +694,6 @@
                 }
               }
             }
-          },
-          "502": {
-            "description": "The invited account could not be checked; nothing was removed."
           },
           "default": {
             "$ref": "#/components/responses/Failure"
@@ -864,6 +855,26 @@
           "cleanupHold": {
             "type": "boolean"
           },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "verified_account",
+              "foreign_account",
+              "removal_unguarded",
+              null
+            ]
+          },
+          "cleanupConfirmed": {
+            "type": "boolean",
+            "description": "Staff confirmed removing a verified invitee; kept until the removal succeeds."
+          },
+          "providerRemoved": {
+            "type": "boolean",
+            "description": "The provider removal was confirmed; it is not repeated."
+          },
           "organizationArchived": {
             "type": "boolean"
           },
@@ -926,7 +937,16 @@
               "string",
               "null"
             ],
-            "description": "Fixed provider failure code, or provider_changed."
+            "description": "Fixed failure code: provider_<code>, verified_account, foreign_account, removal_unguarded, provider_changed or linked_elsewhere."
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "accountVerified",
+              "foreignAccount",
+              "removalUnguarded"
+            ],
+            "description": "Present when the removal is held."
           }
         }
       }
