@@ -205,11 +205,16 @@ identity in the instance's secret log.
 Creating an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
 but gets 403 for these changes and for reveals, so every approval records the
-staff issuer and subject. A revision may not change the kind, secrecy or type
+staff issuer and subject; every activation also writes an `offering_events`
+row with the staff issuer, subject and request ID, and logs the staff subject.
+A revision may not change the kind, secrecy or type
 of an ID used by an earlier revision (409). A SaaS-mode revision must pin the
 active SaaS plan, and the config service needs `instance_secrets`; otherwise
 activation answers 409. Switching the SaaS plan away from that pin is refused
-the same way.
+the same way. Activating a SaaS-mode revision locks the SaaS control row, so an
+onboarding running at the same time either completes before the activation or
+waits for it and then creates the instance; each onboarding has exactly one
+owner (the instance or the legacy installation job).
 
 ### Break-glass step-up
 
@@ -217,20 +222,26 @@ A reveal also needs a fresh multi-factor login. The panel always signs staff
 in with `prompt=login` and `max_age=0`. It keeps the ID token of that login
 in a separate sealed cookie for 10 minutes and forwards it as
 `x-spitzli-step-up`. Core verifies the token against the issuer's keys. Its
-audience must be the operator client, `azp` (if present) that client, `sub`
-the staff subject of the access token, `auth_time` at most
-`step_up.max_age_seconds` old (default 600) and `amr` must contain one of
-`step_up.required_amr` (default `["mfa"]`). Missing claims fail closed with
-403 and `"code": "reauthenticate"`. The panel then offers **Erneut anmelden**,
-which returns to the instance after the new login. ZITADEL puts `auth_time`
-and `amr` only into ID tokens, not into access tokens or UserInfo.
+audience and `azp` must be the operator client (a token without `azp` is
+refused), `sub` the staff subject of the access token, `auth_time` at most
+`step_up.max_age_seconds` old (default and ceiling 600) and `amr` must contain
+one of `step_up.required_amr` (default `["mfa"]`). MFA cannot be waived:
+`required_amr` must name at least one multi-factor method (`mfa`, `otp`, `hwk`,
+`sms`, `fpt`, `face`, `iris`, `retina`, `vbm`), and Core refuses to start
+otherwise. Missing claims fail closed with 403 and `"code": "reauthenticate"`.
+The panel then offers **Erneut anmelden**, which returns to the instance after
+the new login. If a login that just happened is refused again, or the IdP
+returned no ID token or one larger than the panel can keep (about 5.6 KB,
+stored in two sealed cookies), the panel names the cause instead of offering
+another login. ZITADEL puts `auth_time` and `amr` only into ID tokens, not
+into access tokens or UserInfo.
 
 ```yaml
 operator_identity:
   # issuer, audience, client_id, userinfo_url, subjects as above
   step_up:
-    max_age_seconds: 600
-    required_amr: [mfa]   # [] only for an IdP without amr; auth_time still applies
+    max_age_seconds: 600  # 30 to 600
+    required_amr: [mfa]   # MFA methods only; never empty
 ```
 
 ### Database grants
@@ -246,15 +257,29 @@ GRANT EXECUTE ON FUNCTION
 TO your_config_service_role;
 ```
 
-Reveals run under a separate login in the `spitzli_reveal` role, created by
-migration 62. Only this role can execute `reveal_instance_secret` and
-`operator_reveal_instance_secret`; neither the API role nor the config role
-can. Set its DSN as `CLOUD_REVEAL_DSN` for both `api` and `config-serve`.
-Without it, reveal routes answer 503.
+Reveals run under two separate logins, in roles created by migration 62.
+`spitzli_reveal` executes only the customer `reveal_instance_secret`; set its
+login as `CLOUD_REVEAL_DSN` for `api`. `spitzli_operator_reveal` executes only
+`operator_reveal_instance_secret`; set its login as
+`CLOUD_OPERATOR_REVEAL_DSN` for `config-serve`. Neither the API role nor the
+config role can run either function. Each process refuses to start with a
+login that holds the other reveal role (or any other runtime role). Without
+its DSN, the process answers reveals with 503.
 
 ```sql
 CREATE ROLE spitzli_cloud_reveal LOGIN PASSWORD '...' IN ROLE spitzli_reveal;
+CREATE ROLE spitzli_cloud_operator_reveal LOGIN PASSWORD '...' IN ROLE spitzli_operator_reveal;
 ```
+
+A customer reveal keeps the transaction that authorized
+`instances.secrets.reveal` open until the reveal committed. That transaction
+holds the project's IAM policy locks, so a policy change revoking the
+permission either commits first (the reveal is refused) or waits for the
+reveal.
+
+The operator instance views also list instances whose project no longer sits
+in a workspace of their organization, flagged with `bound: false` and shown as
+**Zuordnung unterbrochen**. Customers, runners and reveals cannot reach them.
 
 The worker role keeps `claim_instance_job`, `finish_instance_job`,
 `instance_job_entries`, `instance_job_secrets`, `instance_job_artifact`,

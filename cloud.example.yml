@@ -108,9 +108,11 @@ event_queue:
 #   active: k1
 #   keys:
 #     k1: /run/secrets/instance-secret-key-k1
-# Secret reveals (customer and operator) run under a separate database login
-# in the spitzli_reveal role, set as CLOUD_REVEAL_DSN for the API and
-# config-serve. Without it, reveal routes answer 503.
+# Secret reveals run under separate database logins: the spitzli_reveal role
+# as CLOUD_REVEAL_DSN for the API (customer reveals) and the
+# spitzli_operator_reveal role as CLOUD_OPERATOR_REVEAL_DSN for config-serve
+# (operator reveals). Each process refuses the other's login. Without its DSN,
+# reveal routes answer 503.
 # Seconds before a requested instance deletion starts; the customer can cancel
 # until then. Default 86400 (24 hours), at most 2592000.
 # instance_delete_grace_seconds: 86400
