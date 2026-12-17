@@ -125,6 +125,7 @@ async fn customer_setup(tx: &Transaction<'_>) -> Result<CustomerSetup> {
 
 fn onboarding_conflict(status: i32) -> Option<Error> {
     let field = match status {
+        -3 => "invitation",
         -2 => "onboardingRecovery",
         -1 => "slug",
         0 => "operationKey",
@@ -252,6 +253,21 @@ impl OrganizationStore for PostgresStore {
         Ok(result)
     }
 
+    async fn account_organization_admitted(&self, issuer: &str, external_id: &str) -> Result<bool> {
+        self.pool
+            .get()
+            .await
+            .map_err(pool_error)?
+            .query_one(
+                "SELECT public.account_organization_admitted($1,$2)",
+                &[&issuer, &external_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)
+    }
+
     async fn customer_setup(&self, actor: &AccountActor) -> Result<CustomerSetup> {
         let mut client = self.pool.get().await.map_err(pool_error)?;
         let tx = client.transaction().await.map_err(sql_error)?;
@@ -272,6 +288,16 @@ impl OrganizationStore for PostgresStore {
             .and_then(normalized_email)
             .ok_or(FailureCode::Forbidden)?;
         let mut client = self.pool.get().await.map_err(pool_error)?;
+        // Read first: accounts without an open invitation reserve no IDs and take
+        // no onboarding lock; a joined or started invitation only reports its state.
+        {
+            let read = client.transaction().await.map_err(sql_error)?;
+            PostgresStore::bind_actor(&read, actor.actor(), ACTION, None).await?;
+            let setup = customer_setup(&read).await?;
+            if setup.state != "invited" {
+                return Ok(setup);
+            }
+        }
         let allocation = client.transaction().await.map_err(sql_error)?;
         let [principal, org, workspace, project] = snowflake::reserve(&allocation).await?;
         allocation.commit().await.map_err(sql_error)?;
@@ -279,14 +305,28 @@ impl OrganizationStore for PostgresStore {
         PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
         let row = tx
             .query_opt(
-                "SELECT * FROM public.join_customer_invitation($1,$2,$3,$4,$5,$6)",
-                &[&principal, &org, &workspace, &project, &email, &request_id],
+                "SELECT * FROM public.join_customer_invitation($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &principal,
+                    &org,
+                    &workspace,
+                    &project,
+                    &email,
+                    &actor.organization(),
+                    &request_id,
+                ],
             )
             .await
-            .map_err(sql_error)?
-            .ok_or(FailureCode::NotFound)?;
+            .map_err(sql_error)?;
+        let Some(row) = row else {
+            // An invitation that expired meanwhile is recorded as expired.
+            tx.commit().await.map_err(sql_error)?;
+            return Err(FailureCode::NotFound.into());
+        };
         let status: i32 = row.try_get(0).map_err(sql_error)?;
         if let Some(conflict) = onboarding_conflict(status) {
+            // Keep the refusal event; the refused join created nothing else.
+            tx.commit().await.map_err(sql_error)?;
             tracing::warn!(request_id, status, "customer invitation join refused");
             return Err(conflict);
         }
@@ -316,25 +356,32 @@ impl OrganizationStore for PostgresStore {
         )
         .await
         .map_err(sql_error)?;
-        let status: Option<i32> = tx
+        let status: i32 = tx
             .query_one("SELECT public.start_customer_setup($1)", &[&request_id])
             .await
             .map_err(sql_error)?
-            .try_get(0)
-            .map_err(sql_error)?;
-        if let Some(conflict) = onboarding_conflict(status.ok_or(FailureCode::NotFound)?) {
-            tracing::warn!(
-                request_id,
-                "customer setup refused: organization chain broken"
-            );
-            return Err(conflict);
+            .try_get::<_, Option<i32>>(0)
+            .map_err(sql_error)?
+            .ok_or(FailureCode::NotFound)?;
+        let refusal = match status {
+            -6 => Some(Error {
+                code: FailureCode::OfferingUnavailable,
+                field: Some("saasPlan"),
+            }),
+            _ => onboarding_conflict(status),
+        };
+        if let Some(refusal) = refusal {
+            // Keep the refusal event; nothing was ordered.
+            tx.commit().await.map_err(sql_error)?;
+            tracing::warn!(request_id, status, "customer setup refused");
+            return Err(refusal);
         }
         let setup = customer_setup(&tx).await?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(
             organization = setup.organization,
             request_id,
-            replay = (status == Some(2)),
+            replay = (status == 2),
             provisioning = setup.provisioning,
             "customer setup started"
         );

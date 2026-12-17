@@ -84,6 +84,30 @@ pub struct CustomerInviteRecord {
     pub subject: Option<String>,
 }
 
+/// The stored inputs of a customer invitation (contact data erased once revoked or expired).
+pub struct StoredInvitation {
+    pub key: String,
+    pub name: String,
+    pub slug: String,
+    pub email: Option<String>,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+    pub state: String,
+}
+
+pub struct AccountAudit<'a> {
+    pub request_id: &'a str,
+    pub instance: &'a str,
+    pub issuer: &'a str,
+    pub actor: &'a IdentityBinding<'a>,
+    /// `invite` or `remove`.
+    pub operation: &'static str,
+    pub key: &'a str,
+    /// `requested`, `applied` or `failed`.
+    pub outcome: &'static str,
+    pub external_id: Option<&'a str>,
+}
+
 #[async_trait::async_trait]
 pub trait IdentityOrganizationStore: Send + Sync {
     async fn begin_customer_invitation(
@@ -97,7 +121,25 @@ pub trait IdentityOrganizationStore: Send + Sync {
         external_id: &str,
         subject: &str,
     ) -> anyhow::Result<String>;
-    async fn customer_invitations(&self) -> anyhow::Result<serde_json::Value>;
+    /// `{items, next}`: 50 invitations, newest first, older than `before`.
+    async fn customer_invitations(&self, before: Option<i64>) -> anyhow::Result<serde_json::Value>;
+    async fn customer_invitation(&self, id: i64) -> anyhow::Result<Option<StoredInvitation>>;
+    /// Returns `missing`, `joined` (refused) or `revoked` with the invitation key.
+    async fn revoke_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<(String, Option<String>)>;
+    async fn customer_invitation_removed(
+        &self,
+        id: i64,
+        external_id: &str,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<()>;
+    /// Audit of the raw account invitation and removal routes.
+    async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
     async fn identity_organization_binding(
         &self,
         organization: i64,

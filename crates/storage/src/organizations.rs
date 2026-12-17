@@ -80,8 +80,12 @@ pub struct CustomerSetup {
 
 #[async_trait::async_trait]
 pub trait OrganizationStore: Send + Sync {
+    /// Whether accounts of this provider organization may use the account API:
+    /// the Core links it, or it holds an open or joined customer invitation.
+    async fn account_organization_admitted(&self, issuer: &str, external_id: &str) -> Result<bool>;
     async fn customer_setup(&self, actor: &AccountActor) -> Result<CustomerSetup>;
-    /// Makes the invited account owner of its new organization; idempotent.
+    /// Makes the invited account owner of its new organization once; later
+    /// calls only report the state.
     async fn join_customer_invitation(
         &self,
         actor: &AccountActor,

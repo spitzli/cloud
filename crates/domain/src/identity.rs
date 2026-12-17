@@ -55,6 +55,7 @@ impl<'a> IdentityBinding<'a> {
 pub struct AccountActor {
     actor: Actor,
     email: Option<String>,
+    organization: Option<String>,
 }
 
 impl AccountActor {
@@ -62,7 +63,18 @@ impl AccountActor {
         Self {
             actor,
             email: verified_email,
+            organization: None,
         }
+    }
+
+    /// The provider organization named by the profile's admission claim.
+    pub fn with_organization(mut self, organization: Option<String>) -> Self {
+        self.organization = organization;
+        self
+    }
+
+    pub fn organization(&self) -> Option<&str> {
+        self.organization.as_deref()
     }
     pub fn actor(&self) -> &Actor {
         &self.actor

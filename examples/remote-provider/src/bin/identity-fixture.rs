@@ -1,6 +1,7 @@
-//! Loopback identity plugin for customer invitation evidence. Each provisioning
-//! key maps to one organization and account; the first call for an email
-//! starting with `flaky` fails, so evidence can retry with the same key.
+//! Loopback identity plugin for customer invitation evidence. Each customer
+//! provisioning key maps to one organization and account; the first call for an
+//! email starting with `flaky` fails, so evidence can retry with the same key.
+//! Removal reports `removed` once per key.
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
@@ -10,12 +11,17 @@ use provider::identity::{CONTRACT, Call, Error, Grpc, Provider};
 use wire::identity::{
     Capabilities, DescribeRequest, Description, InviteOrganizationAccountRequest,
     OrganizationAccountInvitation, OrganizationAccountInvitationSupport,
+    OrganizationAccountRemoval, RemoveOrganizationAccountRequest,
 };
+
+/// Core's key space for customer invitations.
+const PREFIX: &str = "organization-invite-customer-";
 
 #[derive(Clone)]
 struct Invitations {
     issuer: String,
     failed: Arc<Mutex<HashSet<String>>>,
+    removed: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Provider for Invitations {
@@ -49,7 +55,7 @@ impl Provider for Invitations {
         Box::pin(async move {
             let key = input
                 .provisioning_key
-                .strip_prefix("organization-invite-")
+                .strip_prefix(PREFIX)
                 .ok_or(Error::Invalid)?
                 .to_owned();
             let first = self
@@ -66,6 +72,28 @@ impl Provider for Invitations {
             })
         })
     }
+
+    fn remove_organization_account(
+        &self,
+        input: RemoveOrganizationAccountRequest,
+    ) -> Call<'_, OrganizationAccountRemoval> {
+        Box::pin(async move {
+            let key = input
+                .provisioning_key
+                .strip_prefix(PREFIX)
+                .ok_or(Error::Invalid)?
+                .to_owned();
+            let removed = self
+                .removed
+                .lock()
+                .map_err(|_| Error::Unavailable)?
+                .insert(key.clone());
+            Ok(OrganizationAccountRemoval {
+                external_organization_id: format!("org-{key}"),
+                removed,
+            })
+        })
+    }
 }
 
 #[tokio::main]
@@ -79,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
         Invitations {
             issuer: std::env::var("PROVIDER_ISSUER")?,
             failed: Arc::default(),
+            removed: Arc::default(),
         },
         &std::env::var("PROVIDER_TOKEN")?,
     )?;

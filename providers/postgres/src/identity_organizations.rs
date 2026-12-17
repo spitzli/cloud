@@ -1,6 +1,7 @@
 pub(super) use spitzli_storage::identity_organizations::*;
 
 use super::installation_config::InstallationConfig;
+use crate::identity::IdentityBinding;
 
 #[async_trait::async_trait]
 impl IdentityOrganizationStore for InstallationConfig {
@@ -62,14 +63,105 @@ impl IdentityOrganizationStore for InstallationConfig {
             .try_get(0)?)
     }
 
-    async fn customer_invitations(&self) -> anyhow::Result<serde_json::Value> {
+    async fn customer_invitations(&self, before: Option<i64>) -> anyhow::Result<serde_json::Value> {
         Ok(self
             .pool
             .get()
             .await?
-            .query_one("SELECT public.operator_list_customer_invitations()", &[])
+            .query_one(
+                "SELECT public.operator_list_customer_invitations($1)",
+                &[&before],
+            )
             .await?
             .try_get(0)?)
+    }
+
+    async fn customer_invitation(&self, id: i64) -> anyhow::Result<Option<StoredInvitation>> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT * FROM public.operator_read_customer_invitation($1)",
+                &[&id],
+            )
+            .await?;
+        row.map(|row| {
+            Ok(StoredInvitation {
+                key: row.try_get(0)?,
+                name: row.try_get(1)?,
+                slug: row.try_get(2)?,
+                email: row.try_get(3)?,
+                given_name: row.try_get(4)?,
+                family_name: row.try_get(5)?,
+                state: row.try_get(6)?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn revoke_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<(String, Option<String>)> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT * FROM public.operator_revoke_customer_invitation($1,$2,$3,$4)",
+                &[&id, &request_id, &actor.issuer(), &actor.subject()],
+            )
+            .await?;
+        Ok((row.try_get(0)?, row.try_get(1)?))
+    }
+
+    async fn customer_invitation_removed(
+        &self,
+        id: i64,
+        external_id: &str,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+    ) -> anyhow::Result<()> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "SELECT public.operator_customer_invitation_removed($1,$2,$3,$4,$5)",
+                &[
+                    &id,
+                    &external_id,
+                    &request_id,
+                    &actor.issuer(),
+                    &actor.subject(),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "SELECT public.operator_audit_identity_account($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                &[
+                    &audit.request_id,
+                    &audit.instance,
+                    &audit.issuer,
+                    &audit.actor.issuer(),
+                    &audit.actor.subject(),
+                    &audit.operation,
+                    &audit.key,
+                    &audit.outcome,
+                    &audit.external_id,
+                ],
+            )
+            .await?;
+        Ok(())
     }
 
     async fn identity_organization_binding(
