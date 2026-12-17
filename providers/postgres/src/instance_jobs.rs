@@ -151,6 +151,18 @@ impl InstanceQueue {
             .try_get(0)?)
     }
 
+    /// Approved artifact of an apply job; `None` once the claim is lost.
+    pub async fn artifact(&self, job: i64, attempt: i32) -> anyhow::Result<Option<Vec<u8>>> {
+        let db = self.0.get().await?;
+        Ok(db
+            .query_one(
+                "SELECT public.instance_job_artifact($1,$2)",
+                &[&job, &attempt],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
     pub async fn consume(&self, job: i64, digest: &[u8; 32]) -> anyhow::Result<TokenStatus> {
         let db = self.0.get().await?;
         let row = db

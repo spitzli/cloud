@@ -60,6 +60,9 @@ export async function testInstanceWorker(ctx: Context) {
   const values = (call: Call, token = String(call.body.values_token), job = String(call.body.job)) =>
     fetch(`${new URL(String(call.body.values_url)).origin}/v2/jobs/${job}/values`,
       { headers: { authorization: `Bearer ${token}` } });
+  const artifact = (call: Call, token = String(call.body.values_token), job = String(call.body.job)) =>
+    fetch(`${new URL(String(call.body.values_url)).origin}/v2/jobs/${job}/artifact`,
+      { headers: { authorization: `Bearer ${token}` } });
 
   const settings = {
     saas_runners: { eu: { endpoint: runner.url.origin, token_file: 'runner.secret' } },
@@ -148,9 +151,17 @@ export async function testInstanceWorker(ctx: Context) {
   const saasJob = sql(`SELECT id FROM instance_jobs WHERE instance=${saas}`);
   sql(`UPDATE instance_jobs SET due_at=now()+interval '1 hour' WHERE instance=${saas}`);
 
-  // Apply generation 1: descriptor only, values once through the token, 202 progress keeps the lease.
+  // Apply generation 1: descriptor only, values once through the token, the
+  // artifact with the same token without consuming it, 202 progress keeps the lease.
   let delivered: Record<string, unknown> = {};
   script.push(async call => {
+    const before = await artifact(call);
+    assert.equal(before.status, 200, 'artifact before the values');
+    assert.equal(before.headers.get('cache-control'), 'no-store');
+    assert.equal(before.headers.get('content-type'), 'application/octet-stream');
+    const bytes = Buffer.from(await before.arrayBuffer());
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), call.body.deploy && asRecord(call.body.deploy).sha256);
+    assert.equal(bytes.toString('utf8'), bundle);
     const first = await values(call);
     assert.equal(first.status, 200);
     assert.equal(first.headers.get('cache-control'), 'no-store');
@@ -159,6 +170,10 @@ export async function testInstanceWorker(ctx: Context) {
     assert.equal((await values(call, String(call.body.values_token), saasJob)).status, 404, 'token of another job');
     assert.equal((await values(call, randomBytes(32).toString('hex'))).status, 404, 'unknown token');
     assert.equal((await values(call, 'not-a-token')).status, 401);
+    assert.equal((await artifact(call)).status, 200, 'artifact after the values');
+    assert.equal((await artifact(call, String(call.body.values_token), saasJob)).status, 404, 'artifact of another job');
+    assert.equal((await artifact(call, randomBytes(32).toString('hex'))).status, 404, 'artifact with an unknown token');
+    assert.equal((await artifact(call, 'not-a-token')).status, 401);
     return reply(202, { 'content-type': 'application/json' }, { progress: 'server' });
   });
   await work();

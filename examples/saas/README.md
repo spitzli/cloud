@@ -147,7 +147,7 @@ for a local deployment and replay using a disposable Alpine container.
 Dedicated instances (ADR 0009) use the same `saas_runners` bindings. The
 offering revision field `target.runner` selects the runner alias. Run the
 worker with `instance_secrets` configured and the restricted
-`CLOUD_WORKER_DSN`, after applying migrations through 63:
+`CLOUD_WORKER_DSN`, after applying migrations through 64:
 
 ```sh
 server --config cloud.yml instances-worker   # or --once for a single job
@@ -174,6 +174,14 @@ request is open. PostgreSQL stores only the token's SHA-256, bound to the
 job and claim attempt and valid for 5 minutes. A token works once. A
 repeated fetch returns 410. An expired, unknown or other-job token returns
 404. A later attempt sends a new token. Never persist or log the values.
+
+Fetch the approved plan artifact from the same origin with
+`GET /v2/jobs/<job>/artifact` and the same `values_token`. The worker
+returns the exact artifact bytes as `application/octet-stream` with
+`cache-control: no-store`. The token is not consumed: it works before or
+after the values fetch, as long as the PUT is open and the claim is held.
+Afterwards the endpoint returns 404, and 410 when the claim is lost. Verify
+the bytes against `deploy.sha256` before using them.
 
 | Answer | Effect |
 | --- | --- |

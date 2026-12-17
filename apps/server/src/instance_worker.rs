@@ -1,7 +1,8 @@
 //! Instance runner protocol v2 (ADR 0009). Claims instance jobs, resolves
 //! values in memory and delivers them once through a loopback values endpoint.
 //!
-//! The worker, not the API server, serves `GET /v2/jobs/<job>/values`: the
+//! The worker, not the API server, serves `GET /v2/jobs/<job>/values` and
+//! `GET /v2/jobs/<job>/artifact`: the
 //! resolved values exist only in this process for the duration of one runner
 //! request, the API role never reads job ciphertext, and the listener is
 //! loopback-only rather than a route on the reverse-proxied public API.
@@ -41,7 +42,15 @@ const RUNNER_PROGRESS: &[&str] = &[
     "storage_removal",
 ];
 
-type Pending = Arc<Mutex<HashMap<[u8; 32], (i64, BTreeMap<String, String>)>>>;
+/// A minted token's claim. Values are taken once; the artifact stays
+/// available with the same token while the runner request is open.
+struct Claim {
+    job: i64,
+    attempt: i32,
+    values: Option<BTreeMap<String, String>>,
+}
+
+type Pending = Arc<Mutex<HashMap<[u8; 32], Claim>>>;
 
 #[derive(Clone)]
 struct Values {
@@ -83,24 +92,32 @@ fn token_digest(token: &[u8]) -> [u8; 32] {
     Sha256::digest(token).into()
 }
 
-async fn serve_values(
-    State(state): State<Values>,
-    Path(job): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let Some(job) = job.parse::<i64>().ok().filter(|id| *id > 0) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Some(token) = headers
+/// Job ID and token digest of a values or artifact request.
+fn job_token(job: &str, headers: &HeaderMap) -> Result<(i64, [u8; 32]), StatusCode> {
+    let job = job
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .and_then(|value| hex::decode(value).ok())
         .filter(|token| token.len() == 32)
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok((job, token_digest(&token)))
+}
+
+async fn serve_values(
+    State(state): State<Values>,
+    Path(job): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (job, digest) = match job_token(&job, &headers) {
+        Ok(found) => found,
+        Err(status) => return status.into_response(),
     };
-    let digest = token_digest(&token);
     let status = match state.queue.consume(job, &digest).await {
         Ok(status) => status,
         Err(error) => {
@@ -109,11 +126,17 @@ async fn serve_values(
         }
     };
     let taken = (status == TokenStatus::Ok)
-        .then(|| state.pending.lock().ok()?.remove(&digest))
-        .flatten()
-        .filter(|(owner, _)| *owner == job);
+        .then(|| {
+            let mut pending = state.pending.lock().ok()?;
+            pending
+                .get_mut(&digest)
+                .filter(|claim| claim.job == job)?
+                .values
+                .take()
+        })
+        .flatten();
     match (status, taken) {
-        (TokenStatus::Ok, Some((_, values))) => {
+        (TokenStatus::Ok, Some(values)) => {
             tracing::info!(job, "instance values delivered");
             (
                 [(header::CACHE_CONTROL, "no-store")],
@@ -124,6 +147,45 @@ async fn serve_values(
         (TokenStatus::Invalid, _) => StatusCode::NOT_FOUND.into_response(),
         // Used, or no longer held by this worker after the runner request ended.
         _ => StatusCode::GONE.into_response(),
+    }
+}
+
+/// The approved plan artifact for the job's claim. The token is checked
+/// against the open runner request, not consumed, so a runner can fetch the
+/// artifact before or after its values.
+async fn serve_artifact(
+    State(state): State<Values>,
+    Path(job): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (job, digest) = match job_token(&job, &headers) {
+        Ok(found) => found,
+        Err(status) => return status.into_response(),
+    };
+    let attempt = state.pending.lock().ok().and_then(|pending| {
+        let claim = pending.get(&digest).filter(|claim| claim.job == job)?;
+        Some(claim.attempt)
+    });
+    let Some(attempt) = attempt else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match state.queue.artifact(job, attempt).await {
+        Ok(Some(bytes)) => {
+            tracing::info!(job, "instance artifact delivered");
+            (
+                [
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::CONTENT_TYPE, "application/octet-stream"),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Ok(None) => StatusCode::GONE.into_response(),
+        Err(error) => {
+            tracing::error!(job, error = %error, "instance artifact read failed");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
     }
 }
 
@@ -235,7 +297,14 @@ impl Worker {
             self.pending
                 .lock()
                 .map_err(|_| anyhow::anyhow!("values lock poisoned"))?
-                .insert(hash, (job.job, values));
+                .insert(
+                    hash,
+                    Claim {
+                        job: job.job,
+                        attempt: job.attempt,
+                        values: Some(values),
+                    },
+                );
             digest = Some(hash);
             body["values_url"] =
                 format!("{}/v2/jobs/{}/values", self.values_origin, job.job).into();
@@ -352,6 +421,7 @@ pub async fn run(config: crate::config::Config, once: bool) -> anyhow::Result<()
     let values_origin = format!("http://{}", listener.local_addr()?);
     let app = Router::new()
         .route("/v2/jobs/{job}/values", get(serve_values))
+        .route("/v2/jobs/{job}/artifact", get(serve_artifact))
         .with_state(Values {
             queue: queue.clone(),
             pending: pending.clone(),
