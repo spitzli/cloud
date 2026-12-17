@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-orange" />
-  <img alt="Core: AGPL-3.0" src="https://img.shields.io/badge/core-AGPL--3.0-blue" />
-  <img alt="SDKs and contracts: Apache-2.0" src="https://img.shields.io/badge/SDKs%20%26%20contracts-Apache--2.0-green" />
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.98-b7410e?logo=rust" />
-  <img alt="Plugins" src="https://img.shields.io/badge/plugins-cloud--plugin-7c3aed" />
+  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-2dd4bf?style=flat-square&labelColor=1a1a20" />
+  <img alt="Core: AGPL-3.0" src="https://img.shields.io/badge/core-AGPL--3.0-2dd4bf?style=flat-square&labelColor=1a1a20" />
+  <img alt="SDKs and contracts: Apache-2.0" src="https://img.shields.io/badge/SDKs%20%26%20contracts-Apache--2.0-2dd4bf?style=flat-square&labelColor=1a1a20" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.98-2dd4bf?style=flat-square&logo=rust&labelColor=1a1a20" />
+  <a href="https://github.com/cloud-plugin"><img alt="Plugins" src="https://img.shields.io/badge/plugins-cloud--plugin-2dd4bf?style=flat-square&labelColor=1a1a20" /></a>
 </p>
 
 # Spitzli Cloud
 
-**The open-source, self-hosted cloud you build out of plugins.**
+**One control plane. Your cloud.** The open-source, self-hosted cloud you build out of plugins.
 
 Spitzli Cloud is a control plane written in Rust. It gives you what you
 know from Vercel or Railway: workspaces, projects, deployments, domains,
