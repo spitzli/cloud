@@ -53,6 +53,8 @@ function roleDefinition(form: FormData): { name: string; permissions: string[] }
 const failureCopy: Record<string, string> = {
   saasPlan: "Für diese Installation ist noch kein SaaS-Angebot aktiv. Der Betreiber muss es zuerst freischalten; versuche es danach erneut.",
   onboardingRecovery: "Dein Konto ist nicht mehr Inhaber oder Admin dieser Organisation. Wende dich an den Betreiber.",
+  slug: "Die reservierte Adresse dieser Einladung ist nicht mehr frei. Wende dich an den Betreiber.",
+  instanceDeleting: "Die bisherige Instanz wird gerade gelöscht. Versuche es nach Abschluss der Löschung erneut.",
 };
 
 function routeId(value: string | undefined): string {

@@ -7,8 +7,11 @@ import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
 
 // setup: the account's customer-setup state (404 none); join: the join answer. A refused join
-// (409, 500) never blocks the sign-in, and only an "invited" account calls join at all.
+// (409, 500) or a transport failure ("reject": the fetch promise rejects, as on a timeout) never
+// blocks the sign-in, and only an "invited" account calls join at all.
 test.each([
+  { setup: "reject", join: 200, joins: false },
+  { setup: "invited", join: "reject", joins: true },
   { setup: 404, join: 404, joins: false },
   { setup: "invited", join: 200, joins: true },
   { setup: "invited", join: 409, joins: true },
@@ -35,9 +38,13 @@ test.each([
       calls.push(`${init?.method ?? "GET"} ${url}`);
       if (url.endsWith("/personal-workspace")) return Promise.resolve(new Response(null, { status: 404 }));
       if (url.endsWith("/customer-setup")) {
+        if (setup === "reject") return Promise.reject(new DOMException("deadline", "TimeoutError"));
         return Promise.resolve(setup === 404 ? new Response(null, { status: 404 }) : Response.json({ name: "N", slug: "n", state: setup }));
       }
-      if (url.endsWith("/customer-setup/join")) return Promise.resolve(Response.json({}, { status: joinStatus }));
+      if (url.endsWith("/customer-setup/join")) {
+        if (joinStatus === "reject") return Promise.reject(new TypeError("connection refused"));
+        return Promise.resolve(Response.json({}, { status: joinStatus }));
+      }
       return Promise.resolve(Response.json({ items: [] }));
     };
     const console = createConsole(config, fetcher);

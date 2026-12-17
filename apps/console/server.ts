@@ -293,14 +293,20 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
   async function signInAccount(token: AccountSession): Promise<Response> {
     const personal = await core(token, "/v1/account/personal-workspace", "POST");
     if (personal.status !== 404) return personal;
-    const setup = await core(token, "/v1/account/customer-setup");
-    const state = setup.ok ? (await setup.json().catch(() => ({})) as { state?: string }).state : undefined;
-    if (state === "invited") {
-      const joined = await core(token, "/v1/account/customer-setup/join", "POST");
-      if (!joined.ok) {
-        console.warn(JSON.stringify({ event: "customer_invitation_join_refused", status: joined.status,
-          request_id: joined.headers.get("x-request-id") }));
+    // A customer join is best effort: no Core answer, refusal or timeout may block sign-in.
+    try {
+      const setup = await core(token, "/v1/account/customer-setup");
+      const state = setup.ok ? (await setup.json().catch(() => ({})) as { state?: string }).state : undefined;
+      if (state === "invited") {
+        const joined = await core(token, "/v1/account/customer-setup/join", "POST");
+        if (!joined.ok) {
+          console.warn(JSON.stringify({ event: "customer_invitation_join_refused", status: joined.status,
+            request_id: joined.headers.get("x-request-id") }));
+        }
       }
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "customer_invitation_join_unavailable",
+        error: error instanceof Error ? error.name : "unknown" }));
     }
     return core(token, "/v1/account/workspaces");
   }
