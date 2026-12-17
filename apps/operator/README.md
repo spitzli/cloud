@@ -202,16 +202,74 @@ secret event trail. A secret whose field policy is `reveal_with_reason` can
 be shown once a reason is entered; the customer sees the reason and the staff
 identity in the instance's secret log.
 
-Grant the config database role the operator functions:
+Creating an offering, adding a revision and activating one need a named staff
+identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
+but gets 403 for these changes and for reveals, so every approval records the
+staff issuer and subject. A revision may not change the kind, secrecy or type
+of an ID used by an earlier revision (409). A SaaS-mode revision must pin the
+active SaaS plan, and the config service needs `instance_secrets`; otherwise
+activation answers 409. Switching the SaaS plan away from that pin is refused
+the same way.
+
+### Break-glass step-up
+
+A reveal also needs a fresh multi-factor login. The panel always signs staff
+in with `prompt=login` and `max_age=0`. It keeps the ID token of that login
+in a separate sealed cookie for 10 minutes and forwards it as
+`x-spitzli-step-up`. Core verifies the token against the issuer's keys. Its
+audience must be the operator client, `azp` (if present) that client, `sub`
+the staff subject of the access token, `auth_time` at most
+`step_up.max_age_seconds` old (default 600) and `amr` must contain one of
+`step_up.required_amr` (default `["mfa"]`). Missing claims fail closed with
+403 and `"code": "reauthenticate"`. The panel then offers **Erneut anmelden**,
+which returns to the instance after the new login. ZITADEL puts `auth_time`
+and `amr` only into ID tokens, not into access tokens or UserInfo.
+
+```yaml
+operator_identity:
+  # issuer, audience, client_id, userinfo_url, subjects as above
+  step_up:
+    max_age_seconds: 600
+    required_amr: [mfa]   # [] only for an IdP without amr; auth_time still applies
+```
+
+### Database grants
+
+Grant the config database role the operator catalog and views:
 
 ```sql
 GRANT EXECUTE ON FUNCTION
   operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
-  operator_add_offering_revision(bigint,jsonb,text), operator_activate_offering_revision(bigint,integer,text),
-  operator_reveal_instance_secret(bigint,text,text,text),
+  operator_add_offering_revision(bigint,jsonb,text),
+  operator_activate_offering_revision(bigint,integer,text,boolean),
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint)
 TO your_config_service_role;
 ```
+
+Reveals run under a separate login in the `spitzli_reveal` role, created by
+migration 62. Only this role can execute `reveal_instance_secret` and
+`operator_reveal_instance_secret`; neither the API role nor the config role
+can. Set its DSN as `CLOUD_REVEAL_DSN` for both `api` and `config-serve`.
+Without it, reveal routes answer 503.
+
+```sql
+CREATE ROLE spitzli_cloud_reveal LOGIN PASSWORD '...' IN ROLE spitzli_reveal;
+```
+
+The worker role keeps `claim_instance_job`, `finish_instance_job`,
+`instance_job_entries`, `instance_job_secrets`, `instance_job_artifact`,
+`store_instance_generated`, `mint_instance_job_token` and
+`consume_instance_job_token` (migrations 63 and 64). None of the runtime
+roles hold table privileges on the offering and instance tables; internal
+helpers such as `write_instance_entries`, `enqueue_instance_job` and
+`next_cloud_id` are not executable by them. `just test-instances` asserts
+these grants.
+
+Deferred: encrypting values to a public key held only by the reveal and
+worker paths (HPKE), so the API process never holds the decryption key;
+background re-encryption after a key rotation; per-organization instance
+quotas; adding the instance address domain to the Public Suffix List; and
+zeroizing plaintext buffers.
 
 Run `just test-instances` for the API, tenant isolation and the Chromium
 flows of the Console and the operator panel.

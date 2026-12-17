@@ -124,15 +124,19 @@ the return to Console with the selected provider.
 ## Organization instances
 
 `/account/organizations/{org}/instances` lists the organization's instances.
-Members create an instance from an active catalog offering; the form is built
-from the offering specification. Secret fields are write-only. The detail page
+Owners and admins create an instance from an active catalog offering; the form
+is built from the offering specification and carries its revision, so Core
+answers 412 when the offering changed meanwhile. Secret fields are write-only.
+Mutations return only a receipt (ID, state, generation); the Console reloads
+the instance afterwards. The detail page
 `/account/organizations/{org}/instances/{instance}` shows status, generation
 and progress and reloads itself while the instance is provisioning,
 reconciling or deleting. Owners and admins change editable values, reveal a
 secret if its field policy allows it (`org_admin_once` shows the value once)
 and regenerate generated values. The secret log lists every write, reveal and
 regeneration, including operator reveals with their reason. Deletion requires
-the instance's short name. Specification version 1 has no field labels, so the
+the instance's short name and starts after a grace period (24 hours by
+default); until then owners and admins can cancel it. Specification version 1 has no field labels, so the
 Console shows field IDs. Tools are listed as not yet available.
 
 ## GitHub repository verification

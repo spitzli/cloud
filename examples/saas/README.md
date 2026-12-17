@@ -199,3 +199,28 @@ attempt holds a 90-second lease and a 30-second request deadline. Each
 instance has at most one leased job. Logs carry `request_id`, `instance`,
 `job`, `generation` and `attempt`. Run `just test-instance-worker` for the
 fake-runner evidence.
+
+The attempt number is the job's fencing token: `finish_instance_job` only
+records a result for the current attempt while its lease is live. A delete
+job becomes claimable at `delete_after` (request time plus
+`instance_delete_grace_seconds`, default 24 hours) and never while another
+job of the instance holds a lease. Until then the customer can cancel the
+deletion. Reveals are refused while an instance is deleting. When the runner
+confirms the deletion, Core removes the instance's values and ciphertext and
+keeps its secret event trail.
+
+With an active SaaS-mode offering, an accepted onboarding creates only the
+provisioning instance. The legacy `saas_installations` job is not queued. The
+worker generates the instance's missing generated values on its first apply.
+
+### Database grants
+
+| Role | Functions |
+| --- | --- |
+| `spitzli_api` | `instance_offering`, `instance_projects`, `instance_project`, `list_instances`, `read_instance`, `lock_instance`, `create_instance`, `change_instance`, `delete_instance`, `cancel_instance_delete`, `list_instance_secret_events`, `list_catalog_offerings` |
+| `spitzli_reveal` | `reveal_instance_secret`, `operator_reveal_instance_secret` (login set as `CLOUD_REVEAL_DSN`) |
+| `spitzli_worker` | `claim_instance_job`, `finish_instance_job`, `instance_job_entries`, `instance_job_secrets`, `instance_job_artifact`, `store_instance_generated`, `mint_instance_job_token`, `consume_instance_job_token` |
+| config role | the operator functions listed in [apps/operator/README.md](../../apps/operator/README.md) |
+
+Migrations grant the first three. The config role is granted at
+provisioning. No runtime role holds table privileges on these tables.
