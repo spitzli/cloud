@@ -4,6 +4,74 @@ use super::installation_config::InstallationConfig;
 
 #[async_trait::async_trait]
 impl IdentityOrganizationStore for InstallationConfig {
+    async fn begin_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+    ) -> anyhow::Result<CustomerInviteRecord> {
+        let row = self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT * FROM public.operator_begin_customer_invitation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                &[
+                    &invite.key,
+                    &invite.name,
+                    &invite.slug,
+                    &invite.email,
+                    &invite.given_name,
+                    &invite.family_name,
+                    &invite.instance,
+                    &invite.issuer,
+                    &invite.request_id,
+                    &invite.actor.issuer(),
+                    &invite.actor.subject(),
+                ],
+            )
+            .await?;
+        Ok(CustomerInviteRecord {
+            status: row.try_get(0)?,
+            id: row.try_get(1)?,
+            external_id: row.try_get(2)?,
+            subject: row.try_get(3)?,
+        })
+    }
+
+    async fn finish_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+        external_id: &str,
+        subject: &str,
+    ) -> anyhow::Result<String> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_finish_customer_invitation($1,$2,$3,$4,$5,$6)",
+                &[
+                    &invite.key,
+                    &external_id,
+                    &subject,
+                    &invite.request_id,
+                    &invite.actor.issuer(),
+                    &invite.actor.subject(),
+                ],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn customer_invitations(&self) -> anyhow::Result<serde_json::Value> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.operator_list_customer_invitations()", &[])
+            .await?
+            .try_get(0)?)
+    }
+
     async fn identity_organization_binding(
         &self,
         organization: i64,

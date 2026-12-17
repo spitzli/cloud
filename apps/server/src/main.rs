@@ -974,6 +974,13 @@ async fn run() -> anyhow::Result<()> {
                     config.saas_plan.as_ref().map(|plan| plan.spec.pin()),
                 ));
             }
+            if identity.accounts_enabled() && config.organization_only {
+                router = router.merge(server::transport::organization_onboarding::customer_router(
+                    store.clone(),
+                    identity.clone(),
+                    config.saas_plan.as_ref().map(|plan| plan.spec.pin()),
+                ));
+            }
             if identity.accounts_enabled() {
                 router = router
                     .merge(

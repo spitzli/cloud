@@ -62,8 +62,42 @@ pub enum BindingResult<'a> {
     Unknown,
 }
 
+/// An operator invitation of a customer company through the identity plugin.
+pub struct CustomerInvite<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub slug: &'a str,
+    pub email: &'a str,
+    pub given_name: &'a str,
+    pub family_name: &'a str,
+    pub instance: &'a str,
+    pub issuer: &'a str,
+    pub request_id: &'a str,
+    pub actor: &'a IdentityBinding<'a>,
+}
+
+/// `status` is `pending` (call the provider), a recorded state (replay), `slug` or `conflict`.
+pub struct CustomerInviteRecord {
+    pub status: String,
+    pub id: Option<i64>,
+    pub external_id: Option<String>,
+    pub subject: Option<String>,
+}
+
 #[async_trait::async_trait]
 pub trait IdentityOrganizationStore: Send + Sync {
+    async fn begin_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+    ) -> anyhow::Result<CustomerInviteRecord>;
+    /// Returns the recorded state, `conflict` or `missing`.
+    async fn finish_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+        external_id: &str,
+        subject: &str,
+    ) -> anyhow::Result<String>;
+    async fn customer_invitations(&self) -> anyhow::Result<serde_json::Value>;
     async fn identity_organization_binding(
         &self,
         organization: i64,

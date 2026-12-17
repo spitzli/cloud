@@ -64,8 +64,36 @@ pub struct OnboardedOrganization {
     pub project: String,
 }
 
+/// The verified account's operator invitation: `invited`, `joined` or `started`.
+#[derive(Serialize)]
+pub struct CustomerSetup {
+    pub name: String,
+    pub slug: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provisioning: Option<String>,
+}
+
 #[async_trait::async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn customer_setup(&self, actor: &AccountActor) -> Result<CustomerSetup>;
+    /// Makes the invited account owner of its new organization; idempotent.
+    async fn join_customer_invitation(
+        &self,
+        actor: &AccountActor,
+        request_id: &str,
+    ) -> Result<CustomerSetup>;
+    /// Orders the SaaS setup of the joined organization once; idempotent.
+    async fn start_customer_setup(
+        &self,
+        actor: &AccountActor,
+        saas_plan: Option<&str>,
+        request_id: &str,
+    ) -> Result<CustomerSetup>;
     async fn onboard_organization(
         &self,
         actor: &AccountActor,

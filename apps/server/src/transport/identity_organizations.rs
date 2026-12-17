@@ -28,8 +28,8 @@ use super::{
 use crate::{
     identity::IdentityBinding,
     storage::identity_organizations::{
-        BindingDecision, BindingIntent, BindingResult, BindingWrite, OrganizationArchive,
-        OrganizationBinding, PendingOrganization,
+        BindingDecision, BindingIntent, BindingResult, BindingWrite, CustomerInvite,
+        OrganizationArchive, OrganizationBinding, PendingOrganization,
     },
 };
 
@@ -231,6 +231,12 @@ pub(super) fn router() -> Router<Admin> {
             axum::routing::delete(remove_account),
         )
         .route(
+            "/v1/operator/customer-invitations",
+            get(customer_invitations)
+                .post(invite_customer)
+                .layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/v1/operator/identity-organizations/{organization}",
             get(binding).put(bind).delete(detach),
         )
@@ -330,6 +336,150 @@ async fn invite_account(
             "subject": invitation.subject,
         })),
         Err(error) => provider_error(error),
+    };
+    Ok(with_correlation(response, &request_id))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InviteCustomer {
+    operation_key: String,
+    name: String,
+    slug: String,
+    email: String,
+    given_name: String,
+    family_name: String,
+}
+
+async fn customer_invitations(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, _) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    let items = admin
+        .settings
+        .customer_invitations()
+        .await
+        .map_err(log_database_error)?;
+    Ok(directory_response(json!({ "items": items })))
+}
+
+/// Invites a customer company: provider organization and first account now,
+/// Core organization at the account's first sign-in, SaaS instance at its start.
+/// Retries reuse `operationKey`; the provider call is idempotent per key.
+async fn invite_customer(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Json(input): Json<InviteCustomer>,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    invitation_key(&input.operation_key)?;
+    let email = input.email.trim().to_ascii_lowercase();
+    let (name, given_name, family_name) = (
+        input.name.trim(),
+        input.given_name.trim(),
+        input.family_name.trim(),
+    );
+    if ![name, given_name, family_name]
+        .iter()
+        .all(|value| valid_text(value, 100))
+        || !valid_text(&email, 254)
+        || !valid_text(&input.slug, 40)
+    {
+        return Err(reply(
+            StatusCode::BAD_REQUEST,
+            "invalid customer invitation",
+        ));
+    }
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
+    let invite = CustomerInvite {
+        key: &input.operation_key,
+        name,
+        slug: &input.slug,
+        email: &email,
+        given_name,
+        family_name,
+        instance: &connector.instance,
+        issuer: &connector.issuer,
+        request_id: &request_id,
+        actor: &actor,
+    };
+    let record = admin
+        .settings
+        .begin_customer_invitation(&invite)
+        .await
+        .map_err(log_database_error)?;
+    let outcome = match record.status.as_str() {
+        "pending" => {
+            let result = connector
+                .provider
+                .invite_organization_account(InviteOrganizationAccountRequest {
+                    provisioning_key: format!("organization-invite-{}", input.operation_key),
+                    organization_name: format!("{name} · {}", input.slug),
+                    email: email.clone(),
+                    given_name: given_name.to_owned(),
+                    family_name: family_name.to_owned(),
+                    context: Some(RequestContext {
+                        request_id: request_id.clone(),
+                    }),
+                    send_invitation: true,
+                })
+                .await;
+            match result {
+                Ok(invitation) => admin
+                    .settings
+                    .finish_customer_invitation(
+                        &invite,
+                        &invitation.external_organization_id,
+                        &invitation.subject,
+                    )
+                    .await
+                    .map_err(log_database_error)
+                    .map(|state| (state, Some(invitation.external_organization_id))),
+                Err(error) => Err(provider_error(error)),
+            }
+        }
+        "slug" => Err(reply(
+            StatusCode::CONFLICT,
+            "slug is reserved or already taken",
+        )),
+        "conflict" => Err(reply(
+            StatusCode::CONFLICT,
+            "operation key was used with other inputs",
+        )),
+        _ => Ok((record.status.clone(), record.external_id.clone())),
+    };
+    let outcome = outcome.and_then(|(state, external)| match state.as_str() {
+        "invited" | "joined" | "started" => Ok((state, external)),
+        _ => Err(reply(
+            StatusCode::CONFLICT,
+            "identity organization or account is bound elsewhere",
+        )),
+    });
+    tracing::info!(
+        request_id,
+        staff_subject = actor.subject(),
+        provider_instance = connector.instance,
+        invitation = record.id,
+        recorded = record.status.as_str(),
+        state = outcome.as_ref().ok().map(|(state, _)| state.as_str()),
+        "customer invitation requested"
+    );
+    let response = match outcome {
+        Ok((state, external)) => directory_response(json!({
+            "id": record.id.map(|id| id.to_string()),
+            "slug": input.slug,
+            "state": state,
+            "organizationId": external,
+        })),
+        Err(response) => response,
     };
     Ok(with_correlation(response, &request_id))
 }
