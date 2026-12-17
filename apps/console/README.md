@@ -151,8 +151,10 @@ reconciling or deleting. Owners and admins change editable values, reveal a
 secret if its field policy allows it (`org_admin_once` shows the value once)
 and regenerate generated values. The secret log lists every write, reveal and
 regeneration, including operator reveals with their reason. Deletion requires
-the instance's short name and starts after a grace period (24 hours by
-default); until then owners and admins can cancel it. Specification version 1 has no field labels, so the
+the instance's short name. The dialog shows the grace period from the
+instance's offering revision or the installation default (normally 24 hours).
+Owners and admins can cancel until the displayed UTC deadline. Immediate
+deletion has no cancellation window. Specification version 1 has no field labels, so the
 Console shows field IDs. Other tools are listed as not yet available.
 
 Instances of a customer-run offering with the `database-viewer` tool show

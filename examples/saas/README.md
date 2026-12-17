@@ -214,6 +214,7 @@ ciphertext in one snapshot. Runner answers are read with a hard 4 KiB cap
 while streaming.
 
 A delete job becomes claimable at `delete_after` (request time plus
+the instance revision's `lifecycle.delete_grace` in seconds, falling back to
 `instance_delete_grace_seconds`, default 24 hours), never while another job
 of the instance holds a lease, and not while an apply may still run at the
 runner: an apply that ended without a final answer (`202` progress,
