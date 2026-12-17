@@ -17,10 +17,16 @@ type Instance = {
 type Receipt = { id: string; state: string; desiredGeneration: number };
 type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
 type SecretEvent = { id: string; field: string; action: string; actor?: string; operator: boolean; reason?: string; requestId: string; at: number };
+type ViewerGrant = { id: string; principal?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; createdAt: number };
+type ViewerEvent = { id: string; action: string; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId: string; at: number };
+/** Database viewer (ADR 0010): never offered by SaaS-mode offerings. */
+type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerGrant[]; events: ViewerEvent[] };
 
 const API = "/v1/account/organizations";
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
 const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
+const DATABASE_VIEWER = "database-viewer";
+const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", open: "Geöffnet" };
 
 class Problem extends Error {
   constructor(readonly response: Response) {
@@ -98,6 +104,24 @@ function eventRows(events: SecretEvent[]): string {
   }</tbody></table></div>`;
 }
 
+function viewerSection(viewer: Viewer | undefined, path: string, manage: boolean, open: boolean): string {
+  if (!viewer) return "";
+  const who = (item: { operator: boolean; staffSubject?: string | null; reason?: string | null; actor?: string | null; principal?: string | null }) => item.operator
+    ? `Betreiber <code>${e(item.staffSubject ?? "")}</code> · Grund: ${e(item.reason ?? "")}`
+    : item.actor ?? item.principal ? `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>` : "System";
+  const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} · seit ${e(date(grant.createdAt))}${manage
+    ? ` <form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">Widerrufen</button></form>` : ""}</li>`).join("")}</ul>` : "<p>Keine offenen Zugriffe.</p>";
+  const events = viewer.events.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+    viewer.events.map(event => `<tr><td>${e(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
+  const access = manage ? `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
+    <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>` : "";
+  return `<section><h2>Datenbank-Viewer</h2>
+    <p class="notice">Nur lesend. Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Jeder Zugriff wird protokolliert.</p>
+    ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">Datenbank öffnen</button></form>` : `<p class="notice">Der Viewer ist verfügbar, sobald die Instanz bereit ist.</p>`}
+    <h3>Betreiberzugriff</h3><p>${viewer.operatorAccess ? "Erlaubt: Betreiber können mit Begründung zugreifen." : "Nicht erlaubt: Betreiber haben keinen Zugriff auf diese Datenbank."}</p>${access}
+    <h3>Offene Zugriffe</h3>${grants}<h3>Viewer-Protokoll</h3>${events}</section>`;
+}
+
 function link(address: string): string {
   return `<a href="https://${e(address)}" rel="noopener noreferrer">${e(address)}</a>`;
 }
@@ -135,7 +159,7 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
   return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section>${picker}</section>${form}</div>`);
 }
 
-function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams): Response {
+function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams, viewer?: Viewer): Response {
   const path = `${base}/${instance.id}`;
   const manage = org.role === "owner" || org.role === "admin";
   const open = instance.state !== "deleting" && instance.state !== "deleted";
@@ -170,7 +194,8 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
       manage && open && item.generated ? `<details><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
   }).join("")}</section>` : "";
   const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
-  const tools = instance.spec.tools?.length ? `<section><h2>Werkzeuge</h2><ul>${instance.spec.tools.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul><p class="notice">Werkzeuge öffnen sich später auf einer eigenen Adresse mit kurzlebigem Zugang.</p></section>` : "";
+  const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
+  const tools = viewerSection(viewer, path, manage, open) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
   const cancel = manage && instance.state === "deleting" ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Karenzzeit kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
   const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Die Löschung beginnt nach einer Karenzzeit und kann bis dahin abgebrochen werden. Danach werden alle Daten und Geheimnisse der Instanz entfernt; das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
@@ -232,7 +257,9 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
           read<Detail>(`${api}/${rest[0]}`),
           read<Page<SecretEvent>>(`${api}/${rest[0]}/secret-events` + (after ? `?after=${after}` : "")),
         ]);
-        return detailView(organization, detail, events, base, url.searchParams);
+        const viewer = detail.spec.tools?.some(tool => tool.id === DATABASE_VIEWER)
+          ? await read<Viewer>(`${api}/${rest[0]}/viewer`) : undefined;
+        return detailView(organization, detail, events, base, url.searchParams, viewer);
       }
       return fail(404, true);
     }
@@ -267,6 +294,21 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
     }
     if (rest.length === 2 && rest[1] === "delete") {
       await call(path, "DELETE", { confirm: text("confirm", 40) }, "Die Instanz wird bereits gelöscht.");
+      return go(back);
+    }
+    if (rest.length === 3 && rest[1] === "viewer" && rest[2] === "open") {
+      // Top-level navigation to the view origin; never a frame on the Console origin.
+      const ticket = await (await call(`${path}/viewer/ticket`, "POST", {}, "Die Instanz bietet gerade keinen Datenbank-Viewer.")).json() as { url?: unknown };
+      return typeof ticket.url === "string" && ticket.url.startsWith("https://") ? go(ticket.url) : fail(503, true);
+    }
+    if (rest.length === 3 && rest[1] === "viewer" && rest[2] === "operator-access") {
+      const allowed = text("allowed", 5);
+      if (allowed !== "true" && allowed !== "false") return problem(400, back);
+      await call(`${path}/viewer/operator-access`, "PUT", { allowed: allowed === "true" }, "Die Instanz bietet keinen Datenbank-Viewer.");
+      return go(back);
+    }
+    if (rest.length === 5 && rest[1] === "viewer" && rest[2] === "grants" && id(rest[3] ?? "") && rest[4] === "revoke") {
+      await call(`${path}/viewer/grants/${rest[3]}`, "DELETE");
       return go(back);
     }
     const field = rest[2];

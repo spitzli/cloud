@@ -16,7 +16,10 @@ type Instance = {
   /** false when the project no longer sits in a workspace of the organization. */
   bound: boolean;
 };
-type Spec = { fields?: { id: string; secret?: boolean; operator?: string }[]; generated?: { id: string; operator?: string }[] };
+type Spec = { fields?: { id: string; secret?: boolean; operator?: string }[]; generated?: { id: string; operator?: string }[]; tools?: { id: string }[] };
+type ViewerEntry = { id: string; action?: string; principal?: string | null; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId?: string; at?: number; createdAt?: number };
+/** Database viewer (ADR 0010): customer-approved, reasoned and audited operator access. */
+type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerEntry[]; events: ViewerEntry[] };
 type Detail = Instance & {
   offeringName: string; spec: Spec; values: Record<string, unknown>;
   secrets: { field: string; origin: string; revision: number; revealed: boolean }[];
@@ -27,6 +30,26 @@ const ID = /^[1-9][0-9]{0,18}$/;
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
 const visibilities: Record<string, string> = { catalog: "Katalog (Kunden können selbst erstellen)", operator_invite: "Nur auf Einladung des Betreibers" };
 const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
+const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", open: "Geöffnet" };
+
+function viewerSection(detail: Detail, viewer: Viewer | undefined, session: Session): string {
+  if (!viewer) return "";
+  const who = (item: ViewerEntry) => item.operator ? `Staff <code>${e(item.staffSubject ?? "")}</code> · Grund: ${e(item.reason ?? "")}`
+    : `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>`;
+  const base = `/instances/${e(detail.id)}/viewer`;
+  const usable = viewer.enabled && viewer.operatorAccess;
+  const actions = usable ? `<form method="post" action="${base}/open">${csrfField(session)}<button type="submit">Datenbank öffnen</button></form>
+    <details><summary>Zugriff mit Begründung beantragen</summary><form method="post" action="${base}/grant">${csrfField(session)}
+      <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Viewer-Protokoll der Instanz.</p>
+      <label for="viewer-reason">Begründung</label><textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
+      <button type="submit">Zugriff erteilen</button></form></details>
+    <form method="post" action="${base}/revoke">${csrfField(session)}<button type="submit" class="secondary">Eigenen Zugriff zurückgeben</button></form>`
+    : `<p class="notice">${viewer.enabled ? "Die Kundenorganisation hat keinen Betreiberzugriff erlaubt." : "Für diese Instanz ist kein Viewer verfügbar."}</p>`;
+  const events = viewer.events.map(event => `<tr><td>${e(date(event.at ?? 0))}</td><td>${e(viewerActions[event.action ?? ""] ?? event.action ?? "")}</td><td>${who(event)}</td><td><code>${e(event.requestId ?? "")}</code></td></tr>`).join("");
+  return `<section><h2>Datenbank-Viewer</h2><p class="notice">Nur lesend, auf der eigenen Adresse der Instanz, mit einmaligem Zugang. Nie für SaaS-Angebote.</p>${actions}
+    <h3>Offene Zugriffe</h3>${viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)}</li>`).join("")}</ul>` : "<p>Keine.</p>"}
+    <h3>Viewer-Protokoll</h3>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>`;
+}
 
 export function isOfferingsPath(path: string): boolean {
   return /^\/(offerings|instances)(\/|$)/.test(path);
@@ -108,7 +131,7 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
     : "<p>Keine Instanzen für diese Auswahl.</p>"}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
 }
 
-function detailView(detail: Detail, session: Session): Response {
+function detailView(detail: Detail, session: Session, viewer?: Viewer): Response {
   const operatorPolicy = (field: string) => detail.spec.fields?.find(item => item.id === field && item.secret)?.operator
     ?? detail.spec.generated?.find(item => item.id === field)?.operator;
   const values = Object.entries(detail.values);
@@ -132,7 +155,8 @@ function detailView(detail: Detail, session: Session): Response {
       ${transitional(detail.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 10 Sekunden.</p>' : ""}</section>
     <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt><code>${e(key)}</code></dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
     <section><h2>Geheimnisse</h2>${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
-    <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section></div>`,
+    <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
+    ${viewerSection(detail, viewer, session)}</div>`,
   200, transitional(detail.state) ? { refresh: 10 } : {});
 }
 
@@ -171,8 +195,8 @@ export async function offeringsPanel(
   const url = new URL(request.url);
   const parts = url.pathname.split("/").slice(1);
   const back = parts[0] === "instances" ? (parts[1] ? `/instances/${parts[1]}` : "/instances") : "/offerings";
-  const core = (path: string, payload?: object, extra: Record<string, string> = {}) => fetcher(`${config.coreOrigin}/v1/operator${path}`, {
-    method: payload ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(6000),
+  const core = (path: string, payload?: object, extra: Record<string, string> = {}, method?: string) => fetcher(`${config.coreOrigin}/v1/operator${path}`, {
+    method: method ?? (payload ? "POST" : "GET"), redirect: "error", signal: AbortSignal.timeout(6000),
     headers: { authorization: `Bearer ${session.accessToken}`, accept: "application/json", ...(payload ? { "content-type": "application/json" } : {}), ...extra },
     ...(payload ? { body: JSON.stringify(payload) } : {}),
   });
@@ -200,7 +224,11 @@ export async function offeringsPanel(
     }
     if (parts.length === 2 && parts[0] === "instances" && ID.test(parts[1] ?? "")) {
       const response = await core(`/instances/${parts[1]}`);
-      return response.ok ? detailView(await response.json() as Detail, session) : result(response.status, "/instances");
+      if (!response.ok) return result(response.status, "/instances");
+      const detail = await response.json() as Detail;
+      const offersViewer = detail.spec.tools?.some(tool => tool.id === "database-viewer");
+      const viewer = offersViewer ? await core(`/instances/${parts[1]}/viewer`) : undefined;
+      return detailView(detail, session, viewer?.ok ? await viewer.json() as Viewer : undefined);
     }
     return result(404, "/offerings");
   }
@@ -250,6 +278,29 @@ export async function offeringsPanel(
     }
   }
   const instance = parts[1] ?? "", field = parts[3] ?? "";
+  if (parts.length === 4 && parts[0] === "instances" && ID.test(instance) && parts[2] === "viewer") {
+    if (parts[3] === "grant") {
+      const reason = form.get("reason");
+      if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);
+      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+      if (!stepUp?.idToken) return reauthenticate(instance);
+      const response = await core(`/instances/${instance}/viewer/grant`, { reason }, { "x-spitzli-step-up": stepUp.idToken });
+      if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
+        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
+      }
+      return done(response, back);
+    }
+    if (parts[3] === "revoke") return done(await core(`/instances/${instance}/viewer/grant`, undefined, {}, "DELETE"), back);
+    if (parts[3] === "open") {
+      // Top-level navigation to the view origin with a one-time ticket; never a frame here.
+      const response = await core(`/instances/${instance}/viewer/ticket`, {});
+      if (!response.ok) return result(response.status, back);
+      const ticket = await response.json() as { url?: unknown };
+      return typeof ticket.url === "string" && ticket.url.startsWith("https://")
+        ? new Response(null, { status: 303, headers: { location: ticket.url, "cache-control": "no-store", "referrer-policy": "no-referrer" } })
+        : result(503, back);
+    }
+  }
   if (parts.length === 5 && parts[0] === "instances" && ID.test(instance) && parts[2] === "secrets" && FIELD.test(field) && parts[4] === "reveal") {
     const reason = form.get("reason");
     if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);

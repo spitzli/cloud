@@ -137,7 +137,16 @@ and regenerate generated values. The secret log lists every write, reveal and
 regeneration, including operator reveals with their reason. Deletion requires
 the instance's short name and starts after a grace period (24 hours by
 default); until then owners and admins can cancel it. Specification version 1 has no field labels, so the
-Console shows field IDs. Tools are listed as not yet available.
+Console shows field IDs. Other tools are listed as not yet available.
+
+Instances of a customer-run offering with the `database-viewer` tool show
+**Datenbank-Viewer** (ADR 0010; never for SaaS-mode offerings). Members with
+`instances.viewer.open` (Admin/Owner roles, `project.admin`) open it read-only:
+the Console asks Core for a one-time ticket (60 seconds) and navigates
+top-level to `https://<instance>.<views_domain>`, the viewer plugin's own
+origin; Console cookies never reach it. Owners and admins allow or withdraw
+operator access and revoke grants; the viewer log shows every approval, grant,
+revocation and opening, with the operator's reason.
 
 ## GitHub repository verification
 

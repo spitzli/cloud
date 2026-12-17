@@ -58,3 +58,28 @@ test("Instance creation sends the revision the form was built from and cancel-de
   expect(cancelled.status).toBe(303);
   expect(calls.at(-1)).toMatchObject({ path: `/v1/account/organizations/${org}/instances/1000000000000000009/cancel-delete`, method: "POST" });
 });
+
+test("The database viewer opens by top-level navigation to the ticket URL and operator access is the owner's toggle", async () => {
+  const org = "1000000000000000001", instance = "1000000000000000009";
+  const calls: { path: string; method?: string; data?: object }[] = [];
+  const ticket = `https://${instance}.views.example.eu/.spitzli/redeem?ticket=${"a".repeat(43)}`;
+  const core = (path: string, method?: string, data?: object) => {
+    calls.push({ path, method, data });
+    if (path.endsWith("/viewer/ticket")) return Promise.resolve(Response.json({ url: ticket, expiresIn: 60 }));
+    if (path.endsWith("/viewer/operator-access")) return Promise.resolve(Response.json({ operatorAccess: true }));
+    return Promise.resolve(Response.json({ id: org, name: "Org", role: "owner" }));
+  };
+  const form = (entries: Record<string, string>) => new URLSearchParams(entries) as unknown as FormData;
+  const url = new URL("https://console.example/");
+  const opened = await instancesPage(core, () => new Response(null, { status: 401 }), org, [instance, "viewer", "open"], url, form({}));
+  expect(opened.status).toBe(303);
+  expect(opened.headers.get("location")).toBe(ticket);
+  expect(opened.headers.get("referrer-policy")).toBe("no-referrer");
+  const allowed = await instancesPage(core, () => new Response(null, { status: 401 }), org, [instance, "viewer", "operator-access"], url,
+    form({ allowed: "true" }));
+  expect(allowed.status).toBe(303);
+  expect(calls.at(-1)).toMatchObject({ method: "PUT", data: { allowed: true } });
+  const invalid = await instancesPage(core, () => new Response(null, { status: 401 }), org, [instance, "viewer", "operator-access"], url,
+    form({ allowed: "maybe" }));
+  expect(invalid.status).toBe(400);
+});

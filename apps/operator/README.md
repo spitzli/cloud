@@ -244,6 +244,31 @@ operator_identity:
     required_amr: [mfa]   # MFA methods only; never empty
 ```
 
+### Database viewer
+
+The read-only database viewer (Tabularis, ADR 0010) is for operators and for
+customers' own databases. It is never available for SaaS-mode offerings:
+Core refuses a SaaS-mode revision with the `database-viewer` tool (400), the
+database refuses it again (trigger and `operator_add_offering_revision`), and
+grants, tickets and sessions check it at runtime.
+
+An instance page whose offering has the tool shows **Datenbank-Viewer**.
+Staff reach a customer database only after the customer organization allowed
+operator access (owner or admin, in the Console) and after granting
+themselves access with a reason and a fresh MFA login (step-up, like
+break-glass reveals). The grant, every opening and its reason appear in the
+customer's viewer log. **Datenbank öffnen** fetches a one-time ticket (60
+seconds) and navigates top-level to `https://<instance>.<views_domain>`; the
+viewer never runs in a frame on this origin and never sees the panel's
+cookie. Withdrawing operator access revokes every operator grant; open
+sessions fail their next re-admission (at most 30 seconds).
+
+```yaml
+database_viewer:
+  views_domain: views.example.eu   # wildcard DNS and TLS *.views.example.eu → viewer plugin
+  token_file: /run/secrets/viewer-plugin-token   # api only: /internal/v1/viewer/*
+```
+
 ### Database grants
 
 Grant the config database role the operator catalog and views:
@@ -253,7 +278,9 @@ GRANT EXECUTE ON FUNCTION
   operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
   operator_add_offering_revision(bigint,jsonb,text),
   operator_activate_offering_revision(bigint,integer,text,boolean),
-  operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint)
+  operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),
+  operator_read_instance_viewer(bigint), operator_grant_instance_viewer(bigint,text,text),
+  operator_revoke_instance_viewer(bigint,text), operator_instance_viewer_ticket(bigint,bytea,text)
 TO your_config_service_role;
 ```
 
