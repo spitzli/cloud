@@ -6,7 +6,16 @@ import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js
 import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
 
-test.each([false, true])("Account sign-in on organization-only Core (invited: %p)", async invited => {
+// setup: the account's customer-setup state (404 none); join: the join answer. A refused join
+// (409, 500) never blocks the sign-in, and only an "invited" account calls join at all.
+test.each([
+  { setup: 404, join: 404, joins: false },
+  { setup: "invited", join: 200, joins: true },
+  { setup: "invited", join: 409, joins: true },
+  { setup: "invited", join: 500, joins: true },
+  { setup: "joined", join: 200, joins: false },
+  { setup: "started", join: 200, joins: false },
+])("Account sign-in on organization-only Core (%p)", async ({ setup, join: joinStatus, joins }) => {
   const directory = mkdtempSync(join(tmpdir(), "spitzli-console-orgonly-"));
   try {
     const file = join(directory, "console.json");
@@ -24,8 +33,12 @@ test.each([false, true])("Account sign-in on organization-only Core (invited: %p
       }
       if (url === `${issuer}/token`) return Promise.resolve(Response.json({ access_token: "t", token_type: "Bearer", expires_in: 300 }));
       calls.push(`${init?.method ?? "GET"} ${url}`);
-      const missing = url.endsWith("/personal-workspace") || (!invited && url.endsWith("/customer-setup/join"));
-      return Promise.resolve(missing ? new Response(null, { status: 404 }) : Response.json({ items: [] }));
+      if (url.endsWith("/personal-workspace")) return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.endsWith("/customer-setup")) {
+        return Promise.resolve(setup === 404 ? new Response(null, { status: 404 }) : Response.json({ name: "N", slug: "n", state: setup }));
+      }
+      if (url.endsWith("/customer-setup/join")) return Promise.resolve(Response.json({}, { status: joinStatus }));
+      return Promise.resolve(Response.json({ items: [] }));
     };
     const console = createConsole(config, fetcher);
     const kickoff = await console(new Request(`${config.origin}/account/sign-in`));
@@ -34,10 +47,10 @@ test.each([false, true])("Account sign-in on organization-only Core (invited: %p
       headers: { cookie: kickoff.headers.getSetCookie()[0]!.split(";")[0]! },
     }));
     expect(callback.headers.get("location")).toBe("/account");
-    // An invited account joins its organization; any other account only reads its workspaces.
     expect(calls).toEqual([`POST ${config.coreOrigin}/v1/account/personal-workspace`,
-      `POST ${config.coreOrigin}/v1/account/customer-setup/join`,
-      ...invited ? [] : [`GET ${config.coreOrigin}/v1/account/workspaces`]]);
+      `GET ${config.coreOrigin}/v1/account/customer-setup`,
+      ...joins ? [`POST ${config.coreOrigin}/v1/account/customer-setup/join`] : [],
+      `GET ${config.coreOrigin}/v1/account/workspaces`]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

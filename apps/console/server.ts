@@ -288,12 +288,21 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
   }
 
   // Organization-only Core routes no personal workspace (404). There an account invited by the operator
-  // joins its organization as owner on first sign-in; any other accepted account reads its workspaces.
+  // joins its organization as owner on its first sign-in (state "invited" only); every sign-in then reads
+  // the workspaces. A refused join never blocks the sign-in: the account page shows what it can reach.
   async function signInAccount(token: AccountSession): Promise<Response> {
     const personal = await core(token, "/v1/account/personal-workspace", "POST");
     if (personal.status !== 404) return personal;
-    const joined = await core(token, "/v1/account/customer-setup/join", "POST");
-    return joined.status === 404 ? core(token, "/v1/account/workspaces") : joined;
+    const setup = await core(token, "/v1/account/customer-setup");
+    const state = setup.ok ? (await setup.json().catch(() => ({})) as { state?: string }).state : undefined;
+    if (state === "invited") {
+      const joined = await core(token, "/v1/account/customer-setup/join", "POST");
+      if (!joined.ok) {
+        console.warn(JSON.stringify({ event: "customer_invitation_join_refused", status: joined.status,
+          request_id: joined.headers.get("x-request-id") }));
+      }
+    }
+    return core(token, "/v1/account/workspaces");
   }
 
   async function beginGithub(session: Session, target: Target): Promise<Response> {
