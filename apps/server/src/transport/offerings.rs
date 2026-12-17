@@ -441,23 +441,37 @@ struct Grant {
     reason: String,
 }
 
+/// Whether the step-up proved a fresh MFA login. Only a definitive 403 means
+/// no; a step-up outage (5xx) is no verdict and must not reach the audit.
+fn mfa_verdict(step_up: Result<(), StatusCode>) -> Result<bool, StatusCode> {
+    match step_up {
+        Ok(()) => Ok(true),
+        Err(StatusCode::FORBIDDEN) => Ok(false),
+        Err(status) => Err(status),
+    }
+}
+
+fn reauthenticate() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        [("cache-control", "no-store")],
+        Json(json!({
+            "error": "re-authenticate with a fresh multi-factor login to open customer databases",
+            "code": "reauthenticate",
+        })),
+    )
+        .into_response()
+}
+
 /// Customer databases open only after a fresh multi-factor login (step-up).
 async fn fresh_mfa(
     admin: &Admin,
     headers: &HeaderMap,
     staff: &IdentityBinding<'_>,
 ) -> Result<(), Response> {
-    match step_up(admin, headers, staff).await {
-        Ok(()) => Ok(()),
-        Err(StatusCode::FORBIDDEN) => Err((
-            StatusCode::FORBIDDEN,
-            [("cache-control", "no-store")],
-            Json(json!({
-                "error": "re-authenticate with a fresh multi-factor login to open customer databases",
-                "code": "reauthenticate",
-            })),
-        )
-            .into_response()),
+    match mfa_verdict(step_up(admin, headers, staff).await) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(reauthenticate()),
         Err(status) => Err(reply(status, "step-up verification unavailable")),
     }
 }
@@ -514,7 +528,11 @@ async fn grant_viewer(
         Ok(staff) => staff,
         Err(response) => return response,
     };
-    let mfa = fresh_mfa(&admin, &headers, &staff).await;
+    // A step-up outage aborts before the audited grant: no false "no MFA".
+    let mfa = match mfa_verdict(step_up(&admin, &headers, &staff).await) {
+        Ok(mfa) => mfa,
+        Err(status) => return reply(status, "step-up verification unavailable"),
+    };
     let Some(instance) = wire::id::parse(&instance) else {
         return reply(StatusCode::NOT_FOUND, "unknown instance");
     };
@@ -531,14 +549,14 @@ async fn grant_viewer(
             if valid { reason } else { "" },
             staff,
             &request_id,
-            mfa.is_ok(),
+            mfa,
         )
         .await;
     if outcome.is_err() {
         return unavailable();
     }
-    if let Err(response) = mfa {
-        return response;
+    if !mfa {
+        return reauthenticate();
     }
     if !valid {
         return reply(StatusCode::BAD_REQUEST, "a reason is required");
@@ -627,5 +645,23 @@ async fn viewer_ticket(
             .into_response(),
         Ok(outcome) => viewer_refused(outcome),
         Err(_) => unavailable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_definitive_403_records_missing_mfa() {
+        assert_eq!(mfa_verdict(Ok(())), Ok(true));
+        assert_eq!(mfa_verdict(Err(StatusCode::FORBIDDEN)), Ok(false));
+        for outage in [
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert_eq!(mfa_verdict(Err(outage)), Err(outage));
+        }
     }
 }
