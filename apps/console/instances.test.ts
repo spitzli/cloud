@@ -89,3 +89,19 @@ test("The database viewer opens by top-level navigation to the ticket URL and op
   expect(calls.at(-1)).toMatchObject({ method: "DELETE" });
   expect(calls.at(-1)?.path).toEndWith(`/instances/${instance}/viewer/blocks/1000000000000000007`);
 });
+
+test("Immediate deletion warns before confirmation and offers no cancellation", async () => {
+  const org = "1000000000000000001", id = "1000000000000000009";
+  const detail = {
+    id, slug: "acme", state: "ready", deleteGraceSeconds: 0, address: "acme.example.invalid",
+    spec: { fields: [] }, values: {}, secrets: [], createdAt: 1,
+  };
+  const core = (path: string) => Promise.resolve(Response.json(
+    path.endsWith("/secret-events") ? { items: [] } : path.endsWith(id) ? detail : { id: org, name: "Org", role: "owner" },
+  ));
+  const view = async () => (await instancesPage(core, () => new Response(null, { status: 401 }),
+    org, [id], new URL("https://console.example/"))).text();
+  expect(await view()).toContain("Die Löschung beginnt sofort und kann nicht abgebrochen werden.");
+  Object.assign(detail, { state: "deleting", deleteAfter: Math.ceil(Date.now() / 1000) });
+  expect(await view()).not.toContain("Löschung abbrechen");
+});

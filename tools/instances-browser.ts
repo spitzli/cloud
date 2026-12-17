@@ -131,6 +131,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByRole('row', { name: /^2 .*Entwurf/ }).getByRole('button', { name: 'Freigeben und aktivieren' }).click();
     await staff.getByRole('row', { name: /^2 .*Aktiv/ }).waitFor();
     await staff.getByText('Ja – neue Organisationen').waitFor();
+    await staff.getByRole('cell', { name: '2 Stunden', exact: true }).waitFor();
     await shot(staff, 'operator-offerings');
     await staff.getByRole('link', { name: 'Instanzen', exact: true }).first().click();
     await heading(staff, 'Instanzen');
@@ -155,9 +156,11 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.getByRole('cell', { name: 'Betreiber · Grund: browser support check' }).waitFor();
     await shot(owner, 'console-instance-detail');
     await owner.getByText('Instanz löschen', { exact: true }).last().click();
+    await owner.getByText(/Die Karenzzeit beträgt 12 Stunden/).waitFor();
     await owner.getByLabel(/Zur Bestätigung/).fill('acme-browser');
     await owner.getByRole('button', { name: 'Endgültig löschen' }).click();
     await owner.getByText('Wird gelöscht').first().waitFor();
+    await owner.getByText('Löschung ab', { exact: true }).waitFor();
     await shot(owner, 'console-instance-deleting');
     await owner.getByRole('button', { name: 'Löschung abbrechen' }).click();
     await owner.getByText('Wird aktualisiert').first().waitFor();
