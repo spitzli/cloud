@@ -124,10 +124,12 @@ the return to Console with the selected provider.
 On an organization-only Core, an account the operator invited from the
 operator panel joins its new organization as owner on its first sign-in
 (only while `GET /v1/account/customer-setup` reports `invited`). A refused
-join is logged and the sign-in continues with the workspace list.
+join, or a timeout or transport error on that read or the join, is logged and
+the sign-in continues with the workspace list.
 `/account` then offers **Einrichtung starten**, which orders the setup once
 and opens the organization's instances; when Core refuses it (no active SaaS
-plan, the account no longer owns the organization) the page says why.
+plan, the account no longer owns the organization, the invited slug is no
+longer free, the previous instance is still being deleted) the page says why.
 Accounts without an invitation and without an organization are refused with
 403.
 

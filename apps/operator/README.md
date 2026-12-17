@@ -210,15 +210,21 @@ records the invitation. Nothing exists in Core yet besides that record.
    active SaaS-mode offering this creates the one instance of the
    organization under the invited slug; without one, the legacy installation
    job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
-   nothing and the invitation stays joined. An existing instance of the SaaS
-   offering counts as the setup.
+   nothing and the invitation stays joined. A usable instance of the SaaS
+   offering counts as the setup; a deleted one does not, and one that is
+   still deleting answers 409 (`instanceDeleting`). The instance always uses
+   the invited slug: if that slug became unavailable, Core answers 409
+   (`slug`) and never falls back to an `i<id>` slug.
 
 The verified token's issuer and subject select the invitation; request
 bodies never name an organization. Slugs must pass the instance slug rules
 and reserved list and may not be used by an organization, instance or other
 invitation. While an invitation is pending, invited or joined, its slug is
-reserved for organization creation and renames and for instance creation
-(one advisory lock per slug serializes all of them); a joined organization
+reserved for organization creation and renames and for instance creation. One
+advisory lock per slug serializes all of them: each path takes the lock first
+and checks organizations, instances and invitations afterwards, which needs
+READ COMMITTED (a fresh snapshot per statement; other isolation levels are
+refused). A joined organization
 keeps its slug until the setup has started. The form carries an operation key;
 a key reused with other inputs answers 409. A failed or lost submission stays
 in the list as **Identitätsanbieter unbestätigt**: **Erneut versuchen**
@@ -228,21 +234,35 @@ stored key and inputs. The list pages with `?before={id}` (50 per page).
 **Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
 pending, invited or expired invitation: the slug is free, the contact data is
 erased, the account is no longer admitted, and Core removes the provider
-organization through the plugin (`RemoveOrganizationAccount`). Repeat the
-request if the plugin is unavailable; the invitation stays revoked. A joined
+organization through the plugin (`RemoveOrganizationAccount`). Until the
+removal is confirmed, a revoked row shows that the provider organization is
+not yet removed, with **Bereinigung wiederholen** (the same request). A revoke
+while the invitation call still runs leaves the cleanup pending; when that
+call returns, Core removes its result again and answers 409. A joined
 invitation is not revoked (409); archive the organization instead.
 Invitations that are not joined within 30 days expire the same way, without
-the provider removal.
+the provider removal. `config-serve` sweeps them every 10 minutes
+(`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests) and logs
+`customer_invitations_expired` with the count and request ID; each `expired`
+event carries that request ID.
 
 `customer_invitation_events` records invite, provider confirmation, join,
-start, revoke, provider removal, expiry and every refusal (finish conflict,
+start, revoke, provider removal, expiry and every refusal (a provider failure,
+a reused operation key, a provider result after revoke or bound elsewhere,
 join and start) with a reason, the staff identity or account and the request
 ID. The join's `identity_organization_link_audit` row names the invited
 account, not the inviting staff member. The raw routes
 `POST /v1/operator/identity-organizations/invitations` and
 `DELETE .../invitations/{key}` use the key space `organization-invite-<key>`
 (32 hex digits), which never reaches a customer invitation, and write
-`identity_account_audit` before and after the provider call.
+`identity_account_audit` before and after the provider call. Like the
+plugin, Core refuses organization names and emails over 200 characters.
+
+The link of a joined organization records the invitation's provisioning key
+as provenance. The identity plugin manages that provider organization and
+refuses `EnsureOrganization` for invitation keys, so Core never provisions
+such a link again: **provision** (and its reconcile) answers 409. After a
+detach, link the organization by its external ID instead.
 
 Enable it on the organization binding of the identity plugin, which must
 implement invitations and removal, with provisioning and instance-wide scope
@@ -260,8 +280,10 @@ identity_provider:
 The Console account profile keeps admission control. Its
 `required_userinfo_claim` names the resource-owner claim and the home
 organization; `admit_linked_organizations` additionally admits accounts whose
-claim names a provider organization the Core links or that holds an open or
-joined invitation. A join requires that claim to equal the invitation's
+claim names a provider organization with an open (invited, not expired)
+invitation, or that the Core links to an organization that is not archived.
+After the join only the link counts, so a detach or an archive ends the
+admission. A join requires that claim to equal the invitation's
 provider organization, so invitations need it:
 
 ```yaml
@@ -280,12 +302,13 @@ Grant the config database role:
 ```sql
 GRANT EXECUTE ON FUNCTION
   operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
-  operator_finish_customer_invitation(text,text,text,text,text,text),
+  operator_finish_customer_invitation(text,text,text,text,text,text,text),
   operator_list_customer_invitations(bigint),
   operator_read_customer_invitation(bigint),
   operator_revoke_customer_invitation(bigint,text,text,text),
   operator_customer_invitation_removed(bigint,text,text,text,text),
-  operator_audit_identity_account(text,text,text,text,text,text,text,text,text)
+  operator_audit_identity_account(text,text,text,text,text,text,text,text,text),
+  expire_customer_invitations(text)
 TO your_config_service_role;
 ```
 
