@@ -99,13 +99,16 @@ function organizationFields(org?: Organization): string {
 }
 
 /** The signed-in account's operator invitation (Core `/v1/account/customer-setup`). */
-export type CustomerSetup = { name: string; slug: string; state: string; organization?: string; provisioning?: string };
+export type CustomerSetup = { name: string; slug: string; state: string; organization?: string; provisioning?: string; role?: string };
 
 function setupSection(setup: CustomerSetup | undefined): string {
   if (!setup || !id(setup.organization)) return "";
   const instances = `/account/organizations/${setup.organization}/instances`;
+  if (setup.state === "joined" && setup.role !== "owner" && setup.role !== "admin") {
+    return `<section><h2>${e(setup.name)}</h2><p>Die Einrichtung unter <code>${e(setup.slug)}</code> ist noch offen. Nur Inhaber und Admins der Organisation können sie starten.</p></section>`;
+  }
   return setup.state === "joined"
-    ? `<section><h2>${e(setup.name)}</h2><p>Dein Konto ist Inhaber dieser Organisation. Starte jetzt die Einrichtung unter <code>${e(setup.slug)}</code>.</p>${form("/account/customer-setup/start", "", "Einrichtung starten", "actions")}</section>`
+    ? `<section><h2>${e(setup.name)}</h2><p>Dein Konto ist ${setup.role === "owner" ? "Inhaber" : "Admin"} dieser Organisation. Starte jetzt die Einrichtung unter <code>${e(setup.slug)}</code>.</p>${form("/account/customer-setup/start", "", "Einrichtung starten", "actions")}</section>`
     : `<section><h2>${e(setup.name)}</h2><p>Die Einrichtung ist gestartet.</p><a href="${instances}">Zu den Instanzen</a></section>`;
 }
 
