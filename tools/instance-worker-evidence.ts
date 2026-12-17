@@ -297,6 +297,43 @@ export async function testInstanceWorker(ctx: Context) {
   await work();
   assert.equal(state(saas), 'ready:3:ready');
 
+  // Generation fencing: a values change while an apply holds its lease fences that apply out of value
+  // reads, generation, token minting and token use; the newer generation is the one delivered.
+  const digest = (n: number) => `decode('${createHash('sha256').update(String(n)).digest('hex')}','hex')`;
+  assert.equal((await patch(b.org, b.token, saas, 3, { tenant })).status, 200);
+  const [held, heldAttempt] = sql(`SELECT job||' '||attempt FROM claim_instance_job(ARRAY['eu'])`).split(' ');
+  assert.equal(sql(`SELECT generation FROM instance_jobs WHERE id=${held}`), '4');
+  assert.equal(sql(`SELECT instance_job_entries(${held},${heldAttempt}) IS NOT NULL`), 't');
+  assert.equal(sql(`SELECT mint_instance_job_token(${held},${heldAttempt},${digest(1)})`), 't');
+  const newer = '3f2504e0-4f89-11d3-9a0c-0305e82c3303';
+  assert.equal((await patch(b.org, b.token, saas, 4, { tenant: newer })).status, 200);
+  assert.equal(sql(`SELECT instance_job_entries(${held},${heldAttempt}) IS NULL`), 't');
+  assert.equal(sql(`SELECT count(*) FROM instance_job_secrets(${held},${heldAttempt})`), '0');
+  assert.equal(sql(`SELECT instance_job_artifact(${held},${heldAttempt}) IS NULL`), 't');
+  assert.equal(sql(`SELECT mint_instance_job_token(${held},${heldAttempt},${digest(2)})`), 'f');
+  assert.equal(sql(`SELECT consume_instance_job_token(${held},${digest(1)})`), 'invalid');
+  assert.equal(sql(`SELECT store_instance_generated(${held},${heldAttempt},'{}','{}','{}','{}')`), 'f');
+  // The runner still answers 202 for the old generation: superseded, and marked in flight (lease_until kept).
+  assert.equal(sql(`SELECT finish_instance_job(${held},${heldAttempt},'progress','deploy',NULL,NULL)`), 't');
+  assert.equal(sql(`SELECT outcome||':'||(lease_until IS NOT NULL) FROM instance_jobs WHERE id=${held}`), 'superseded:true');
+  script.push(async call => {
+    assert.equal(call.body.generation, 5);
+    assert.equal(asRecord(asRecord(await (await values(call)).json()).values).ENTRA_TENANT_ID, newer);
+    return reply(200, { 'x-spitzli-generation': '5' });
+  });
+  await work();
+  assert.equal(state(saas), 'ready:5:ready');
+
+  // finish_instance_job checks ownership again under the instance lock: no result for an unbound instance.
+  assert.equal((await patch(b.org, b.token, saas, 5, { tenant })).status, 200);
+  const [unbound, unboundAttempt] = sql(`SELECT job||' '||attempt FROM claim_instance_job(ARRAY['eu'])`).split(' ');
+  const bWorkspace = sql(`SELECT organization FROM projects WHERE id=${b.project}`);
+  sql(`SET session_replication_role=replica; UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${bWorkspace}`);
+  assert.equal(sql(`SELECT finish_instance_job(${unbound},${unboundAttempt},'ready',NULL,6,NULL)`), 'f');
+  sql(`SET session_replication_role=replica; UPDATE workspace_ownership SET organization=${b.org} WHERE workspace=${bWorkspace}`);
+  assert.equal(state(saas), 'reconciling:5:ready');
+  sql(`UPDATE instance_jobs SET outcome='failed',finished_at=now(),lease_until=NULL WHERE id=${unbound}`);
+
   // Deletion: 202 until absent, unclear or refused answers keep it open, then 204 with the report.
   const archive = (n: number) => `SELECT status FROM operator_archive_onboarded_organization(${a.org},'${rid(n)}',
     'https://staff.example.invalid','staff-subject','zitadel','https://directory.example.invalid',NULL)`;
@@ -312,7 +349,13 @@ export async function testInstanceWorker(ctx: Context) {
   sql(`UPDATE instance_jobs SET outcome=NULL,finished_at=NULL,lease_until=now()+interval '1 hour' WHERE instance=${x} AND generation=3`);
   await work();
   assert.equal(calls.length, seen, 'no deletion next to a live apply lease');
-  sql(`UPDATE instance_jobs SET outcome='failed',finished_at=now(),lease_until=NULL WHERE instance=${x} AND generation=3`);
+  // An apply that ended without a final answer (202, superseded or a lapsed lease) may still run at the
+  // runner: the delete waits until its lease lapsed more than 10 minutes ago.
+  sql(`UPDATE instance_jobs SET outcome='superseded',finished_at=now(),lease_until=now()-interval '1 minute'
+    WHERE instance=${x} AND generation=3`);
+  await work();
+  assert.equal(calls.length, seen, 'no deletion right after an in-flight apply');
+  sql(`UPDATE instance_jobs SET lease_until=now()-interval '11 minutes' WHERE instance=${x} AND kind='apply' AND lease_until IS NOT NULL`);
   script.push(call => {
     assert.equal(call.method, 'DELETE');
     assert.equal(call.path, `/v2/instances/${x}`);

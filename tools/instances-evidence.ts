@@ -10,9 +10,11 @@ type Settings = Record<string, string>;
 type Context = {
   dir: string;
   server: string;
+  env: Record<string, string | undefined>;
   base: Settings;
   adminDsn: string;
   revealDsn: string;
+  operatorRevealDsn: string;
   publicOrigin: string;
   ca: string;
   issuer: ReturnType<typeof startIssuer>;
@@ -27,7 +29,7 @@ type Context = {
 // matrix, generations and jobs, write-only secrets, reveal policy and step-up,
 // transfer and archive guards, deletion grace and grants.
 export async function testInstances(ctx: Context) {
-  const { dir, server, base, adminDsn, revealDsn, publicOrigin, ca, issuer, run, launch, port, until } = ctx;
+  const { dir, server, env, base, adminDsn, revealDsn, operatorRevealDsn, publicOrigin, ca, issuer, run, launch, port, until } = ctx;
   const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
   const sqlFails = (statement: string) => Bun.spawnSync(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement],
     { stderr: 'pipe' });
@@ -36,6 +38,16 @@ export async function testInstances(ctx: Context) {
     assert.notEqual(result.exitCode, 0, statement);
     return new TextDecoder().decode(result.stderr);
   };
+  // A transaction on its own connection that holds its locks while it sleeps; `held` resolves once it sleeps.
+  const holding = (statements: string[], seconds = 3) => {
+    const pause = `SELECT pg_sleep(${seconds})`;
+    const child = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN',
+      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'], { stdout: 'ignore', stderr: 'pipe' });
+    const held = until(`held transaction`, () => sql(`SELECT count(*) FROM pg_stat_activity WHERE query='${pause}' AND state='active'`) === '1');
+    return { held, exited: child.exited };
+  };
+  const waitingOnLock = (role: string, label: string) => until(label, () =>
+    sql(`SELECT count(*)>0 FROM pg_stat_activity WHERE usename='${role}' AND wait_event_type='Lock'`) === 't');
   // Server output goes to files so the end of the run can scan it for plaintext.
   const logged = (command: string[]) => ['sh', '-c', 'exec "$@" >>"$SPITZLI_EVIDENCE_LOG" 2>&1', 'sh', ...command];
   const apiLog = resolve(dir, 'instances-api.log'), operatorLog = resolve(dir, 'instances-operator.log');
@@ -92,11 +104,22 @@ export async function testInstances(ctx: Context) {
   const operatorEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: operatorAddress };
   run([server, '--config', apiConfig, 'config-import'], operatorEnv);
   await launch(logged([server, '--config', operatorConfig, 'config-serve']),
-    { ...operatorEnv, CLOUD_REVEAL_DSN: revealDsn, SPITZLI_EVIDENCE_LOG: operatorLog });
+    { ...operatorEnv, CLOUD_OPERATOR_REVEAL_DSN: operatorRevealDsn, SPITZLI_EVIDENCE_LOG: operatorLog });
   // A second Operator API with the shared service token: it may read, never change the catalog or reveal.
   await launch(logged([server, '--config', apiConfig, 'config-serve']), { ...operatorEnv,
     CLOUD_CONFIG_LISTEN: serviceAddress, CLOUD_CONFIG_TOKEN_FILE: resolve(dir, 'service.secret'),
-    CLOUD_REVEAL_DSN: revealDsn, SPITZLI_EVIDENCE_LOG: operatorLog });
+    CLOUD_OPERATOR_REVEAL_DSN: operatorRevealDsn, SPITZLI_EVIDENCE_LOG: operatorLog });
+  // Each process refuses the other's reveal login: the API never runs the operator reveal and vice versa.
+  const refused = (command: string[], settings: Settings) => {
+    const result = Bun.spawnSync(command, { env: { ...env, ...settings }, stdout: 'ignore', stderr: 'pipe', timeout: 60_000 });
+    assert.notEqual(result.exitCode, 0, command.at(-1));
+    return new TextDecoder().decode(result.stderr);
+  };
+  assert.match(refused([server, '--config', apiConfig, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1',
+    CLOUD_HTTP_LISTEN: `127.0.0.1:${await port()}`, CLOUD_REVEAL_DSN: operatorRevealDsn }), /restricted spitzli_reveal database login/);
+  assert.match(refused([server, '--config', operatorConfig, 'config-serve'], { ...operatorEnv,
+    CLOUD_CONFIG_LISTEN: `127.0.0.1:${await port()}`, CLOUD_OPERATOR_REVEAL_DSN: revealDsn }),
+    /restricted spitzli_operator_reveal database login/);
   const staff = issuer.userInfoToken(staffSubject, staffAudience, { azp: staffClient },
     { email_verified: true, [homeClaim]: 'staff' });
   const now = () => Math.floor(Date.now() / 1000);
@@ -118,11 +141,11 @@ export async function testInstances(ctx: Context) {
 
   // Grants: spitzli_api holds no table privileges and runs only its API functions;
   // internal helpers, ciphertext readers and both reveal functions stay out of reach.
-  const instanceTables = `ARRAY['offerings','offering_revisions','instance_reserved_slugs','instances','instance_values',
-    'instance_secrets','instance_secret_events','instance_jobs','instance_job_tokens']`;
+  const instanceTables = `ARRAY['offerings','offering_revisions','offering_events','instance_reserved_slugs','instances',
+    'instance_values','instance_secrets','instance_secret_events','instance_jobs','instance_job_tokens']`;
   assert.equal(sql(`SELECT count(*) FROM unnest(${instanceTables}) t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE',
-    'DELETE','TRUNCATE','REFERENCES','TRIGGER']) p WHERE has_table_privilege('spitzli_api',t,p)
-      OR has_table_privilege('spitzli_reveal',t,p) OR has_table_privilege('spitzli_worker',t,p)`), '0');
+    'DELETE','TRUNCATE','REFERENCES','TRIGGER']) p CROSS JOIN unnest(ARRAY['spitzli_api','spitzli_reveal',
+    'spitzli_operator_reveal','spitzli_worker']) r WHERE has_table_privilege(r,t,p)`), '0');
   const executable = (role: string) => sql(`SELECT string_agg(p.proname,',' ORDER BY p.proname) FROM pg_proc p
     JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosecdef
       AND (p.proname ~ '(instance|offering)' OR p.proname IN ('next_cloud_id','enqueue_saas'))
@@ -130,7 +153,8 @@ export async function testInstances(ctx: Context) {
   assert.equal(executable('spitzli_api'), ['cancel_instance_delete', 'change_instance', 'create_instance', 'delete_instance',
     'instance_offering', 'instance_project', 'instance_projects', 'list_catalog_offerings', 'list_instance_secret_events',
     'list_instances', 'lock_instance', 'read_instance'].join(','));
-  assert.equal(executable('spitzli_reveal'), 'operator_reveal_instance_secret,reveal_instance_secret');
+  assert.equal(executable('spitzli_reveal'), 'reveal_instance_secret');
+  assert.equal(executable('spitzli_operator_reveal'), 'operator_reveal_instance_secret');
   assert.equal(executable('spitzli_worker'), ['claim_instance_job', 'consume_instance_job_token', 'finish_instance_job',
     'instance_job_artifact', 'instance_job_entries', 'instance_job_secrets', 'mint_instance_job_token',
     'store_instance_generated'].join(','));
@@ -209,9 +233,14 @@ export async function testInstances(ctx: Context) {
   assert.equal((await post(a.org, a.token, '', input)).status, 400, 'unapproved revision is invisible');
   assert.equal((await service(`/offerings/${offering}/revisions/1/activate`, {})).status, 403);
   assert.equal(sql(`SELECT count(*) FROM offering_revisions WHERE approved_at IS NOT NULL`), '0');
-  assert.equal((await operator(`/offerings/${offering}/revisions/1/activate`, {})).status, 200);
+  const activated = await operator(`/offerings/${offering}/revisions/1/activate`, {});
+  assert.equal(activated.status, 200);
   assert.equal(sql(`SELECT approved_by_issuer||' '||approved_by_subject FROM offering_revisions WHERE offering=${offering}`),
     `${issuer.origin} ${staffSubject}`);
+  // Every activation is an event with the staff identity and the request ID of the call.
+  assert.match(activated.headers.get('x-request-id') ?? '', /^[0-9a-f]{32}$/);
+  assert.equal(sql(`SELECT string_agg(revision||' '||action||' '||staff_issuer||' '||staff_subject||' '||request_id,',')
+    FROM offering_events WHERE offering=${offering}`), `1 activate ${issuer.origin} ${staffSubject} ${activated.headers.get('x-request-id')}`);
   assert(sqlFails(`UPDATE offering_revisions SET spec=spec||'{"x":1}' WHERE offering=${offering}`).exitCode !== 0);
   assert.equal((await service('/offerings')).status, 200, 'the service token still reads');
 
@@ -240,7 +269,10 @@ export async function testInstances(ctx: Context) {
   for (const reserved of ['admin', 'wpad', 'autodiscover', 'mta-sts', 'ns1']) {
     assert.equal((await post(a.org, a.token, '', { ...input, slug: reserved })).status, 409, reserved);
   }
-  for (const malformed of ['xn--acme', 'ab', 'Acme', 'acme-', '1acme', 'a'.repeat(41)]) {
+  // i<digits> is the SaaS onboarding fallback and never available to customers.
+  assert.equal(sql(`SELECT string_agg(instance_slug_allowed(s)::text,',') FROM unnest(ARRAY['i42','i1234567890','i42x','ibm']) s`),
+    'false,false,true,true');
+  for (const malformed of ['xn--acme', 'ab', 'Acme', 'acme-', '1acme', 'a'.repeat(41), 'i123456']) {
     assert.equal((await post(a.org, a.token, '', { ...input, slug: malformed })).status, 400, malformed);
   }
   for (const values of [{ tenant: 'nope' }, { breakglass: 'chosen' }, { tenant, client_secret: 'line\nbreak' },
@@ -289,6 +321,20 @@ export async function testInstances(ctx: Context) {
     }
   }
   assert.equal((await post(b.org, a.token, '', { ...input, slug: 'acme-wrong-org' })).status, 404, 'project of another organization');
+
+  // Creation locks the project-workspace-organization chain: a transfer started meanwhile waits for it and is
+  // then refused, so the new instance never ends up in a workspace of another organization.
+  const bWorkspace = sql(`SELECT organization FROM projects WHERE id=${b.project}`);
+  const race = holding([`SELECT set_config('cloud.issuer','${issuer.origin}',true),set_config('cloud.subject','instances-owner-b',true),
+      set_config('cloud.principal','${b.principal}',true),set_config('cloud.project','${b.project}',true)`,
+    `SELECT create_instance(9300000000000001,${b.org},${offering},1,'beta-race','{}','{}','{}','{}','{}','{}','${'0'.repeat(31)}f')`]);
+  await race.held;
+  assert.match(sqlError(`UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${bWorkspace}`), /Instances keep their project/);
+  assert.equal(await race.exited, 0);
+  assert.equal(sql(`SELECT count(*) FROM instances i JOIN projects p ON p.id=i.project JOIN workspace_ownership w ON w.workspace=p.organization
+    WHERE i.id=9300000000000001 AND w.organization=i.organization`), '1');
+  sql(`DELETE FROM instance_jobs WHERE instance=9300000000000001; DELETE FROM instance_secret_events WHERE instance=9300000000000001;
+    DELETE FROM instances WHERE id=9300000000000001`);
 
   // Role matrix: organization members with project.admin, project.deployer or project.reader read only.
   const members = { admin: 'project.admin', deployer: 'project.deployer', reader: 'project.reader' } as const;
@@ -343,6 +389,21 @@ export async function testInstances(ctx: Context) {
   assert.equal(events(), before, 'failed opens record nothing');
   assert.equal(sql(`SELECT revealed_at IS NULL FROM instance_secrets WHERE instance=${id} AND field='breakglass'`), 't');
 
+  // The reveal keeps its IAM authorization locked until it committed: a policy change (here its exclusive
+  // project policy lock) started while the reveal waits for the secret row waits for the reveal.
+  const secretHold = holding([`SELECT 1 FROM instance_secrets WHERE instance=${id} AND field='breakglass' FOR UPDATE`]);
+  await secretHold.held;
+  const lockedReveal = post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {});
+  await waitingOnLock('sandbox_reveal', 'reveal waits for the secret row');
+  const revoke = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN', '-c',
+    `SELECT pg_advisory_xact_lock(iam_policy_lock_key('projects',${a.project}))`, '-c', 'COMMIT'], { stdout: 'ignore' });
+  await until('policy change waits for the reveal', () => sql(`SELECT count(*) FROM pg_stat_activity
+    WHERE query LIKE 'SELECT pg_advisory_xact_lock(%' AND wait_event_type='Lock'`) === '1');
+  assert.equal(await secretHold.exited, 0);
+  assert.equal((await lockedReveal).status, 200);
+  assert.equal(await revoke.exited, 0);
+  sql(`UPDATE instance_secrets SET revealed_at=NULL WHERE instance=${id} AND field='breakglass'`);
+
   // Concurrent reveals of a reveal-once secret: exactly one wins.
   const racing = await Promise.all([0, 1, 2].map(() => post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {})));
   assert.deepEqual(racing.map(response => response.status).sort(), [200, 409, 409]);
@@ -376,6 +437,7 @@ export async function testInstances(ctx: Context) {
     ['no amr', stepUp({ amr: undefined })],
     ['other subject', stepUp({}, 'someone-else')],
     ['other client', stepUp({ azp: accountClient })],
+    ['no azp', stepUp({ azp: undefined })],
     ['access token', staff],
   ] as const) {
     const refused = await reveal('breakglass', reason, step);
@@ -392,14 +454,14 @@ export async function testInstances(ctx: Context) {
   const customerEvents = await trailOf();
   assert.deepEqual(customerEvents.map(event => [event.field, event.action, event.operator].map(String).join(':')), [
     'client_secret:write:false', 'breakglass:generate:false', 'breakglass:reveal:false', 'breakglass:regenerate:false',
-    'breakglass:reveal:false', 'client_secret:write:false', 'breakglass:reveal:true',
+    'breakglass:reveal:false', 'breakglass:reveal:false', 'client_secret:write:false', 'breakglass:reveal:true',
   ]);
   assert.equal(customerEvents.at(-1)?.reason, 'support ticket 42');
 
   // Operator views across organizations: filters, non-secret values, secret status and the event trail.
   const listed = async (query: string) => asRecord(await (await operator(`/instances${query}`)).json()).items as Record<string, unknown>[];
-  assert.deepEqual((await listed('')).map(item => [item.id, item.organization, item.organizationName, item.state]),
-    [[id, a.org, 'acme', 'provisioning']]);
+  assert.deepEqual((await listed('')).map(item => [item.id, item.organization, item.organizationName, item.state, item.bound]),
+    [[id, a.org, 'acme', 'provisioning', true]]);
   assert.deepEqual(await listed('?state=ready'), []);
   assert.deepEqual(await listed('?offering=other'), []);
   assert.deepEqual(await listed(`?organization=${b.org}`), []);
@@ -442,16 +504,18 @@ export async function testInstances(ctx: Context) {
   assert.deepEqual(asRecord(await (await instancesOf(a.org, a.token)).json()).items, []);
   assert.deepEqual(asRecord(await (await instancesOf(b.org, b.token)).json()).items, []);
   assert.equal((await post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {})).status, 404);
-  assert.equal((await operator(`/instances/${id}`)).status, 404);
-  assert.deepEqual(await listed(''), []);
+  // Operator views keep showing it, flagged; operator reveals stay refused.
+  assert.equal(asRecord(await (await operator(`/instances/${id}`)).json()).bound, false);
+  assert.deepEqual((await listed('')).map(item => [item.id, item.bound]), [[id, false]]);
   assert.equal((await reveal('breakglass', reason, stepUp())).status, 404);
   forced(`UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${workspace}`);
   sql(`UPDATE instances SET organization=${b.org} WHERE id=${id}`);
   assert.equal((await instancesOf(b.org, b.token, `/${id}`)).status, 404, 'instance row moved to another organization');
   assert.equal((await instancesOf(a.org, a.token, `/${id}`)).status, 404);
-  assert.equal((await operator(`/instances/${id}`)).status, 404);
+  assert.equal(asRecord(await (await operator(`/instances/${id}`)).json()).bound, false);
   sql(`UPDATE instances SET organization=${a.org} WHERE id=${id}`);
   assert.equal((await instancesOf(a.org, a.token, `/${id}`)).status, 200, 'restored chain');
+  assert.equal(asRecord(await (await operator(`/instances/${id}`)).json()).bound, true);
 
   // Console and operator panel in Chromium against this Core.
   sql(`UPDATE instances SET state='ready',observed_generation=desired_generation WHERE id=${id}`);
@@ -525,9 +589,27 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(archive(3)), 'archived');
   assert.equal((await instancesOf(a.org, a.token)).status, 404);
 
+  // SaaS mode has one owner per onboarding, decided once by one trigger function. An activation holds
+  // saas_control FOR UPDATE, so an onboarding meanwhile waits and then sees the activated offering.
+  assert.equal(sql(`SELECT string_agg(p.proname,',') FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+    WHERE t.tgrelid='organization_onboardings'::regclass AND p.proname LIKE 'enqueue_saas%'`), 'enqueue_saas');
+  sql(`UPDATE offerings SET active_revision=NULL WHERE id=${offering}`);
+  const activation = holding([`SELECT set_config('cloud.config_staff_issuer','${issuer.origin}',true),
+      set_config('cloud.config_staff_subject','${staffSubject}',true)`,
+    `SELECT operator_activate_offering_revision(${offering},1,'${'0'.repeat(31)}e',true)`]);
+  await activation.held;
+  const onboarding = onboard('instances-owner-e', 'epsilon');
+  await waitingOnLock('sandbox_api', 'onboarding waits for the activation');
+  assert.equal(await activation.exited, 0);
+  const e = await onboarding;
+  assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
+  assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${e.org}`), '0');
+
   // No plaintext secret in API or Operator API output.
   const output = readFileSync(apiLog, 'utf8') + readFileSync(operatorLog, 'utf8');
   assert.match(output, /operator instance secret reveal/);
+  assert(output.split('\n').some(line => line.includes('offering revision activation') && line.includes(staffSubject)),
+    'activation log names the staff subject');
   for (const secret of [clientSecret, rotatedSecret, breakglass, second, onboardingSecret, serviceToken, runnerToken]) {
     assert.equal(output.includes(secret), false, 'plaintext in server logs');
   }

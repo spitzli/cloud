@@ -116,6 +116,7 @@ try {
   const builderPassword = randomBytes(24).toString('hex');
   const reporterPassword = randomBytes(24).toString('hex');
   const revealPassword = randomBytes(24).toString('hex');
+  const operatorRevealPassword = randomBytes(24).toString('hex');
   run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', `
     CREATE ROLE spitzli_api NOLOGIN;
     CREATE ROLE spitzli_worker NOLOGIN;
@@ -127,6 +128,8 @@ try {
     CREATE ROLE sandbox_reporter LOGIN PASSWORD '${reporterPassword}' IN ROLE spitzli_reporter;
     CREATE ROLE spitzli_reveal NOLOGIN;
     CREATE ROLE sandbox_reveal LOGIN PASSWORD '${revealPassword}' IN ROLE spitzli_reveal;
+    CREATE ROLE spitzli_operator_reveal NOLOGIN;
+    CREATE ROLE sandbox_operator_reveal LOGIN PASSWORD '${operatorRevealPassword}' IN ROLE spitzli_operator_reveal;
   `]);
   const adminDsn = `${dbAuthority}/cloud`;
   function runtimeDatabase(dsn: string) {
@@ -149,6 +152,10 @@ try {
   revealDatabase.username = 'sandbox_reveal';
   revealDatabase.password = revealPassword;
   const revealDsn = revealDatabase.href;
+  const operatorRevealDatabase = new URL(adminDsn);
+  operatorRevealDatabase.username = 'sandbox_operator_reveal';
+  operatorRevealDatabase.password = operatorRevealPassword;
+  const operatorRevealDsn = operatorRevealDatabase.href;
   const [http, grpc, tls, grpcTls, remote] = await Promise.all(Array.from({ length: 5 }, port));
   if (!http || !grpc || !tls || !grpcTls || !remote) throw new Error('Failed to allocate local ports');
   const publicOrigin = `https://127.0.0.1:${tls}`;
@@ -621,14 +628,14 @@ try {
       log('organization-only mode passed concurrent onboarding, replay, identity isolation, personal-workspace denial and operator archive');
     } else if (mode === 'instances') {
       const { testInstances } = await import('./instances-evidence');
-      await testInstances({ dir, server, base, adminDsn, revealDsn, publicOrigin, ca: await Bun.file(trust).text(), issuer,
-        ready, run, launch, port, until });
-      log('instances passed grants, staff-only catalog, revision compatibility, tenant isolation, role matrix, receipts, reveal policy and step-up, ciphertext binding, transfer and archive guards, SaaS mode, deletion grace and log scan');
+      await testInstances({ dir, server, env, base, adminDsn, revealDsn, operatorRevealDsn, publicOrigin, ca: await Bun.file(trust).text(),
+        issuer, ready, run, launch, port, until });
+      log('instances passed grants, split reveal logins, staff-only catalog and activation events, revision compatibility, tenant isolation, role matrix, receipts, reveal policy, IAM-locked reveals and step-up, ciphertext binding, transfer, creation and archive guards, SaaS mode and its single owner, deletion grace and log scan');
     } else if (mode === 'instance-worker') {
       const { testInstanceWorker } = await import('./instance-worker-evidence');
       await testInstanceWorker({ dir, server, env, base, adminDsn, revealDsn, publicOrigin, ca: await Bun.file(trust).text(), issuer,
         ready, run, launch });
-      log('instance worker passed v2 delivery, one-time values, superseded generations, progress, failures, SaaS generation, key rotation, deletion grace, lease guard and wipe');
+      log('instance worker passed v2 delivery, one-time values, superseded generations, generation fencing, ownership on finish, progress, failures, SaaS generation, key rotation, deletion grace, lease and in-flight guards and wipe');
     } else if (mode === 'rabbitmq' || mode === 'rabbitmq-topic' || mode === 'rabbitmq-stream' || mode === 'database-queue') {
       const { testRabbitMq, testDatabaseQueue } = await import('./rabbitmq-evidence');
       await (mode === 'database-queue' ? testDatabaseQueue : testRabbitMq)({
