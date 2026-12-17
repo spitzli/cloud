@@ -56,6 +56,7 @@ export async function testInstances(ctx: Context) {
   const portalAudience = 'sandbox-instances-portal', portalClient = 'sandbox-instances-portal-client';
   const staffAudience = 'sandbox-instances-staff', staffClient = 'sandbox-instances-staff-client', staffSubject = 'staff-instances';
   const homeClaim = 'urn:zitadel:iam:user:resourceowner:id';
+  const home = { [homeClaim]: 'home' };
   const onboardingSecret = randomBytes(32).toString('hex');
   const runnerToken = randomBytes(32).toString('hex');
   const serviceToken = randomBytes(32).toString('hex');
@@ -74,7 +75,9 @@ export async function testInstances(ctx: Context) {
     organization_only: true,
     organization_onboarding_identity: { audience: portalAudience, client_id: portalClient, userinfo_url: `${issuer.origin}/userinfo` },
     organization_onboarding_token_file: 'onboarding.secret',
-    accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo` },
+    // Home organization accounts, plus accounts of linked or invited provider organizations.
+    accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo`,
+      required_userinfo_claim: { name: homeClaim, value: 'home' }, admit_linked_organizations: true },
     instance_secrets: { active: 'k1', keys: { k1: 'instance-k1.key' } },
   };
   const apiConfig = resolve(dir, 'instances.yml');
@@ -172,7 +175,7 @@ export async function testInstances(ctx: Context) {
     const receipt = asRecord(await response.json());
     return { org: String(receipt.organization), project: String(receipt.project),
       principal: sql(`SELECT principal FROM identities WHERE subject='${subject}'`),
-      token: issuer.accountToken(subject, true, {}, `${subject}@example.invalid`) };
+      token: issuer.accountToken(subject, true, {}, `${subject}@example.invalid`, home) };
   };
   const a = await onboard('instances-owner-a', 'acme');
   const b = await onboard('instances-owner-b', 'beta');
@@ -349,7 +352,7 @@ export async function testInstances(ctx: Context) {
     INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,role) VALUES ${Object.entries(members)
       .map(([name, role], index) => `('projects',${a.project},'allow',${900 + index},${memberIds[name as keyof typeof memberIds]},'${role}')`).join(',')};`);
   for (const name of Object.keys(members) as (keyof typeof members)[]) {
-    const token = issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`);
+    const token = issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`, home);
     assert.equal((await instancesOf(a.org, token, `/${id}`)).status, 200, `${name} reads`);
     assert.equal((await post(a.org, token, '', { ...input, slug: `acme-${name}` })).status, 403, `${name} create`);
     assert.equal((await post(a.org, token, `/${id}/values`, { expectedGeneration: 1, values: { tenant } }, 'PATCH')).status, 403,
@@ -549,8 +552,9 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${d.org}`), '0');
 
   // Operator invitation: first sign-in joins as owner, "Einrichtung starten" orders the SaaS instance.
-  await testCustomerOnboarding({ dir, server, issuer, publicOrigin, ca, staff, staffSubject, operatorEnv,
+  await testCustomerOnboarding({ dir, server, issuer, publicOrigin, ca, staff, staffSubject, operatorEnv, homeClaim,
     operatorSettings: asRecord(JSON.parse(readFileSync(operatorConfig, 'utf8'))), other: { org: a.org, token: a.token },
+    onboard, createInstance: (org, token, project, slug) => post(org, token, '', { ...input, project, slug, revision: 2 }),
     sql, launch, port, until });
 
   // Deletion: owner or admin only, after a grace period the customer can cancel; no reveals meanwhile.
@@ -567,7 +571,7 @@ export async function testInstances(ctx: Context) {
   sql(`UPDATE instance_secrets SET revealed_at=NULL WHERE instance=${id}`);
   assert.equal((await post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {})).status, 409, 'customer reveal while deleting');
   assert.equal((await reveal('breakglass', reason, stepUp())).status, 409, 'operator reveal while deleting');
-  const adminMember = issuer.accountToken('instances-member-admin', true, {}, 'instances-member-admin@example.invalid');
+  const adminMember = issuer.accountToken('instances-member-admin', true, {}, 'instances-member-admin@example.invalid', home);
   assert.equal((await post(a.org, adminMember, `/${id}/cancel-delete`, {})).status, 403);
   const cancelled = await post(a.org, a.token, `/${id}/cancel-delete`, {});
   assert.equal(cancelled.status, 200);

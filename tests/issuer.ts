@@ -49,8 +49,9 @@ export function startIssuer() {
     const body = `${header}.${payload}`;
     return `${body}.${sign('sha256', Buffer.from(body), privateKey).toString('base64url')}`;
   };
-  function accountToken(subject: string, verified = true, claims: Record<string, unknown> = {}, email?: string) {
-    return userInfoToken(subject, accountAudience, { azp: accountClient, ...claims }, { email_verified: verified, email });
+  function accountToken(subject: string, verified = true, claims: Record<string, unknown> = {}, email?: string,
+    info: Record<string, unknown> = {}) {
+    return userInfoToken(subject, accountAudience, { azp: accountClient, ...claims }, { email_verified: verified, email, ...info });
   }
   function userInfoToken(subject: string, audience: string | string[], claims: Record<string, unknown>, info: Record<string, unknown>) {
     const bearer = token(subject, audience, 'openid email', 300, { jti: crypto.randomUUID(), ...claims });
