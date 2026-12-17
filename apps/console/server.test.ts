@@ -6,7 +6,7 @@ import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js
 import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
 
-test("Account sign-in falls back to the workspace list on organization-only Core", async () => {
+test.each([false, true])("Account sign-in on organization-only Core (invited: %p)", async invited => {
   const directory = mkdtempSync(join(tmpdir(), "spitzli-console-orgonly-"));
   try {
     const file = join(directory, "console.json");
@@ -24,7 +24,8 @@ test("Account sign-in falls back to the workspace list on organization-only Core
       }
       if (url === `${issuer}/token`) return Promise.resolve(Response.json({ access_token: "t", token_type: "Bearer", expires_in: 300 }));
       calls.push(`${init?.method ?? "GET"} ${url}`);
-      return Promise.resolve(url.endsWith("/personal-workspace") ? new Response(null, { status: 404 }) : Response.json({ items: [] }));
+      const missing = url.endsWith("/personal-workspace") || (!invited && url.endsWith("/customer-setup/join"));
+      return Promise.resolve(missing ? new Response(null, { status: 404 }) : Response.json({ items: [] }));
     };
     const console = createConsole(config, fetcher);
     const kickoff = await console(new Request(`${config.origin}/account/sign-in`));
@@ -33,7 +34,10 @@ test("Account sign-in falls back to the workspace list on organization-only Core
       headers: { cookie: kickoff.headers.getSetCookie()[0]!.split(";")[0]! },
     }));
     expect(callback.headers.get("location")).toBe("/account");
-    expect(calls).toEqual([`POST ${config.coreOrigin}/v1/account/personal-workspace`, `GET ${config.coreOrigin}/v1/account/workspaces`]);
+    // An invited account joins its organization; any other account only reads its workspaces.
+    expect(calls).toEqual([`POST ${config.coreOrigin}/v1/account/personal-workspace`,
+      `POST ${config.coreOrigin}/v1/account/customer-setup/join`,
+      ...invited ? [] : [`GET ${config.coreOrigin}/v1/account/workspaces`]]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -121,6 +121,12 @@ organization ID is configured. Enable the account profile and the trusted
 registration policy in Core before exposing sign-up. Verify mail delivery and
 the return to Console with the selected provider.
 
+On an organization-only Core, an account the operator invited from the
+operator panel joins its new organization as owner on its first sign-in.
+`/account` then offers **Einrichtung starten**, which orders the setup once
+and opens the organization's instances. Accounts without an invitation and
+without an organization are refused with 403.
+
 ## Organization instances
 
 `/account/organizations/{org}/instances` lists the organization's instances.

@@ -287,10 +287,13 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
   }
 
-  // Organization-only Core routes no personal workspace (404); there any accepted account reads its workspaces.
+  // Organization-only Core routes no personal workspace (404). There an account invited by the operator
+  // joins its organization as owner on first sign-in; any other accepted account reads its workspaces.
   async function signInAccount(token: AccountSession): Promise<Response> {
     const personal = await core(token, "/v1/account/personal-workspace", "POST");
-    return personal.status === 404 ? core(token, "/v1/account/workspaces") : personal;
+    if (personal.status !== 404) return personal;
+    const joined = await core(token, "/v1/account/customer-setup/join", "POST");
+    return joined.status === 404 ? core(token, "/v1/account/workspaces") : joined;
   }
 
   async function beginGithub(session: Session, target: Target): Promise<Response> {

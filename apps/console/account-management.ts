@@ -1,6 +1,6 @@
 import {
   iamGroupsView, iamProjectTagsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
-  type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
+  type CustomerSetup, type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { instancesPage } from "./instances.js";
@@ -111,13 +111,16 @@ export async function accountManagement(
   }
 
   async function overviewPage(): Promise<Response> {
-    const [workspaces, organizations] = await Promise.all([
+    const [workspaces, organizations, setup] = await Promise.all([
       get<Page<Workspace>>(API + "/workspaces" + cursor(url, "workspaceAfter")),
       core(API + "/organizations" + cursor(url, "orgAfter")),
+      core(API + "/customer-setup"),
     ]);
     // Keep the account overview usable while older Core deployments upgrade.
     const available = organizations.status === 404 ? undefined : await check(organizations).json() as Page<Organization>;
-    return overview(workspaces, available, url.searchParams);
+    // 404: no operator invitation for this account (or a Core without customer setup).
+    const invited = setup.status === 404 ? undefined : await check(setup).json() as CustomerSetup;
+    return overview(workspaces, available, url.searchParams, invited);
   }
 
   async function organizationPage(organization: string): Promise<Response> {
@@ -363,6 +366,12 @@ export async function accountManagement(
     const form = await request.formData().catch(invalid);
     if (instances) return await instances(form);
     if (invitation) return await accept(invitation, form);
+    if (scope === "customer-setup" && resource === "start" && parts.length === 2) {
+      const response = await submit(API + "/customer-setup/start", "POST");
+      const started = await response.json() as CustomerSetup;
+      if (!id(started.organization)) throw new AccountFailure(fail(503, true));
+      return result(response, go(`/account/organizations/${started.organization}/instances`));
+    }
     if (action === "iam-policies") {
       return actor === "custom-roles" ? await customRoleAction(form) : await policyAction(form);
     }
