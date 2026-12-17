@@ -550,7 +550,7 @@ export async function testInstances(ctx: Context) {
     staff, staffIdToken: stepUp({ auth_time: now() }), staffClient, org: a.org, customer: a.token, spec, sql });
 
   // Database viewer: grants, tickets, sessions and the SaaS ban.
-  const memberToken = (name: string) => issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`);
+  const memberToken = (name: string) => issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`, home);
   await viewerEvidence({ publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`, staff, staffSubject, issuerOrigin: issuer.origin,
     viewerToken, viewerOrigin: `http://${viewerAddress}`, viewsDomain: 'views.example.invalid', serviceToken, serviceOrigin: `http://${serviceAddress}`, saasOffering: offering, spec,
     values: { tenant, client_secret: clientSecret }, owner: a, other: b, stepUp: () => stepUp(),
