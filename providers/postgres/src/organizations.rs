@@ -230,12 +230,22 @@ impl OrganizationStore for PostgresStore {
             return Err(conflict);
         }
         let organization: i64 = row.try_get(1).map_err(sql_error)?;
-        let provisioning = tx
-            .query_one("SELECT public.onboarding_saas_state($1)", &[&organization])
+        let admission = tx
+            .query_one(
+                "SELECT public.onboarding_saas_state($1), public.instance_slug_reserved_prefix($2)",
+                &[&organization, &org_slug],
+            )
             .await
-            .map_err(sql_error)?
-            .try_get(0)
             .map_err(sql_error)?;
+        let provisioning: Option<String> = admission.try_get(0).map_err(sql_error)?;
+        // Roll back only a new SaaS instance. Preserve legacy onboarding and
+        // idempotent receipts issued before a prefix was reserved.
+        if status == 1
+            && provisioning.as_deref() == Some("provisioning")
+            && admission.try_get::<_, bool>(1).map_err(sql_error)?
+        {
+            return Err(Error::invalid("reservedSlugPrefix"));
+        }
         let result = OnboardedOrganization {
             provisioning,
             organization: organization.to_string(),

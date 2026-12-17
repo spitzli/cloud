@@ -175,6 +175,7 @@ export async function testInstances(ctx: Context) {
   // Grants: spitzli_api holds no table privileges and runs only its API functions;
   // internal helpers, ciphertext readers and both reveal functions stay out of reach.
   const instanceTables = `ARRAY['offerings','offering_revisions','offering_events','instance_reserved_slugs','instances',
+    'instance_reserved_prefixes','instance_delete_resumes',
     'instance_values','instance_secrets','instance_secret_events','instance_jobs','instance_job_tokens',
     'instance_viewer_grants','instance_viewer_tickets','instance_viewer_sessions','instance_viewer_events']`;
   assert.equal(sql(`SELECT count(*) FROM unnest(${instanceTables}) t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE',
@@ -186,7 +187,7 @@ export async function testInstances(ctx: Context) {
       AND has_function_privilege('${role}',p.oid,'EXECUTE')`);
   assert.equal(executable('spitzli_api'), ['admit_instance_viewer_session', 'burn_instance_viewer_ticket', 'cancel_instance_delete',
     'change_instance', 'create_instance', 'customer_instance_viewer_ticket', 'delete_instance', 'end_instance_viewer_session',
-    'instance_offering', 'instance_project', 'instance_projects', 'lift_instance_viewer_block', 'list_catalog_offerings',
+    'instance_offering', 'instance_project', 'instance_projects', 'instance_slug_reserved_prefix', 'lift_instance_viewer_block', 'list_catalog_offerings',
     'list_instance_secret_events', 'list_instance_viewer_events', 'list_instances', 'lock_instance', 'read_instance',
     'read_instance_viewer', 'record_instance_viewer_open', 'redeem_instance_viewer_ticket', 'revoke_instance_viewer_grant',
     'set_instance_viewer_operator_access'].join(','));
@@ -196,14 +197,17 @@ export async function testInstances(ctx: Context) {
     'instance_job_artifact', 'instance_job_entries', 'instance_job_secrets', 'mint_instance_job_token',
     'store_instance_generated'].join(','));
 
-  const onboard = async (subject: string, slug: string) => {
+  const onboardRequest = async (subject: string, slug: string) => {
     const portal = issuer.userInfoToken(subject, portalAudience, { azp: portalClient, client_id: portalClient },
       { email_verified: true, email: `${subject}@example.invalid` });
-    const response = await fetch(`${publicOrigin}/internal/v1/organization-onboarding`, {
+    return fetch(`${publicOrigin}/internal/v1/organization-onboarding`, {
       method: 'POST', tls: { ca }, headers: { authorization: `Bearer ${portal}`, 'content-type': 'application/json',
         'x-spitzli-onboarding-token': onboardingSecret },
       body: JSON.stringify({ operationKey: `instances-${slug}-0001`, name: slug, slug, workspace: 'Main', project: 'Main' }),
     });
+  };
+  const onboard = async (subject: string, slug: string) => {
+    const response = await onboardRequest(subject, slug);
     assert.equal(response.status, 200, `onboarding ${slug}`);
     const receipt = asRecord(await response.json());
     return { org: String(receipt.organization), project: String(receipt.project),
@@ -311,6 +315,16 @@ export async function testInstances(ctx: Context) {
   for (const reserved of ['admin', 'wpad', 'autodiscover', 'mta-sts', 'ns1']) {
     assert.equal((await post(a.org, a.token, '', { ...input, slug: reserved })).status, 409, reserved);
   }
+  sql("INSERT INTO instance_reserved_prefixes VALUES ('vendor-')");
+  for (const slug of ['spitzli-test', 'vendor-shop']) {
+    const rejected = await post(a.org, a.token, '', { ...input, slug });
+    assert.equal(rejected.status, 400);
+    assert.equal(asRecord(asRecord(await rejected.json()).failure).field, 'reservedSlugPrefix');
+    assert.equal((await onboardRequest('instances-prefix', slug)).status, 400);
+    assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='${slug}'`), '0');
+    assert.equal(sql(`SELECT instance_slug_allowed('${slug}')`), 'f');
+  }
+  assert.equal(sql("SELECT instance_slug_allowed('my-spitzli-test')"), 't');
   // i<digits> is the SaaS onboarding fallback and never available to customers.
   assert.equal(sql(`SELECT string_agg(instance_slug_allowed(s)::text,',') FROM unnest(ARRAY['i42','i1234567890','i42x','ibm']) s`),
     'false,false,true,true');
@@ -701,6 +715,31 @@ export async function testInstances(ctx: Context) {
   assert.equal((await archiveNative()).status, 409, 'customer archive with a live instance');
   sql(`UPDATE instances SET state='deleted' WHERE id=9200000000000002`);
   assert.equal((await archiveNative()).status, 204);
+
+  const resume = `/instances/${id}/resume`;
+  const denied = await operator(resume, {});
+  assert.equal(denied.status, 503);
+  assert.match(asRecord(await denied.json()).error as string, /EXECUTE grant on operator_resume_instance_delete/);
+  sql('GRANT EXECUTE ON FUNCTION operator_resume_instance_delete(bigint,text) TO sandbox_instances_config');
+  assert.equal((await operator('/instances/999999/resume', {})).status, 404);
+  assert.equal((await operator(resume, {})).status, 409, 'grace period');
+  sql(`UPDATE instances SET delete_after=now(),progress='paused' WHERE id=${id};
+    UPDATE instance_jobs SET failures=8,attempt=10,lease_until=now()+interval '1 minute'
+      WHERE instance=${id} AND kind='delete' AND outcome IS NULL`);
+  assert.equal((await operator(resume, {})).status, 409, 'active lease');
+  sql(`UPDATE instance_jobs SET lease_until=NULL WHERE instance=${id} AND kind='delete'`);
+  assert.equal((await service(resume, {})).status, 403);
+  assert.equal((await operator(resume, {}, a.token)).status, 401);
+  assert.match(sqlError(`SELECT operator_resume_instance_delete(${id},'${'0'.repeat(32)}')`), /named staff/);
+  const resumed = await operator(resume, {});
+  assert.equal(resumed.status, 202);
+  assert.equal((await operator(resume, {})).status, 409, 'already requeued');
+  assert.equal(sql(`SELECT count(*) FROM instance_delete_resumes r JOIN instance_jobs j ON j.id=r.job
+    WHERE j.instance=${id} AND j.generation=6 AND j.kind='delete' AND j.outcome IS NULL
+      AND j.failures=0 AND j.attempt=10 AND r.attempt=j.attempt AND j.due_at<=now()
+      AND r.staff_subject='${staffSubject}' AND r.staff_issuer='${issuer.origin}'
+      AND r.request_id='${resumed.headers.get('x-request-id')}'`), '1');
+
   sql(`UPDATE instances SET state='deleted' WHERE organization=${a.org}`); // The instance runner reports absence in milestone 2.
   assert.equal(sql(archive(3)), 'archived');
   assert.equal((await instancesOf(a.org, a.token)).status, 404);

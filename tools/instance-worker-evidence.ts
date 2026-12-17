@@ -382,7 +382,10 @@ export async function testInstanceWorker(ctx: Context) {
     assert.match(new TextDecoder().decode(sqlFails(archive(1)).stderr), /Organization still has instances/);
   }
   assert.equal(sql(`SELECT due_at>now()+interval '50 minutes' FROM instance_jobs WHERE instance=${x} AND kind='delete'`), 't');
-  nudge(x);
+  assert.equal(sql(`WITH staff AS MATERIALIZED (SELECT set_config('cloud.config_staff_issuer','https://staff.example.invalid',true),
+    set_config('cloud.config_staff_subject','staff-subject',true))
+    SELECT operator_resume_instance_delete(${x},'${rid(2)}') FROM staff`), 't');
+  assert.equal(state(x), 'deleting:1:retrying');
   script.push(() => reply(204, { 'x-spitzli-generation': '4', 'x-spitzli-report': JSON.stringify(absent) }));
   await work();
   assert.equal(state(x), 'deleted:4:deleted');

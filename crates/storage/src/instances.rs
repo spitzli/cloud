@@ -302,6 +302,13 @@ pub struct NewOffering<'a> {
     pub saas_mode: bool,
 }
 
+pub enum ResumeDelete {
+    Resumed,
+    NotPaused,
+    Missing,
+    PermissionDenied,
+}
+
 pub enum OperatorReveal {
     Value(String),
     Denied,
@@ -376,6 +383,12 @@ pub trait OfferingStore: Send + Sync {
     ) -> anyhow::Result<Value>;
     /// Non-secret values, secret status and events; `None` when unknown.
     async fn operator_instance(&self, instance: i64) -> anyhow::Result<Option<Value>>;
+    async fn resume_instance_delete(
+        &self,
+        instance: i64,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<ResumeDelete>;
     /// Viewer status, open grants and the event trail; `None` when unknown.
     async fn operator_instance_viewer(&self, instance: i64) -> anyhow::Result<Option<Value>>;
     /// Revoke open operator grants of staff outside the allowlist (offboarding).

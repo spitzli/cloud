@@ -528,6 +528,39 @@ database_viewer:
   token_file: /run/secrets/viewer-plugin-token   # api only: /internal/v1/viewer/* on CLOUD_VIEWER_LISTEN
 ```
 
+### Paused instance deletion
+
+After correcting the provider error, named staff can call
+`POST /v1/operator/instances/{id}/resume` without a body to skip the hourly
+retry delay. A 202 queues the existing delete job. Check
+`GET /v1/operator/instances/{id}` for completion. A 409 means the delete
+is no longer paused or cannot be resumed. The shared token cannot resume jobs.
+The audit record in `instance_delete_resumes` links the response request ID
+to the job, attempt, staff issuer and subject.
+
+### Deployment checklist for migration 0070
+
+1. Apply the migration and manually grant the config-service role access
+   before enabling resume. A missing grant returns 503 to named staff.
+
+   ```sql
+   GRANT EXECUTE ON FUNCTION public.operator_resume_instance_delete(bigint,text)
+     TO your_config_service_role;
+   ```
+
+2. Compare each Hetzner and Cloudflare plugin's `naming.prefix` with
+   `SELECT prefix FROM public.instance_reserved_prefixes`. Migration 0070
+   reserves the example value `spitzli-` installation-wide. Core does not
+   read plugin configuration. Before provisioning or changing a prefix,
+   register any additional matching prefix, including the trailing hyphen.
+   For example, for `vendor-` run
+   `INSERT INTO public.instance_reserved_prefixes VALUES ('vendor-') ON CONFLICT DO NOTHING`.
+   Confirm `SELECT public.instance_slug_allowed('vendor-test')` returns false.
+   Existing instances keep their slugs.
+
+Both direct instance creation and new SaaS instance onboarding return 400
+with field `reservedSlugPrefix` for a matching slug.
+
 ### Database grants
 
 Grant the config database role the operator catalog and views:
@@ -540,7 +573,8 @@ GRANT EXECUTE ON FUNCTION
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),
   operator_read_instance_viewer(bigint), operator_grant_instance_viewer(bigint,text,text,boolean),
   operator_revoke_instance_viewer(bigint,text), operator_instance_viewer_ticket(bigint,bytea,text,text),
-  operator_revoke_unlisted_viewer_grants(text,text[],text)
+  operator_revoke_unlisted_viewer_grants(text,text[],text),
+  operator_resume_instance_delete(bigint,text)
 TO your_config_service_role;
 ```
 

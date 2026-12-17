@@ -345,12 +345,15 @@ impl InstanceStore for PostgresStore {
             .await?;
         let offering = tx
             .query_opt(
-                "SELECT id,revision,spec FROM public.instance_offering($1)",
-                &[&input.offering],
+                "SELECT id,revision,spec,public.instance_slug_reserved_prefix($2) FROM public.instance_offering($1)",
+                &[&input.offering, &input.slug],
             )
             .await
             .map_err(sql_error)?
             .ok_or_else(|| Error::invalid("offering"))?;
+        if offering.try_get::<_, bool>(3).map_err(sql_error)? {
+            return Err(Error::invalid("reservedSlugPrefix"));
+        }
         let offering_id: i64 = offering.try_get(0).map_err(sql_error)?;
         let revision: i32 = offering.try_get(1).map_err(sql_error)?;
         if revision != input.revision {
@@ -1204,6 +1207,38 @@ impl OfferingStore for InstallationConfig {
             .query_one("SELECT public.operator_read_instance($1)", &[&instance])
             .await?
             .try_get(0)?)
+    }
+
+    async fn resume_instance_delete(
+        &self,
+        instance: i64,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<ResumeDelete> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let resumed = match tx
+            .query_one(
+                "SELECT public.operator_resume_instance_delete($1,$2)",
+                &[&instance, &request_id],
+            )
+            .await
+        {
+            Ok(row) => match row.try_get::<_, Option<bool>>(0)? {
+                Some(true) => ResumeDelete::Resumed,
+                Some(false) => ResumeDelete::NotPaused,
+                None => ResumeDelete::Missing,
+            },
+            Err(err)
+                if err.code() == Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) =>
+            {
+                return Ok(ResumeDelete::PermissionDenied);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        tx.commit().await?;
+        Ok(resumed)
     }
 
     async fn offerings(&self) -> anyhow::Result<Value> {
