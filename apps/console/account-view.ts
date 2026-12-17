@@ -57,7 +57,7 @@ function roleSelect(roles: readonly Option[], current = "", label = "Rolle"): st
     `<option value="${e(value)}"${value === current ? " selected" : ""}>${e(name)}</option>`).join("")}</select></label>`;
 }
 
-function date(seconds: number): string {
+export function date(seconds: number): string {
   const timestamp = new Date(seconds * 1000);
   return Number.isFinite(timestamp.getTime())
     ? new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(timestamp) + " UTC"
@@ -150,7 +150,7 @@ export function organizationView(org: Organization, workspaces: Page<Workspace>,
       ? buttonForm(`${path}/invitations/${item.id}/revoke`, "Einladung widerrufen") : ""}</div>`).join("");
   const inviteSection = invitations ? `<section><h2>Einladungen</h2>${invitationRows || "<p>Keine Einladungen vorhanden.</p>"}${more(path, invitations.nextCursor, "inviteAfter", current)}${canManage
     ? `<details><summary>Mitglied einladen</summary>${invitationForm(path + "/invitations/new", invites)}</details>` : ""}</section>` : "";
-  return accountPage(org.name, '<a href="/account">Zum Konto</a>' + summary + owned + roster + inviteSection +
+  return accountPage(org.name, `<nav><a href="/account">Zum Konto</a><a href="${path}/instances">Instanzen</a></nav>` + summary + owned + roster + inviteSection +
     (owner ? `<section><h2>IAM-Richtlinien</h2><a href="${path}/iam-policies">Richtlinien verwalten</a> <a href="${path}/iam-groups">Gruppen verwalten</a></section>` : ""));
 }
 

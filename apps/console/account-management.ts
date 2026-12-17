@@ -3,6 +3,7 @@ import {
   type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
+import { instancesPage } from "./instances.js";
 import { fail, go, id } from "./view.js";
 import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
@@ -328,7 +329,10 @@ export async function accountManagement(
     const invitation = parts.length === 2 && resource === "accept" &&
       (scope === "organization-invitations" || scope === "workspace-invitations")
       ? (scope === "organization-invitations" ? "organization" : "workspace") : undefined;
+    const instances = scope === "organizations" && action === "instances"
+      ? (form?: FormData) => instancesPage(core, expired, routeId(resource), parts.slice(3), url, form) : undefined;
     if (request.method === "GET") {
+      if (instances) return await instances();
       if (!parts.length) return await overviewPage();
       if (scope === "iam-projects" && parts.length === 1) {
         return iamProjectsView(await get<Page<Project>>(API + "/iam-projects" + cursor(url)));
@@ -357,6 +361,7 @@ export async function accountManagement(
     if (request.headers.get("origin") !== origin) return fail(403, true);
     if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return invalid();
     const form = await request.formData().catch(invalid);
+    if (instances) return await instances(form);
     if (invitation) return await accept(invitation, form);
     if (action === "iam-policies") {
       return actor === "custom-roles" ? await customRoleAction(form) : await policyAction(form);

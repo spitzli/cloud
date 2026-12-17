@@ -1,0 +1,281 @@
+// Organization instances in the Console. Everything is driven by the offering
+// specification; Core enforces membership, project IAM and per-field policy.
+import { date, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
+import { escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
+
+type Core = (path: string, method?: string, data?: object) => Promise<Response>;
+type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
+type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
+type SpecGenerated = { id: string; kind: string; reveal?: string };
+type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
+type Offering = { slug: string; name: string; revision: number; spec: Spec };
+type Secret = { field: string; origin: string; revision: number; revealed: boolean };
+type Instance = {
+  id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
+  desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number;
+};
+type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
+type SecretEvent = { id: string; field: string; action: string; actor?: string; operator: boolean; reason?: string; requestId: string; at: number };
+
+const API = "/v1/account/organizations";
+const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
+const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
+
+class Problem extends Error {
+  constructor(readonly response: Response) {
+    super("instance request failed");
+  }
+}
+
+function problem(status: number, back: string, conflict?: string): Response {
+  const copy: Record<number, string> = {
+    400: "Prüfe die Eingaben. Jeder Wert muss zum Feldtyp des Angebots passen.",
+    403: "Dein Konto hat für diesen Vorgang an der Instanz keine Berechtigung.",
+    404: "Die Instanz oder das Angebot wurde nicht gefunden.",
+    409: conflict ?? "Die Änderung ist im aktuellen Zustand der Instanz nicht möglich.",
+    412: "Die Instanz wurde inzwischen geändert. Lade die Seite neu und prüfe die aktuellen Werte.",
+  };
+  const text = copy[status];
+  if (!text) return fail(status, true);
+  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p><a href="${e(back)}">Zurück</a></section></div>`, status);
+}
+
+// Spec fields have no labels in schema version 1, so the UI shows field IDs.
+function label(field: string): string {
+  return `<code>${e(field)}</code>`;
+}
+
+function reveals(policy: string | undefined): boolean {
+  return policy === "org_admin" || policy === "org_admin_once";
+}
+
+function input(field: SpecField, value: unknown, create: boolean): string {
+  const name = `value.${field.id}`;
+  const control = `field-${field.id}`;
+  if (field.type === "bool" && !field.secret) {
+    return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${label(field.id)}</label>`;
+  }
+  const hint = field.secret ? `<p class="notice" id="${e(control)}-hint">${create
+    ? "Geheimer Wert. Er wird verschlüsselt gespeichert und hier nie wieder angezeigt."
+    : "Geheimer Wert. Leer lassen, um den gespeicherten Wert zu behalten; eine Eingabe ersetzt ihn."}</p>` : "";
+  const type = field.secret ? 'type="password" autocomplete="new-password"'
+    : field.type === "int" ? 'type="number" step="1"'
+    : field.type === "url" ? 'type="url"' : field.type === "email" ? 'type="email"'
+    : field.type === "uuid" ? 'pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" spellcheck="false"' : "";
+  const shown = !field.secret && (typeof value === "string" || typeof value === "number") ? String(value) : "";
+  return `<label for="${e(control)}">${label(field.id)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
+}
+
+/** Map form controls to typed values; unchanged and empty entries are left out. */
+export function submittedValues(fields: SpecField[], form: FormData, current: Record<string, unknown> = {}): Record<string, unknown> | undefined {
+  const values: Record<string, unknown> = {};
+  for (const field of fields) {
+    const raw = form.get(`value.${field.id}`);
+    if (raw !== null && typeof raw !== "string") return;
+    if (field.type === "bool" && !field.secret) {
+      if (raw !== null && raw !== "true") return;
+      if ((current[field.id] ?? false) !== (raw === "true")) values[field.id] = raw === "true";
+      continue;
+    }
+    if (!raw) continue;
+    if (raw.length > 4096) return;
+    let value: unknown = field.secret ? raw : raw.trim();
+    if (field.type === "int" && !field.secret) {
+      if (!/^-?[0-9]{1,16}$/.test(raw.trim()) || !Number.isSafeInteger(Number(raw))) return;
+      value = Number(raw);
+    }
+    if (field.secret || current[field.id] !== value) values[field.id] = value;
+  }
+  return values;
+}
+
+function eventRows(events: SecretEvent[]): string {
+  if (!events.length) return "<p>Noch keine Ereignisse.</p>";
+  return `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+    events.map(event => `<tr><td>${e(date(event.at))}</td><td>${label(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
+      ? `Betreiber · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
+  }</tbody></table></div>`;
+}
+
+function link(address: string): string {
+  return `<a href="https://${e(address)}" rel="noopener noreferrer">${e(address)}</a>`;
+}
+
+function listView(org: Organization, instances: Page<Instance>, base: string, current: URLSearchParams): Response {
+  const rows = instances.items.filter(item => id(item.id)).map(item => `<tr><td><a href="${base}/${item.id}">${e(item.slug)}</a></td><td>${e(item.offering)}</td><td>${stateBadge(item.state)}</td><td>${e(item.progress ?? "–")}</td><td>${item.state === "deleted" ? e(item.address) : link(item.address)}</td></tr>`).join("");
+  const table = rows ? `<div class="table-scroll"><table><caption class="notice">Instanzen von ${e(org.name)}</caption><thead><tr><th scope="col">Kurzname</th><th scope="col">Angebot</th><th scope="col">Status</th><th scope="col">Fortschritt</th><th scope="col">Adresse</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : "<p>Diese Organisation hat noch keine Instanzen.</p>";
+  return page("Instanzen", `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">Zur Organisation</a><a href="${base}/new">Instanz erstellen</a></nav><section>${table}${more(base, instances.nextCursor, "after", current)}</section></div>`,
+    200, instances.items.some(item => transitional(item.state)) ? { refresh: 5 } : {});
+}
+
+function createView(org: Organization, base: string, offerings: Offering[], projects: { workspace: Workspace; projects: Project[] }[], chosen?: Offering): Response {
+  const picker = `<form method="get" action="${base}/new" class="actions"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
+    offerings.map(item => `<option value="${e(item.slug)}"${item.slug === chosen?.slug ? " selected" : ""}>${e(item.spec.branding?.display_name || item.name)}</option>`).join("")
+  }</select></label><button type="submit" class="secondary">Felder anzeigen</button></form>`;
+  if (!offerings.length) {
+    return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section><p>Für diese Organisation sind keine Angebote freigegeben.</p></section></div>`);
+  }
+  let form = "";
+  if (chosen) {
+    const options = projects.map(group => `<optgroup label="${e(group.workspace.name || `Workspace ${group.workspace.id}`)}">${
+      group.projects.filter(project => id(project.id)).map(project => `<option value="${project.id}">${e(project.name || project.id)}</option>`).join("")}</optgroup>`).join("");
+    const fields = chosen.spec.fields.filter(field => field.edit.includes("org_admin"));
+    const generated = chosen.spec.generated ?? [];
+    form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${e(chosen.revision)}</h2>
+      <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}">
+      <label for="project">Projekt</label><select id="project" name="project" required><option value="">Projekt auswählen</option>${options}</select>
+      <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
+      <input id="slug" name="slug" required minlength="3" maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false" aria-describedby="slug-hint">
+      ${fields.length ? `<h3>Einstellungen</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
+      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${label(item.id)} · ${e(item.kind)}</li>`).join("")}</ul>` : ""}
+      <button type="submit">Instanz erstellen</button></form></section>`;
+  }
+  return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section>${picker}</section>${form}</div>`);
+}
+
+function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams): Response {
+  const path = `${base}/${instance.id}`;
+  const manage = org.role === "owner" || org.role === "admin";
+  const open = instance.state !== "deleting" && instance.state !== "deleted";
+  const generation = `<input type="hidden" name="expectedGeneration" value="${e(instance.desiredGeneration)}">`;
+  const status = `<section><h2>Status</h2><dl>
+    <dt>Status</dt><dd>${stateBadge(instance.state)}</dd>
+    <dt>Fortschritt</dt><dd>${e(instance.progress ?? "–")}</dd>
+    <dt>Generation</dt><dd>${e(instance.observedGeneration)} von ${e(instance.desiredGeneration)} angewendet</dd>
+    <dt>Adresse</dt><dd>${open ? link(instance.address) : e(instance.address)}</dd>
+    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offering)} · Revision ${e(instance.revision)}</dd>
+    <dt>Projekt</dt><dd><code>${e(instance.project)}</code></dd>
+    <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
+    <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
+    ${transitional(instance.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 5 Sekunden.</p>' : ""}</section>`;
+  const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
+  const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form method="post" action="${path}/values">${generation}${
+    editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
+  const readonly = instance.spec.fields.filter(field => !field.secret && (!manage || !field.edit.includes("org_admin")));
+  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${label(field.id)}</dt><dd>${
+    instance.values[field.id] === undefined ? "Nicht gesetzt" : e(String(instance.values[field.id]))}</dd>`).join("")}</dl></section>` : "";
+  const declared = [
+    ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, reveal: field.reveal, generated: false })),
+    ...(instance.spec.generated ?? []).map(item => ({ id: item.id, reveal: item.reveal, generated: true })),
+  ];
+  const secrets = declared.length ? `<section><h2>Geheimnisse</h2>${declared.map(item => {
+    const stored = instance.secrets.find(secret => secret.field === item.id);
+    const once = item.reveal === "org_admin_once";
+    const canReveal = manage && open && stored && reveals(item.reveal) && !(once && stored.revealed);
+    return `<div class="iam-row"><strong>${label(item.id)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
+      stored ? `gespeichert, Revision ${e(stored.revision)}${stored.revealed ? " · bereits angezeigt" : ""}` : "nicht gesetzt"}</span>${
+      canReveal ? `<details><summary>Wert anzeigen</summary><p>${once ? "Der Wert wird genau einmal angezeigt. Danach kann er nur neu erzeugt werden." : "Die Anzeige wird im Protokoll festgehalten."}</p><form method="post" action="${path}/secrets/${e(item.id)}/reveal"><button type="submit">Jetzt anzeigen</button></form></details>` : ""}${
+      manage && open && item.generated ? `<details><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
+  }).join("")}</section>` : "";
+  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
+  const tools = instance.spec.tools?.length ? `<section><h2>Werkzeuge</h2><ul>${instance.spec.tools.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul><p class="notice">Werkzeuge öffnen sich später auf einer eigenen Adresse mit kurzlebigem Zugang.</p></section>` : "";
+  const remove = open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Alle Daten der Instanz werden entfernt. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
+    <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
+    <button type="submit">Endgültig löschen</button></form></details></section>` : "";
+  return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${remove}</div>`,
+    200, transitional(instance.state) ? { refresh: 5 } : {});
+}
+
+function revealedView(path: string, field: string, value: string): Response {
+  return page("Geheimnis anzeigen", `<div class="account-page"><a href="${e(path)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
+    <label for="secret">${label(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
+    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true });
+}
+
+/** `/account/organizations/{org}/instances[/…]`; `rest` is the path after `instances`. */
+export async function instancesPage(core: Core, expired: () => Response, org: string, rest: string[], url: URL, form?: FormData): Promise<Response> {
+  const base = `/account/organizations/${org}/instances`;
+  const api = `${API}/${org}/instances`;
+  const back = rest[0] && id(rest[0]) ? `${base}/${rest[0]}` : base;
+  async function call(path: string, method = "GET", data?: object, conflict?: string): Promise<Response> {
+    const response = await core(path, method, data);
+    if (response.status === 401) throw new Problem(expired());
+    if (!response.ok) throw new Problem(problem(response.status, back, conflict));
+    return response;
+  }
+  const read = async <T>(path: string): Promise<T> => await (await call(path)).json() as T;
+  const text = (name: string, max: number): string => {
+    const value = form?.get(name);
+    if (typeof value !== "string" || !value || value.length > max) throw new Problem(problem(400, back));
+    return value;
+  };
+  const generation = (): number => {
+    const raw = text("expectedGeneration", 19);
+    if (!/^[1-9][0-9]{0,15}$/.test(raw)) throw new Problem(problem(400, back));
+    return Number(raw);
+  };
+  try {
+    const organization = await read<Organization>(`${API}/${org}`);
+    if (!form) {
+      if (!rest.length) {
+        const after = url.searchParams.get("after");
+        if (after !== null && !id(after)) return problem(400, base);
+        return listView(organization, await read<Page<Instance>>(api + (after ? `?after=${after}` : "")), base, url.searchParams);
+      }
+      if (rest.length === 1 && rest[0] === "new") {
+        const catalog = (await read<{ offerings: Offering[] }>(`${API}/${org}/offerings`)).offerings;
+        const chosen = catalog.find(item => item.slug === url.searchParams.get("offering"));
+        // ponytail: first page of workspaces and projects; page when organizations hold more than 50.
+        const workspaces = chosen ? (await read<Page<Workspace>>(`${API}/${org}/workspaces`)).items.filter(item => id(item.id)) : [];
+        const projects = await Promise.all(workspaces.map(async workspace => ({
+          workspace, projects: (await read<Page<Project>>(`/v1/account/workspaces/${workspace.id}/projects`)).items,
+        })));
+        return createView(organization, base, catalog, projects, chosen);
+      }
+      if (rest.length === 1 && id(rest[0])) {
+        const after = url.searchParams.get("after");
+        if (after !== null && !id(after)) return problem(400, back);
+        const [detail, events] = await Promise.all([
+          read<Detail>(`${api}/${rest[0]}`),
+          read<Page<SecretEvent>>(`${api}/${rest[0]}/secret-events` + (after ? `?after=${after}` : "")),
+        ]);
+        return detailView(organization, detail, events, base, url.searchParams);
+      }
+      return fail(404, true);
+    }
+    if (rest.length === 1 && rest[0] === "new") {
+      const slug = text("offering", 48);
+      const offering = (await read<{ offerings: Offering[] }>(`${API}/${org}/offerings`)).offerings.find(item => item.slug === slug);
+      if (!offering) return problem(404, base);
+      const project = text("project", 19);
+      if (!id(project)) return problem(400, base);
+      const values = submittedValues(offering.spec.fields.filter(field => field.edit.includes("org_admin")), form);
+      if (!values) return problem(400, base);
+      const created = await (await call(api, "POST", { project, offering: slug, slug: text("slug", 40), values },
+        "Der Kurzname ist bereits vergeben oder reserviert.")).json() as Instance;
+      return id(created.id) ? go(`${base}/${created.id}`) : fail(503, true);
+    }
+    const instance = rest[0];
+    if (!id(instance)) return fail(404, true);
+    const path = `${api}/${instance}`;
+    if (rest.length === 2 && rest[1] === "values") {
+      const detail = await read<Detail>(path);
+      const values = submittedValues(detail.spec.fields.filter(field => field.edit.includes("org_admin")), form, detail.values);
+      if (!values) return problem(400, back);
+      if (!Object.keys(values).length) return go(back);
+      await call(path + "/values", "PATCH", { expectedGeneration: generation(), values }, "Die Instanz wird gerade gelöscht.");
+      return go(back);
+    }
+    if (rest.length === 2 && rest[1] === "delete") {
+      await call(path, "DELETE", { confirm: text("confirm", 40) }, "Die Instanz wird bereits gelöscht.");
+      return go(back);
+    }
+    const field = rest[2];
+    if (rest.length === 4 && rest[1] === "secrets" && field && FIELD.test(field)) {
+      if (rest[3] === "regenerate") {
+        await call(`${path}/secrets/${field}/regenerate`, "POST", { expectedGeneration: generation() }, "Die Instanz wird gerade gelöscht.");
+        return go(back);
+      }
+      if (rest[3] === "reveal") {
+        const revealed = await (await call(`${path}/secrets/${field}/reveal`, "POST", undefined,
+          "Dieser Wert wurde bereits einmal angezeigt. Erzeuge ihn neu, um einen neuen Wert zu erhalten.")).json() as { value?: unknown };
+        return typeof revealed.value === "string" ? revealedView(back, field, revealed.value) : fail(503, true);
+      }
+    }
+    return fail(404, true);
+  } catch (error) {
+    if (error instanceof Problem) return error.response;
+    throw error;
+  }
+}

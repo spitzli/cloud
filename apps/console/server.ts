@@ -4,7 +4,7 @@ import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, o
 import { browserBridge, pluginTarget, pluginPage, contributionLinks } from "./plugin-view.js";
 import { declaredTool, declaredValues, projectToolScript, releaseDigest, toolView, type Tool } from "./plugin-tool.js";
 import { accountManagement } from "./account-management.js";
-import { escaping as e, fail, go, id, page, stylesheet } from "./view.js";
+import { copyScript, escaping as e, fail, go, id, page, stylesheet } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
@@ -338,6 +338,9 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
           });
         }
         if (path === "/project-tool.js") return new Response(projectToolScript, {
+          headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+        });
+        if (path === "/copy.js") return new Response(copyScript, {
           headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
         });
         if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });

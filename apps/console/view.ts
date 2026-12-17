@@ -60,14 +60,45 @@ select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
 .account-page .iam-row{padding:10px 0;border-bottom:1px solid var(--border)}
 .account-page .iam-row:last-child{border-bottom:0}
 .account-page .secondary{color:var(--text);background:var(--panel);border:1px solid var(--border)}
+main:has(.wide-page){width:min(1100px,calc(100% - 32px))}
+.table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}th{color:var(--muted);font-weight:600}
+.badge{display:inline-block;border-radius:999px;padding:1px 10px;font-size:.85em;border:1px solid var(--border);white-space:nowrap}
+.badge[data-state=ready]{color:#102321;background:var(--accent);border-color:var(--accent)}
+.badge[data-state=provisioning],.badge[data-state=reconciling],.badge[data-state=pending]{color:#f5d68a;border-color:#8a6d2a}
+.badge[data-state=deleting],.badge[data-state=paused]{color:#f2a7a0;border-color:#8a3d36}
+textarea{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font:0.9em ui-monospace,monospace;resize:vertical}
+textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.warning{border-color:#8a6d2a}.check{display:flex;align-items:center;gap:9px;margin:10px 0 16px}.check input{width:auto;margin:0}
 `;
 
-export function page(title: string, html: string, status = 200, options: { frameOrigin?: string; projectTool?: true } = {}): Response {
+/** Lifecycle badge shared by the Console and the operator panel. */
+export const instanceStates: Record<string, string> = {
+  pending: "Ausstehend", provisioning: "Wird bereitgestellt", ready: "Bereit", reconciling: "Wird aktualisiert",
+  deleting: "Wird gelöscht", deleted: "Gelöscht", paused: "Pausiert",
+};
+
+export function stateBadge(state: string): string {
+  return `<span class="badge" data-state="${escaping(state)}">${escaping(instanceStates[state] ?? state)}</span>`;
+}
+
+/** States the runner is still working on; their pages reload themselves. */
+export function transitional(state: string): boolean {
+  return state === "pending" || state === "provisioning" || state === "reconciling" || state === "deleting";
+}
+
+// The single copy button script; the value is rendered server-side in a readonly input.
+export const copyScript = `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent="Kopiert"}catch{i.select()}});`;
+
+export function page(title: string, html: string, status = 200,
+  options: { frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number } = {}): Response {
   const script = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
-    : options.projectTool ? '<script src="/project-tool.js" defer></script>' : "";
+    : options.projectTool ? '<script src="/project-tool.js" defer></script>'
+    : options.copy ? '<script src="/copy.js" defer></script>' : "";
+  const refresh = options.refresh ? `<meta http-equiv="refresh" content="${options.refresh}">` : "";
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
-  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · Spitzli Cloud</title><link rel="stylesheet" href="/console.css">${script}</head><body><header><a href="/">Spitzli Cloud</a></header><main><h1>${escaping(title)}</h1>${html}</main></body></html>`, {
+  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh}<title>${escaping(title)} · Spitzli Cloud</title><link rel="stylesheet" href="/console.css">${script}</head><body><header><a href="/">Spitzli Cloud</a></header><main><h1>${escaping(title)}</h1>${html}</main></body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
