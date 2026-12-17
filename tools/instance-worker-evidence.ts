@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
+import type { Subprocess } from 'bun';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, type startIssuer } from '../tests/issuer';
@@ -12,6 +13,7 @@ type Context = {
   env: Record<string, string | undefined>;
   base: Settings;
   adminDsn: string;
+  revealDsn: string;
   publicOrigin: string;
   ca: string;
   issuer: ReturnType<typeof startIssuer>;
@@ -24,7 +26,7 @@ type Call = { method: string; path: string; headers: Headers; body: Record<strin
 // Instance runner protocol v2 (ADR 0009) against a fake loopback runner:
 // delivery, one-time values, generations, progress, failures and deletion.
 export async function testInstanceWorker(ctx: Context) {
-  const { dir, server, env, base, adminDsn, publicOrigin, ca, issuer, run, launch } = ctx;
+  const { dir, server, env, base, adminDsn, revealDsn, publicOrigin, ca, issuer, run, launch } = ctx;
   const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
   const sqlFails = (statement: string) => Bun.spawnSync(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement],
     { stderr: 'pipe' });
@@ -35,6 +37,7 @@ export async function testInstanceWorker(ctx: Context) {
   writeFileSync(resolve(dir, 'onboarding.secret'), onboardingSecret, { mode: 0o600 });
   writeFileSync(resolve(dir, 'runner.secret'), runnerToken, { mode: 0o600 });
   writeFileSync(resolve(dir, 'instance-k1.key'), randomBytes(32), { mode: 0o600 });
+  writeFileSync(resolve(dir, 'instance-k2.key'), randomBytes(32), { mode: 0o600 });
   const bundle = 'services: {app: {image: example.invalid/app:1}}';
   writeFileSync(resolve(dir, 'compose.yml'), bundle);
 
@@ -76,7 +79,8 @@ export async function testInstanceWorker(ctx: Context) {
   };
   const config = resolve(dir, 'instance-worker.yml');
   writeFileSync(config, JSON.stringify(settings));
-  await launch([server, '--config', config, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1' });
+  const apiEnv = { ...base, CLOUD_GRPC_DISABLED: '1', CLOUD_REVEAL_DSN: revealDsn };
+  let api = await launch([server, '--config', config, 'api'], apiEnv) as Subprocess;
   await ctx.ready();
 
   const logs: string[] = [];
@@ -110,8 +114,10 @@ export async function testInstanceWorker(ctx: Context) {
   const offering = '7000000000000001';
   sql(`INSERT INTO saas_plan_versions VALUES ('${pin}','${JSON.stringify(plan.plan)}'::jsonb,convert_to('${bundle}','UTF8'));
     INSERT INTO offerings(id,slug,name,visibility,request_id) VALUES (${offering},'pachtify','Pachtify','catalog','${rid(1)}');
-    INSERT INTO offering_revisions(offering,revision,schema_version,spec,plan,request_id,approved_at,approval_request_id)
-      VALUES (${offering},1,1,'${JSON.stringify(spec)}'::jsonb,'${pin}','${rid(1)}',now(),'${rid(1)}');
+    INSERT INTO offering_revisions(offering,revision,schema_version,spec,plan,request_id,approved_at,approval_request_id,
+        approved_by_issuer,approved_by_subject)
+      VALUES (${offering},1,1,'${JSON.stringify(spec)}'::jsonb,'${pin}','${rid(1)}',now(),'${rid(1)}',
+        'https://staff.example.invalid','staff-subject');
     UPDATE offerings SET active_revision=1 WHERE id=${offering};`);
 
   const onboard = async (subject: string, slug: string) => {
@@ -142,7 +148,7 @@ export async function testInstanceWorker(ctx: Context) {
   const tenant = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
   const clientSecret = `client-${randomBytes(12).toString('hex')}`;
   const created = await instances(a.org, a.token, '', 'POST',
-    { project: a.project, offering: 'pachtify', slug: 'acme-prod', values: { tenant, client_secret: clientSecret } });
+    { project: a.project, offering: 'pachtify', slug: 'acme-prod', revision: 1, values: { tenant, client_secret: clientSecret } });
   assert.equal(created.status, 201);
   const x = String(asRecord(await created.json()).id);
   sql(`UPDATE offerings SET saas_mode=true WHERE id=${offering}`);
@@ -268,12 +274,45 @@ export async function testInstanceWorker(ctx: Context) {
   await work();
   assert.equal(state(saas), 'ready:2:ready');
   assert.equal(sql(`SELECT count(*) FROM instance_secret_events WHERE instance=${saas} AND action='generate'`), '1');
+  assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${b.org}`), '0', 'one owner per onboarding');
+
+  // Two-key rotation: k2 becomes active, k1 stays readable. New writes use k2 and one
+  // delivery carries values under both keys.
+  api.kill();
+  await api.exited;
+  writeFileSync(config, JSON.stringify({ ...settings, instance_secrets: { active: 'k2',
+    keys: { k1: 'instance-k1.key', k2: 'instance-k2.key' } } }));
+  api = await launch([server, '--config', config, 'api'], apiEnv) as Subprocess;
+  await ctx.ready();
+  const rotated = `client-${randomBytes(12).toString('hex')}`;
+  assert.equal((await patch(b.org, b.token, saas, 2, { client_secret: rotated })).status, 200);
+  assert.equal(sql(`SELECT string_agg(field||':'||key_id,',' ORDER BY field) FROM instance_secrets WHERE instance=${saas}`),
+    'breakglass:k1,client_secret:k2');
+  script.push(async call => {
+    const delivered = asRecord(asRecord(await (await values(call)).json()).values);
+    assert.equal(delivered.ENTRA_CLIENT_SECRET, rotated, 'k2 value');
+    assert(await Bun.password.verify(saasBreakglass, String(delivered.BREAKGLASS_PASSWORD_HASH)), 'k1 value');
+    return reply(200, { 'x-spitzli-generation': '3' });
+  });
+  await work();
+  assert.equal(state(saas), 'ready:3:ready');
 
   // Deletion: 202 until absent, unclear or refused answers keep it open, then 204 with the report.
   const archive = (n: number) => `SELECT status FROM operator_archive_onboarded_organization(${a.org},'${rid(n)}',
     'https://staff.example.invalid','staff-subject','zitadel','https://directory.example.invalid',NULL)`;
   const deleting = await instances(a.org, a.token, `/${x}`, 'DELETE', { confirm: 'acme-prod' });
   assert.equal(deleting.status, 202);
+  // The delete job waits for the grace period and never runs next to a live apply lease.
+  const seen = calls.length;
+  nudge(x);
+  await work();
+  assert.equal(calls.length, seen, 'no deletion within the grace period');
+  sql(`UPDATE instances SET delete_after=now()-interval '1 second' WHERE id=${x}`);
+  assert.equal((await instances(a.org, a.token, `/${x}/cancel-delete`, 'POST')).status, 409, 'grace period over');
+  sql(`UPDATE instance_jobs SET outcome=NULL,finished_at=NULL,lease_until=now()+interval '1 hour' WHERE instance=${x} AND generation=3`);
+  await work();
+  assert.equal(calls.length, seen, 'no deletion next to a live apply lease');
+  sql(`UPDATE instance_jobs SET outcome='failed',finished_at=now(),lease_until=NULL WHERE instance=${x} AND generation=3`);
   script.push(call => {
     assert.equal(call.method, 'DELETE');
     assert.equal(call.path, `/v2/instances/${x}`);
@@ -301,6 +340,9 @@ export async function testInstanceWorker(ctx: Context) {
   script.push(() => reply(204, { 'x-spitzli-generation': '4', 'x-spitzli-report': JSON.stringify(absent) }));
   await work();
   assert.equal(state(x), 'deleted:4:deleted');
+  assert.equal(sql(`SELECT (SELECT count(*) FROM instance_secrets WHERE instance=${x})||':'||
+    (SELECT count(*) FROM instance_values WHERE instance=${x})||':'||
+    (SELECT count(*)>0 FROM instance_secret_events WHERE instance=${x})`), '0:0:true', 'deleted instances keep only events');
   assert.equal(sql(`SELECT outcome||':'||report::text FROM instance_jobs WHERE instance=${x} AND kind='delete'`),
     `deleted:${JSON.stringify(absent).replaceAll(':', ': ').replaceAll(',', ', ')}`);
   assert.equal(sql(archive(2)), 'archived');
@@ -311,7 +353,7 @@ export async function testInstanceWorker(ctx: Context) {
     (SELECT json_agg(i) FROM instances i), (SELECT json_agg(a) FROM organization_audit a), (SELECT json_agg(s) FROM saas_audit s))`);
   const tokens = calls.map(call => call.body.values_token).filter(token => token !== undefined).map(String);
   const output = logs.join('\n');
-  for (const secret of [clientSecret, breakglassHash, saasBreakglass, saasHash, ...tokens]) {
+  for (const secret of [clientSecret, rotated, breakglassHash, saasBreakglass, saasHash, ...tokens]) {
     assert.equal(durable.includes(secret), false, 'resolved value or token in a durable row');
     assert.equal(output.includes(secret), false, 'resolved value or token in worker logs');
   }

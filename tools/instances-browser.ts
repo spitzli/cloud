@@ -12,6 +12,8 @@ type Context = {
   ca: string;
   operatorOrigin: string;
   staff: string;
+  /** ID token of a fresh MFA staff login (step-up evidence). */
+  staffIdToken: string;
   staffClient: string;
   org: string;
   customer: string;
@@ -20,12 +22,14 @@ type Context = {
 };
 
 // Real Console and operator panel on localhost so Chromium sends genuine Origin headers and __Host- cookies.
-function serve(create: (origin: string, fetcher: Fetch) => (request: Request) => Promise<Response>, issuer: string, token: string, forward: Fetch) {
+function serve(create: (origin: string, fetcher: Fetch) => (request: Request) => Promise<Response>, issuer: string, token: string, forward: Fetch, idToken?: string) {
   const fetcher: Fetch = (url, init) => {
     if (url === `${issuer}/.well-known/openid-configuration`) {
       return Promise.resolve(Response.json({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` }));
     }
-    if (url === `${issuer}/token`) return Promise.resolve(Response.json({ token_type: 'Bearer', access_token: token, expires_in: 300 }));
+    if (url === `${issuer}/token`) {
+      return Promise.resolve(Response.json({ token_type: 'Bearer', access_token: token, expires_in: 300, ...(idToken ? { id_token: idToken } : {}) }));
+    }
     return forward(url, init);
   };
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => handler(request) });
@@ -44,7 +48,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
   const customer = serve((origin, fetcher) => createConsole({ ...base, key: randomBytes(32), origin, coreOrigin: ctx.core,
     clientId: 'fixture-product-client', accounts: { clientId: accountClient, scopes: 'openid email' } }, fetcher), ctx.issuer, ctx.customer, customerCore);
   const operator = serve((origin, fetcher) => createOperator({ ...base, key: randomBytes(32), origin, coreOrigin: ctx.operatorOrigin,
-    clientId: ctx.staffClient }, fetcher), ctx.issuer, ctx.staff, fetch);
+    clientId: ctx.staffClient }, fetcher), ctx.issuer, ctx.staff, fetch, ctx.staffIdToken);
   const shots = process.env.SPITZLI_INSTANCES_SCREENSHOTS;
   const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
   const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name, exact: true }).waitFor();
@@ -149,7 +153,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByRole('link', { name: 'Zur Instanz' }).click();
     await staff.getByRole('cell', { name: /browser support check/ }).waitFor();
 
-    // The customer sees the operator reveal and deletes with slug confirmation.
+    // The customer sees the operator reveal, deletes with slug confirmation and cancels within the grace period.
     await owner.goto(detail);
     await owner.getByRole('cell', { name: 'Betreiber · Grund: browser support check' }).waitFor();
     await shot(owner, 'console-instance-detail');
@@ -157,6 +161,10 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.getByLabel(/Zur Bestätigung/).fill('acme-browser');
     await owner.getByRole('button', { name: 'Endgültig löschen' }).click();
     await owner.getByText('Wird gelöscht').first().waitFor();
+    await shot(owner, 'console-instance-deleting');
+    await owner.getByRole('button', { name: 'Löschung abbrechen' }).click();
+    await owner.getByText('Wird aktualisiert').first().waitFor();
+    assert.equal(await owner.getByRole('button', { name: 'Löschung abbrechen' }).count(), 0, 'deletion cancelled');
   } finally {
     await browser?.close();
     await customer.stop();
