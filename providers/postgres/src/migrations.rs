@@ -310,6 +310,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "saas_plans",
         sql: include_str!("../migrations/0061_saas_plans.sql"),
     },
+    Migration {
+        version: 62,
+        name: "offerings_instances",
+        sql: include_str!("../migrations/0062_offerings_instances.sql"),
+    },
 ];
 
 impl Migration {

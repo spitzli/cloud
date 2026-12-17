@@ -165,7 +165,14 @@ impl IdentityOrganizationStore for InstallationConfig {
                     &archive.expected_external_id,
                 ],
             )
-            .await?;
+            .await;
+        // Instances not yet deleted block archiving (migration 0062).
+        let row = match row {
+            Err(error) if error.code() == Some(&tokio_postgres::error::SqlState::OBJECT_IN_USE) => {
+                return Ok(BindingDecision::Conflict);
+            }
+            row => row?,
+        };
         Ok(match row.try_get::<_, &str>(0)? {
             "missing" => BindingDecision::Missing,
             "busy" | "conflict" => BindingDecision::Conflict,

@@ -17,6 +17,7 @@ pub mod health;
 pub mod iam_policies;
 pub mod identity_organizations;
 pub mod installation_config;
+pub mod instances;
 pub mod mcp_delegations;
 pub mod organizations;
 pub mod plugin_events;
@@ -36,6 +37,7 @@ pub trait AccountStore:
     + workspace_members::WorkspaceMemberStore
     + workspace_roles::WorkspaceRoleStore
     + organizations::OrganizationStore
+    + instances::InstanceStore
     + project_iam::ProjectIamStore
     + iam_policies::IamPolicyStore
     + transfers::TransferStore
@@ -64,6 +66,8 @@ pub trait CoreStore:
 {
 }
 pub trait InstallationStore:
-    installation_config::SettingsStore + identity_organizations::IdentityOrganizationStore
+    installation_config::SettingsStore
+    + identity_organizations::IdentityOrganizationStore
+    + instances::OfferingStore
 {
 }

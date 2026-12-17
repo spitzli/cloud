@@ -1,4 +1,5 @@
 pub mod identity;
+pub mod offering;
 use std::fmt;
 use wire::cloud as w;
 

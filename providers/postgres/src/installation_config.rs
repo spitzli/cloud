@@ -171,7 +171,7 @@ impl InstallationConfig {
     }
 }
 
-async fn bind_staff(
+pub(super) async fn bind_staff(
     db: &impl GenericClient,
     staff: Option<IdentityBinding<'_>>,
 ) -> anyhow::Result<()> {
