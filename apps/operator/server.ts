@@ -333,7 +333,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         if (!session) return redirect("/");
         return await identitySettings(config, fetcher, request, session, sameSecret);
       }
-      if (path === "/customers") {
+      if (path === "/customers" || path.startsWith("/customers/")) {
         if (!session) return redirect("/");
         return await customersPanel(config, fetcher, request, session, sameSecret);
       }
