@@ -340,6 +340,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "customer_invitations",
         sql: include_str!("../migrations/0067_customer_invitations.sql"),
     },
+    Migration {
+        version: 68,
+        name: "instance_viewer_clock",
+        sql: include_str!("../migrations/0068_instance_viewer_clock.sql"),
+    },
 ];
 
 impl Migration {
