@@ -555,7 +555,7 @@ export async function testInstances(ctx: Context) {
   await testCustomerOnboarding({ dir, server, issuer, publicOrigin, ca, staff, staffSubject, operatorEnv, homeClaim,
     operatorSettings: asRecord(JSON.parse(readFileSync(operatorConfig, 'utf8'))), other: { org: a.org, token: a.token },
     onboard, createInstance: (org, token, project, slug) => post(org, token, '', { ...input, project, slug, revision: 2 }),
-    sql, launch, port, until });
+    sql, launch, port, until, holding, waitingOnLock });
 
   // Deletion: owner or admin only, after a grace period the customer can cancel; no reveals meanwhile.
   assert.equal((await post(a.org, a.token, `/${id}`, { confirm: 'wrong' }, 'DELETE')).status, 400);
