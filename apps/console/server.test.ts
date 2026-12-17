@@ -520,3 +520,20 @@ test("policy editor sends its ETag and rejects stale or cross-origin form submis
     etag: allow.etag, bindings: [{ principal: "124", grant: "project.deployer", expiresAt: undefined }],
   } }]);
 });
+
+test.each(["reject", 500, 503])("account overview survives an unavailable customer setup (%p)", async failure => {
+  const { accountManagement } = await import("./account-management.js");
+  const origin = "https://console.example";
+  const home = new URL("/account", origin);
+  const core = (path: string) => {
+    if (path.endsWith("/customer-setup")) {
+      return failure === "reject" ? Promise.reject(new TypeError("connection refused"))
+        : Promise.resolve(new Response(null, { status: failure as number }));
+    }
+    if (path.includes("/organizations")) return Promise.resolve(new Response(null, { status: 404 }));
+    return Promise.resolve(Response.json({ items: [] }));
+  };
+  const page = await accountManagement(new Request(home), home, origin, core, () => new Response(null, { status: 401 }));
+  expect(page.status).toBe(200);
+  expect(await page.text()).not.toContain("Einrichtung starten");
+});

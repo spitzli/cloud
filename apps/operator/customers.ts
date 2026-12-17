@@ -7,7 +7,8 @@ import type { ConsoleConfig, Fetch } from "../console/auth.js";
 import { escaping as e, page } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
-type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number; providerCleanup?: boolean };
+type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number;
+  providerCleanup?: boolean; cleanupHold?: boolean; organizationArchived?: boolean };
 
 const ID = /^[1-9][0-9]{0,18}$/;
 
@@ -26,10 +27,18 @@ function result(status: number, detail?: string): Response {
     401: "Melde dich erneut mit deinem Staff-Konto an.",
     403: "Dieses Konto darf keine Kunden einladen.",
     404: "Die Einladung oder Kundeneinladungen für diese Installation gibt es nicht.",
-    409: "Die Einladung steht im Konflikt mit einer bestehenden. Eine offene Einladung mit diesem Kurznamen versuchst du in der Liste erneut oder widerrufst sie dort.",
+    405: "Diese Aktion gibt es hier nicht.",
+    409: "Die Einladung steht im Konflikt mit einer bestehenden, ein Aufruf beim Identitätsanbieter läuft noch, oder die Organisation ist noch aktiv. Prüfe den Eintrag in der Liste.",
+    500: "Die Operator-API hat einen internen Fehler gemeldet. Es wurde nichts geändert, was nicht in der Liste steht; versuche es später erneut.",
   };
   return page("Kunden", `<section><p>${e(copy[status] ?? "Der Identitätsanbieter oder die Operator-API ist gerade nicht verfügbar. Die Einladung steht als offen in der Liste; versuche sie dort erneut.")}</p>${
     detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}<a href="/customers">Zur Liste</a></section>`, status);
+}
+
+function verifiedAccount(id: string, session: Session): Response {
+  return page("Kunden", `<section><p>Das eingeladene Konto hat seine E-Mail-Adresse bereits bestätigt. Core entfernt die Organisation beim Identitätsanbieter deshalb nicht automatisch: Sie enthält ein bestätigtes Konto.</p>
+    <p>Ist der Kunde bereits angemeldet, archiviere seine Organisation. Soll die Organisation beim Identitätsanbieter trotzdem samt Konto entfernt werden, bestätige das bewusst.</p>
+    ${action(`/customers/${id}/remove`, "Bewusst entfernen", session, true)}<a href="/customers">Zur Liste</a></section>`, 409);
 }
 
 function action(path: string, label: string, session: Session, secondary = false): string {
@@ -38,15 +47,21 @@ function action(path: string, label: string, session: Session, secondary = false
 
 function view(items: Invitation[], next: string | undefined, session: Session): Response {
   const rows = items.map(item => {
-    const cleanup = item.state === "revoked" && item.providerCleanup === true;
+    const cleanup = item.providerCleanup === true && item.cleanupHold !== true;
+    const held = item.providerCleanup === true && item.cleanupHold === true;
+    const archived = ["joined", "started"].includes(item.state) && item.organizationArchived === true && !item.providerCleanup;
     const actions = [
       item.state === "pending" ? action(`/customers/${item.id}/retry`, "Erneut versuchen", session) : "",
-      ["pending", "invited", "expired"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true) : "",
-      // The provider organization of a revoked invitation is not confirmed removed yet; revoking again repeats the removal.
+      ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true) : "",
+      // Not confirmed removed yet: revoking again repeats the removal (the sweep also retries).
       cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session) : "",
+      held ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true) : "",
+      archived ? action(`/customers/${item.id}/revoke`, "Beim Anbieter entfernen", session, true) : "",
     ].join("");
+    const note = held ? "Konto bestätigt – nur bewusste Entfernung"
+      : cleanup ? "Organisation beim Identitätsanbieter noch nicht entfernt" : "";
     return `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email ?? "–")}</td><td>${e(states[item.state] ?? item.state)}${
-      cleanup ? "<br><small>Organisation beim Identitätsanbieter noch nicht entfernt</small>" : ""}</td><td>${
+      note ? `<br><small>${e(note)}</small>` : ""}</td><td>${
       item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–"}</td><td>${e(date(item.createdAt))}</td><td>${actions}</td></tr>`;
   }).join("");
   // A fresh key per rendered form. A form that failed stays as an open invitation in the list,
@@ -57,7 +72,7 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
     <section><h2>Kunden einladen</h2><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
       <label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
       <label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
-      <label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="254">
+      <label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="200">
       <label for="customer-given">Vorname</label><input id="customer-given" name="givenName" required maxlength="100">
       <label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
       <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet. Nicht angenommene Einladungen laufen nach 30 Tagen ab.</p>
@@ -97,11 +112,15 @@ export async function customersPanel(
       operationKey: text("operationKey"), name: text("name"), slug: text("slug"), email: text("email"),
       givenName: text("givenName"), familyName: text("familyName"),
     });
-  } else if (ID.test(id) && rest.length === 0 && (verb === "retry" || verb === "revoke")) {
-    response = await core(verb === "retry" ? `/${id}/retry` : `/${id}`, verb === "retry" ? "POST" : "DELETE");
+  } else if (ID.test(id) && rest.length === 0 && (verb === "retry" || verb === "revoke" || verb === "remove")) {
+    response = await core(verb === "retry" ? `/${id}/retry` : verb === "remove" ? `/${id}?confirm=verified-account` : `/${id}`,
+      verb === "retry" ? "POST" : "DELETE");
   } else {
     return result(404);
   }
+  // 202: revoked, the provider removal is still pending; the list shows it.
   if (response.ok) return new Response(null, { status: 303, headers: { location: "/customers", "cache-control": "no-store" } });
-  return result(response.status, response.status === 409 ? (await response.json().catch(() => ({})) as { error?: string }).error : undefined);
+  const failure = response.status === 409 ? await response.json().catch(() => ({})) as { error?: string; code?: string } : {};
+  if (failure.code === "accountVerified" && id) return verifiedAccount(id, session);
+  return result(response.status, failure.error);
 }

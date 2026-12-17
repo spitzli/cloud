@@ -55,6 +55,7 @@ const failureCopy: Record<string, string> = {
   onboardingRecovery: "Dein Konto ist nicht mehr Inhaber oder Admin dieser Organisation. Wende dich an den Betreiber.",
   slug: "Die reservierte Adresse dieser Einladung ist nicht mehr frei. Wende dich an den Betreiber.",
   instanceDeleting: "Die bisherige Instanz wird gerade gelöscht. Versuche es nach Abschluss der Löschung erneut.",
+  saasPlanMismatch: "Das SaaS-Angebot passt gerade nicht zum aktiven SaaS-Plan dieser Installation. Der Betreiber muss das korrigieren; versuche es danach erneut.",
 };
 
 function routeId(value: string | undefined): string {
@@ -119,16 +120,27 @@ export async function accountManagement(
   }
 
   async function overviewPage(): Promise<Response> {
-    const [workspaces, organizations, setup] = await Promise.all([
+    const [workspaces, organizations, invited] = await Promise.all([
       get<Page<Workspace>>(API + "/workspaces" + cursor(url, "workspaceAfter")),
       core(API + "/organizations" + cursor(url, "orgAfter")),
-      core(API + "/customer-setup"),
+      customerSetup(),
     ]);
     // Keep the account overview usable while older Core deployments upgrade.
     const available = organizations.status === 404 ? undefined : await check(organizations).json() as Page<Organization>;
-    // 404: no operator invitation for this account (or a Core without customer setup).
-    const invited = setup.status === 404 ? undefined : await check(setup).json() as CustomerSetup;
     return overview(workspaces, available, url.searchParams, invited);
+  }
+
+  // The invitation panel is optional: 404 (no invitation, or a Core without customer
+  // setup), a refusal or a transport failure only hide it, never the account overview.
+  async function customerSetup(): Promise<CustomerSetup | undefined> {
+    try {
+      const setup = await core(API + "/customer-setup");
+      if (setup.ok) return await setup.json() as CustomerSetup;
+      if (setup.status !== 404) console.warn(JSON.stringify({ event: "customer_setup_unavailable", status: setup.status }));
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "customer_setup_unavailable", error: error instanceof Error ? error.name : "unknown" }));
+    }
+    return undefined;
   }
 
   async function organizationPage(organization: string): Promise<Response> {
