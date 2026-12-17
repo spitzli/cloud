@@ -1,5 +1,6 @@
 import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "../console/auth.js";
-import { escaping as e, page, stylesheet } from "../console/view.js";
+import { copyScript, escaping as e, page, stylesheet } from "../console/view.js";
+import { isOfferingsPath, offeringsPanel } from "./offerings.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
 import { identitySettings } from "./identity.js";
@@ -200,7 +201,7 @@ function wizard(current: Configuration, session: Session, plugin?: string, updat
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -296,6 +297,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         if (!session) return redirect("/");
         return await identitySettings(config, fetcher, request, session, sameSecret);
       }
+      if (isOfferingsPath(path)) {
+        if (!session) return redirect("/");
+        return await offeringsPanel(config, fetcher, request, session, sameSecret);
+      }
       if (request.method === "GET") {
         const asset = referenceAsset(path);
         if (asset) return asset;
@@ -317,6 +322,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
             : referencePage("Spitzli Cloud Operator API");
         }
+        if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/console.css") return new Response(stylesheet + identityStyles, { headers: { "content-type": "text/css; charset=utf-8" } });
         if (path === "/") {
           return session ? redirect("/setup") : page("Spitzli Cloud Betrieb",

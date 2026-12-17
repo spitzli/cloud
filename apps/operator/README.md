@@ -189,3 +189,29 @@ installation recovery runbook for rollback or a stalled Fleet rollout.
 simulated Fleet reporting. `just test-demo-ui` verifies signature rejection,
 operator authentication at the bridge, explicit confirmation and a stale
 update conflict. It runs without a production Fleet credential.
+
+## Offerings and instances
+
+`/offerings` lists offerings with visibility, SaaS mode and revisions. Staff
+create offerings, add a revision by pasting or uploading a YAML or JSON
+specification and approve and activate a revision. Core's validation error
+is shown next to the submitted text. `/instances` lists instances across
+organizations with state, offering and organization filters.
+`/instances/{id}` shows status, non-secret values, secret status and the
+secret event trail. A secret whose field policy is `reveal_with_reason` can
+be shown once a reason is entered; the customer sees the reason and the staff
+identity in the instance's secret log.
+
+Grant the config database role the operator functions:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
+  operator_add_offering_revision(bigint,jsonb,text), operator_activate_offering_revision(bigint,integer,text),
+  operator_reveal_instance_secret(bigint,text,text,text),
+  operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint)
+TO your_config_service_role;
+```
+
+Run `just test-instances` for the API, tenant isolation and the Chromium
+flows of the Console and the operator panel.

@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, type startIssuer } from '../tests/issuer';
+import { instancesBrowserEvidence } from './instances-browser';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -274,6 +275,11 @@ export async function testInstances(ctx: Context) {
     assert.equal(sql(`SELECT has_function_privilege('spitzli_api','${fn}','EXECUTE')`), 'f', fn);
   }
 
+  // Console and operator panel in Chromium against this Core.
+  sql(`UPDATE instances SET state='ready',observed_generation=desired_generation WHERE id=${id}`);
+  await instancesBrowserEvidence({ issuer: issuer.origin, core: publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`,
+    staff, staffClient, org: a.org, customer: a.token, spec, sql });
+
   // SaaS mode: a new onboarding with an active SaaS offering creates a provisioning instance
   // next to the unchanged saas_installations record.
   const c = await onboard('instances-owner-c', 'gamma');
@@ -294,7 +300,7 @@ export async function testInstances(ctx: Context) {
     'apply:1:superseded,apply:2:superseded,apply:3:superseded,delete:4:-');
   assert.equal((await post(a.org, a.token, `/${id}/values`, { expectedGeneration: 4, values: { tenant } }, 'PATCH')).status, 409);
   assert.match(new TextDecoder().decode(sqlFails(archive(2)).stderr), /Organization still has instances/);
-  sql(`UPDATE instances SET state='deleted' WHERE id=${id}`); // The instance runner reports absence in milestone 2.
+  sql(`UPDATE instances SET state='deleted' WHERE organization=${a.org}`); // The instance runner reports absence in milestone 2.
   assert.equal(sql(archive(3)), 'archived');
   assert.equal((await instancesOf(a.org, a.token)).status, 404);
   await runner.stop(true);
