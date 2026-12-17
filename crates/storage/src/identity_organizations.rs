@@ -96,6 +96,18 @@ pub struct StoredInvitation {
     pub given_name: Option<String>,
     pub family_name: Option<String>,
     pub state: String,
+    /// The invited account, once the provider confirmed it.
+    pub subject: Option<String>,
+    pub organization_archived: bool,
+}
+
+/// A revoke or cleanup request: `status` is `missing`, `joined` (refused while
+/// the organization is not archived) or the invitation state; `same_provider`
+/// tells whether the configured connector invited it.
+pub struct RevokedInvitation {
+    pub status: String,
+    pub key: Option<String>,
+    pub same_provider: bool,
 }
 
 pub struct AccountAudit<'a> {
@@ -117,9 +129,10 @@ pub trait IdentityOrganizationStore: Send + Sync {
         &self,
         invite: &CustomerInvite<'_>,
     ) -> anyhow::Result<CustomerInviteRecord>;
-    /// Records the provider outcome: `Ok((organization, subject))` or the
-    /// failure. Returns the recorded state, `failed`, `conflict`, `missing` or
-    /// `revoked` (revoked meanwhile: remove the provider organization).
+    /// Records the provider outcome: `Ok((organization, subject))` or a fixed
+    /// failure code. Returns the recorded state, `failed`, `uncertain`,
+    /// `conflict`, `missing` or `revoked` (closed meanwhile: remove the
+    /// provider organization).
     async fn finish_customer_invitation(
         &self,
         invite: &CustomerInvite<'_>,
@@ -128,23 +141,47 @@ pub trait IdentityOrganizationStore: Send + Sync {
     /// Expires unjoined invitations past their date; returns how many.
     async fn expire_customer_invitations(&self, request_id: &str) -> anyhow::Result<i64>;
     /// `{items, next}`: 50 invitations, newest first, older than `before`.
-    async fn customer_invitations(&self, before: Option<i64>) -> anyhow::Result<serde_json::Value>;
+    async fn customer_invitations(
+        &self,
+        before: Option<i64>,
+        request_id: &str,
+    ) -> anyhow::Result<serde_json::Value>;
     async fn customer_invitation(&self, id: i64) -> anyhow::Result<Option<StoredInvitation>>;
-    /// Returns `missing`, `joined` (refused) or `revoked` with the invitation key.
     async fn revoke_customer_invitation(
         &self,
         id: i64,
         request_id: &str,
         actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<(String, Option<String>)>;
-    /// Returns whether the provider cleanup is still pending (a call may be in flight).
+        instance: &str,
+        issuer: &str,
+        deliberate: bool,
+    ) -> anyhow::Result<RevokedInvitation>;
+    /// Records one provider removal: the organization and whether the plugin
+    /// removed it, or a failure code. `actor` is `None` for the cleanup sweep.
+    /// Returns whether the cleanup is still pending.
     async fn customer_invitation_removed(
         &self,
         id: i64,
-        external_id: &str,
+        outcome: Result<(&str, bool), &str>,
         request_id: &str,
-        actor: &IdentityBinding<'_>,
+        actor: Option<&IdentityBinding<'_>>,
+        instance: &str,
+        issuer: &str,
     ) -> anyhow::Result<bool>;
+    /// The invited account verified its email: holds a pending cleanup for a
+    /// deliberate removal, or records the refused revoke.
+    async fn customer_invitation_verified(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: Option<&IdentityBinding<'_>>,
+    ) -> anyhow::Result<()>;
+    /// Invitations (ID, key, invited subject) whose provider organization the sweep removes now.
+    async fn customer_invitation_cleanups(
+        &self,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<Vec<(i64, String, Option<String>)>>;
     /// Audit of the raw account invitation and removal routes.
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
     async fn identity_organization_binding(

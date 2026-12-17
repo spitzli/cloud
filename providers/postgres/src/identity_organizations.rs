@@ -80,14 +80,18 @@ impl IdentityOrganizationStore for InstallationConfig {
             .try_get(0)?)
     }
 
-    async fn customer_invitations(&self, before: Option<i64>) -> anyhow::Result<serde_json::Value> {
+    async fn customer_invitations(
+        &self,
+        before: Option<i64>,
+        request_id: &str,
+    ) -> anyhow::Result<serde_json::Value> {
         Ok(self
             .pool
             .get()
             .await?
             .query_one(
-                "SELECT public.operator_list_customer_invitations($1)",
-                &[&before],
+                "SELECT public.operator_list_customer_invitations($1,$2)",
+                &[&before, &request_id],
             )
             .await?
             .try_get(0)?)
@@ -112,6 +116,8 @@ impl IdentityOrganizationStore for InstallationConfig {
                 given_name: row.try_get(4)?,
                 family_name: row.try_get(5)?,
                 state: row.try_get(6)?,
+                subject: row.try_get(7)?,
+                organization_archived: row.try_get(8)?,
             })
         })
         .transpose()
@@ -122,42 +128,107 @@ impl IdentityOrganizationStore for InstallationConfig {
         id: i64,
         request_id: &str,
         actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<(String, Option<String>)> {
+        instance: &str,
+        issuer: &str,
+        deliberate: bool,
+    ) -> anyhow::Result<RevokedInvitation> {
         let row = self
             .pool
             .get()
             .await?
             .query_one(
-                "SELECT * FROM public.operator_revoke_customer_invitation($1,$2,$3,$4)",
-                &[&id, &request_id, &actor.issuer(), &actor.subject()],
+                "SELECT * FROM public.operator_revoke_customer_invitation($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &id,
+                    &request_id,
+                    &actor.issuer(),
+                    &actor.subject(),
+                    &instance,
+                    &issuer,
+                    &deliberate,
+                ],
             )
             .await?;
-        Ok((row.try_get(0)?, row.try_get(1)?))
+        Ok(RevokedInvitation {
+            status: row.try_get(0)?,
+            key: row.try_get(1)?,
+            same_provider: row.try_get::<_, Option<bool>>(2)?.unwrap_or(false),
+        })
     }
 
     async fn customer_invitation_removed(
         &self,
         id: i64,
-        external_id: &str,
+        outcome: Result<(&str, bool), &str>,
         request_id: &str,
-        actor: &IdentityBinding<'_>,
+        actor: Option<&IdentityBinding<'_>>,
+        instance: &str,
+        issuer: &str,
     ) -> anyhow::Result<bool> {
+        let (external_id, removed, failure) = match outcome {
+            Ok((external_id, removed)) => (Some(external_id), removed, None),
+            Err(failure) => (None, false, Some(failure)),
+        };
         Ok(self
             .pool
             .get()
             .await?
             .query_one(
-                "SELECT public.operator_customer_invitation_removed($1,$2,$3,$4,$5)",
+                "SELECT public.operator_customer_invitation_removed($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                 &[
                     &id,
                     &external_id,
+                    &removed,
+                    &failure,
                     &request_id,
-                    &actor.issuer(),
-                    &actor.subject(),
+                    &actor.map(|actor| actor.issuer()),
+                    &actor.map(|actor| actor.subject()),
+                    &instance,
+                    &issuer,
                 ],
             )
             .await?
             .try_get(0)?)
+    }
+
+    async fn customer_invitation_verified(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: Option<&IdentityBinding<'_>>,
+    ) -> anyhow::Result<()> {
+        self.pool
+            .get()
+            .await?
+            .execute(
+                "SELECT public.operator_customer_invitation_verified($1,$2,$3,$4)",
+                &[
+                    &id,
+                    &request_id,
+                    &actor.map(|actor| actor.issuer()),
+                    &actor.map(|actor| actor.subject()),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn customer_invitation_cleanups(
+        &self,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<Vec<(i64, String, Option<String>)>> {
+        self.pool
+            .get()
+            .await?
+            .query(
+                "SELECT * FROM public.operator_customer_invitation_cleanups($1,$2)",
+                &[&instance, &issuer],
+            )
+            .await?
+            .iter()
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+            .collect()
     }
 
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()> {

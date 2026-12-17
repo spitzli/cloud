@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 use wire::{
     identity::{
-        Capabilities, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization,
+        AccountRef, Capabilities, DirectoryMember, EnsureOrganizationRequest, ExternalOrganization,
         InviteOrganizationAccountRequest, ListGroupMembersRequest, ListGroupsRequest,
         ListMembersRequest, ListOrganizationsRequest, OrganizationRef,
         RemoveOrganizationAccountRequest,
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     identity::IdentityBinding,
+    storage::InstallationStore,
     storage::identity_organizations::{
         AccountAudit, BindingDecision, BindingIntent, BindingResult, BindingWrite, CustomerInvite,
         OrganizationArchive, OrganizationBinding, PendingOrganization,
@@ -313,13 +314,10 @@ async fn invite_account(
     }
     let key = &input.provisioning_key;
     invitation_key(key)?;
-    if ![
-        &input.organization_name,
-        &input.given_name,
-        &input.family_name,
-    ]
-    .iter()
-    .all(|value| valid_text(value, 200))
+    if !valid_organization_name(&input.organization_name)
+        || ![&input.given_name, &input.family_name]
+            .iter()
+            .all(|value| valid_text(value, 100))
         || !valid_email(&input.email)
     {
         return Err(reply(StatusCode::BAD_REQUEST, "invalid invitation input"));
@@ -354,7 +352,7 @@ async fn invite_account(
         .await;
     tracing::info!(
         request_id,
-        staff_subject = actor.subject(),
+        staff = masked(actor.subject()),
         provider_instance = connector.instance,
         send_invitation = input.send_invitation,
         accepted = result.is_ok(),
@@ -427,12 +425,14 @@ async fn customer_invitations(
             wire::id::parse(&id).ok_or_else(|| reply(StatusCode::BAD_REQUEST, "invalid cursor"))
         })
         .transpose()?;
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
     let page = admin
         .settings
-        .customer_invitations(before)
+        .customer_invitations(before, &request_id)
         .await
         .map_err(log_database_error)?;
-    Ok(directory_response(page))
+    Ok(with_correlation(directory_response(page), &request_id))
 }
 
 /// Invites a customer company: provider organization and first account now,
@@ -506,6 +506,7 @@ async fn invite(
         .all(|value| valid_text(value, 100))
         || !valid_email(&email)
         || !valid_text(&input.slug, 40)
+        || !valid_organization_name(&format!("{name} · {}", input.slug))
     {
         return Err(reply(
             StatusCode::BAD_REQUEST,
@@ -558,15 +559,15 @@ async fn invite(
                         .await
                         .map_err(log_database_error)?;
                     if state == "revoked" {
-                        // Revoked while the provider call ran: remove what it created.
+                        // Closed while the provider call ran: remove what it created.
                         let id = record.id.ok_or_else(database_error)?;
                         remove_customer_organization(
-                            admin,
+                            admin.settings.as_ref(),
                             connector,
                             id,
                             &input.operation_key,
                             &request_id,
-                            actor,
+                            Some(actor),
                         )
                         .await?;
                         Err(invitation_closed())
@@ -575,15 +576,26 @@ async fn invite(
                     }
                 }
                 Err(error) => {
-                    admin
+                    let state = admin
                         .settings
-                        .finish_customer_invitation(&invite, Err(&format!("{error:?}")))
+                        .finish_customer_invitation(&invite, Err(provider_code(error)))
                         .await
                         .map_err(log_database_error)?;
-                    Err(provider_error(error))
+                    Err(if state == "uncertain" {
+                        reply(
+                            StatusCode::BAD_GATEWAY,
+                            "identity provider outcome is unknown; the call may still complete. Retry the invitation after two minutes",
+                        )
+                    } else {
+                        provider_error(error)
+                    })
                 }
             }
         }
+        "busy" => Err(reply(
+            StatusCode::CONFLICT,
+            "a provider call for this invitation may still be running; retry after two minutes",
+        )),
         "slug" => Err(reply(
             StatusCode::CONFLICT,
             "slug is reserved or already taken",
@@ -604,7 +616,7 @@ async fn invite(
     });
     tracing::info!(
         request_id,
-        staff_subject = actor.subject(),
+        staff = masked(actor.subject()),
         provider_instance = connector.instance,
         invitation = record.id,
         recorded = record.status.as_str(),
@@ -623,54 +635,170 @@ async fn invite(
     Ok(with_correlation(response, &request_id))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeQuery {
+    /// `verified-account`: staff deliberately remove a provider organization
+    /// whose invited account verified its email.
+    confirm: Option<String>,
+}
+
 /// Revokes an invitation that was not joined yet and removes its provider
-/// organization (and account) through the identity plugin. Repeating it repeats
-/// only the removal.
+/// organization (and account) through the identity plugin. Repeating it
+/// repeats the removal; for a joined invitation it removes the provider
+/// organization once the Core organization is archived. An account that
+/// verified its email is never removed without `?confirm=verified-account`
+/// (409 `accountVerified`). 202 while the removal is still pending.
 async fn revoke_customer(
     State(admin): State<Admin>,
     Path(invitation): Path<String>,
+    Query(query): Query<RevokeQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
     let (connector, actor) = access(&admin, &headers).await?;
     if !connector.allow_account_invitations {
         return Err(unavailable_capability());
     }
+    let deliberate = match query.confirm.as_deref() {
+        None => false,
+        Some("verified-account") => true,
+        Some(_) => return Err(reply(StatusCode::BAD_REQUEST, "invalid confirmation")),
+    };
     let id = wire::id::parse(&invitation).ok_or_else(invitation_missing)?;
     let request_id =
         request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
-    let (status, key) = admin
+    let stored = admin
         .settings
-        .revoke_customer_invitation(id, &request_id, &actor)
+        .customer_invitation(id)
+        .await
+        .map_err(log_database_error)?
+        .ok_or_else(invitation_missing)?;
+    let removable = match stored.state.as_str() {
+        "joined" | "started" => stored.organization_archived,
+        _ => true,
+    };
+    // The plugin removes the whole provider organization, verified accounts
+    // included; "joined" only means admitted in Core. So read the account first.
+    if let (true, false, Some(subject)) = (removable, deliberate, stored.subject.as_deref()) {
+        match account_verified(connector, subject).await {
+            Ok(false) => {}
+            Ok(true) => {
+                admin
+                    .settings
+                    .customer_invitation_verified(id, &request_id, Some(&actor))
+                    .await
+                    .map_err(log_database_error)?;
+                let response = (
+                    StatusCode::CONFLICT,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    Json(json!({
+                        "error": "the invited account verified its email; archive the organization or confirm the removal deliberately",
+                        "code": "accountVerified",
+                    })),
+                )
+                    .into_response();
+                return Ok(with_correlation(response, &request_id));
+            }
+            Err(code) => {
+                tracing::warn!(%request_id, invitation = id, failure = code, "invited account check failed");
+                return Ok(with_correlation(
+                    reply(
+                        StatusCode::BAD_GATEWAY,
+                        "the invited account could not be checked; nothing was removed. Retry later",
+                    ),
+                    &request_id,
+                ));
+            }
+        }
+    }
+    let revoked = admin
+        .settings
+        .revoke_customer_invitation(
+            id,
+            &request_id,
+            &actor,
+            &connector.instance,
+            &connector.issuer,
+            deliberate,
+        )
         .await
         .map_err(log_database_error)?;
-    let response = match (status.as_str(), key) {
-        ("revoked", Some(key)) => {
-            match remove_customer_organization(&admin, connector, id, &key, &request_id, &actor)
-                .await
+    let response = match (revoked.status.as_str(), revoked.key) {
+        ("joined", _) => reply(
+            StatusCode::CONFLICT,
+            "the customer already joined; archive the organization first",
+        ),
+        ("missing", _) | (_, None) => invitation_missing(),
+        (state, Some(_)) if !revoked.same_provider => (
+            StatusCode::ACCEPTED,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({
+                "id": id.to_string(),
+                "state": state,
+                "organizationId": null,
+                "removed": false,
+                "cleanupPending": true,
+                "failure": "provider_changed",
+            })),
+        )
+            .into_response(),
+        (state, Some(key)) => {
+            match remove_customer_organization(
+                admin.settings.as_ref(),
+                connector,
+                id,
+                &key,
+                &request_id,
+                Some(&actor),
+            )
+            .await
             {
-                Ok(body) => directory_response(body),
+                Ok(mut body) => {
+                    body["state"] = json!(state);
+                    let status = if body["cleanupPending"] == json!(true) {
+                        StatusCode::ACCEPTED
+                    } else {
+                        StatusCode::OK
+                    };
+                    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+                }
                 Err(response) => response,
             }
         }
-        ("joined", _) => reply(
-            StatusCode::CONFLICT,
-            "the customer already joined; archive the organization instead",
-        ),
-        _ => invitation_missing(),
     };
     Ok(with_correlation(response, &request_id))
 }
 
-/// Removes the provider organization of a revoked invitation through the
-/// identity plugin. Idempotent; the invitation records whether a cleanup is
-/// still pending (an invitation call may still be in flight).
+/// Whether the invited account verified its email. A missing account is not.
+async fn account_verified(
+    connector: &ExternalOrganizationConnector,
+    subject: &str,
+) -> Result<bool, &'static str> {
+    match connector
+        .provider
+        .get_account(AccountRef {
+            subject: subject.to_owned(),
+        })
+        .await
+    {
+        Ok(account) => Ok(account.email_verified),
+        Err(identity::Error::NotFound) => Ok(false),
+        Err(error) => Err(provider_code(error)),
+    }
+}
+
+/// Removes the provider organization of a closed invitation through the
+/// identity plugin and records the outcome. Idempotent. A refused or unknown
+/// removal (uncertain, conflict) keeps the cleanup pending for a repeat or the
+/// sweep, and so does a first "nothing there" that cannot be conclusive yet.
+/// `actor` is `None` for the sweep.
 async fn remove_customer_organization(
-    admin: &Admin,
+    settings: &dyn InstallationStore,
     connector: &ExternalOrganizationConnector,
     id: i64,
     key: &str,
     request_id: &str,
-    actor: &IdentityBinding<'_>,
+    actor: Option<&IdentityBinding<'_>>,
 ) -> Result<serde_json::Value, Response> {
     let result = connector
         .provider
@@ -684,26 +812,142 @@ async fn remove_customer_organization(
     tracing::info!(
         request_id,
         invitation = id,
-        staff_subject = actor.subject(),
+        staff = actor.map(|actor| masked(actor.subject())),
         provider_instance = connector.instance,
         removed = result.as_ref().ok().map(|r| r.removed),
-        accepted = result.is_ok(),
+        failure = result.as_ref().err().map(|error| provider_code(*error)),
         "customer invitation provider organization removal"
     );
-    // On failure the invitation stays revoked with a pending cleanup; repeat the revoke.
-    let removal = result.map_err(provider_error)?;
-    let pending = admin
-        .settings
-        .customer_invitation_removed(id, &removal.external_organization_id, request_id, actor)
+    let failure = result
+        .as_ref()
+        .err()
+        .map(|error| format!("provider_{}", provider_code(*error)));
+    let outcome = match (&result, &failure) {
+        (Ok(removal), _) => Ok((removal.external_organization_id.as_str(), removal.removed)),
+        (Err(_), Some(failure)) => Err(failure.as_str()),
+        (Err(_), None) => Err("provider_failed"),
+    };
+    let pending = settings
+        .customer_invitation_removed(
+            id,
+            outcome,
+            request_id,
+            actor,
+            &connector.instance,
+            &connector.issuer,
+        )
         .await
         .map_err(log_database_error)?;
     Ok(json!({
         "id": id.to_string(),
-        "state": "revoked",
-        "organizationId": removal.external_organization_id,
-        "removed": removal.removed,
+        "organizationId": result.as_ref().ok().map(|r| &r.external_organization_id),
+        "removed": result.as_ref().is_ok_and(|r| r.removed),
         "cleanupPending": pending,
+        "failure": result.as_ref().err().map(|error| provider_code(*error)),
     }))
+}
+
+/// The config-serve sweep: expires lapsed invitations and retries pending
+/// provider removals (including the confirming recheck of a "nothing there"
+/// snapshot) through the connector that invited them. Accounts that verified
+/// their email are held for a deliberate staff removal.
+pub async fn sweep_customer_invitations(
+    settings: Arc<dyn InstallationStore>,
+    connector: Option<ExternalOrganizationConnector>,
+    seconds: u64,
+) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(seconds.max(1)));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        timer.tick().await;
+        let Ok(request_id) = request_id() else {
+            continue;
+        };
+        match settings.expire_customer_invitations(&request_id).await {
+            Ok(0) => {}
+            Ok(expired) => tracing::info!(
+                event = "customer_invitations_expired",
+                %request_id,
+                expired,
+                "lapsed customer invitations erased"
+            ),
+            Err(_) => tracing::warn!(
+                event = "customer_invitation_expiry_failed",
+                %request_id,
+                "customer invitation expiry temporarily unavailable"
+            ),
+        }
+        let Some(connector) = connector
+            .as_ref()
+            .filter(|connector| connector.allow_account_invitations)
+        else {
+            continue;
+        };
+        let Ok(due) = settings
+            .customer_invitation_cleanups(&connector.instance, &connector.issuer)
+            .await
+        else {
+            tracing::warn!(%request_id, "customer invitation cleanup temporarily unavailable");
+            continue;
+        };
+        for (id, key, subject) in due {
+            if let Some(subject) = subject {
+                match account_verified(connector, &subject).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        let _ = settings
+                            .customer_invitation_verified(id, &request_id, None)
+                            .await;
+                        continue;
+                    }
+                    Err(code) => {
+                        let _ = settings
+                            .customer_invitation_removed(
+                                id,
+                                Err(&format!("account_check_{code}")),
+                                &request_id,
+                                None,
+                                &connector.instance,
+                                &connector.issuer,
+                            )
+                            .await;
+                        continue;
+                    }
+                }
+            }
+            let _ = remove_customer_organization(
+                settings.as_ref(),
+                connector,
+                id,
+                &key,
+                &request_id,
+                None,
+            )
+            .await;
+        }
+    }
+}
+
+/// A staff subject in logs: a stable pseudonym, never the subject itself.
+fn masked(subject: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(subject.as_bytes())[..6])
+}
+
+/// The fixed provider failure codes recorded in invitation events.
+fn provider_code(error: identity::Error) -> &'static str {
+    match error {
+        identity::Error::Invalid => "invalid",
+        identity::Error::Rejected => "rejected",
+        identity::Error::NotFound => "not_found",
+        identity::Error::Forbidden => "forbidden",
+        identity::Error::Stale => "stale",
+        identity::Error::Conflict => "conflict",
+        identity::Error::Unavailable => "unavailable",
+        identity::Error::Unsupported => "unsupported",
+        identity::Error::Uncertain => "uncertain",
+        _ => "failed",
+    }
 }
 
 fn invitation_missing() -> Response {
@@ -717,18 +961,24 @@ fn invitation_closed() -> Response {
     )
 }
 
-/// One address, no spaces; the identity plugin validates it further.
-/// The identity plugin refuses emails and organization names over 200 characters.
+/// The identity plugin's email rule: printable ASCII, at most 200 bytes, one
+/// `@`, a local part of 1-64 bytes and a domain with a dot. The database
+/// checks the same (plus lower case, as Core stores it).
 fn valid_email(email: &str) -> bool {
-    valid_text(email, 200)
+    email.len() <= 200
+        && email.bytes().all(|byte| byte.is_ascii_graphic())
         && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && domain.contains('.')
-                && !domain.contains('@')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
+            (1..=64).contains(&local.len()) && domain.contains('.') && !domain.contains('@')
         })
-        && !email.chars().any(char::is_whitespace)
+}
+
+/// The identity plugin's organization name rule: at most 200 characters, no
+/// control characters (Core also refuses surrounding whitespace).
+fn valid_organization_name(name: &str) -> bool {
+    !name.is_empty()
+        && name == name.trim()
+        && name.chars().count() <= 200
+        && !name.chars().any(char::is_control)
 }
 
 fn invitation_key(key: &str) -> Result<(), Response> {
@@ -791,7 +1041,7 @@ async fn remove_account(
     .await?;
     tracing::info!(
         request_id,
-        staff_subject = actor.subject(),
+        staff = masked(actor.subject()),
         provider_instance = connector.instance,
         organization_id = result
             .as_ref()
@@ -874,7 +1124,7 @@ async fn archive_onboarded(
     tracing::info!(
         request_id,
         organization = org,
-        staff_subject = actor.subject(),
+        staff = masked(actor.subject()),
         provider_instance = connector.instance,
         outcome,
         "onboarded organization archive requested"
@@ -1072,7 +1322,7 @@ async fn run_binding(
         request_id = write.request_id,
         organization = write.organization,
         provider_instance = write.instance,
-        staff_subject = write.actor.subject(),
+        staff = masked(write.actor.subject()),
         applied = response.is_ok(),
         "external identity organization operation completed"
     );
@@ -1120,7 +1370,7 @@ async fn detach(
                 tracing::info!(
                     request_id,
                     organization = org,
-                    staff_subject = actor.subject(),
+                    staff = masked(actor.subject()),
                     "external identity organization detached"
                 );
                 (
@@ -1462,7 +1712,10 @@ fn with_correlation(mut response: Response, request_id: &str) -> Response {
 mod tests {
     #[test]
     fn customer_invitation_emails_are_one_plain_address() {
-        for email in ["owner@kappa.example", "a.b+c@sub.kappa.example"] {
+        // The identity plugin's rule, byte for byte.
+        let longest = format!("{}@{}.example", "a".repeat(64), "b".repeat(127));
+        assert_eq!(longest.len(), 200);
+        for email in ["owner@kappa.example", "a.b+c@sub.kappa.example", &longest] {
             assert!(super::valid_email(email), "{email}");
         }
         for email in [
@@ -1470,9 +1723,10 @@ mod tests {
             "a@b",
             "@kappa.example",
             "a@@kappa.example",
-            "a@kappa.example.",
             "x y@kappa.example",
-            &format!("{}@k.example", "a".repeat(191)),
+            "ö@kappa.example",
+            &format!("{}@k.example", "a".repeat(65)),
+            &format!("a{longest}"),
         ] {
             assert!(!super::valid_email(email), "{email}");
         }

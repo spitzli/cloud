@@ -44,9 +44,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   const { dir, server, issuer, publicOrigin, ca, staff, staffSubject, homeClaim, other, sql, launch, port, until, holding,
     waitingOnLock } = ctx;
   sql(`GRANT EXECUTE ON FUNCTION operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
-    operator_finish_customer_invitation(text,text,text,text,text,text,text), operator_list_customer_invitations(bigint),
-    operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text),
-    operator_customer_invitation_removed(bigint,text,text,text,text),
+    operator_finish_customer_invitation(text,text,text,text,text,text,text), operator_list_customer_invitations(bigint,text),
+    operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
+    operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
+    operator_customer_invitation_verified(bigint,text,text,text), operator_customer_invitation_cleanups(text,text),
     operator_audit_identity_account(text,text,text,text,text,text,text,text,text), expire_customer_invitations(text),
     read_identity_organization_binding(bigint), finish_identity_organization_binding(bigint,text,text,text,text),
     begin_scoped_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text,text[],boolean),
@@ -81,9 +82,13 @@ export async function testCustomerOnboarding(ctx: Context) {
   const invite = (body: object, token = staff) => operator('/customer-invitations', 'POST', body, token);
   const list = async (before = '') => asRecord(await (await operator(`/customer-invitations${before && `?before=${before}`}`)).json());
   const idOf = (key: string) => sql(`SELECT id FROM customer_invitations WHERE operation_key='${key}'`);
-  const events = (key: string) => sql(`SELECT string_agg(e.action||':'||coalesce(e.staff_subject,'account')
-    ||coalesce(':'||e.detail,''),',' ORDER BY e.id) FROM customer_invitation_events e
-    JOIN customer_invitations c ON c.id=e.invitation WHERE c.operation_key='${key}'`);
+  // action:actor[:detail], the actor being the staff subject, `account` or `system`.
+  const eventsOf = (where: string) => sql(`SELECT string_agg(e.action||':'||CASE e.actor WHEN 'staff' THEN e.staff_subject
+    ELSE e.actor END||coalesce(':'||e.detail,''),',' ORDER BY e.id) FROM customer_invitation_events e WHERE ${where}`);
+  const events = (key: string) => eventsOf(`e.invitation=(SELECT id FROM customer_invitations WHERE operation_key='${key}')`);
+  const keyEvents = (key: string) => eventsOf(`e.invitation IS NULL AND e.operation_key='${key}'`);
+  const cleanup = (key: string) => sql(`SELECT state||':'||provider_cleanup||':'||cleanup_hold FROM customer_invitations
+    WHERE operation_key='${key}'`);
   await until('customer invitation operator API', async () => (await operator('/customer-invitations')).ok);
 
   // Operator: staff only, reserved and taken slugs refused, invalid emails are 400,
@@ -92,16 +97,35 @@ export async function testCustomerOnboarding(ctx: Context) {
   const company = { operationKey: key, name: 'Kappa GmbH', slug: 'kappa', email: 'flaky-owner@kappa.example',
     givenName: 'Kim', familyName: 'Kappa' };
   assert.equal((await invite(company, other.token)).status, 401, 'customer token');
+  const refusedKey = hex();
   for (const slug of ['admin', 'acme', 'i42', 'Kappa', 'kappa-']) {
-    assert.equal((await invite({ ...company, operationKey: hex(), slug })).status, 409, slug);
+    assert.equal((await invite({ ...company, operationKey: slug === 'acme' ? refusedKey : hex(), slug })).status, 409, slug);
   }
-  for (const email of ['no-at-sign', 'a@b', 'x y@kappa.example', 'a@@kappa.example', `${'a'.repeat(191)}@k.example`]) {
+  // A refusal without an invitation is recorded under its operation key; identical repeats count on one row.
+  assert.equal((await invite({ ...company, operationKey: refusedKey, slug: 'acme' })).status, 409);
+  assert.equal(keyEvents(refusedKey), `rejected:${staffSubject}:slug_unavailable`);
+  assert.equal(sql(`SELECT repeats||':'||(last_request_id<>request_id) FROM customer_invitation_events
+    WHERE operation_key='${refusedKey}'`), '2:true');
+  // The plugin contract: ASCII email of at most 200 bytes with a local part of at most 64, names of at most 100 bytes.
+  for (const email of ['no-at-sign', 'a@b', 'x y@kappa.example', 'a@@kappa.example', `${'a'.repeat(190)}@k.example`,
+    'jörg@kappa.example', `${'a'.repeat(65)}@kappa.example`]) {
     assert.equal((await invite({ ...company, operationKey: hex(), email })).status, 400, email);
+  }
+  for (const long of [{ name: 'ä'.repeat(51) }, { givenName: 'x'.repeat(101) }, { familyName: 'x'.repeat(101) }]) {
+    assert.equal((await invite({ ...company, operationKey: hex(), ...long })).status, 400, JSON.stringify(long).slice(0, 20));
+  }
+  // The table enforces the same rules (normalized lower-case email).
+  for (const email of ['Owner@kappa.example', `${'a'.repeat(65)}@kappa.example`, 'jörg@kappa.example']) {
+    assert.throws(() => sql(`INSERT INTO customer_invitations(id,operation_key,name,slug,email,given_name,family_name,
+      provider_instance,issuer,state,staff_issuer,staff_subject,request_id) VALUES (next_cloud_id(),'${hex()}','Check AG',
+      'check-ag','${email}','C','Ag','fixture-identity','${issuer.origin}/','pending','${issuer.origin}','${staffSubject}','${hex()}')`), email);
   }
   assert.equal((await invite({ ...company, operationKey: 'not-a-key' })).status, 400);
   const invitation = () => sql(`SELECT state||':'||coalesce(external_id,'-')||':'||coalesce(subject,'-') FROM customer_invitations WHERE operation_key='${key}'`);
-  assert.equal((await invite(company)).status, 502, 'provider outcome unknown');
+  assert.equal((await invite(company)).status, 502, 'provider refused');
   assert.equal(invitation(), 'pending:-:-');
+  assert.equal(sql(`SELECT (inviting_since IS NULL)||':'||invite_ambiguous FROM customer_invitations WHERE operation_key='${key}'`),
+    'true:false', 'a definite refusal ends the provider call');
   const retried = await operator(`/customer-invitations/${idOf(key)}/retry`, 'POST');
   assert.equal(retried.status, 200, 'retry with the stored key');
   const receipt = asRecord(await retried.json());
@@ -113,7 +137,9 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(replay.id, receipt.id, 'retries return the same invitation');
   assert.equal((await operator(`/customer-invitations/${idOf(key)}/retry`, 'POST')).status, 200, 'retry replays');
   assert.equal((await invite({ ...company, name: 'Other' })).status, 409, 'same key, other inputs');
-  assert.equal((await invite({ ...company, operationKey: hex() })).status, 409, 'slug taken by an invitation');
+  const takenKey = hex();
+  assert.equal((await invite({ ...company, operationKey: takenKey })).status, 409, 'slug taken by an invitation');
+  assert.equal(keyEvents(takenKey), `rejected:${staffSubject}:slug_unavailable`);
   // A second invitation whose provider outcome stays unknown cannot be joined.
   const pendingKey = hex();
   assert.equal((await invite({ ...company, operationKey: pendingKey, slug: 'lambda', email: 'flaky-l@lambda.example' })).status, 502);
@@ -126,7 +152,8 @@ export async function testCustomerOnboarding(ctx: Context) {
     email: 'raw@raw.example', givenName: 'R', familyName: 'Aw', sendInvitation: false })).status, 400, 'fixture accepts customer keys only');
   assert.equal((await operator(`/identity-organizations/invitations/${raw}`, 'DELETE')).status, 400);
   // The plugin refuses organization names and emails over 200 characters; Core refuses them first.
-  for (const long of [{ organizationName: 'x'.repeat(201) }, { email: `${'a'.repeat(191)}@r.example` }]) {
+  for (const long of [{ organizationName: 'x'.repeat(201) }, { email: `${'a'.repeat(191)}@r.example` }, { givenName: 'x'.repeat(101) },
+    { email: `${'a'.repeat(65)}@r.example` }]) {
     assert.equal((await operator('/identity-organizations/invitations', 'POST', { provisioningKey: hex(), organizationName: 'Raw',
       email: 'raw@raw.example', givenName: 'R', familyName: 'Aw', sendInvitation: false, ...long })).status, 400);
   }
@@ -208,6 +235,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     assert.equal(asRecord(asRecord(await refused.json()).failure).field, 'invitation');
   }
   assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='kappa'`), '0');
+  assert.equal(sql(`SELECT count(*) FROM identities WHERE subject='invited-${key}'`), '0', 'a refused join commits no principal');
 
   // First sign-in through the Console: the invited account becomes owner, no instance yet.
   const consoleConfig: ConsoleConfig = { issuer: issuer.origin, key: randomBytes(32), bind: '127.0.0.1', port: 3000,
@@ -260,6 +288,8 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT m.role FROM organization_memberships m JOIN identities i ON i.principal=m.principal
     WHERE i.subject='invited-${key}' AND m.organization=${org}`), 'owner');
   assert.equal(sql(`SELECT slug||':'||name FROM cloud_organizations WHERE id=${org}`), 'kappa:Kappa GmbH');
+  assert.equal(sql(`SELECT (given_name IS NULL AND family_name IS NULL AND email IS NOT NULL)::text FROM customer_invitations
+    WHERE operation_key='${key}'`), 'true', 'the names are erased at the join, the email at the archive');
   // The link keeps the provider key and name, so provisioning it again finds the same organization.
   assert.equal(sql(`SELECT state||':'||external_id||':'||provider_instance||':'||provisioning_key||':'||provisioning_name
     FROM identity_organization_links WHERE organization=${org}`),
@@ -320,12 +350,14 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.doesNotMatch(await (await page('/account')).text(), /Einrichtung starten/);
   await signIn(customer);
 
-  // Audit: staff invitation, provider confirmation, refused joins, join, refused start and start with request IDs.
-  assert.equal(events(key), [`invite:${staffSubject}`, `rejected:${staffSubject}:provider: Uncertain`, `invited:${staffSubject}`,
-    `rejected:${staffSubject}:operation key reused with other inputs`,
-    'rejected:account:token organization differs from the invitation', 'rejected:account:token email differs from the invitation',
-    'joined:account', `rejected:${staffSubject}:revoke after join`, 'rejected:account:start: no active SaaS plan',
-    'rejected:account:start: no active SaaS plan', 'started:account'].join(','));
+  // Audit: staff invitation, provider refusal, confirmation, refused joins, join, refused start (twice, one
+  // row) and start, each with fixed codes and request IDs.
+  assert.equal(events(key), [`invite:${staffSubject}`, `rejected:${staffSubject}:provider_rejected`, `invited:${staffSubject}`,
+    `rejected:${staffSubject}:operation_key_reused`, 'rejected:account:token_organization_differs',
+    'rejected:account:token_email_differs', 'joined:account', `rejected:${staffSubject}:revoke_after_join`,
+    'rejected:account:start_no_saas_plan', 'started:account'].join(','));
+  assert.equal(sql(`SELECT repeats FROM customer_invitation_events WHERE detail='start_no_saas_plan'
+    AND invitation=${idOf(key)}`), '2');
   assert.equal(sql(`SELECT count(*) FROM customer_invitation_events e JOIN customer_invitations c ON c.id=e.invitation
     WHERE c.operation_key='${key}' AND e.request_id IS NULL`), '0', 'every event carries its request ID');
   assert.equal(sql(`SELECT count(*) FROM organization_audit WHERE organization=${org} AND action='organization.created'`), '1');
@@ -333,12 +365,6 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT operation||':'||outcome||':'||staff_subject FROM identity_organization_link_audit WHERE organization=${org}`),
     `link:applied:invited-${key}`);
   assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${pendingKey}'`), 'pending');
-
-  // An existing instance of the SaaS offering is the setup: a repeated start never adds an `i<id>` one.
-  sql(`UPDATE customer_invitations SET state='joined' WHERE operation_key='${key}'`);
-  assert.equal((await api('/v1/account/customer-setup/start', customer, 'POST')).status, 200);
-  assert.equal(sql(`SELECT count(*) FROM instances WHERE organization=${org}`), '1');
-  assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${key}'`), 'started');
 
   // Concurrent joins and starts: one organization, link, instance, job and event each.
   const piKey = hex();
@@ -356,13 +382,24 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT string_agg(slug,',') FROM instances WHERE organization=${piOrg}`), 'pi-ag');
   assert.equal(sql(`SELECT count(*) FROM instance_jobs j JOIN instances i ON i.id=j.instance WHERE i.organization=${piOrg}`), '1');
   assert.equal(events(piKey), `invite:${staffSubject},invited:${staffSubject},joined:account,started:account`);
-  // A demoted owner: the join only reports the state, the start is refused, the sign-in works.
-  sql(`UPDATE organization_memberships SET role='member' WHERE organization=${piOrg}`);
-  assert.equal((await api('/v1/account/customer-setup/join', pi, 'POST')).status, 200);
-  const broken = await api('/v1/account/customer-setup/start', pi, 'POST');
+  // An owner demoted while the start waits on the organization lock: the start sees the new role and is
+  // refused; the join only reports the state; the sign-in works.
+  const demotion = holding([`SELECT 1 FROM cloud_organizations WHERE id=${piOrg} FOR UPDATE`,
+    `UPDATE organization_memberships SET role='member' WHERE organization=${piOrg}`]);
+  await demotion.held;
+  const racing = api('/v1/account/customer-setup/start', pi, 'POST');
+  await waitingOnLock('sandbox_api', 'the start waits on the organization lock');
+  const broken = await racing;
+  assert.equal(await demotion.exited, 0);
   assert.equal(broken.status, 409);
   assert.equal(asRecord(asRecord(await broken.json()).failure).field, 'onboardingRecovery');
+  assert.equal((await api('/v1/account/customer-setup/join', pi, 'POST')).status, 200);
   await signIn(pi);
+  // Without a membership the setup shows no organization or instance data.
+  const membership = sql(`SELECT principal||','||role FROM organization_memberships WHERE organization=${piOrg}`).split(',');
+  sql(`DELETE FROM organization_memberships WHERE organization=${piOrg}`);
+  assert.equal((await api('/v1/account/customer-setup', pi)).status, 404, 'no setup without a membership');
+  sql(`INSERT INTO organization_memberships(organization,principal,role) VALUES (${piOrg},${membership[0]},'${membership[1]}')`);
   // An archived organization: no setup and no join; the sign-in is never a 409 or 500.
   sql(`UPDATE instances SET state='deleted' WHERE organization=${piOrg}`);
   sql(`UPDATE cloud_organizations SET archived_at=clock_timestamp() WHERE id=${piOrg}`);
@@ -370,6 +407,16 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await api('/v1/account/customer-setup', pi)).status, 403);
   assert.equal((await api('/v1/account/customer-setup/join', pi, 'POST')).status, 403);
   assert.equal((await callback(pi)).status, 403, 'no sign-in lockout, no admission');
+  assert.equal(sql(`SELECT (email IS NULL)::text FROM customer_invitations WHERE operation_key='${piKey}'`), 'true',
+    'the archive erases the contact email');
+  // The archived organization's provider side is removed on request, never automatically.
+  assert.equal(cleanup(piKey), 'started:false:false');
+  const archivedRemoval = await operator(`/customer-invitations/${idOf(piKey)}`, 'DELETE');
+  assert.equal(archivedRemoval.status, 200);
+  assert.deepEqual({ ...asRecord(await archivedRemoval.json()), removed: undefined }, { id: idOf(piKey), state: 'started',
+    organizationId: `org-${piKey}`, removed: undefined, cleanupPending: false, failure: null });
+  assert.equal(cleanup(piKey), 'started:false:false');
+  assert.match(events(piKey), new RegExp(`,cleanup:${staffSubject}:organization_archived,(removed:[^,]+:org-${piKey}(,|$))+`));
 
   // A detached provider organization no longer admits the account either.
   const etaKey = hex();
@@ -420,15 +467,15 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql(`DELETE FROM instance_reserved_slugs WHERE slug='phi-ag'`);
   assert.equal((await api('/v1/account/customer-setup/start', phi, 'POST')).status, 200);
   assert.equal(sql(`SELECT string_agg(slug,',') FROM instances WHERE organization=${phiOrg}`), 'phi-ag');
-  sql(`UPDATE customer_invitations SET state='joined' WHERE operation_key='${phiKey}'`);
+  // A started replay checks the instance: deleting blocks, a deleted one is no setup.
   sql(`UPDATE instances SET state='deleting', delete_after=clock_timestamp() WHERE organization=${phiOrg}`);
   assert.equal(await startField(409), 'instanceDeleting');
   sql(`UPDATE instances SET state='deleted' WHERE organization=${phiOrg}`);
   assert.equal(await startField(409), 'slug', 'a deleted instance is no setup and keeps its slug');
-  assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${phiKey}'`), 'joined');
+  assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${phiKey}'`), 'started');
   assert.equal(events(phiKey), [`invite:${staffSubject}`, `invited:${staffSubject}`, 'joined:account',
-    'rejected:account:start: invited slug unavailable', 'rejected:account:start: invited slug unavailable', 'started:account',
-    'rejected:account:start: instance deletion in progress', 'rejected:account:start: invited slug unavailable'].join(','));
+    'rejected:account:start_slug_unavailable', 'started:account', 'rejected:account:start_instance_deleting',
+    'rejected:account:start_slug_unavailable'].join(','));
 
   // An invited account that registered its own organization first: the join is refused and recorded,
   // the sign-in works, and that registration was provisioned as usual.
@@ -440,7 +487,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const mu = issuer.accountToken(`invited-${muKey}`, true, {}, 'owner@mu.example', claim(`org-${muKey}`));
   await signIn(mu);
   assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${muKey}'`), 'invited');
-  assert.equal(events(muKey), `invite:${staffSubject},invited:${staffSubject},rejected:account:account onboarded another organization`);
+  assert.equal(events(muKey), `invite:${staffSubject},invited:${staffSubject},rejected:account:account_onboarded_another_organization`);
   assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='mu-kg'`), '0');
 
   // A provider organization linked elsewhere is never joined (409 and an event, not a 500).
@@ -452,12 +499,13 @@ export async function testCustomerOnboarding(ctx: Context) {
     FROM customer_invitations WHERE operation_key='${xiKey}'`);
   const xi = issuer.accountToken(`invited-${xiKey}`, true, {}, 'owner@xi.example', claim(`org-${xiKey}`));
   assert.equal((await api('/v1/account/customer-setup/join', xi, 'POST')).status, 409);
+  assert.equal(sql(`SELECT count(*) FROM identities WHERE subject='invited-${xiKey}'`), '0', 'the refused join rolled back');
   // Without any organization the account gets the regular "not yet released" page, never a 409.
   const unreleased = await callback(xi);
   assert.equal(unreleased.status, 403);
   assert.match(await unreleased.text(), /Konto noch nicht freigegeben/);
   sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
-  assert.match(events(xiKey), /rejected:account:provider organization linked elsewhere/);
+  assert.match(events(xiKey), /rejected:account:provider_organization_linked_elsewhere/);
 
   // Revoke: before the join only; the slug is free, the contact data erased, the provider
   // organization removed through the plugin, the account no longer admitted.
@@ -468,16 +516,22 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await api('/v1/account/customer-setup', omicron)).status, 200);
   const revoked = await operator(`/customer-invitations/${idOf(omicronKey)}`, 'DELETE');
   assert.equal(revoked.status, 200);
-  assert.deepEqual(asRecord(await revoked.json()), { id: idOf(omicronKey), state: 'revoked', organizationId: `org-${omicronKey}`, removed: true,
-    cleanupPending: false });
-  assert.equal(asRecord(await (await operator(`/customer-invitations/${idOf(omicronKey)}`, 'DELETE')).json()).removed, false, 'revoke replays');
+  // The sweep (every second here) may remove it first; either way the removal is confirmed.
+  const revokedBody = asRecord(await revoked.json());
+  assert.deepEqual({ ...revokedBody, removed: undefined }, { id: idOf(omicronKey), state: 'revoked', organizationId: `org-${omicronKey}`,
+    removed: undefined, cleanupPending: false, failure: null });
+  const replayedRevoke = await operator(`/customer-invitations/${idOf(omicronKey)}`, 'DELETE');
+  assert.equal(replayedRevoke.status, 200, 'revoke replays; a confirmed removal stays confirmed');
+  assert.equal(asRecord(await replayedRevoke.json()).removed, false);
   assert.equal((await api('/v1/account/customer-setup', omicron)).status, 403);
   assert.equal(sql(`SELECT state||':'||(email IS NULL AND given_name IS NULL AND family_name IS NULL) FROM customer_invitations
     WHERE operation_key='${omicronKey}'`), 'revoked:true');
-  assert.equal(events(omicronKey), `invite:${staffSubject},invited:${staffSubject},revoked:${staffSubject},`
-    + `removed:${staffSubject}:org-${omicronKey},removed:${staffSubject}:org-${omicronKey}`);
+  assert.match(events(omicronKey), new RegExp(`^invite:${staffSubject},invited:${staffSubject},revoked:${staffSubject},`
+    + `(removed:[^,]+:(absent:)?org-${omicronKey},)*removed:${staffSubject}:absent:org-${omicronKey}$`));
+  assert.match(events(omicronKey), new RegExp(`removed:[^,]+:org-${omicronKey}`));
   assert.equal((await invite({ operationKey: omicronKey, name: 'Omikron GmbH', slug: 'omikron', email: 'owner@omikron.example',
     givenName: 'Oma', familyName: 'Mikron' })).status, 409, 'a revoked key stays closed');
+  assert.match(events(omicronKey), /,rejected:[^,]+:operation_key_closed$/);
   assert.equal((await invite({ operationKey: hex(), name: 'Omikron GmbH', slug: 'omikron', email: 'new@omikron.example',
     givenName: 'Oma', familyName: 'Mikron' })).status, 200, 'the slug is free again');
   assert.equal((await operator(`/customer-invitations/${idOf(pendingKey)}`, 'DELETE')).status, 200, 'pending invitations are revoked too');
@@ -489,20 +543,101 @@ export async function testCustomerOnboarding(ctx: Context) {
   const upsilonInvite = invite({ operationKey: upsilonKey, name: 'Ypsilon AG', slug: 'ypsilon', email: 'slow-owner@ypsilon.example',
     givenName: 'Yps', familyName: 'Ilon' });
   await until('slow invitation pending', () => idOf(upsilonKey) !== '');
+  // Attempts are serialized: a retry while the call runs starts no second provider call.
+  assert.equal((await invite({ operationKey: upsilonKey, name: 'Ypsilon AG', slug: 'ypsilon', email: 'slow-owner@ypsilon.example',
+    givenName: 'Yps', familyName: 'Ilon' })).status, 409, 'busy');
   const early = await operator(`/customer-invitations/${idOf(upsilonKey)}`, 'DELETE');
-  assert.equal(early.status, 200);
+  assert.equal(early.status, 202);
   assert.deepEqual(asRecord(await early.json()), { id: idOf(upsilonKey), state: 'revoked', organizationId: `org-${upsilonKey}`,
-    removed: false, cleanupPending: true });
+    removed: false, cleanupPending: true, failure: null });
   const pendingRow = ((await list()).items as Record<string, unknown>[]).find(item => item.id === idOf(upsilonKey));
   assert.equal(pendingRow?.providerCleanup, true);
   assert.equal((await upsilonInvite).status, 409, 'the late provider result is refused');
   assert.equal(sql(`SELECT state||':'||provider_cleanup||':'||(inviting_since IS NULL) FROM customer_invitations
     WHERE operation_key='${upsilonKey}'`), 'revoked:false:true');
-  assert.equal(events(upsilonKey), [`invite:${staffSubject}`, `revoked:${staffSubject}`, `removed:${staffSubject}:org-${upsilonKey}`,
-    `rejected:${staffSubject}:provider result after revoke`, `removed:${staffSubject}:org-${upsilonKey}`].join(','));
-  // A repeated revoke is the durable retry: it finds nothing left to remove.
+  assert.match(events(upsilonKey), new RegExp(`^invite:${staffSubject},rejected:${staffSubject}:provider_call_running,`
+    + `revoked:${staffSubject},removed:${staffSubject}:absent:org-${upsilonKey},rejected:${staffSubject}:provider_result_after_close,`
+    + `.*removed:[^,]+:org-${upsilonKey}`));
+  // A repeated revoke finds nothing left to remove.
   assert.deepEqual(asRecord(await (await operator(`/customer-invitations/${idOf(upsilonKey)}`, 'DELETE')).json()),
-    { id: idOf(upsilonKey), state: 'revoked', organizationId: `org-${upsilonKey}`, removed: false, cleanupPending: false });
+    { id: idOf(upsilonKey), state: 'revoked', organizationId: `org-${upsilonKey}`, removed: false, cleanupPending: false, failure: null });
+
+  // An unknown invitation outcome keeps the call claimed (retries are busy), and a removal that sees
+  // nothing is only a snapshot: the sweep confirms it once the claim lapsed and again at the recheck.
+  const chiKey = hex();
+  const chi = { operationKey: chiKey, name: 'Chi AG', slug: 'chi-ag', email: 'uncertain-owner@chi.example', givenName: 'Chi', familyName: 'Ag' };
+  assert.equal((await invite(chi)).status, 502, 'outcome unknown');
+  assert.equal(sql(`SELECT (inviting_since IS NOT NULL)||':'||invite_ambiguous FROM customer_invitations
+    WHERE operation_key='${chiKey}'`), 'true:true');
+  assert.equal((await invite(chi)).status, 409, 'busy while the call may still run');
+  const chiRevoked = await operator(`/customer-invitations/${idOf(chiKey)}`, 'DELETE');
+  assert.equal(chiRevoked.status, 202, 'no removal is final while the call may still create the organization');
+  assert.equal(cleanup(chiKey), 'revoked:true:false');
+  sql(`UPDATE customer_invitations SET inviting_since=clock_timestamp()-interval '3 minutes' WHERE operation_key='${chiKey}'`);
+  await until('ambiguous removal awaits its recheck', () =>
+    sql(`SELECT (cleanup_recheck_at IS NOT NULL)::text FROM customer_invitations WHERE operation_key='${chiKey}'`) === 'true');
+  assert.equal(cleanup(chiKey), 'revoked:true:false');
+  sql(`UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp() WHERE operation_key='${chiKey}'`);
+  await until('recheck confirms the removal', () => cleanup(chiKey) === 'revoked:false:false');
+  assert.match(events(chiKey), new RegExp(`^invite:${staffSubject},rejected:${staffSubject}:provider_uncertain,`
+    + `rejected:${staffSubject}:provider_call_running,revoked:${staffSubject},removed:${staffSubject}:org-${chiKey},`
+    + `removed:system:absent:org-${chiKey},removed:system:absent:org-${chiKey}$`));
+
+  // A provider that does not see the organization yet: the recheck finds and removes it.
+  const lagKey = hex();
+  assert.equal((await invite({ operationKey: lagKey, name: 'Lag AG', slug: 'lag-ag', email: 'lagging-owner@lag.example',
+    givenName: 'La', familyName: 'Ag' })).status, 200);
+  // (The sweep runs every second here and may take a removal attempt before the staff call.)
+  assert.equal((await operator(`/customer-invitations/${idOf(lagKey)}`, 'DELETE')).status, 202);
+  sql(`UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp() WHERE operation_key='${lagKey}'`);
+  await until('lagging removal confirmed', () => cleanup(lagKey) === 'revoked:false:false');
+  assert.match(events(lagKey), new RegExp(`removed:[^,]+:absent:org-${lagKey},removed:system:org-${lagKey}$`));
+
+  // Uncertain and refused removals stay pending and are retried by the sweep.
+  const stuckKey = hex();
+  assert.equal((await invite({ operationKey: stuckKey, name: 'Stuck AG', slug: 'stuck-ag', email: 'stuck-owner@stuck.example',
+    givenName: 'St', familyName: 'Uck' })).status, 200);
+  const stuck = await operator(`/customer-invitations/${idOf(stuckKey)}`, 'DELETE');
+  assert.equal(stuck.status, 202);
+  assert.match(String(asRecord(await stuck.json()).failure), /^(uncertain|conflict)$/);
+  await until('sweep finishes the removal', () => cleanup(stuckKey) === 'revoked:false:false');
+  assert.match(events(stuckKey), new RegExp(`revoked:${staffSubject},remove_failed:[^,]+:provider_uncertain,`
+    + `remove_failed:[^,]+:provider_conflict,removed:system:org-${stuckKey}$`));
+
+  // A verified account is never removed automatically: the revoke is refused with a code, the expiry
+  // sweep holds the cleanup, and only a deliberate removal ends it.
+  const verifiedKey = hex();
+  assert.equal((await invite({ operationKey: verifiedKey, name: 'Vau AG', slug: 'vau-ag', email: 'verified-owner@vau.example',
+    givenName: 'Va', familyName: 'U' })).status, 200);
+  const refusedRevoke = await operator(`/customer-invitations/${idOf(verifiedKey)}`, 'DELETE');
+  assert.equal(refusedRevoke.status, 409);
+  assert.equal(asRecord(await refusedRevoke.json()).code, 'accountVerified');
+  assert.equal(cleanup(verifiedKey), 'invited:false:false');
+  sql(`UPDATE customer_invitations SET expires_at=clock_timestamp()-interval '1 second' WHERE operation_key='${verifiedKey}'`);
+  await until('expiry sweep holds the verified account', () => cleanup(verifiedKey) === 'expired:true:true');
+  const held = ((await list()).items as Record<string, unknown>[]).find(item => item.id === idOf(verifiedKey));
+  assert.equal(held?.cleanupHold, true);
+  assert.equal((await operator(`/customer-invitations/${idOf(verifiedKey)}`, 'DELETE')).status, 409, 'still verified');
+  assert.equal((await operator(`/customer-invitations/${idOf(verifiedKey)}?confirm=other`, 'DELETE')).status, 400);
+  const deliberate = await operator(`/customer-invitations/${idOf(verifiedKey)}?confirm=verified-account`, 'DELETE');
+  assert.equal(deliberate.status, 200);
+  assert.equal(asRecord(await deliberate.json()).cleanupPending, false);
+  assert.equal(cleanup(verifiedKey), 'expired:false:false');
+  assert.match(events(verifiedKey), new RegExp(`^invite:${staffSubject},invited:${staffSubject},`
+    + `rejected:${staffSubject}:account_verified,expired:system,remove_failed:system:account_verified,`
+    + `remove_failed:${staffSubject}:account_verified,cleanup:${staffSubject}:verified_account_confirmed,`
+    + `(removed:[^,]+:absent:org-${verifiedKey},)?removed:[^,]+:org-${verifiedKey}(,removed:[^,]+:absent:org-${verifiedKey})?$`));
+
+  // Removal is bound to the inviting provider: under another one the cleanup stays pending.
+  const psiKey = hex();
+  assert.equal((await invite({ operationKey: psiKey, name: 'Psi AG', slug: 'psi-ag', email: 'owner@psi.example',
+    givenName: 'Psi', familyName: 'Ag' })).status, 200);
+  sql(`UPDATE customer_invitations SET provider_instance='previous-identity' WHERE operation_key='${psiKey}'`);
+  const moved = await operator(`/customer-invitations/${idOf(psiKey)}`, 'DELETE');
+  assert.equal(moved.status, 202);
+  assert.equal(asRecord(await moved.json()).failure, 'provider_changed');
+  assert.equal(cleanup(psiKey), 'revoked:true:false');
+  assert.match(events(psiKey), new RegExp(`revoked:${staffSubject},remove_failed:${staffSubject}:provider_changed$`));
 
   // Expiry: an unjoined invitation ends after 30 days, frees its slug and erases its contact data.
   const sigmaKey = hex();
@@ -512,11 +647,12 @@ export async function testCustomerOnboarding(ctx: Context) {
   const sigma = issuer.accountToken(`invited-${sigmaKey}`, true, {}, 'owner@sigma.example', claim(`org-${sigmaKey}`));
   assert.equal((await api('/v1/account/customer-setup', sigma)).status, 403);
   assert.equal(sql(`SELECT instance_slug_allowed('sigma')`), 't', 'an expired slug is free');
-  // The periodic sweep of config-serve erases the contact data without any list call.
-  await until('expiry sweep', () => sql(`SELECT state FROM customer_invitations WHERE operation_key='${sigmaKey}'`) === 'expired');
+  // The periodic sweep of config-serve erases the contact data without any list call and removes
+  // the provider organization.
+  await until('expiry sweep', () => cleanup(sigmaKey) === 'expired:false:false');
   assert.equal(sql(`SELECT (email IS NULL AND given_name IS NULL AND family_name IS NULL)::text FROM customer_invitations
     WHERE operation_key='${sigmaKey}'`), 'true');
-  assert.match(events(sigmaKey), /,expired:account$/);
+  assert.match(events(sigmaKey), new RegExp(`,expired:system,removed:system:org-${sigmaKey}$`));
   assert.match(sql(`SELECT e.request_id FROM customer_invitation_events e JOIN customer_invitations c ON c.id=e.invitation
     WHERE c.operation_key='${sigmaKey}' AND e.action='expired'`), /^[0-9a-f]{32}$/, 'sweep request ID');
 

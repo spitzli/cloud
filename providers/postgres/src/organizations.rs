@@ -376,6 +376,10 @@ impl OrganizationStore for PostgresStore {
                 code: FailureCode::Busy,
                 field: Some("instanceDeleting"),
             }),
+            -9 => Some(Error {
+                code: FailureCode::OfferingUnavailable,
+                field: Some("saasPlanMismatch"),
+            }),
             _ => onboarding_conflict(status),
         };
         if let Some(refusal) = refusal {
