@@ -475,6 +475,240 @@
           }
         }
       }
+    },
+    "/v1/operator/customer-invitations": {
+      "get": {
+        "operationId": "listCustomerInvitations",
+        "summary": "List customer invitations, newest first",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id.",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of at most 50 invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomerInvitation"
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "post": {
+        "operationId": "inviteCustomer",
+        "summary": "Invite a customer company",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Names of at most 100 bytes; an ASCII email of at most 200 bytes with a local part of at most 64. Replays under the same operationKey return the same invitation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "operationKey": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "slug": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "givenName": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "familyName": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "operationKey",
+                  "name",
+                  "slug",
+                  "email",
+                  "givenName",
+                  "familyName"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invited, or the recorded state of a replay.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerInvitationReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Slug unavailable, key reused with other inputs or closed, or a provider call for this invitation may still run (retry after two minutes)."
+          },
+          "502": {
+            "description": "The provider refused, or its outcome is unknown; the invitation stays pending."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/operator/customer-invitations/{id}/retry": {
+      "post": {
+        "operationId": "retryCustomerInvitation",
+        "summary": "Repeat a pending invitation with its stored key and inputs",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerInvitationReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/operator/customer-invitations/{id}": {
+      "delete": {
+        "operationId": "revokeCustomerInvitation",
+        "summary": "Revoke an invitation and remove its provider organization",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Pending and invited invitations are revoked; revoked and expired ones repeat the removal; joined ones only once the organization is archived. An account that verified its email is removed only with confirm=verified-account.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "verified-account"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removal confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerInvitationRemoval"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Removal pending; the sweep repeats it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerInvitationRemoval"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Joined and not archived, or the account verified its email (code accountVerified).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "accountVerified"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The invited account could not be checked; nothing was removed."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -585,6 +819,114 @@
           },
           "configuration": {
             "type": "object"
+          }
+        }
+      },
+      "CustomerInvitation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "invited",
+              "joined",
+              "started",
+              "revoked",
+              "expired"
+            ]
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "providerCleanup": {
+            "type": "boolean"
+          },
+          "cleanupHold": {
+            "type": "boolean"
+          },
+          "organizationArchived": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "integer"
+          }
+        }
+      },
+      "CustomerInvitationReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "invited",
+              "joined",
+              "started"
+            ]
+          },
+          "organizationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CustomerInvitationRemoval": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "organizationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removed": {
+            "type": "boolean"
+          },
+          "cleanupPending": {
+            "type": "boolean"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fixed provider failure code, or provider_changed."
           }
         }
       }

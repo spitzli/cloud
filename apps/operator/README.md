@@ -202,19 +202,26 @@ records the invitation. Nothing exists in Core yet besides that record.
    with the invited account as owner and links it to the provider
    organization (`POST /v1/account/customer-setup/join`). The Console calls it
    only while the invitation is `invited`; afterwards a join only reports the
-   state. A refused join (409) is logged and recorded and never blocks the
-   sign-in. The token's admission claim must name the invited provider
-   organization and its email must match the invitation.
+   state. A refused join (409) is logged and recorded, commits nothing (no
+   principal, no identity) and never blocks the sign-in. The token's admission
+   claim must name the invited provider organization and its email must match
+   the invitation. The join erases the contact's given and family name; the
+   email stays until the organization is archived.
 2. **Einrichtung starten** on the Console account page
-   (`POST /v1/account/customer-setup/start`) orders the setup once. With an
+   (`POST /v1/account/customer-setup/start`) orders the setup once. It locks
+   the organization first and then checks that the caller is still its owner
+   or admin (409 `onboardingRecovery` otherwise). With an
    active SaaS-mode offering this creates the one instance of the
    organization under the invited slug; without one, the legacy installation
    job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
    nothing and the invitation stays joined. A usable instance of the SaaS
-   offering counts as the setup; a deleted one does not, and one that is
-   still deleting answers 409 (`instanceDeleting`). The instance always uses
-   the invited slug: if that slug became unavailable, Core answers 409
-   (`slug`) and never falls back to an `i<id>` slug.
+   offering counts as the setup, also on a repeated start; a deleted one does
+   not, and one that is still deleting answers 409 (`instanceDeleting`). The
+   instance always uses the invited slug: if that slug became unavailable,
+   Core answers 409 (`slug`) and never falls back to an `i<id>` slug. An
+   active plan whose offering does not fit answers 409 (`saasPlanMismatch`).
+   The setup status (`GET /v1/account/customer-setup`) shows organization
+   and instance data only while the caller is still a member.
 
 The verified token's issuer and subject select the invitation; request
 bodies never name an organization. Slugs must pass the instance slug rules
@@ -231,32 +238,66 @@ in the list as **Identitätsanbieter unbestätigt**: **Erneut versuchen**
 (`POST /v1/operator/customer-invitations/{id}/retry`) repeats it with the
 stored key and inputs. The list pages with `?before={id}` (50 per page).
 
+Provider calls for one invitation are serialized. Each attempt claims the
+invitation (`inviting_since`, `inviting_request`); a second attempt within two
+minutes answers 409 (busy). Only a definite result ends the claim: success or
+a refusal (`invalid`, `conflict`, `forbidden`, `rejected`, `unsupported`). An
+unknown outcome (`uncertain`, `unavailable`, a Core timeout of 30 s) answers
+502, keeps the claim and marks the invitation ambiguous; retry after two
+minutes.
+
+Core and the plugin validate the same way: names (company, given, family) of
+at most 100 bytes, an ASCII email of at most 200 bytes with a local part of at
+most 64 characters and a dotted domain, stored in lower case. The provider
+organization name `<name> · <slug>` must also pass the plugin's 200-character
+rule. The table checks repeat these rules.
+
 **Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
-pending, invited or expired invitation: the slug is free, the contact data is
-erased, the account is no longer admitted, and Core removes the provider
-organization through the plugin (`RemoveOrganizationAccount`). Until the
-removal is confirmed, a revoked row shows that the provider organization is
-not yet removed, with **Bereinigung wiederholen** (the same request). A revoke
-while the invitation call still runs leaves the cleanup pending; when that
-call returns, Core removes its result again and answers 409. A joined
-invitation is not revoked (409); archive the organization instead.
-Invitations that are not joined within 30 days expire the same way, without
-the provider removal. `config-serve` sweeps them every 10 minutes
-(`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests) and logs
-`customer_invitations_expired` with the count and request ID; each `expired`
-event carries that request ID.
+pending or invited invitation: the slug is free, the contact data is erased,
+the account is no longer admitted, and Core removes the provider organization
+through the plugin (`RemoveOrganizationAccount`). The plugin removes the whole
+organization, so Core first reads the invited account (`GetAccount`): if it
+verified its email, nothing is removed and Core answers 409 with
+`"code": "accountVerified"`. Staff then archive the organization or remove it
+deliberately (**Bewusst entfernen**, `DELETE …/{id}?confirm=verified-account`).
+
+The answer is 200 once the removal is confirmed and 202 while it is pending
+(`cleanupPending`, `failure`). It stays pending after an uncertain or refused
+removal, while an invitation call may still run, when the configured plugin is
+not the one that invited (`provider_changed`), and after a first "nothing
+there": a provider that sees no organization although an invitation result
+exists or was ambiguous is only a snapshot, so Core confirms it once more five
+minutes later. A pending row shows **Bereinigung wiederholen** (the same
+request). A revoke while the invitation call still runs leaves the cleanup
+pending; when that call returns, Core removes its result again and answers
+409. A joined invitation is not revoked (409); once its organization is
+archived, **Beim Anbieter entfernen** removes the provider organization the
+same way.
+
+Invitations that are not joined within 30 days expire: the slug is free, the
+contact data erased and the provider removal pending. `config-serve` sweeps
+every 10 minutes (`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests):
+it expires lapsed invitations, logging `customer_invitations_expired` with the
+count and request ID, and repeats up to 20 due removals through the inviting
+plugin. An account that verified its email is held (`cleanup_hold`, shown as
+**Konto bestätigt**) until staff remove it deliberately.
 
 `customer_invitation_events` records invite, provider confirmation, join,
-start, revoke, provider removal, expiry and every refusal (a provider failure,
-a reused operation key, a provider result after revoke or bound elsewhere,
-join and start) with a reason, the staff identity or account and the request
-ID. The join's `identity_organization_link_audit` row names the invited
+start, revoke, cleanup, provider removal (`removed`, `remove_failed`), expiry
+and every refusal with a fixed code (for example `provider_uncertain`,
+`slug_unavailable`, `operation_key_closed`, `token_email_differs`,
+`start_no_saas_plan`), the actor (`staff` with issuer and subject, `account`
+with its principal, or `system` for the sweep) and the request ID. Refusals of
+a key that has no invitation (a taken slug) are recorded under the operation
+key. Identical consecutive refusals within ten minutes count on one row
+(`repeats`, `last_at`, `last_request_id`). Logs carry a pseudonym of the staff
+subject, never the subject itself. The join's `identity_organization_link_audit` row names the invited
 account, not the inviting staff member. The raw routes
 `POST /v1/operator/identity-organizations/invitations` and
 `DELETE .../invitations/{key}` use the key space `organization-invite-<key>`
 (32 hex digits), which never reaches a customer invitation, and write
-`identity_account_audit` before and after the provider call. Like the
-plugin, Core refuses organization names and emails over 200 characters.
+`identity_account_audit` before and after the provider call, with the same
+validation as customer invitations.
 
 The link of a joined organization records the invitation's provisioning key
 as provenance. The identity plugin manages that provider organization and
@@ -303,10 +344,12 @@ Grant the config database role:
 GRANT EXECUTE ON FUNCTION
   operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
   operator_finish_customer_invitation(text,text,text,text,text,text,text),
-  operator_list_customer_invitations(bigint),
+  operator_list_customer_invitations(bigint,text),
   operator_read_customer_invitation(bigint),
-  operator_revoke_customer_invitation(bigint,text,text,text),
-  operator_customer_invitation_removed(bigint,text,text,text,text),
+  operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
+  operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
+  operator_customer_invitation_verified(bigint,text,text,text),
+  operator_customer_invitation_cleanups(text,text),
   operator_audit_identity_account(text,text,text,text,text,text,text,text,text),
   expire_customer_invitations(text)
 TO your_config_service_role;
