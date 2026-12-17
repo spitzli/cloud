@@ -276,7 +276,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     if (login.register && !registration) return fail(404);
     const token = await accountFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
-    const assured = await core(token, login.register ? "/v1/account/register" : "/v1/account/personal-workspace", "POST");
+    const assured = login.register ? await core(token, "/v1/account/register", "POST") : await signInAccount(token);
     if (!assured.ok) {
       const response = assured.status === 403
         ? page("Konto noch nicht freigegeben", '<section><p>Bestätige deine E-Mail-Adresse und melde dich erneut an.</p><a href="/account/sign-in">Anmelden</a></section>', 403)
@@ -285,6 +285,12 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
       return response;
     }
     return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
+  }
+
+  // Organization-only Core routes no personal workspace (404); there any accepted account reads its workspaces.
+  async function signInAccount(token: AccountSession): Promise<Response> {
+    const personal = await core(token, "/v1/account/personal-workspace", "POST");
+    return personal.status === 404 ? core(token, "/v1/account/workspaces") : personal;
   }
 
   async function beginGithub(session: Session, target: Target): Promise<Response> {

@@ -41,12 +41,9 @@ function serve(create: (origin: string, fetcher: Fetch) => (request: Request) =>
 // Customer console and operator panel flows for offerings and instances in Chromium.
 export async function instancesBrowserEvidence(ctx: Context) {
   const tls: Fetch = (url, init) => fetch(url, { ...init, tls: { ca: ctx.ca } });
-  // Organization-only Core has no personal workspace route; the Console's sign-in still expects it.
-  const customerCore: Fetch = (url, init) => url === `${ctx.core}/v1/account/personal-workspace`
-    ? Promise.resolve(Response.json({})) : tls(url, init);
   const base = { issuer: ctx.issuer, bind: '127.0.0.1', port: 0, scopes: 'openid' };
   const customer = serve((origin, fetcher) => createConsole({ ...base, key: randomBytes(32), origin, coreOrigin: ctx.core,
-    clientId: 'fixture-product-client', accounts: { clientId: accountClient, scopes: 'openid email' } }, fetcher), ctx.issuer, ctx.customer, customerCore);
+    clientId: 'fixture-product-client', accounts: { clientId: accountClient, scopes: 'openid email' } }, fetcher), ctx.issuer, ctx.customer, tls);
   const operator = serve((origin, fetcher) => createOperator({ ...base, key: randomBytes(32), origin, coreOrigin: ctx.operatorOrigin,
     clientId: ctx.staffClient }, fetcher), ctx.issuer, ctx.staff, fetch, ctx.staffIdToken);
   const shots = process.env.SPITZLI_INSTANCES_SCREENSHOTS;
