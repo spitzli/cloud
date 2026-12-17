@@ -9,8 +9,13 @@ import type { UpdateSnapshot } from "./updates.js";
 
 const LOGIN = "__Host-spitzli-operator-login";
 const SESSION = "__Host-spitzli-operator-session";
+/** ID token of the latest login; Core requires it for break-glass reveals. */
+const STEP_UP = "__Host-spitzli-operator-step-up";
+const STEP_UP_SECONDS = 600;
+const NEXT = /^\/instances\/[1-9][0-9]{0,18}$/;
 
-type Login = { state: string; verifier: string; docs?: boolean; expires: number };
+type Login = { state: string; verifier: string; docs?: boolean; next?: string; expires: number };
+type StepUp = { idToken: string; expires: number };
 type Session = { accessToken: string; csrf: string; expires: number };
 type Configuration = { revision: number; settings: Record<string, unknown> };
 type Plugin = { revision: number; etag: string; title: string; fields: Field[]; configuration: Record<string, unknown> };
@@ -299,7 +304,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
       }
       if (isOfferingsPath(path)) {
         if (!session) return redirect("/");
-        return await offeringsPanel(config, fetcher, request, session, sameSecret);
+        return await offeringsPanel(config, fetcher, request, session, sameSecret, openCookie<StepUp>(config, request, STEP_UP)?.idToken);
       }
       if (request.method === "GET") {
         const asset = referenceAsset(path);
@@ -329,16 +334,19 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             '<section><p>Melde dich mit deinem Staff-Konto an, um die Installation einzurichten.</p><a href="/login">Anmelden</a></section>');
         }
         if (path === "/login") {
-          const login = await flow.begin(config.scopes, "login");
-          const docs = url.searchParams.get("next") === "docs";
-          return redirect(login.destination, sealCookie(config, LOGIN, { state: login.state, verifier: login.verifier, docs }, now() + 600));
+          // Every staff login is a fresh one (prompt=login, max_age=0), so its ID token can prove step-up.
+          const login = await flow.begin(config.scopes, "login", 0);
+          const target = url.searchParams.get("next") ?? "";
+          const docs = target === "docs";
+          const next = NEXT.test(target) ? target : undefined;
+          return redirect(login.destination, sealCookie(config, LOGIN, { state: login.state, verifier: login.verifier, docs, ...(next ? { next } : {}) }, now() + 600));
         }
         if (path === "/api/auth/callback") {
           const login = openCookie<Login>(config, request, LOGIN);
           const state = url.searchParams.get("state") ?? "";
           const code = url.searchParams.get("code") ?? "";
           if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return statusPage(400);
-          const token = await flow.exchange(code, login.verifier);
+          const token = await flow.exchange(code, login.verifier, { idToken: true });
           if (!token) return statusPage(401);
           const verified = await configuration(token);
           if (!verified.ok) {
@@ -346,7 +354,15 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             response.headers.append("Set-Cookie", clearCookie(LOGIN));
             return response;
           }
-          return redirect(login.docs ? "/docs" : "/setup", clearCookie(LOGIN), sealCookie(config, SESSION, { ...token, csrf: random() }, token.expires));
+          const { idToken, ...session } = token;
+          let stepUp = clearCookie(STEP_UP);
+          try {
+            if (idToken) stepUp = sealCookie(config, STEP_UP, { idToken }, now() + STEP_UP_SECONDS);
+          } catch {
+            // An oversized ID token leaves reveals unavailable; the panel asks to sign in again.
+          }
+          const next = login.docs ? "/docs" : login.next && NEXT.test(login.next) ? login.next : "/setup";
+          return redirect(next, clearCookie(LOGIN), sealCookie(config, SESSION, { ...session, csrf: random() }, token.expires), stepUp);
         }
         if (path === "/updates") {
           if (!session) return redirect("/");
@@ -387,7 +403,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
-        if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN));
+        if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN), clearCookie(STEP_UP));
         if (path === "/updates") {
           const target = form.get("target"), current = form.get("current"), approval = form.get("approval");
           if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||

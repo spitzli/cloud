@@ -34,7 +34,7 @@ function result(status: number, back: string, detail?: string): Response {
     401: "Melde dich erneut mit deinem Staff-Konto an.",
     403: "Dieses Konto oder die Feldrichtlinie erlaubt den Vorgang nicht.",
     404: "Der Eintrag wurde nicht gefunden.",
-    409: "Der Kurzname ist vergeben oder ein anderes Angebot nutzt bereits den SaaS-Modus.",
+    409: "Der Vorgang steht im Konflikt mit dem aktuellen Zustand.",
     413: "Die Spezifikation ist zu groß.",
   };
   return page("Angebote und Instanzen", `<section><p>${e(copy[status] ?? "Die Operator-API ist gerade nicht verfügbar.")}</p>${
@@ -129,6 +129,12 @@ function detailView(detail: Detail, session: Session): Response {
   200, transitional(detail.state) ? { refresh: 10 } : {});
 }
 
+// Break-glass reveals need a fresh multi-factor login; its ID token is the evidence Core checks.
+function reauthenticate(instance: string): Response {
+  return page("Erneut anmelden", `<a href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Für die Anzeige ist eine frische Anmeldung mit zweitem Faktor nötig.</strong> Die Bestätigung gilt zehn Minuten.</p>
+    <a href="/login?next=${e(encodeURIComponent(`/instances/${instance}`))}">Erneut anmelden</a></section>`, 403);
+}
+
 function revealedView(instance: string, field: string, value: string): Response {
   return page("Geheimnis anzeigen", `<a href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Der Zugriff ist protokolliert und für den Kunden sichtbar.</strong> Verwende den Wert nur für den angegebenen Zweck und speichere ihn nicht.</p>
     <label for="secret"><code>${e(field)}</code></label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
@@ -138,13 +144,14 @@ function revealedView(instance: string, field: string, value: string): Response 
 export async function offeringsPanel(
   config: ConsoleConfig, fetcher: Fetch, request: Request, session: Session,
   checkCsrf: (given: string, expected: string) => boolean,
+  stepUp?: string,
 ): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").slice(1);
   const back = parts[0] === "instances" ? (parts[1] ? `/instances/${parts[1]}` : "/instances") : "/offerings";
-  const core = (path: string, payload?: object) => fetcher(`${config.coreOrigin}/v1/operator${path}`, {
+  const core = (path: string, payload?: object, extra: Record<string, string> = {}) => fetcher(`${config.coreOrigin}/v1/operator${path}`, {
     method: payload ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(6000),
-    headers: { authorization: `Bearer ${session.accessToken}`, accept: "application/json", ...(payload ? { "content-type": "application/json" } : {}) },
+    headers: { authorization: `Bearer ${session.accessToken}`, accept: "application/json", ...(payload ? { "content-type": "application/json" } : {}), ...extra },
     ...(payload ? { body: JSON.stringify(payload) } : {}),
   });
   const list = async (): Promise<Offering[] | Response> => {
@@ -184,8 +191,10 @@ export async function offeringsPanel(
   const form = await new Response(body, { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
   const csrf = form.get("csrf");
   if (typeof csrf !== "string" || !checkCsrf(csrf, session.csrf)) return result(403, back);
-  const done = (response: Response, next: string, detail?: string) => response.ok
-    ? new Response(null, { status: 303, headers: { location: next, "cache-control": "no-store" } }) : result(response.status, back, detail);
+  const done = async (response: Response, next: string) => response.ok
+    ? new Response(null, { status: 303, headers: { location: next, "cache-control": "no-store" } })
+    : result(response.status, back, response.status === 409
+      ? (await response.json().catch(() => ({})) as { error?: string }).error : undefined);
 
   if (parts.length === 1 && parts[0] === "offerings") {
     const name = form.get("name"), slug = form.get("slug"), visibility = form.get("visibility");
@@ -222,7 +231,11 @@ export async function offeringsPanel(
   if (parts.length === 5 && parts[0] === "instances" && ID.test(instance) && parts[2] === "secrets" && FIELD.test(field) && parts[4] === "reveal") {
     const reason = form.get("reason");
     if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);
-    const response = await core(`/instances/${instance}/secrets/${field}/reveal`, { reason });
+    if (!stepUp) return reauthenticate(instance);
+    const response = await core(`/instances/${instance}/secrets/${field}/reveal`, { reason }, { "x-spitzli-step-up": stepUp });
+    if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
+      return reauthenticate(instance);
+    }
     if (!response.ok) return result(response.status, back);
     const revealed = await response.json() as { value?: unknown };
     return typeof revealed.value === "string" ? revealedView(instance, field, revealed.value) : result(503, back);

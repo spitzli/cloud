@@ -193,7 +193,8 @@ export function authorizationCode(
 ) {
   const oidc = discovery(config, fetcher);
   return {
-    async begin(scopes = config.scopes, prompt?: "create" | "login") {
+    /** `maxAge: 0` asks the IdP for a fresh authentication (OIDC `max_age`). */
+    async begin(scopes = config.scopes, prompt?: "create" | "login", maxAge?: number) {
       const provider = await oidc();
       const state = random(), verifier = random();
       const destination = new URL(provider.authorize);
@@ -201,10 +202,12 @@ export function authorizationCode(
         client_id: config.clientId, response_type: "code", redirect_uri: callback,
         scope: scopes, state, code_challenge: challenge(verifier), code_challenge_method: "S256",
         ...(prompt ? { prompt } : {}),
+        ...(maxAge !== undefined ? { max_age: String(maxAge) } : {}),
       }).toString();
       return { destination: destination.href, state, verifier };
     },
-    async exchange(code: string, verifier: string) {
+    /** `idToken: true` also returns the ID token (operator step-up evidence). */
+    async exchange(code: string, verifier: string, { idToken: keepIdToken = false } = {}) {
       const provider = await oidc();
       const response = await fetcher(provider.token, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(6000),
@@ -215,10 +218,13 @@ export function authorizationCode(
         }),
       });
       if (!response.ok) return;
-      const token = await response.json() as { access_token?: string; token_type?: string; expires_in?: number };
+      const token = await response.json() as { access_token?: string; token_type?: string; expires_in?: number; id_token?: unknown };
       if (!token.access_token || !/^[!-~]{1,12288}$/.test(token.access_token) || token.token_type?.toLowerCase() !== "bearer" ||
           typeof token.expires_in !== "number" || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) return;
-      return { accessToken: token.access_token, expires: now() + Math.min(token.expires_in, 3600) };
+      // The ID token is kept only as step-up evidence; Core verifies it.
+      const idToken = keepIdToken && typeof token.id_token === "string" && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token.id_token)
+        && token.id_token.length <= 2600 ? token.id_token : undefined;
+      return { accessToken: token.access_token, expires: now() + Math.min(token.expires_in, 3600), ...(idToken ? { idToken } : {}) };
     },
   };
 }

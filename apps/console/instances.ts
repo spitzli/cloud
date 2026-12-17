@@ -6,7 +6,7 @@ import { escaping as e, fail, go, id, page, stateBadge, transitional } from "./v
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
 type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
-type SpecGenerated = { id: string; kind: string; reveal?: string };
+type SpecGenerated = { id: string; reveal?: string };
 type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
 type Offering = { slug: string; name: string; revision: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
@@ -14,6 +14,7 @@ type Instance = {
   id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
   desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number;
 };
+type Receipt = { id: string; state: string; desiredGeneration: number };
 type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
 type SecretEvent = { id: string; field: string; action: string; actor?: string; operator: boolean; reason?: string; requestId: string; at: number };
 
@@ -33,7 +34,7 @@ function problem(status: number, back: string, conflict?: string): Response {
     403: "Dein Konto hat für diesen Vorgang an der Instanz keine Berechtigung.",
     404: "Die Instanz oder das Angebot wurde nicht gefunden.",
     409: conflict ?? "Die Änderung ist im aktuellen Zustand der Instanz nicht möglich.",
-    412: "Die Instanz wurde inzwischen geändert. Lade die Seite neu und prüfe die aktuellen Werte.",
+    412: "Die Instanz oder das Angebot wurde inzwischen geändert. Lade die Seite neu und prüfe die aktuellen Werte.",
   };
   const text = copy[status];
   if (!text) return fail(status, true);
@@ -123,12 +124,12 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
     const fields = chosen.spec.fields.filter(field => field.edit.includes("org_admin"));
     const generated = chosen.spec.generated ?? [];
     form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${e(chosen.revision)}</h2>
-      <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}">
+      <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}"><input type="hidden" name="revision" value="${e(chosen.revision)}">
       <label for="project">Projekt</label><select id="project" name="project" required><option value="">Projekt auswählen</option>${options}</select>
       <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
       <input id="slug" name="slug" required minlength="3" maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false" aria-describedby="slug-hint">
       ${fields.length ? `<h3>Einstellungen</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
-      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${label(item.id)} · ${e(item.kind)}</li>`).join("")}</ul>` : ""}
+      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${label(item.id)}</li>`).join("")}</ul>` : ""}
       <button type="submit">Instanz erstellen</button></form></section>`;
   }
   return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section>${picker}</section>${form}</div>`);
@@ -170,10 +171,11 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   }).join("")}</section>` : "";
   const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
   const tools = instance.spec.tools?.length ? `<section><h2>Werkzeuge</h2><ul>${instance.spec.tools.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul><p class="notice">Werkzeuge öffnen sich später auf einer eigenen Adresse mit kurzlebigem Zugang.</p></section>` : "";
-  const remove = open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Alle Daten der Instanz werden entfernt. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
+  const cancel = manage && instance.state === "deleting" ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Karenzzeit kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
+  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Die Löschung beginnt nach einer Karenzzeit und kann bis dahin abgebrochen werden. Danach werden alle Daten und Geheimnisse der Instanz entfernt; das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
     <button type="submit">Endgültig löschen</button></form></details></section>` : "";
-  return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${remove}</div>`,
+  return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
     200, transitional(instance.state) ? { refresh: 5 } : {});
 }
 
@@ -242,8 +244,10 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       if (!id(project)) return problem(400, base);
       const values = submittedValues(offering.spec.fields.filter(field => field.edit.includes("org_admin")), form);
       if (!values) return problem(400, base);
-      const created = await (await call(api, "POST", { project, offering: slug, slug: text("slug", 40), values },
-        "Der Kurzname ist bereits vergeben oder reserviert.")).json() as Instance;
+      const revision = text("revision", 9);
+      if (!/^[1-9][0-9]{0,8}$/.test(revision)) return problem(400, base);
+      const created = await (await call(api, "POST", { project, offering: slug, slug: text("slug", 40), revision: Number(revision), values },
+        "Der Kurzname ist bereits vergeben oder reserviert.")).json() as Receipt;
       return id(created.id) ? go(`${base}/${created.id}`) : fail(503, true);
     }
     const instance = rest[0];
@@ -255,6 +259,10 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       if (!values) return problem(400, back);
       if (!Object.keys(values).length) return go(back);
       await call(path + "/values", "PATCH", { expectedGeneration: generation(), values }, "Die Instanz wird gerade gelöscht.");
+      return go(back);
+    }
+    if (rest.length === 2 && rest[1] === "cancel-delete") {
+      await call(path + "/cancel-delete", "POST", undefined, "Die Karenzzeit ist abgelaufen oder die Instanz wird nicht gelöscht.");
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "delete") {
