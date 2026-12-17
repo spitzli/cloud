@@ -90,7 +90,7 @@ struct Delete {
 }
 
 async fn list(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
@@ -98,13 +98,13 @@ async fn list(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .instances(&actor, id(&org, "organization")?, cursor.after()?)
+            .instances(&actor, id(&org, "organization")?, cursor.after()?, grace)
             .await?,
     ))
 }
 
 async fn read(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
 ) -> HttpResult<Response> {
@@ -115,6 +115,7 @@ async fn read(
                 &actor,
                 id(&org, "organization")?,
                 id(&instance, "instance")?,
+                grace,
             )
             .await?,
     ))
@@ -285,13 +286,20 @@ async fn events(
 }
 
 async fn catalog(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
-    let offerings = store
+    let mut offerings = store
         .catalog_offerings(&actor, id(&org, "organization")?)
         .await?;
+    if let Some(items) = offerings.as_array_mut() {
+        for item in items {
+            if item["deleteGraceSeconds"].is_null() {
+                item["deleteGraceSeconds"] = json!(grace);
+            }
+        }
+    }
     Ok(read_response(json!({ "offerings": offerings })))
 }

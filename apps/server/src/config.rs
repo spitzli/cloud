@@ -69,6 +69,8 @@ pub struct Config {
     pub database_viewer: Option<server::transport::viewer::Settings>,
     /// Seconds before a requested instance deletion starts; default 24 hours.
     instance_delete_grace_seconds: Option<i32>,
+    instance_delete_grace_min_seconds: Option<i32>,
+    instance_delete_grace_max_seconds: Option<i32>,
     pub event_queue: Option<EventQueue>,
     pub event_consumers: BTreeMap<String, crate::event_dispatch::Settings>,
     #[serde(rename = "plugin_events")]
@@ -144,11 +146,20 @@ impl Config {
             .transpose()
     }
 
-    pub fn instance_delete_grace_seconds(&self) -> anyhow::Result<i32> {
-        let grace = self.instance_delete_grace_seconds.unwrap_or(86_400);
+    pub fn instance_delete_grace(&self) -> anyhow::Result<server::instances::DeleteGrace> {
+        use server::domain::offering::MAX_DELETE_GRACE_SECONDS;
+        let grace = server::instances::DeleteGrace {
+            default_seconds: self.instance_delete_grace_seconds.unwrap_or(86_400),
+            min_seconds: self.instance_delete_grace_min_seconds.unwrap_or(3_600),
+            max_seconds: self
+                .instance_delete_grace_max_seconds
+                .unwrap_or(MAX_DELETE_GRACE_SECONDS),
+        };
         anyhow::ensure!(
-            (0..=2_592_000).contains(&grace),
-            "instance_delete_grace_seconds must be 0–2592000"
+            grace.min_seconds >= 0
+                && grace.max_seconds <= MAX_DELETE_GRACE_SECONDS
+                && (grace.min_seconds..=grace.max_seconds).contains(&grace.default_seconds),
+            "require 0 <= instance_delete_grace_min_seconds <= instance_delete_grace_seconds <= instance_delete_grace_max_seconds <= 2592000"
         );
         Ok(grace)
     }
@@ -432,6 +443,29 @@ fn dragonfly_url(url: &str, password_file: &Path) -> anyhow::Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_grace_bounds_include_default() {
+        let mut config = Config::default();
+        let policy = config.instance_delete_grace().unwrap();
+        assert_eq!(
+            (
+                policy.min_seconds,
+                policy.default_seconds,
+                policy.max_seconds
+            ),
+            (3600, 86400, 2592000)
+        );
+        config.instance_delete_grace_seconds = Some(0);
+        assert!(config.instance_delete_grace().is_err());
+        config.instance_delete_grace_min_seconds = Some(0);
+        assert!(config.instance_delete_grace().is_ok());
+        config.instance_delete_grace_max_seconds = Some(2592001);
+        assert!(config.instance_delete_grace().is_err());
+        config.instance_delete_grace_max_seconds = Some(3600);
+        config.instance_delete_grace_seconds = Some(3601);
+        assert!(config.instance_delete_grace().is_err());
+    }
 
     #[cfg(feature = "dragonfly")]
     #[test]

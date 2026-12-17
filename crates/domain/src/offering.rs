@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const SCHEMA_VERSION: u32 = 1;
+pub const MAX_DELETE_GRACE_SECONDS: i32 = 2_592_000;
 
 /// The Tabularis database viewer (ADR 0010). Never part of a SaaS-mode offering.
 pub const DATABASE_VIEWER: &str = "database-viewer";
@@ -25,6 +26,15 @@ pub struct OfferingSpec {
     pub tools: Vec<Tool>,
     #[serde(default)]
     pub branding: Branding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<Lifecycle>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lifecycle {
+    /// Whole seconds before teardown. Installation bounds apply at submission.
+    pub delete_grace: i32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -421,6 +431,9 @@ impl Field {
 impl OfferingSpec {
     /// Parse and validate a submitted specification; errors are operator-facing.
     pub fn parse(value: Value) -> Result<Self, String> {
+        if value.get("lifecycle").is_some_and(|v| !v.is_object()) {
+            return Err("lifecycle must be an object".into());
+        }
         let spec: Self = serde_json::from_value(value).map_err(|error| error.to_string())?;
         spec.validate()?;
         Ok(spec)
@@ -447,6 +460,11 @@ impl OfferingSpec {
         let fail = |message: &str| Err(message.to_owned());
         if self.schema != SCHEMA_VERSION {
             return fail("unsupported schema version");
+        }
+        if let Some(policy) = &self.lifecycle
+            && !(0..=MAX_DELETE_GRACE_SECONDS).contains(&policy.delete_grace)
+        {
+            return fail("lifecycle.delete_grace must be 0–2592000 seconds");
         }
         if self.fields.len() + self.generated.len() > 64 || self.derived.len() > 64 {
             return fail("too many fields");
@@ -559,6 +577,26 @@ impl OfferingSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn deletion_grace_is_optional_and_bounded() {
+        let mut spec = sample();
+        let legacy = OfferingSpec::parse(spec.clone()).unwrap();
+        assert!(legacy.lifecycle.is_none());
+        for invalid in [json!(null), json!([]), json!({}), json!({"unknown":1})] {
+            spec["lifecycle"] = invalid;
+            assert!(OfferingSpec::parse(spec.clone()).is_err());
+        }
+        for value in json!([-1, 2592001, "24h", 1.5, null]).as_array().unwrap() {
+            spec["lifecycle"] = json!({"delete_grace":value});
+            assert!(OfferingSpec::parse(spec.clone()).is_err());
+        }
+        for seconds in [0, MAX_DELETE_GRACE_SECONDS] {
+            spec["lifecycle"] = json!({"delete_grace":seconds});
+            let parsed = OfferingSpec::parse(spec.clone()).unwrap();
+            assert_eq!(parsed.lifecycle.unwrap().delete_grace, seconds);
+        }
+    }
 
     fn sample() -> Value {
         json!({

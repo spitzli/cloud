@@ -37,6 +37,7 @@ pub struct Instance {
     pub address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delete_after: Option<i64>,
+    pub delete_grace_seconds: i32,
     pub created_at: i64,
 }
 
@@ -151,8 +152,15 @@ pub trait InstanceStore: Send + Sync {
         actor: &AccountActor,
         org: i64,
         after: i64,
+        default_grace: i32,
     ) -> Result<AccountPage<Instance>>;
-    async fn instance(&self, actor: &AccountActor, org: i64, id: i64) -> Result<InstanceDetail>;
+    async fn instance(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        default_grace: i32,
+    ) -> Result<InstanceDetail>;
     async fn create_instance(
         &self,
         actor: &AccountActor,
@@ -181,7 +189,7 @@ pub trait InstanceStore: Send + Sync {
         sealer: &dyn SecretSealer,
         request_id: &str,
     ) -> Result<String>;
-    /// The runner starts after `grace_seconds`; until then it can be cancelled.
+    /// The revision overrides the installation default passed as `grace_seconds`.
     async fn delete_instance(
         &self,
         actor: &AccountActor,

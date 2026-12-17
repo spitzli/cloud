@@ -113,9 +113,13 @@ event_queue:
 # spitzli_operator_reveal role as CLOUD_OPERATOR_REVEAL_DSN for config-serve
 # (operator reveals). Each process refuses the other's login. Without its DSN,
 # reveal routes answer 503.
-# Seconds before a requested instance deletion starts; the customer can cancel
-# until then. Default 86400 (24 hours), at most 2592000.
+# Use identical settings for api and config-serve. Offering revisions may
+# override the default via lifecycle.delete_grace (whole seconds).
+# Require 0 <= min <= default <= max <= 2592000. Explicitly set min to 0
+# to allow immediate deletion, which cannot be cancelled.
+# instance_delete_grace_min_seconds: 3600
 # instance_delete_grace_seconds: 86400
+# instance_delete_grace_max_seconds: 2592000
 # Database viewer plugin (ADR 0010). Never for SaaS-mode offerings. Tickets
 # open https://<instance>.<views_domain>; the plugin redeems and re-admits
 # sessions at /internal/v1/viewer/* with token_file (api only, private file).

@@ -22,7 +22,7 @@ const ACCOUNT_ACTION: &str = "account.workspaces";
 const COLUMNS: &str = "id,project,offering,revision,slug,state,desired_generation,observed_generation,
     progress,address,extract(epoch FROM delete_after)::bigint,extract(epoch FROM created_at)::bigint";
 
-fn instance(row: &Row, org: i64) -> Result<Instance> {
+fn instance(row: &Row, org: i64, default_grace: i32) -> Result<Instance> {
     let get = |index| row.try_get::<_, i64>(index).map_err(sql_error);
     Ok(Instance {
         id: get(0)?.to_string(),
@@ -38,6 +38,10 @@ fn instance(row: &Row, org: i64) -> Result<Instance> {
         address: row.try_get(9).map_err(sql_error)?,
         delete_after: row.try_get(10).map_err(sql_error)?,
         created_at: get(11)?,
+        delete_grace_seconds: row
+            .try_get::<_, Option<i32>>("delete_grace_seconds")
+            .map_err(sql_error)?
+            .unwrap_or(default_grace),
     })
 }
 
@@ -221,17 +225,22 @@ impl PostgresStore {
         })
     }
 
-    async fn read_instance(tx: &Transaction<'_>, org: i64, id: i64) -> Result<InstanceDetail> {
+    async fn read_instance(
+        tx: &Transaction<'_>,
+        org: i64,
+        id: i64,
+        default_grace: i32,
+    ) -> Result<InstanceDetail> {
         let row = tx
             .query_opt(
-                &format!("SELECT {COLUMNS},spec,entries,secrets FROM public.read_instance($1)"),
+                &format!("SELECT {COLUMNS},spec,entries,secrets,delete_grace_seconds FROM public.read_instance($1)"),
                 &[&id],
             )
             .await
             .map_err(sql_error)?
             .ok_or(FailureCode::NotFound)?;
         Ok(InstanceDetail {
-            instance: instance(&row, org)?,
+            instance: instance(&row, org, default_grace)?,
             spec: row.try_get(12).map_err(sql_error)?,
             values: row.try_get(13).map_err(sql_error)?,
             secrets: row.try_get(14).map_err(sql_error)?,
@@ -255,6 +264,7 @@ impl InstanceStore for PostgresStore {
         actor: &AccountActor,
         org: i64,
         after: i64,
+        default_grace: i32,
     ) -> Result<AccountPage<Instance>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -287,23 +297,31 @@ impl InstanceStore for PostgresStore {
         }
         let rows = tx
             .query(
-                &format!("SELECT {COLUMNS} FROM public.list_instances($1,$2,$3)"),
+                &format!(
+                    "SELECT {COLUMNS},delete_grace_seconds FROM public.list_instances($1,$2,$3)"
+                ),
                 &[&org, &visible, &after],
             )
             .await
             .map_err(sql_error)?;
         let items = rows
             .iter()
-            .map(|row| instance(row, org))
+            .map(|row| instance(row, org, default_grace))
             .collect::<Result<Vec<_>>>()?;
         Ok(AccountPage::new(items, |item| &item.id))
     }
 
-    async fn instance(&self, actor: &AccountActor, org: i64, id: i64) -> Result<InstanceDetail> {
+    async fn instance(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        default_grace: i32,
+    ) -> Result<InstanceDetail> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         self.instance_scope(&tx, actor, org, id, READ).await?;
-        Self::read_instance(&tx, org, id).await
+        Self::read_instance(&tx, org, id, default_grace).await
     }
 
     async fn create_instance(
@@ -543,7 +561,19 @@ impl InstanceStore for PostgresStore {
             Some(-5) => return Err(forbidden("organizationRole")),
             _ => return Err(FailureCode::NotFound.into()),
         }
-        let deleting = Self::receipt(&tx, id).await?;
+        let row = tx
+            .query_one(
+                "SELECT state,desired_generation,delete_grace_seconds FROM public.read_instance($1)",
+                &[&id],
+            )
+            .await
+            .map_err(sql_error)?;
+        let deleting = InstanceReceipt {
+            id: id.to_string(),
+            state: row.try_get(0).map_err(sql_error)?,
+            desired_generation: row.try_get(1).map_err(sql_error)?,
+        };
+        let grace_seconds: i32 = row.try_get(2).map_err(sql_error)?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(
             instance = id,

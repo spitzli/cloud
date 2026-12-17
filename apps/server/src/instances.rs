@@ -19,6 +19,13 @@ use sha2::{Digest, Sha256};
 use crate::domain::offering::{Derivation, GeneratedKind, OfferingSpec, render};
 use crate::storage::instances::{Sealed, SecretSealer};
 
+#[derive(Clone, Copy)]
+pub struct DeleteGrace {
+    pub default_seconds: i32,
+    pub min_seconds: i32,
+    pub max_seconds: i32,
+}
+
 /// `instance_secrets: {active: k2, keys: {k1: path, k2: path}}`. Each file
 /// holds 32 random raw bytes. Rotation: add a key, switch `active`, keep the
 /// old ID readable until its ciphertexts are rewritten.
