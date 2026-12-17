@@ -17,7 +17,7 @@ type Instance = {
   bound: boolean;
 };
 type Spec = { fields?: { id: string; secret?: boolean; operator?: string }[]; generated?: { id: string; operator?: string }[]; tools?: { id: string }[] };
-type ViewerEntry = { id: string; action?: string; principal?: string | null; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId?: string; at?: number; createdAt?: number };
+type ViewerEntry = { id: string; action?: string; principal?: string | null; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId?: string; at?: number; createdAt?: number; expiresAt?: number | null };
 /** Database viewer (ADR 0010): customer-approved, reasoned and audited operator access. */
 type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerEntry[]; events: ViewerEntry[] };
 type Detail = Instance & {
@@ -30,17 +30,17 @@ const ID = /^[1-9][0-9]{0,18}$/;
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
 const visibilities: Record<string, string> = { catalog: "Katalog (Kunden können selbst erstellen)", operator_invite: "Nur auf Einladung des Betreibers" };
 const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
-const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", open: "Geöffnet" };
+const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
 
 function viewerSection(detail: Detail, viewer: Viewer | undefined, session: Session): string {
   if (!viewer) return "";
-  const who = (item: ViewerEntry) => item.operator ? `Staff <code>${e(item.staffSubject ?? "")}</code> · Grund: ${e(item.reason ?? "")}`
+  const who = (item: ViewerEntry) => item.operator ? `Staff <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` · Grund: ${e(item.reason)}` : ""}${item.expiresAt ? ` · bis ${e(date(item.expiresAt))}` : ""}`
     : `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>`;
   const base = `/instances/${e(detail.id)}/viewer`;
   const usable = viewer.enabled && viewer.operatorAccess;
   const actions = usable ? `<form method="post" action="${base}/open">${csrfField(session)}<button type="submit">Datenbank öffnen</button></form>
     <details><summary>Zugriff mit Begründung beantragen</summary><form method="post" action="${base}/grant">${csrfField(session)}
-      <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Viewer-Protokoll der Instanz.</p>
+      <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Viewer-Protokoll der Instanz. Der Zugriff endet nach acht Stunden; jedes Öffnen verlangt eine frische Anmeldung mit zweitem Faktor.</p>
       <label for="viewer-reason">Begründung</label><textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
       <button type="submit">Zugriff erteilen</button></form></details>
     <form method="post" action="${base}/revoke">${csrfField(session)}<button type="submit" class="secondary">Eigenen Zugriff zurückgeben</button></form>`
@@ -293,7 +293,12 @@ export async function offeringsPanel(
     if (parts[3] === "revoke") return done(await core(`/instances/${instance}/viewer/grant`, undefined, {}, "DELETE"), back);
     if (parts[3] === "open") {
       // Top-level navigation to the view origin with a one-time ticket; never a frame here.
-      const response = await core(`/instances/${instance}/viewer/ticket`, {});
+      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+      if (!stepUp?.idToken) return reauthenticate(instance);
+      const response = await core(`/instances/${instance}/viewer/ticket`, {}, { "x-spitzli-step-up": stepUp.idToken });
+      if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
+        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
+      }
       if (!response.ok) return result(response.status, back);
       const ticket = await response.json() as { url?: unknown };
       return typeof ticket.url === "string" && ticket.url.startsWith("https://")

@@ -17,16 +17,17 @@ type Instance = {
 type Receipt = { id: string; state: string; desiredGeneration: number };
 type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
 type SecretEvent = { id: string; field: string; action: string; actor?: string; operator: boolean; reason?: string; requestId: string; at: number };
-type ViewerGrant = { id: string; principal?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; createdAt: number };
+type ViewerGrant = { id: string; principal?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; createdAt: number; expiresAt?: number | null };
+type ViewerBlock = { id: string; principal?: string | null; operator: boolean; staffSubject?: string | null; revokedBy?: string | null; revokedAt: number };
 type ViewerEvent = { id: string; action: string; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId: string; at: number };
 /** Database viewer (ADR 0010): never offered by SaaS-mode offerings. */
-type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerGrant[]; events: ViewerEvent[] };
+type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerGrant[]; blocks: ViewerBlock[] };
 
 const API = "/v1/account/organizations";
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
 const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
 const DATABASE_VIEWER = "database-viewer";
-const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", open: "Geöffnet" };
+const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
 
 class Problem extends Error {
   constructor(readonly response: Response) {
@@ -104,22 +105,25 @@ function eventRows(events: SecretEvent[]): string {
   }</tbody></table></div>`;
 }
 
-function viewerSection(viewer: Viewer | undefined, path: string, manage: boolean, open: boolean): string {
+function viewerSection(viewer: Viewer | undefined, events: Page<ViewerEvent> | undefined, path: string, manage: boolean, open: boolean, current: URLSearchParams): string {
   if (!viewer) return "";
   const who = (item: { operator: boolean; staffSubject?: string | null; reason?: string | null; actor?: string | null; principal?: string | null }) => item.operator
-    ? `Betreiber <code>${e(item.staffSubject ?? "")}</code> · Grund: ${e(item.reason ?? "")}`
+    ? `Betreiber <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` · Grund: ${e(item.reason)}` : ""}`
     : item.actor ?? item.principal ? `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>` : "System";
-  const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} · seit ${e(date(grant.createdAt))}${manage
+  const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} · seit ${e(date(grant.createdAt))}${grant.expiresAt ? ` · bis ${e(date(grant.expiresAt))}` : ""}${manage
     ? ` <form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">Widerrufen</button></form>` : ""}</li>`).join("")}</ul>` : "<p>Keine offenen Zugriffe.</p>";
-  const events = viewer.events.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    viewer.events.map(event => `<tr><td>${e(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
+  const blocks = viewer.blocks.length ? `<h3>Gesperrt</h3><p class="notice">Von einem Owner oder Admin widerrufen. Ein neuer Zugriff ist erst nach dem Aufheben der Sperre möglich.</p><ul>${viewer.blocks.map(block => `<li>${who(block)} · seit ${e(date(block.revokedAt))}${manage
+    ? ` <form method="post" action="${path}/viewer/blocks/${e(block.id)}/lift" class="inline"><button type="submit" class="secondary">Sperre aufheben</button></form>` : ""}</li>`).join("")}</ul>` : "";
+  const items = events?.items ?? [];
+  const trail = items.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+    items.map(event => `<tr><td>${e(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
   const access = manage ? `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
     <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>` : "";
   return `<section><h2>Datenbank-Viewer</h2>
-    <p class="notice">Nur lesend. Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Jeder Zugriff wird protokolliert.</p>
+    <p class="notice">Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Eine Sitzung endet nach spätestens einer Stunde. Jeder Zugriff wird protokolliert.</p>
     ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">Datenbank öffnen</button></form>` : `<p class="notice">Der Viewer ist verfügbar, sobald die Instanz bereit ist.</p>`}
-    <h3>Betreiberzugriff</h3><p>${viewer.operatorAccess ? "Erlaubt: Betreiber können mit Begründung zugreifen." : "Nicht erlaubt: Betreiber haben keinen Zugriff auf diese Datenbank."}</p>${access}
-    <h3>Offene Zugriffe</h3>${grants}<h3>Viewer-Protokoll</h3>${events}</section>`;
+    <h3>Betreiberzugriff</h3><p>${viewer.operatorAccess ? "Erlaubt: Betreiber können mit Begründung für höchstens acht Stunden zugreifen." : "Nicht erlaubt: Betreiber haben keinen Zugriff auf diese Datenbank."}</p>${access}
+    <h3>Offene Zugriffe</h3>${grants}${blocks}<h3>Viewer-Protokoll</h3>${trail}${more(path, events?.nextCursor, "viewerAfter", current)}</section>`;
 }
 
 function link(address: string): string {
@@ -159,7 +163,7 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
   return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section>${picker}</section>${form}</div>`);
 }
 
-function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams, viewer?: Viewer): Response {
+function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams, viewer?: Viewer, viewerEvents?: Page<ViewerEvent>): Response {
   const path = `${base}/${instance.id}`;
   const manage = org.role === "owner" || org.role === "admin";
   const open = instance.state !== "deleting" && instance.state !== "deleted";
@@ -195,7 +199,7 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   }).join("")}</section>` : "";
   const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
-  const tools = viewerSection(viewer, path, manage, open) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
+  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
   const cancel = manage && instance.state === "deleting" ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Karenzzeit kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
   const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Die Löschung beginnt nach einer Karenzzeit und kann bis dahin abgebrochen werden. Danach werden alle Daten und Geheimnisse der Instanz entfernt; das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
@@ -251,15 +255,18 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
         return createView(organization, base, catalog, projects, chosen);
       }
       if (rest.length === 1 && id(rest[0])) {
-        const after = url.searchParams.get("after");
-        if (after !== null && !id(after)) return problem(400, back);
+        const after = url.searchParams.get("after"), viewerAfter = url.searchParams.get("viewerAfter");
+        if ((after !== null && !id(after)) || (viewerAfter !== null && !id(viewerAfter))) return problem(400, back);
         const [detail, events] = await Promise.all([
           read<Detail>(`${api}/${rest[0]}`),
           read<Page<SecretEvent>>(`${api}/${rest[0]}/secret-events` + (after ? `?after=${after}` : "")),
         ]);
-        const viewer = detail.spec.tools?.some(tool => tool.id === DATABASE_VIEWER)
-          ? await read<Viewer>(`${api}/${rest[0]}/viewer`) : undefined;
-        return detailView(organization, detail, events, base, url.searchParams, viewer);
+        const offersViewer = detail.spec.tools?.some(tool => tool.id === DATABASE_VIEWER);
+        const [viewer, viewerEvents] = offersViewer ? await Promise.all([
+          read<Viewer>(`${api}/${rest[0]}/viewer`),
+          read<Page<ViewerEvent>>(`${api}/${rest[0]}/viewer/events` + (viewerAfter ? `?after=${viewerAfter}` : "")),
+        ]) : [undefined, undefined];
+        return detailView(organization, detail, events, base, url.searchParams, viewer, viewerEvents);
       }
       return fail(404, true);
     }
@@ -309,6 +316,10 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
     }
     if (rest.length === 5 && rest[1] === "viewer" && rest[2] === "grants" && id(rest[3] ?? "") && rest[4] === "revoke") {
       await call(`${path}/viewer/grants/${rest[3]}`, "DELETE");
+      return go(back);
+    }
+    if (rest.length === 5 && rest[1] === "viewer" && rest[2] === "blocks" && id(rest[3] ?? "") && rest[4] === "lift") {
+      await call(`${path}/viewer/blocks/${rest[3]}`, "DELETE");
       return go(back);
     }
     const field = rest[2];

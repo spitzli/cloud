@@ -82,4 +82,9 @@ test("The database viewer opens by top-level navigation to the ticket URL and op
   const invalid = await instancesPage(core, () => new Response(null, { status: 401 }), org, [instance, "viewer", "operator-access"], url,
     form({ allowed: "maybe" }));
   expect(invalid.status).toBe(400);
+  const lifted = await instancesPage(core, () => new Response(null, { status: 401 }), org, [instance, "viewer", "blocks", "1000000000000000007", "lift"], url,
+    form({}));
+  expect(lifted.status).toBe(303);
+  expect(calls.at(-1)).toMatchObject({ method: "DELETE" });
+  expect(calls.at(-1)?.path).toEndWith(`/instances/${instance}/viewer/blocks/1000000000000000007`);
 });
