@@ -99,6 +99,7 @@ pub fn operator_router(
         )
         .merge(super::identity_settings::router())
         .merge(super::identity_organizations::router())
+        .merge(super::offerings::router())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .merge(super::saas::router())
         .with_state(Admin {

@@ -43,6 +43,7 @@ anyhow = "1"
 async-stream = "0.3"
 async-trait = "0.1"
 base64 = "0.22"
+bcrypt = { version = "0.19", default-features = false, features = ["std"] }
 getrandom = "0.4"
 axum = { version = "0.8.9", features = ["ws", "http2"] }
 cedar-policy = { version = "=4.15.0", default-features = false }

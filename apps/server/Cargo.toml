@@ -81,6 +81,7 @@ zitadel-identity-provider = { path = "../../.plugin-sources/zitadel", optional =
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "rustls-native-certs"] }
 ring = "0.17"
 plugin-server = { version = "0.1.0", path = "../../crates/plugin-server" }
+bcrypt.workspace = true
 
 [build-dependencies]
 connectrpc-build = "=0.9.0"

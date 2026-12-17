@@ -64,6 +64,7 @@ pub struct Config {
     pub workload_exchange: bool,
     pub file_storage: Option<FileStorageConfig>,
     pub file_secret_dir: Option<PathBuf>,
+    pub instance_secrets: Option<server::instances::KeyringConfig>,
     pub event_queue: Option<EventQueue>,
     pub event_consumers: BTreeMap<String, crate::event_dispatch::Settings>,
     #[serde(rename = "plugin_events")]
@@ -132,6 +133,13 @@ impl Config {
         Ok(queue)
     }
 
+    pub fn instance_keyring(&self) -> anyhow::Result<Option<Arc<server::instances::Keyring>>> {
+        self.instance_secrets
+            .as_ref()
+            .map(|settings| server::instances::Keyring::load(settings).map(Arc::new))
+            .transpose()
+    }
+
     pub fn worker_concurrency(&self) -> anyhow::Result<usize> {
         let concurrency = self.worker_concurrency.unwrap_or(1);
         anyhow::ensure!(
@@ -168,6 +176,9 @@ impl Config {
             settings.resolve_paths(directory);
         }
         if let Some(settings) = &mut config.plugin_database {
+            settings.resolve_paths(directory);
+        }
+        if let Some(settings) = &mut config.instance_secrets {
             settings.resolve_paths(directory);
         }
 

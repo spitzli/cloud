@@ -144,6 +144,7 @@ async fn run() -> anyhow::Result<()> {
             let token = env::var_os("CLOUD_CONFIG_TOKEN_FILE").map(PathBuf::from);
             let mut config = config::Config::load(config_path.as_deref())?;
             let plugins = config.take_extensions();
+            let instance_keys = config.instance_keyring()?;
             let operator = config
                 .operator_identity
                 .map(|profile| {
@@ -180,7 +181,8 @@ async fn run() -> anyhow::Result<()> {
                 config.saas_catalog,
                 administration,
                 organization_connector,
-            )?;
+            )?
+            .layer(axum::Extension(instance_keys));
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
@@ -933,6 +935,7 @@ async fn run() -> anyhow::Result<()> {
         )
         .with_state(store.clone());
     let mut rpc_router = None;
+    let instance_keys = config.instance_keyring()?;
     let socket_connections = Arc::new(tokio::sync::Semaphore::new(SOCKET_CAPACITY as usize));
     if let Some(identity) = identity {
         let origin = env::var("CLOUD_PUBLIC_ORIGIN").unwrap_or_else(|_| format!("http://{listen}"));
@@ -968,6 +971,13 @@ async fn run() -> anyhow::Result<()> {
                             ))),
                     )
                     .merge(file_areas::router(store.clone(), identity.clone()));
+                if let Some(keyring) = instance_keys.clone() {
+                    router = router.merge(server::transport::instances::router(
+                        store.clone(),
+                        identity.clone(),
+                        keyring,
+                    ));
+                }
                 #[cfg(feature = "file-storage")]
                 if let Some(secrets) = config.file_secret_dir.take() {
                     router = router.merge(server::transport::file_objects::router(

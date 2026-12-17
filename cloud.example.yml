@@ -100,6 +100,15 @@ event_queue:
 # Mount the same private area credentials in the API and file cleanup worker.
 # file_secret_dir: /run/secrets/spitzli-files
 
+# Dedicated instance secrets (offerings and instances). Enables the instance
+# account routes and operator break-glass reveal. Each file holds 32 random raw
+# bytes, private to the service user and separate from session and mail keys.
+# Rotate by adding a key and switching active; keep old IDs until rewritten.
+# instance_secrets:
+#   active: k1
+#   keys:
+#     k1: /run/secrets/instance-secret-key-k1
+
 # Public source archive of the exact deployed Core build. Enables GET /source.
 # source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz
 

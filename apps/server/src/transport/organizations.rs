@@ -77,15 +77,19 @@ struct Accept {
     token: String,
 }
 
-fn id(value: &str, field: &'static str) -> Result<i64> {
+pub(super) fn id(value: &str, field: &'static str) -> Result<i64> {
     wire::id::parse(value).ok_or_else(|| Error::invalid(field))
 }
 
-fn read_response(value: impl serde::Serialize) -> Response {
+pub(super) fn read_response(value: impl serde::Serialize) -> Response {
     ([("cache-control", "no-store")], Json(value)).into_response()
 }
 
-fn write_response(status: StatusCode, request_id: String, payload: impl IntoResponse) -> Response {
+pub(super) fn write_response(
+    status: StatusCode,
+    request_id: String,
+    payload: impl IntoResponse,
+) -> Response {
     (
         status,
         [
