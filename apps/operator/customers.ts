@@ -7,7 +7,7 @@ import type { ConsoleConfig, Fetch } from "../console/auth.js";
 import { escaping as e, page } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
-type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number };
+type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number; providerCleanup?: boolean };
 
 const ID = /^[1-9][0-9]{0,18}$/;
 
@@ -38,11 +38,15 @@ function action(path: string, label: string, session: Session, secondary = false
 
 function view(items: Invitation[], next: string | undefined, session: Session): Response {
   const rows = items.map(item => {
+    const cleanup = item.state === "revoked" && item.providerCleanup === true;
     const actions = [
       item.state === "pending" ? action(`/customers/${item.id}/retry`, "Erneut versuchen", session) : "",
       ["pending", "invited", "expired"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true) : "",
+      // The provider organization of a revoked invitation is not confirmed removed yet; revoking again repeats the removal.
+      cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session) : "",
     ].join("");
-    return `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email ?? "–")}</td><td>${e(states[item.state] ?? item.state)}</td><td>${
+    return `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email ?? "–")}</td><td>${e(states[item.state] ?? item.state)}${
+      cleanup ? "<br><small>Organisation beim Identitätsanbieter noch nicht entfernt</small>" : ""}</td><td>${
       item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–"}</td><td>${e(date(item.createdAt))}</td><td>${actions}</td></tr>`;
   }).join("");
   // A fresh key per rendered form. A form that failed stays as an open invitation in the list,

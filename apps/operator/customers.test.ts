@@ -14,6 +14,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
       return Promise.resolve(Response.json({ next: "40", items: [
         { id: "41", name: "Kappa GmbH", slug: "kappa", email: "k@kappa.example", state: "pending", createdAt: 1, expiresAt: 2 },
         { id: "40", name: "Lambda AG", slug: "lambda", email: null, state: "revoked", createdAt: 1, expiresAt: 2 },
+        { id: "39", name: "My AG", slug: "my", email: null, state: "revoked", providerCleanup: true, createdAt: 1, expiresAt: 2 },
       ] }));
     }
     return Promise.resolve(Response.json({}, { status: url.endsWith("/40") ? 409 : 200 }));
@@ -27,6 +28,10 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   expect(listed).toContain('action="/customers/41/retry"');
   expect(listed).toContain('action="/customers/41/revoke"');
   expect(listed).not.toContain("/customers/40/");
+  // A revoked row whose provider organization is not confirmed removed offers the repeat.
+  expect(listed).toContain('action="/customers/39/revoke"');
+  expect(listed).toContain("Bereinigung wiederholen");
+  expect(listed).toContain("noch nicht entfernt");
   expect(listed).toContain('href="/customers?before=40"');
   expect((await post("/customers/41/retry")).headers.get("location")).toBe("/customers");
   expect((await post("/customers/41/revoke")).status).toBe(303);
