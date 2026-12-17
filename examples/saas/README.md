@@ -159,7 +159,10 @@ token, `x-request-id` and `idempotency-key: <instance>-<generation>`. The JSON
 contains decimal string IDs for `instance`, `organization` and `job`, plus
 `offering`, `revision`, `generation`, `slug`, `host`, `deploy` (`engine`,
 plan `pin` and artifact `sha256`), `target` (`vm_profile`, `address_domain`)
-and `tools`. Apply requests add `values_url` and a one-time `values_token`.
+`tools` and `viewer` (true only for an offering without SaaS mode whose
+revision includes the `database-viewer` tool; runners open database-viewer
+tunnels only for such instances, ADR 0010). Apply requests add `values_url`
+and a one-time `values_token`.
 The body never contains configuration values.
 
 Fetch values during the PUT with

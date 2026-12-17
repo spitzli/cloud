@@ -331,6 +331,11 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0065_instance_views.sql"),
     },
     Migration {
+        version: 66,
+        name: "instance_viewer",
+        sql: include_str!("../migrations/0066_instance_viewer.sql"),
+    },
+    Migration {
         version: 67,
         name: "customer_invitations",
         sql: include_str!("../migrations/0067_customer_invitations.sql"),

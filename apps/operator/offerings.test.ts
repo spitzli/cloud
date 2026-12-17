@@ -47,3 +47,27 @@ test("Break-glass reveal forwards the step-up ID token and asks for a fresh logi
     expect(sent).toHaveLength(before);
   }
 });
+
+test("Opening a customer database needs a fresh multi-factor login and navigates top-level", async () => {
+  const config = { origin: "https://operator.example", coreOrigin: "https://core.example" } as ConsoleConfig;
+  const session = { accessToken: "access", csrf: "csrf" };
+  const sent: Headers[] = [];
+  const ticket = "https://123.views.example.eu/.spitzli/redeem?ticket=" + "a".repeat(43);
+  const fetcher = (async (_url: string, init: RequestInit) => {
+    sent.push(new Headers(init.headers));
+    return Response.json({ url: ticket, expiresIn: 60 });
+  }) as unknown as typeof fetch;
+  const open = () => new Request("https://operator.example/instances/123/viewer/open", {
+    method: "POST", body: new URLSearchParams({ csrf: "csrf" }),
+    headers: { origin: "https://operator.example", "content-type": "application/x-www-form-urlencoded" },
+  });
+  const same = (a: string, b: string) => a === b;
+  const missing = await offeringsPanel(config, fetcher, open(), session, same);
+  expect(missing.status).toBe(403);
+  expect(await missing.text()).toContain("/login?next=%2Finstances%2F123");
+  expect(sent).toHaveLength(0);
+  const opened = await offeringsPanel(config, fetcher, open(), session, same, { idToken: "id.token.value", issued: now() });
+  expect(opened.status).toBe(303);
+  expect(opened.headers.get("location")).toBe(ticket);
+  expect(sent[0]?.get("x-spitzli-step-up")).toBe("id.token.value");
+});

@@ -6,6 +6,7 @@ import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, type startIssuer } from '../tests/issuer';
 import { instancesBrowserEvidence } from './instances-browser';
 import { testCustomerOnboarding } from './customer-onboarding-evidence';
+import { viewerEvidence } from './viewer-evidence';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -31,9 +32,14 @@ type Context = {
 // transfer and archive guards, deletion grace and grants.
 export async function testInstances(ctx: Context) {
   const { dir, server, env, base, adminDsn, revealDsn, operatorRevealDsn, publicOrigin, ca, issuer, run, launch, port, until } = ctx;
-  const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
-  const sqlFails = (statement: string) => Bun.spawnSync(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement],
-    { stderr: 'pipe' });
+  // Passwords reach psql through PGPASSWORD or stdin, never its arguments (visible in ps).
+  const adminUrl = new URL(adminDsn);
+  const pgEnv = { PGPASSWORD: decodeURIComponent(adminUrl.password) };
+  adminUrl.password = '';
+  const psql = ['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminUrl.href];
+  const sql = (statement: string) => run([...psql, '-c', statement], pgEnv);
+  const sqlFails = (statement: string) => Bun.spawnSync([...psql, '-c', statement],
+    { env: { ...env, ...pgEnv }, stderr: 'pipe' });
   const sqlError = (statement: string) => {
     const result = sqlFails(statement);
     assert.notEqual(result.exitCode, 0, statement);
@@ -42,8 +48,9 @@ export async function testInstances(ctx: Context) {
   // A transaction on its own connection that holds its locks while it sleeps; `held` resolves once it sleeps.
   const holding = (statements: string[], seconds = 3) => {
     const pause = `SELECT pg_sleep(${seconds})`;
-    const child = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN',
-      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'], { stdout: 'ignore', stderr: 'pipe' });
+    const child = Bun.spawn([...psql, '-c', 'BEGIN',
+      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'],
+      { env: { ...env, ...pgEnv }, stdout: 'ignore', stderr: 'pipe' });
     const held = until(`held transaction`, () => sql(`SELECT count(*) FROM pg_stat_activity WHERE query='${pause}' AND state='active'`) === '1');
     return { held, exited: child.exited };
   };
@@ -60,9 +67,11 @@ export async function testInstances(ctx: Context) {
   const onboardingSecret = randomBytes(32).toString('hex');
   const runnerToken = randomBytes(32).toString('hex');
   const serviceToken = randomBytes(32).toString('hex');
+  const viewerToken = randomBytes(32).toString('hex');
   writeFileSync(resolve(dir, 'onboarding.secret'), onboardingSecret, { mode: 0o600 });
   writeFileSync(resolve(dir, 'runner.secret'), runnerToken, { mode: 0o600 });
   writeFileSync(resolve(dir, 'service.secret'), serviceToken, { mode: 0o600 });
+  writeFileSync(resolve(dir, 'viewer.secret'), viewerToken, { mode: 0o600 });
   writeFileSync(resolve(dir, 'instance-k1.key'), randomBytes(32), { mode: 0o600 });
   const bundle = 'services: {app: {image: example.invalid/app:1}}';
   writeFileSync(resolve(dir, 'compose.yml'), bundle);
@@ -79,6 +88,7 @@ export async function testInstances(ctx: Context) {
     accounts: { audience: accountAudience, client_id: accountClient, userinfo_url: `${issuer.origin}/userinfo`,
       required_userinfo_claim: { name: homeClaim, value: 'home' }, admit_linked_organizations: true },
     instance_secrets: { active: 'k1', keys: { k1: 'instance-k1.key' } },
+    database_viewer: { views_domain: 'views.example.invalid', token_file: 'viewer.secret' },
   };
   const apiConfig = resolve(dir, 'instances.yml');
   const operatorConfig = resolve(dir, 'instances-operator.yml');
@@ -86,8 +96,10 @@ export async function testInstances(ctx: Context) {
   writeFileSync(operatorConfig, JSON.stringify({ ...settings, operator_identity: {
     issuer: issuer.origin, audience: staffAudience, client_id: staffClient, subjects: [staffSubject],
     userinfo_url: `${issuer.origin}/userinfo`, required_userinfo_claim: { name: homeClaim, value: 'staff' } } }));
+  // The viewer plugin's internal endpoints listen apart from the public API (ADR 0010).
+  const viewerAddress = `127.0.0.1:${await port()}`;
   await launch(logged([server, '--config', apiConfig, 'api']),
-    { ...base, CLOUD_GRPC_DISABLED: '1', CLOUD_REVEAL_DSN: revealDsn, SPITZLI_EVIDENCE_LOG: apiLog });
+    { ...base, CLOUD_GRPC_DISABLED: '1', CLOUD_REVEAL_DSN: revealDsn, CLOUD_VIEWER_LISTEN: viewerAddress, SPITZLI_EVIDENCE_LOG: apiLog });
   await ctx.ready();
 
   // Production grants: the configuration role runs the operator catalog and views,
@@ -95,14 +107,19 @@ export async function testInstances(ctx: Context) {
   const configDsn = new URL(adminDsn);
   configDsn.username = 'sandbox_instances_config';
   configDsn.password = randomBytes(24).toString('hex');
-  sql(`CREATE ROLE sandbox_instances_config LOGIN PASSWORD '${configDsn.password}';
+  const configRole = Bun.spawnSync([...psql, '-1'], { env: { ...env, ...pgEnv }, stdout: 'ignore', stdin: Buffer.from(
+    `CREATE ROLE sandbox_instances_config LOGIN PASSWORD '${configDsn.password}';
     GRANT USAGE ON SCHEMA public TO sandbox_instances_config;
     GRANT SELECT ON cloud_schema,installation_config TO sandbox_instances_config;
     GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
       save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations(),
       operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text,boolean),
-      operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint) TO sandbox_instances_config;`);
+      operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
+      operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text,boolean),
+      operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text,text),
+      operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`) });
+  assert.equal(configRole.exitCode, 0, 'create the configuration role');
   const operatorAddress = `127.0.0.1:${await port()}`;
   const serviceAddress = `127.0.0.1:${await port()}`;
   const operatorEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: operatorAddress };
@@ -146,7 +163,8 @@ export async function testInstances(ctx: Context) {
   // Grants: spitzli_api holds no table privileges and runs only its API functions;
   // internal helpers, ciphertext readers and both reveal functions stay out of reach.
   const instanceTables = `ARRAY['offerings','offering_revisions','offering_events','instance_reserved_slugs','instances',
-    'instance_values','instance_secrets','instance_secret_events','instance_jobs','instance_job_tokens']`;
+    'instance_values','instance_secrets','instance_secret_events','instance_jobs','instance_job_tokens',
+    'instance_viewer_grants','instance_viewer_tickets','instance_viewer_sessions','instance_viewer_events']`;
   assert.equal(sql(`SELECT count(*) FROM unnest(${instanceTables}) t CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE',
     'DELETE','TRUNCATE','REFERENCES','TRIGGER']) p CROSS JOIN unnest(ARRAY['spitzli_api','spitzli_reveal',
     'spitzli_operator_reveal','spitzli_worker']) r WHERE has_table_privilege(r,t,p)`), '0');
@@ -154,9 +172,12 @@ export async function testInstances(ctx: Context) {
     JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosecdef
       AND (p.proname ~ '(instance|offering)' OR p.proname IN ('next_cloud_id','enqueue_saas'))
       AND has_function_privilege('${role}',p.oid,'EXECUTE')`);
-  assert.equal(executable('spitzli_api'), ['cancel_instance_delete', 'change_instance', 'create_instance', 'delete_instance',
-    'instance_offering', 'instance_project', 'instance_projects', 'list_catalog_offerings', 'list_instance_secret_events',
-    'list_instances', 'lock_instance', 'read_instance'].join(','));
+  assert.equal(executable('spitzli_api'), ['admit_instance_viewer_session', 'burn_instance_viewer_ticket', 'cancel_instance_delete',
+    'change_instance', 'create_instance', 'customer_instance_viewer_ticket', 'delete_instance', 'end_instance_viewer_session',
+    'instance_offering', 'instance_project', 'instance_projects', 'lift_instance_viewer_block', 'list_catalog_offerings',
+    'list_instance_secret_events', 'list_instance_viewer_events', 'list_instances', 'lock_instance', 'read_instance',
+    'read_instance_viewer', 'record_instance_viewer_open', 'redeem_instance_viewer_ticket', 'revoke_instance_viewer_grant',
+    'set_instance_viewer_operator_access'].join(','));
   assert.equal(executable('spitzli_reveal'), 'reveal_instance_secret');
   assert.equal(executable('spitzli_operator_reveal'), 'operator_reveal_instance_secret');
   assert.equal(executable('spitzli_worker'), ['claim_instance_job', 'consume_instance_job_token', 'finish_instance_job',
@@ -196,7 +217,8 @@ export async function testInstances(ctx: Context) {
     derived: [{ target: 'env.ENTRA_REDIRECT_URI', value: 'https://{host}/api/auth/callback' }],
     deploy: { engine: 'compose', plan: pin },
     target: { runner: 'eu', vm_profile: 'cx22', address_domain: 'apps.example.invalid' },
-    tools: [{ id: 'database-viewer', theme: 'default' }],
+    // The database viewer is never part of a SaaS-mode offering (ADR 0010, tools/viewer-evidence.ts).
+    tools: [{ id: 'status-page', theme: 'default' }],
   };
   assert.equal((await operator('/offerings', { slug: 'pachtify', name: 'Pachtify', visibility: 'catalog' },
     issuer.accountToken('instances-owner-a'))).status, 401);
@@ -256,7 +278,7 @@ export async function testInstances(ctx: Context) {
   const customerSpec = asRecord(offered[0]?.spec);
   assert.deepEqual(Object.keys(customerSpec).sort(), ['branding', 'fields', 'generated', 'schema', 'tools']);
   assert.deepEqual(customerSpec.generated, [{ id: 'breakglass', reveal: 'org_admin_once' }]);
-  assert.deepEqual(customerSpec.tools, [{ id: 'database-viewer' }]);
+  assert.deepEqual(customerSpec.tools, [{ id: 'status-page' }]);
   for (const field of customerSpec.fields as Record<string, unknown>[]) {
     assert(Object.keys(field).every(key => ['id', 'type', 'secret', 'edit', 'reveal'].includes(key)), JSON.stringify(field));
   }
@@ -399,8 +421,9 @@ export async function testInstances(ctx: Context) {
   await secretHold.held;
   const lockedReveal = post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {});
   await waitingOnLock('sandbox_reveal', 'reveal waits for the secret row');
-  const revoke = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN', '-c',
-    `SELECT pg_advisory_xact_lock(iam_policy_lock_key('projects',${a.project}))`, '-c', 'COMMIT'], { stdout: 'ignore' });
+  const revoke = Bun.spawn([...psql, '-c', 'BEGIN', '-c',
+    `SELECT pg_advisory_xact_lock(iam_policy_lock_key('projects',${a.project}))`, '-c', 'COMMIT'],
+    { env: { ...env, ...pgEnv }, stdout: 'ignore' });
   await until('policy change waits for the reveal', () => sql(`SELECT count(*) FROM pg_stat_activity
     WHERE query LIKE 'SELECT pg_advisory_xact_lock(%' AND wait_event_type='Lock'`) === '1');
   assert.equal(await secretHold.exited, 0);
@@ -526,6 +549,15 @@ export async function testInstances(ctx: Context) {
   await instancesBrowserEvidence({ issuer: issuer.origin, core: publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`,
     staff, staffIdToken: stepUp({ auth_time: now() }), staffClient, org: a.org, customer: a.token, spec, sql });
 
+  // Database viewer: grants, tickets, sessions and the SaaS ban.
+  const memberToken = (name: string) => issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`);
+  await viewerEvidence({ publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`, staff, staffSubject, issuerOrigin: issuer.origin,
+    viewerToken, viewerOrigin: `http://${viewerAddress}`, viewsDomain: 'views.example.invalid', serviceToken, serviceOrigin: `http://${serviceAddress}`, saasOffering: offering, spec,
+    values: { tenant, client_secret: clientSecret }, owner: a, other: b, stepUp: () => stepUp(),
+    members: { admin: memberToken('admin'), deployer: memberToken('deployer'), reader: memberToken('reader'), adminPrincipal: memberIds.admin },
+    sql, sqlError, holding, waitingOnLock,
+    sqlSteps: statements => run([...psql, ...statements.flatMap(statement => ['-c', statement])], pgEnv) });
+
   // SaaS mode: the offering revision and the active SaaS plan must agree.
   const otherPin = createHash('sha256').update('another plan').digest('hex');
   sql(`INSERT INTO saas_plan_versions SELECT '${otherPin}',specification,artifact FROM saas_plan_versions WHERE pin='${pin}'`);
@@ -620,7 +652,7 @@ export async function testInstances(ctx: Context) {
   assert.match(output, /operator instance secret reveal/);
   assert(output.split('\n').some(line => line.includes('offering revision activation') && line.includes(staffSubject)),
     'activation log names the staff subject');
-  for (const secret of [clientSecret, rotatedSecret, breakglass, second, onboardingSecret, serviceToken, runnerToken]) {
+  for (const secret of [clientSecret, rotatedSecret, breakglass, second, onboardingSecret, serviceToken, runnerToken, viewerToken]) {
     assert.equal(output.includes(secret), false, 'plaintext in server logs');
   }
   await runner.stop(true);

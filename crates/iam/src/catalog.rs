@@ -1,12 +1,12 @@
 //! Release-owned built-in permissions and roles. The schema migration embeds
-//! the same v1 document; v2 (instance permissions) is added by migration 0062.
+//! the same v1 document; v2 (instance permissions) is added by migration 0062, v3 (instances.viewer.open) by 0066.
 //! Add future revisions as new files and migrations.
 
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use serde::Deserialize;
 
-pub const CATALOG_JSON: &str = include_str!("../catalog/v2.json");
+pub const CATALOG_JSON: &str = include_str!("../catalog/v3.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

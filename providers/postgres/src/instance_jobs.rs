@@ -19,6 +19,9 @@ pub struct ClaimedJob {
     pub artifact_sha256: Option<String>,
     pub attempt: i32,
     pub request_id: String,
+    /// The offering may open database-viewer tunnels (ADR 0010): not SaaS
+    /// mode, the tool in the revision.
+    pub viewer: bool,
 }
 
 /// Worker verdict for one attempt; the database applies the state machine.
@@ -65,6 +68,7 @@ impl InstanceQueue {
                 artifact_sha256: row.try_get(10)?,
                 attempt: row.try_get(11)?,
                 request_id: row.try_get(12)?,
+                viewer: row.try_get(13)?,
             })
         })
         .transpose()

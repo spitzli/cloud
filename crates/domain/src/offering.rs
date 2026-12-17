@@ -7,6 +7,9 @@ use serde_json::Value;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// The Tabularis database viewer (ADR 0010). Never part of a SaaS-mode offering.
+pub const DATABASE_VIEWER: &str = "database-viewer";
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OfferingSpec {
@@ -431,6 +434,15 @@ impl OfferingSpec {
         self.generated.iter().find(|value| value.id == id)
     }
 
+    /// Owner policy (ADR 0010): the database viewer is for operators and for
+    /// customers' own databases, never for SaaS customers' databases.
+    pub fn check_mode(&self, saas_mode: bool) -> Result<(), String> {
+        if saas_mode && self.tools.iter().any(|tool| tool.id == DATABASE_VIEWER) {
+            return Err("SaaS-mode offerings cannot include the database-viewer tool".into());
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let fail = |message: &str| Err(message.to_owned());
         if self.schema != SCHEMA_VERSION {
@@ -721,6 +733,15 @@ mod tests {
         ] {
             assert!(!instance_slug(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn saas_mode_refuses_the_database_viewer() {
+        let spec = OfferingSpec::parse(sample()).unwrap();
+        assert!(spec.check_mode(false).is_ok());
+        assert!(spec.check_mode(true).is_err());
+        let without = with("/tools", json!([{"id": "other-tool"}])).unwrap();
+        assert!(without.check_mode(true).is_ok());
     }
 
     #[test]
