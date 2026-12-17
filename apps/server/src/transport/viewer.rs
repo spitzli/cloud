@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -19,7 +19,7 @@ use subtle::ConstantTimeEq as _;
 use wire::cloud::FailureCode;
 
 use super::{
-    accounts::request_id,
+    accounts::{Cursor, request_id},
     http::HttpResult,
     organizations::{id, read_response, write_response},
 };
@@ -118,6 +118,8 @@ pub fn customer_router(
         .route(&format!("{base}/ticket"), post(ticket))
         .route(&format!("{base}/operator-access"), put(operator_access))
         .route(&format!("{base}/grants/{{grant}}"), delete(revoke))
+        .route(&format!("{base}/blocks/{{grant}}"), delete(lift))
+        .route(&format!("{base}/events"), get(events))
         .with_state((store, identity, settings))
 }
 
@@ -210,6 +212,46 @@ async fn revoke(
         )
         .await?;
     Ok(write_response(StatusCode::NO_CONTENT, correlation, ()))
+}
+
+/// Lift the block a revocation by an owner or admin left (owners and admins).
+async fn lift(
+    State((store, identity, _)): State<Customer>,
+    headers: HeaderMap,
+    Path((org, instance, grant)): Path<(String, String, String)>,
+) -> HttpResult<Response> {
+    let actor = identity.account(&headers).await?;
+    let correlation = request_id()?;
+    store
+        .lift_instance_viewer_block(
+            &actor,
+            id(&org, "organization")?,
+            id(&instance, "instance")?,
+            id(&grant, "grant")?,
+            &correlation,
+        )
+        .await?;
+    Ok(write_response(StatusCode::NO_CONTENT, correlation, ()))
+}
+
+/// The complete viewer trail, oldest first, in pages of 50.
+async fn events(
+    State((store, identity, _)): State<Customer>,
+    headers: HeaderMap,
+    Path((org, instance)): Path<(String, String)>,
+    Query(cursor): Query<Cursor>,
+) -> HttpResult<Response> {
+    let actor = identity.account(&headers).await?;
+    Ok(read_response(
+        store
+            .instance_viewer_events(
+                &actor,
+                id(&org, "organization")?,
+                id(&instance, "instance")?,
+                cursor.after()?,
+            )
+            .await?,
+    ))
 }
 
 #[derive(Clone)]

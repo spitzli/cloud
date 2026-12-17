@@ -296,6 +296,8 @@ impl Worker {
                 "address_domain": spec.target.address_domain,
             },
             "tools": spec.tools,
+            // The runner opens database-viewer tunnels only with this flag (ADR 0010).
+            "viewer": job.viewer,
             "job": job.job.to_string(),
         });
         let mut digest = None;

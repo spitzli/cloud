@@ -119,6 +119,11 @@ event_queue:
 # Database viewer plugin (ADR 0010). Never for SaaS-mode offerings. Tickets
 # open https://<instance>.<views_domain>; the plugin redeems and re-admits
 # sessions at /internal/v1/viewer/* with token_file (api only, private file).
+# These endpoints listen only on CLOUD_VIEWER_LISTEN (loopback, default
+# 127.0.0.1:8083), never on the public listener. Make views_domain its own
+# registrable domain (or list it in the Public Suffix List's private section),
+# so view origins share no cookies with Console or each other, and keep the
+# redeem path (/.spitzli/redeem?ticket=...) out of ingress access logs.
 # database_viewer:
 #   views_domain: views.example.eu
 #   token_file: /run/secrets/viewer-plugin-token

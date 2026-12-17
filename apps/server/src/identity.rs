@@ -586,6 +586,15 @@ impl OperatorIdentity {
         })))
     }
 
+    /// The issuer and the staff subject allowlist; config-serve revokes
+    /// viewer grants of staff that left it (ADR 0010).
+    pub fn allowlist(&self) -> (&str, Vec<String>) {
+        (
+            &self.0.verifier.issuer,
+            self.0.subjects.iter().cloned().collect(),
+        )
+    }
+
     /// Verify the step-up ID token for an already authorized staff member:
     /// issued by the same IdP to the operator client, for the same subject,
     /// with a recent `auth_time` and a required `amr`. Absent claims fail.

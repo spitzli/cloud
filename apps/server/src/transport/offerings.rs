@@ -356,6 +356,10 @@ async fn activate(
             StatusCode::CONFLICT,
             "a SaaS-mode offering needs the instance secret keyring (instance_secrets)",
         ),
+        Ok(Activation::SaasViewer) => reply(
+            StatusCode::BAD_REQUEST,
+            "SaaS-mode offerings cannot include the database-viewer tool",
+        ),
         Err(_) => unavailable(),
     }
 }
@@ -437,6 +441,27 @@ struct Grant {
     reason: String,
 }
 
+/// Customer databases open only after a fresh multi-factor login (step-up).
+async fn fresh_mfa(
+    admin: &Admin,
+    headers: &HeaderMap,
+    staff: &IdentityBinding<'_>,
+) -> Result<(), Response> {
+    match step_up(admin, headers, staff).await {
+        Ok(()) => Ok(()),
+        Err(StatusCode::FORBIDDEN) => Err((
+            StatusCode::FORBIDDEN,
+            [("cache-control", "no-store")],
+            Json(json!({
+                "error": "re-authenticate with a fresh multi-factor login to open customer databases",
+                "code": "reauthenticate",
+            })),
+        )
+            .into_response()),
+        Err(status) => Err(reply(status, "step-up verification unavailable")),
+    }
+}
+
 fn viewer_refused(outcome: OperatorViewer) -> Response {
     match outcome {
         OperatorViewer::Disabled => reply(
@@ -450,6 +475,10 @@ fn viewer_refused(outcome: OperatorViewer) -> Response {
         OperatorViewer::NoGrant => reply(
             StatusCode::FORBIDDEN,
             "request viewer access with a reason first",
+        ),
+        OperatorViewer::Blocked => reply(
+            StatusCode::FORBIDDEN,
+            "the customer organization revoked your viewer access",
         ),
         _ => reply(StatusCode::NOT_FOUND, "unknown instance"),
     }
@@ -473,7 +502,7 @@ async fn viewer(
     }
 }
 
-/// A persistent, customer-visible grant: named staff, a fresh MFA login, a
+/// An 8-hour, customer-visible grant: named staff, a fresh MFA login, a
 /// reason and the customer organization's approval.
 async fn grant_viewer(
     State(admin): State<Admin>,
@@ -485,20 +514,8 @@ async fn grant_viewer(
         Ok(staff) => staff,
         Err(response) => return response,
     };
-    match step_up(&admin, &headers, &staff).await {
-        Ok(()) => {}
-        Err(StatusCode::FORBIDDEN) => {
-            return (
-                StatusCode::FORBIDDEN,
-                [("cache-control", "no-store")],
-                Json(json!({
-                    "error": "re-authenticate with a fresh multi-factor login to open customer databases",
-                    "code": "reauthenticate",
-                })),
-            )
-                .into_response();
-        }
-        Err(status) => return reply(status, "step-up verification unavailable"),
+    if let Err(response) = fresh_mfa(&admin, &headers, &staff).await {
+        return response;
     }
     let Some(instance) = wire::id::parse(&instance) else {
         return reply(StatusCode::NOT_FOUND, "unknown instance");
@@ -550,8 +567,8 @@ async fn revoke_viewer(
     }
 }
 
-/// One-time ticket for the staff member's grant; the panel navigates to the
-/// view origin top-level, never in a frame.
+/// One-time ticket for the staff member's grant, again after a fresh MFA
+/// login; the panel navigates to the view origin top-level, never in a frame.
 async fn viewer_ticket(
     State(admin): State<Admin>,
     headers: HeaderMap,
@@ -562,6 +579,9 @@ async fn viewer_ticket(
         Ok(staff) => staff,
         Err(response) => return response,
     };
+    if let Err(response) = fresh_mfa(&admin, &headers, &staff).await {
+        return response;
+    }
     let Some(settings) = settings else {
         return reply(
             StatusCode::NOT_FOUND,

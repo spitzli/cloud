@@ -86,8 +86,10 @@ export async function testInstances(ctx: Context) {
   writeFileSync(operatorConfig, JSON.stringify({ ...settings, operator_identity: {
     issuer: issuer.origin, audience: staffAudience, client_id: staffClient, subjects: [staffSubject],
     userinfo_url: `${issuer.origin}/userinfo`, required_userinfo_claim: { name: homeClaim, value: 'staff' } } }));
+  // The viewer plugin's internal endpoints listen apart from the public API (ADR 0010).
+  const viewerAddress = `127.0.0.1:${await port()}`;
   await launch(logged([server, '--config', apiConfig, 'api']),
-    { ...base, CLOUD_GRPC_DISABLED: '1', CLOUD_REVEAL_DSN: revealDsn, SPITZLI_EVIDENCE_LOG: apiLog });
+    { ...base, CLOUD_GRPC_DISABLED: '1', CLOUD_REVEAL_DSN: revealDsn, CLOUD_VIEWER_LISTEN: viewerAddress, SPITZLI_EVIDENCE_LOG: apiLog });
   await ctx.ready();
 
   // Production grants: the configuration role runs the operator catalog and views,
@@ -104,7 +106,8 @@ export async function testInstances(ctx: Context) {
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text,boolean),
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
       operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text),
-      operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text) TO sandbox_instances_config;`);
+      operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text),
+      operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`);
   const operatorAddress = `127.0.0.1:${await port()}`;
   const serviceAddress = `127.0.0.1:${await port()}`;
   const operatorEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: operatorAddress };
@@ -157,10 +160,11 @@ export async function testInstances(ctx: Context) {
     JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosecdef
       AND (p.proname ~ '(instance|offering)' OR p.proname IN ('next_cloud_id','enqueue_saas'))
       AND has_function_privilege('${role}',p.oid,'EXECUTE')`);
-  assert.equal(executable('spitzli_api'), ['admit_instance_viewer_session', 'cancel_instance_delete', 'change_instance',
-    'create_instance', 'customer_instance_viewer_ticket', 'delete_instance', 'end_instance_viewer_session', 'instance_offering',
-    'instance_project', 'instance_projects', 'list_catalog_offerings', 'list_instance_secret_events', 'list_instances',
-    'lock_instance', 'read_instance', 'read_instance_viewer', 'redeem_instance_viewer_ticket', 'revoke_instance_viewer_grant',
+  assert.equal(executable('spitzli_api'), ['admit_instance_viewer_session', 'burn_instance_viewer_ticket', 'cancel_instance_delete',
+    'change_instance', 'create_instance', 'customer_instance_viewer_ticket', 'delete_instance', 'end_instance_viewer_session',
+    'instance_offering', 'instance_project', 'instance_projects', 'lift_instance_viewer_block', 'list_catalog_offerings',
+    'list_instance_secret_events', 'list_instance_viewer_events', 'list_instances', 'lock_instance', 'read_instance',
+    'read_instance_viewer', 'record_instance_viewer_open', 'redeem_instance_viewer_ticket', 'revoke_instance_viewer_grant',
     'set_instance_viewer_operator_access'].join(','));
   assert.equal(executable('spitzli_reveal'), 'reveal_instance_secret');
   assert.equal(executable('spitzli_operator_reveal'), 'operator_reveal_instance_secret');
@@ -535,10 +539,11 @@ export async function testInstances(ctx: Context) {
   // Database viewer: grants, tickets, sessions and the SaaS ban.
   const memberToken = (name: string) => issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`);
   await viewerEvidence({ publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`, staff, staffSubject, issuerOrigin: issuer.origin,
-    viewerToken, viewsDomain: 'views.example.invalid', serviceToken, serviceOrigin: `http://${serviceAddress}`, saasOffering: offering, spec,
+    viewerToken, viewerOrigin: `http://${viewerAddress}`, viewsDomain: 'views.example.invalid', serviceToken, serviceOrigin: `http://${serviceAddress}`, saasOffering: offering, spec,
     values: { tenant, client_secret: clientSecret }, owner: a, other: b, stepUp: () => stepUp(),
     members: { admin: memberToken('admin'), deployer: memberToken('deployer'), reader: memberToken('reader'), adminPrincipal: memberIds.admin },
-    sql, sqlError });
+    sql, sqlError, holding, waitingOnLock,
+    sqlSteps: statements => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, ...statements.flatMap(statement => ['-c', statement])]) });
 
   // SaaS mode: the offering revision and the active SaaS plan must agree.
   const otherPin = createHash('sha256').update('another plan').digest('hex');
