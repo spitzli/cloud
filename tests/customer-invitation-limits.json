@@ -1,0 +1,34 @@
+{
+  "_comment": "Shared boundary cases of the identity plugin input rules (customer invitations and raw account invitations). Read by the Core unit test, the operator panel test and the sandbox evidence (API routes and table checks).",
+  "names": {
+    "valid": [
+      "Kappa GmbH",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ääääääääääääääääääääääääääääääääääääääääääääääääää"
+    ],
+    "invalid": [
+      "",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "äääääääääääääääääääääääääääääääääääääääääääääääääää",
+      "a\u0007b"
+    ]
+  },
+  "emails": {
+    "valid": [
+      "owner@kappa.example",
+      "a.b+c@sub.kappa.example",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@kappa.example",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.example"
+    ],
+    "invalid": [
+      "no-at-sign",
+      "a@b",
+      "@kappa.example",
+      "a@@kappa.example",
+      "x y@kappa.example",
+      "ö@kappa.example",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@kappa.example",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.example"
+    ]
+  }
+}

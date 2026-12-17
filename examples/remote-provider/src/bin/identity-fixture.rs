@@ -1,14 +1,23 @@
 //! Loopback identity plugin for customer invitation evidence, modelled on the
-//! ZITADEL plugin (6fff4b90). Each customer provisioning key maps to one
-//! organization and account. Removal answers `removed: false` when no
-//! organization is visible under the key (never created, or not yet visible).
-//! The invited email selects behaviour:
+//! ZITADEL plugin (4a611682). Each customer provisioning key maps to one
+//! organization and account. It advertises `removal_guard` unless the file
+//! `unguarded` exists in `PROVIDER_CONTROL_DIR` (an older plugin). Removal
+//! answers `removed: false` when no organization is visible under the key
+//! (never created, or not yet visible), refuses with `ForeignAccount` while
+//! another account is in the organization (always), and with `VerifiedAccount`
+//! while the invitee verified its email unless the request allows verified
+//! accounts. The invited email selects behaviour:
 //! - `flaky…`: the first invitation is refused (nothing created);
 //! - `uncertain…`: the first invitation creates everything but answers uncertain;
+//! - `conflict…`: the first invitation creates everything but answers conflict;
 //! - `slow…`: the invitation takes three seconds;
-//! - `stuck…`: the first removal is uncertain, the second a conflict;
-//! - `lagging…`: the first removal does not see the organization yet;
-//! - `verified…`: the account has verified its email.
+//! - `stuck…`: the first removal deletes the organization but answers uncertain,
+//!   the second cannot read the accounts (unavailable, nothing written);
+//! - containing `lagging`: the first removal after the organization exists does not see it;
+//! - containing `verified`: the account has verified its email;
+//! - containing `foreign`: another account joined the organization while the
+//!   file `foreign-accounts` exists in `PROVIDER_CONTROL_DIR` (removing the
+//!   file is the manual resolution at the provider).
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -35,12 +44,16 @@ struct Directory {
     removals: HashMap<String, u32>,
     /// Email of every key ever invited (behaviour selection).
     emails: HashMap<String, String>,
+    /// `lagging` organizations the next removal does not see yet.
+    lagging: HashSet<String>,
 }
 
 #[derive(Clone)]
 struct Invitations {
     issuer: String,
     directory: Arc<Mutex<Directory>>,
+    /// Test switches (see the module documentation).
+    control: Option<std::path::PathBuf>,
 }
 
 fn key(provisioning_key: &str) -> Result<String, Error> {
@@ -51,6 +64,12 @@ fn key(provisioning_key: &str) -> Result<String, Error> {
 }
 
 impl Invitations {
+    fn switched(&self, name: &str) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|dir| dir.join(name).exists())
+    }
+
     fn directory(&self) -> Result<std::sync::MutexGuard<'_, Directory>, Error> {
         self.directory.lock().map_err(|_| Error::Unavailable)
     }
@@ -77,7 +96,11 @@ impl Provider for Invitations {
         &self,
         _: DescribeRequest,
     ) -> Call<'_, OrganizationAccountInvitationSupport> {
-        Box::pin(async { Ok(OrganizationAccountInvitationSupport {}) })
+        Box::pin(async {
+            Ok(OrganizationAccountInvitationSupport {
+                removal_guard: !self.switched("unguarded"),
+            })
+        })
     }
 
     fn invite_organization_account(
@@ -98,11 +121,22 @@ impl Provider for Invitations {
             if email.starts_with("slow") {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }
-            self.directory()?
-                .organizations
-                .insert(key.clone(), email.clone());
+            {
+                let mut directory = self.directory()?;
+                if directory
+                    .organizations
+                    .insert(key.clone(), email.clone())
+                    .is_none()
+                    && email.contains("lagging")
+                {
+                    directory.lagging.insert(key.clone());
+                }
+            }
             if first && email.starts_with("uncertain") {
                 return Err(Error::Uncertain);
+            }
+            if first && email.starts_with("conflict") {
+                return Err(Error::Conflict);
             }
             Ok(OrganizationAccountInvitation {
                 external_organization_id: format!("org-{key}"),
@@ -125,13 +159,20 @@ impl Provider for Invitations {
                 *count
             };
             if email.starts_with("stuck") && attempt <= 2 {
-                return Err(if attempt == 1 {
-                    Error::Uncertain
-                } else {
-                    Error::Conflict
-                });
+                if attempt == 1 {
+                    directory.organizations.remove(&key);
+                    return Err(Error::Uncertain);
+                }
+                return Err(Error::Unavailable);
             }
-            let removed = if email.starts_with("lagging") && attempt == 1 {
+            let exists = directory.organizations.contains_key(&key);
+            if exists && email.contains("foreign") && self.switched("foreign-accounts") {
+                return Err(Error::ForeignAccount);
+            }
+            if exists && email.contains("verified") && !input.allow_verified_accounts {
+                return Err(Error::VerifiedAccount);
+            }
+            let removed = if directory.lagging.remove(&key) {
                 false
             } else {
                 directory.organizations.remove(&key).is_some()
@@ -158,7 +199,7 @@ impl Provider for Invitations {
             Ok(DirectoryMember {
                 subject: input.subject.clone(),
                 display_name: "Invited account".into(),
-                email_verified: email.starts_with("verified"),
+                email_verified: email.contains("verified"),
                 email,
                 active: true,
             })
@@ -177,6 +218,7 @@ async fn main() -> anyhow::Result<()> {
         Invitations {
             issuer: std::env::var("PROVIDER_ISSUER")?,
             directory: Arc::default(),
+            control: std::env::var_os("PROVIDER_CONTROL_DIR").map(Into::into),
         },
         &std::env::var("PROVIDER_TOKEN")?,
     )?;

@@ -76,6 +76,9 @@ pub struct CustomerSetup {
     pub project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provisioning: Option<String>,
+    /// The caller's current role in the organization (only owners and admins start).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[async_trait::async_trait]

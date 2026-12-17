@@ -40,6 +40,10 @@ pub enum Error {
     Forbidden,
     #[error("identity provider revision changed")]
     Stale,
+    #[error("identity provider refused removal of a verified account")]
+    VerifiedAccount,
+    #[error("identity provider found another account in the organization")]
+    ForeignAccount,
     #[error("identity provider reported a conflict")]
     Conflict,
     #[error("identity provider is unavailable")]
@@ -91,6 +95,9 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Call<'_, OrganizationAccountInvitation> {
         unsupported()
     }
+    /// Callers must require `removal_guard` before each removal. Providers
+    /// may return `Error::Unavailable` only before any write. If a write
+    /// may have happened, report `Error::Uncertain` on failure.
     fn remove_organization_account(
         &self,
         _input: RemoveOrganizationAccountRequest,
@@ -209,6 +216,11 @@ impl<P: Provider> Grpc<P> {
     }
 }
 
+const REASON: &str = "spitzli-reason";
+const FOREIGN_ACCOUNT: &str = "foreign_account";
+const VERIFIED_ACCOUNT: &str = "verified_account";
+const REMOVAL_READ_UNAVAILABLE: &str = "removal_read_unavailable";
+
 fn decode<T: Valid>(
     response: Result<Response<T>, Status>,
     mutation: bool,
@@ -221,16 +233,29 @@ fn decode<T: Valid>(
         Error::Unavailable
     };
     let value = response
-        .map_err(|status| match status.code() {
-            Code::InvalidArgument => Error::Invalid,
-            Code::OutOfRange => Error::Rejected,
-            Code::NotFound => Error::NotFound,
-            Code::PermissionDenied => Error::Forbidden,
-            Code::FailedPrecondition => Error::Stale,
-            Code::AlreadyExists => Error::Conflict,
-            Code::Unimplemented => Error::Unsupported,
-            Code::Aborted => Error::Uncertain,
-            _ => fallback,
+        .map_err(|status| {
+            let reason = status.metadata().get(REASON).and_then(|v| v.to_str().ok());
+            match (status.code(), reason) {
+                (Code::FailedPrecondition, Some(FOREIGN_ACCOUNT)) if T::REMOVAL => {
+                    Error::ForeignAccount
+                }
+                (Code::FailedPrecondition, Some(VERIFIED_ACCOUNT)) if T::REMOVAL => {
+                    Error::VerifiedAccount
+                }
+                // A transport failure during a write still has an uncertain outcome.
+                (Code::Unavailable, Some(REMOVAL_READ_UNAVAILABLE)) if T::REMOVAL => {
+                    Error::Unavailable
+                }
+                (Code::InvalidArgument, _) => Error::Invalid,
+                (Code::OutOfRange, _) => Error::Rejected,
+                (Code::NotFound, _) => Error::NotFound,
+                (Code::PermissionDenied, _) => Error::Forbidden,
+                (Code::FailedPrecondition, _) => Error::Stale,
+                (Code::AlreadyExists, _) => Error::Conflict,
+                (Code::Unimplemented, _) => Error::Unsupported,
+                (Code::Aborted, _) => Error::Uncertain,
+                _ => fallback,
+            }
         })?
         .into_inner();
     if !value.valid() || reference.is_some_and(|expected| value.external_ref() != Some(expected)) {
@@ -244,7 +269,16 @@ fn encode<T: Valid>(
     mutation: bool,
     reference: Option<&str>,
 ) -> Result<Response<T>, Status> {
-    let value = result.map_err(status)?;
+    let value = result.map_err(|error| {
+        let mut failure = status(error);
+        if T::REMOVAL && error == Error::Unavailable {
+            failure.metadata_mut().insert(
+                REASON,
+                tonic::metadata::MetadataValue::from_static(REMOVAL_READ_UNAVAILABLE),
+            );
+        }
+        failure
+    })?;
     if !value.valid() || reference.is_some_and(|expected| value.external_ref() != Some(expected)) {
         return Err(status(if mutation {
             Error::Uncertain
@@ -262,13 +296,22 @@ fn status(error: Error) -> Status {
         Error::Rejected => Code::OutOfRange,
         Error::NotFound => Code::NotFound,
         Error::Forbidden => Code::PermissionDenied,
-        Error::Stale => Code::FailedPrecondition,
+        Error::Stale | Error::VerifiedAccount | Error::ForeignAccount => Code::FailedPrecondition,
         Error::Conflict => Code::AlreadyExists,
         Error::Unavailable => Code::Unavailable,
         Error::Unsupported => Code::Unimplemented,
         Error::Uncertain => Code::Aborted,
     };
-    Status::new(code, error.to_string())
+    let mut failure = Status::new(code, error.to_string());
+    let reason = match error {
+        Error::VerifiedAccount => VERIFIED_ACCOUNT,
+        Error::ForeignAccount => FOREIGN_ACCOUNT,
+        _ => return failure,
+    };
+    failure
+        .metadata_mut()
+        .insert(REASON, tonic::metadata::MetadataValue::from_static(reason));
+    failure
 }
 
 macro_rules! rpc {
@@ -332,6 +375,7 @@ rpc! {
 }
 
 trait Valid {
+    const REMOVAL: bool = false;
     fn valid(&self) -> bool;
 
     fn external_ref(&self) -> Option<&str> {
@@ -542,6 +586,7 @@ impl Valid for RemoveOrganizationAccountRequest {
 }
 
 impl Valid for OrganizationAccountRemoval {
+    const REMOVAL: bool = true;
     fn valid(&self) -> bool {
         nonempty(&self.external_organization_id, 256)
     }
@@ -632,6 +677,32 @@ mod tests {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
+    #[test]
+    fn removal_distinguishes_refusal_and_read_failures_from_uncertain_writes() {
+        let refusal = status(Error::VerifiedAccount);
+        assert_eq!(refusal.code(), tonic::Code::FailedPrecondition);
+        assert_eq!(
+            refusal.metadata().get("spitzli-reason").unwrap(),
+            "verified_account"
+        );
+        for (failure, expected) in [
+            (refusal, Error::VerifiedAccount),
+            (status(Error::ForeignAccount), Error::ForeignAccount),
+            (status(Error::Stale), Error::Stale),
+            (
+                encode::<OrganizationAccountRemoval>(Err(Error::Unavailable), true, None)
+                    .unwrap_err(),
+                Error::Unavailable,
+            ),
+            (Status::unavailable("connection lost"), Error::Uncertain),
+        ] {
+            assert_eq!(
+                decode::<OrganizationAccountRemoval>(Err(failure), true, None),
+                Err(expected)
+            );
+        }
+    }
+
     #[derive(Clone, Default)]
     struct Fixture {
         reads: Arc<AtomicUsize>,
@@ -652,6 +723,35 @@ mod tests {
                         organization_provisioning: true,
                         ..Default::default()
                     }),
+                })
+            })
+        }
+
+        fn check_organization_account_invitations(
+            &self,
+            _: DescribeRequest,
+        ) -> Call<'_, OrganizationAccountInvitationSupport> {
+            Box::pin(async {
+                Ok(OrganizationAccountInvitationSupport {
+                    removal_guard: true,
+                })
+            })
+        }
+
+        fn remove_organization_account(
+            &self,
+            input: RemoveOrganizationAccountRequest,
+        ) -> Call<'_, OrganizationAccountRemoval> {
+            Box::pin(async move {
+                if input.provisioning_key == "foreign" {
+                    return Err(Error::ForeignAccount);
+                }
+                if !input.allow_verified_accounts {
+                    return Err(Error::VerifiedAccount);
+                }
+                Ok(OrganizationAccountRemoval {
+                    external_organization_id: "managed-21".into(),
+                    removed: true,
                 })
             })
         }
@@ -705,6 +805,41 @@ mod tests {
                 request_id: request_id.to_string().repeat(32),
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn guarded_removal_round_trips_over_grpc() -> anyhow::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let remote = Remote::new(format!("http://{}", listener.local_addr()?), TOKEN)?;
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(Grpc::new(Fixture::default(), TOKEN)?.into_service())
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        for (key, allow, expected) in [
+            ("invite", false, Err(Error::VerifiedAccount)),
+            ("invite", true, Ok(true)),
+            ("foreign", true, Err(Error::ForeignAccount)),
+        ] {
+            assert!(
+                remote
+                    .check_organization_account_invitations(DescribeRequest {})
+                    .await?
+                    .removal_guard
+            );
+            let result = remote
+                .remove_organization_account(RemoveOrganizationAccountRequest {
+                    provisioning_key: key.into(),
+                    context: Some(RequestContext {
+                        request_id: "a".repeat(32),
+                    }),
+                    allow_verified_accounts: allow,
+                })
+                .await;
+            assert_eq!(result.map(|value| value.removed), expected);
+        }
+        server.abort();
+        Ok(())
     }
 
     #[tokio::test]

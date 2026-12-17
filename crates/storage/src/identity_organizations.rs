@@ -96,9 +96,6 @@ pub struct StoredInvitation {
     pub given_name: Option<String>,
     pub family_name: Option<String>,
     pub state: String,
-    /// The invited account, once the provider confirmed it.
-    pub subject: Option<String>,
-    pub organization_archived: bool,
 }
 
 /// A revoke or cleanup request: `status` is `missing`, `joined` (refused while
@@ -107,7 +104,19 @@ pub struct StoredInvitation {
 pub struct RevokedInvitation {
     pub status: String,
     pub key: Option<String>,
-    pub same_provider: bool,
+    /// A provider removal is pending.
+    pub cleanup: bool,
+    /// Staff confirmed removing verified accounts.
+    pub confirmed: bool,
+    /// `provider_changed` or `linked_elsewhere`: no removal through this connector now.
+    pub blocker: Option<String>,
+}
+
+/// A provider removal the cleanup sweep attempts now.
+pub struct DueCleanup {
+    pub id: i64,
+    pub key: String,
+    pub confirmed: bool,
 }
 
 pub struct AccountAudit<'a> {
@@ -131,8 +140,9 @@ pub trait IdentityOrganizationStore: Send + Sync {
     ) -> anyhow::Result<CustomerInviteRecord>;
     /// Records the provider outcome: `Ok((organization, subject))` or a fixed
     /// failure code. Returns the recorded state, `failed`, `uncertain`,
-    /// `conflict`, `missing` or `revoked` (closed meanwhile: remove the
-    /// provider organization).
+    /// `conflict`, `missing`, `revoked` (closed meanwhile: remove the
+    /// provider organization) or `closed` (closed meanwhile, removal blocked
+    /// by a link of another live organization).
     async fn finish_customer_invitation(
         &self,
         invite: &CustomerInvite<'_>,
@@ -157,7 +167,7 @@ pub trait IdentityOrganizationStore: Send + Sync {
         deliberate: bool,
     ) -> anyhow::Result<RevokedInvitation>;
     /// Records one provider removal: the organization and whether the plugin
-    /// removed it, or a failure code. `actor` is `None` for the cleanup sweep.
+    /// removed it, or a failure code (`verified_account` holds the cleanup). `actor` is `None` for the cleanup sweep.
     /// Returns whether the cleanup is still pending.
     async fn customer_invitation_removed(
         &self,
@@ -168,20 +178,12 @@ pub trait IdentityOrganizationStore: Send + Sync {
         instance: &str,
         issuer: &str,
     ) -> anyhow::Result<bool>;
-    /// The invited account verified its email: holds a pending cleanup for a
-    /// deliberate removal, or records the refused revoke.
-    async fn customer_invitation_verified(
-        &self,
-        id: i64,
-        request_id: &str,
-        actor: Option<&IdentityBinding<'_>>,
-    ) -> anyhow::Result<()>;
-    /// Invitations (ID, key, invited subject) whose provider organization the sweep removes now.
+    /// Invitations whose provider organization the sweep removes now, longest waiting first.
     async fn customer_invitation_cleanups(
         &self,
         instance: &str,
         issuer: &str,
-    ) -> anyhow::Result<Vec<(i64, String, Option<String>)>>;
+    ) -> anyhow::Result<Vec<DueCleanup>>;
     /// Audit of the raw account invitation and removal routes.
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
     async fn identity_organization_binding(

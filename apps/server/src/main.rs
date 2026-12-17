@@ -192,18 +192,17 @@ async fn run() -> anyhow::Result<()> {
                 .map(identity_plugins::embedded_management)
                 .transpose()?
                 .or(administration);
-            let invitations = organization_connector.is_some().then(|| {
-                tokio::spawn(
-                    server::transport::identity_organizations::sweep_customer_invitations(
-                        settings.clone(),
-                        organization_connector.clone(),
-                        env::var("CLOUD_INVITATION_EXPIRY_SECONDS")
-                            .ok()
-                            .and_then(|value| value.parse().ok())
-                            .unwrap_or(600),
-                    ),
-                )
-            });
+            // Also without an identity connector: expiry erases contact data.
+            let invitations = tokio::spawn(
+                server::transport::identity_organizations::sweep_customer_invitations(
+                    settings.clone(),
+                    organization_connector.clone(),
+                    env::var("CLOUD_INVITATION_EXPIRY_SECONDS")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(600),
+                ),
+            );
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
@@ -227,9 +226,7 @@ async fn run() -> anyhow::Result<()> {
             if let Some(sync) = sync {
                 sync.abort();
             }
-            if let Some(invitations) = invitations {
-                invitations.abort();
-            }
+            invitations.abort();
             outcome?;
         }
         return Ok(());

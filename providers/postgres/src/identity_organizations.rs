@@ -116,8 +116,6 @@ impl IdentityOrganizationStore for InstallationConfig {
                 given_name: row.try_get(4)?,
                 family_name: row.try_get(5)?,
                 state: row.try_get(6)?,
-                subject: row.try_get(7)?,
-                organization_archived: row.try_get(8)?,
             })
         })
         .transpose()
@@ -152,7 +150,9 @@ impl IdentityOrganizationStore for InstallationConfig {
         Ok(RevokedInvitation {
             status: row.try_get(0)?,
             key: row.try_get(1)?,
-            same_provider: row.try_get::<_, Option<bool>>(2)?.unwrap_or(false),
+            cleanup: row.try_get(2)?,
+            confirmed: row.try_get(3)?,
+            blocker: row.try_get(4)?,
         })
     }
 
@@ -191,33 +191,11 @@ impl IdentityOrganizationStore for InstallationConfig {
             .try_get(0)?)
     }
 
-    async fn customer_invitation_verified(
-        &self,
-        id: i64,
-        request_id: &str,
-        actor: Option<&IdentityBinding<'_>>,
-    ) -> anyhow::Result<()> {
-        self.pool
-            .get()
-            .await?
-            .execute(
-                "SELECT public.operator_customer_invitation_verified($1,$2,$3,$4)",
-                &[
-                    &id,
-                    &request_id,
-                    &actor.map(|actor| actor.issuer()),
-                    &actor.map(|actor| actor.subject()),
-                ],
-            )
-            .await?;
-        Ok(())
-    }
-
     async fn customer_invitation_cleanups(
         &self,
         instance: &str,
         issuer: &str,
-    ) -> anyhow::Result<Vec<(i64, String, Option<String>)>> {
+    ) -> anyhow::Result<Vec<DueCleanup>> {
         self.pool
             .get()
             .await?
@@ -227,7 +205,13 @@ impl IdentityOrganizationStore for InstallationConfig {
             )
             .await?
             .iter()
-            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+            .map(|row| {
+                Ok(DueCleanup {
+                    id: row.try_get(0)?,
+                    key: row.try_get(1)?,
+                    confirmed: row.try_get(2)?,
+                })
+            })
             .collect()
     }
 

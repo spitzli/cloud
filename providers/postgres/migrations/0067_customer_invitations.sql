@@ -12,9 +12,10 @@
 CREATE TABLE customer_invitations (
     id bigint PRIMARY KEY CHECK (id>0),
     operation_key text NOT NULL UNIQUE CHECK (operation_key ~ '^[0-9a-f]{32}$'),
-    -- Inputs follow the identity plugin contract: names at most 100 bytes, the
-    -- email printable ASCII (stored lower case), at most 200 bytes, local part 1-64.
-    name text NOT NULL CHECK (btrim(name)<>'' AND octet_length(name)<=100),
+    -- Inputs follow the identity plugin contract: names at most 100 bytes without
+    -- control characters, the email printable ASCII (stored lower case), at most
+    -- 200 bytes, local part 1-64.
+    name text NOT NULL CHECK (btrim(name)<>'' AND octet_length(name)<=100 AND name !~ '[[:cntrl:]]'),
     -- Organization and instance slug, reserved while pending, invited or joined
     -- (customer_slug_held); afterwards the organization and instance hold it.
     slug text NOT NULL,
@@ -22,8 +23,8 @@ CREATE TABLE customer_invitations (
     -- join, the email when the organization is archived, all of it on revoke or expiry.
     email text CHECK (octet_length(email)<=200 AND email ~ '^[!-~]+$' AND email !~ '[A-Z]'
         AND email ~ '^[^@]{1,64}@[^@]*[.][^@]*$'),
-    given_name text CHECK (btrim(given_name)<>'' AND octet_length(given_name)<=100),
-    family_name text CHECK (btrim(family_name)<>'' AND octet_length(family_name)<=100),
+    given_name text CHECK (btrim(given_name)<>'' AND octet_length(given_name)<=100 AND given_name !~ '[[:cntrl:]]'),
+    family_name text CHECK (btrim(family_name)<>'' AND octet_length(family_name)<=100 AND family_name !~ '[[:cntrl:]]'),
     provider_instance text NOT NULL CHECK (provider_instance ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
     issuer text NOT NULL CHECK (char_length(issuer) BETWEEN 1 AND 2048),
     external_id text CHECK (octet_length(external_id) BETWEEN 1 AND 256),
@@ -48,15 +49,23 @@ CREATE TABLE customer_invitations (
     -- asked after an archive); false only once a removal is confirmed and no
     -- invitation call can create it again.
     provider_cleanup boolean NOT NULL DEFAULT false,
-    -- The last provider invitation call ended without a definite answer, so the
-    -- provider organization may exist even without external_id.
-    invite_ambiguous boolean NOT NULL DEFAULT false,
     -- A removal saw no organization under the key. That is only a snapshot (the
-    -- provider may not show it yet), so one more removal at this time confirms it.
+    -- provider may not show it yet, and any invitation call, also one that failed,
+    -- lapsed or answered conflict, may have created it), so every such answer is
+    -- confirmed by one more removal at this time.
     cleanup_recheck_at timestamptz,
-    -- The invited account verified its email: no automatic removal, only a
-    -- deliberate one by staff.
-    cleanup_hold boolean NOT NULL DEFAULT false,
+    -- No automatic removal while held (staff retry it): the invitee verified
+    -- its email or signed up (lifted by a staff confirmation), another account
+    -- is in the organization (resolved manually at the provider, never
+    -- overridden), or the provider does not advertise the removal guard.
+    cleanup_hold text CHECK (cleanup_hold IN ('verified_account','foreign_account','removal_unguarded')),
+    -- Staff confirmed removing verified accounts; kept until the removal succeeds.
+    cleanup_confirmed boolean NOT NULL DEFAULT false,
+    -- Failed removals back off (one minute, doubling, at most one hour).
+    cleanup_attempts integer NOT NULL DEFAULT 0 CHECK (cleanup_attempts>=0),
+    next_cleanup_at timestamptz,
+    -- The removal was confirmed at this time (shown; not repeated on request).
+    provider_removed_at timestamptz,
     UNIQUE (issuer,external_id),
     UNIQUE (issuer,subject),
     CHECK ((external_id IS NULL) = (subject IS NULL)),
@@ -68,7 +77,9 @@ CREATE TABLE customer_invitations (
     CHECK (state NOT IN ('joined','started') OR (given_name IS NULL AND family_name IS NULL)),
     CHECK (state NOT IN ('revoked','expired') OR (email IS NULL AND given_name IS NULL AND family_name IS NULL)),
     CHECK (state NOT IN ('pending','invited') OR NOT provider_cleanup),
-    CHECK (provider_cleanup OR (cleanup_recheck_at IS NULL AND NOT cleanup_hold))
+    CHECK (provider_cleanup OR (cleanup_recheck_at IS NULL AND cleanup_hold IS NULL AND NOT cleanup_confirmed
+        AND cleanup_attempts=0 AND next_cleanup_at IS NULL)),
+    CHECK (NOT provider_cleanup OR provider_removed_at IS NULL)
 );
 CREATE UNIQUE INDEX customer_invitations_open_slug ON customer_invitations (slug)
     WHERE state IN ('pending','invited','joined');
@@ -202,8 +213,8 @@ BEGIN
                 WHERE e.invitation IS NULL AND e.operation_key=$2 ORDER BY e.id DESC LIMIT 1 FOR UPDATE;
         END IF;
         IF previous.id IS NOT NULL AND previous.last_at>clock_timestamp()-interval '10 minutes'
-           AND (previous.action,previous.detail,previous.actor,previous.staff_subject,previous.principal)
-               IS NOT DISTINCT FROM ($3,left($4,256),$5,$7,$8) THEN
+           AND (previous.action,previous.detail,previous.actor,previous.staff_issuer,previous.staff_subject,
+               previous.principal) IS NOT DISTINCT FROM ($3,left($4,256),$5,$6,$7,$8) THEN
             UPDATE public.customer_invitation_events
                 SET repeats=repeats+1,last_at=clock_timestamp(),last_request_id=$9 WHERE id=previous.id;
             RETURN;
@@ -475,9 +486,12 @@ END $$;
 -- organization and account, or a failure code. Only a definite answer
 -- (success, invalid, conflict, forbidden, rejected, unsupported) ends that
 -- call's claim; after an unknown outcome (uncertain, unavailable, a Core
--- timeout) the provider may still finish it. Returns
+-- timeout) the provider may still finish it. None of them proves that no
+-- organization exists (the plugin answers conflict also for one it created in
+-- that call), so removals always confirm "nothing there" by a recheck. Returns
 -- the recorded state, failed, uncertain, conflict, missing or revoked (revoked
--- or expired while the call ran: remove its provider organization).
+-- or expired while the call ran: its provider organization is due for removal,
+-- and a result keeps its provider reference).
 CREATE FUNCTION operator_finish_customer_invitation(key text, resolved_external text, resolved_subject text,
     correlation text, actor_issuer text, actor_subject text, failure text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -490,15 +504,26 @@ BEGIN
     IF settled AND inv.inviting_request=$4 THEN
         UPDATE public.customer_invitations SET inviting_since=NULL,inviting_request=NULL WHERE id=inv.id;
     END IF;
-    UPDATE public.customer_invitations SET invite_ambiguous=NOT settled WHERE id=inv.id;
+    IF inv.state IN ('revoked','expired') THEN
+        -- Whatever this call created must go, also after a confirmed removal.
+        UPDATE public.customer_invitations SET provider_cleanup=true,cleanup_recheck_at=NULL,
+            provider_removed_at=NULL WHERE id=inv.id;
+        IF $2 IS NOT NULL AND inv.external_id IS NULL AND NOT EXISTS (SELECT 1 FROM public.customer_invitations c
+                WHERE c.issuer=inv.issuer AND (c.external_id=$2 OR c.subject=$3)) THEN
+            UPDATE public.customer_invitations SET external_id=$2,subject=$3 WHERE id=inv.id;
+        END IF;
+        PERFORM public.customer_event(inv.id,NULL,'rejected',CASE WHEN $2 IS NULL THEN 'provider_'||coalesce($7,'failed')
+            ELSE 'provider_result_after_close' END,'staff',$5,$6,NULL,$4);
+        -- revoked: remove it now through this (the inviting) connector;
+        -- closed: another live Core organization is linked to it, the sweep
+        -- removes it once that link is gone.
+        SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=inv.id;
+        RETURN CASE WHEN public.customer_cleanup_blocker(inv,inv.provider_instance,inv.issuer) IS NULL
+            THEN 'revoked' ELSE 'closed' END;
+    END IF;
     IF $2 IS NULL THEN
         PERFORM public.customer_event(inv.id,NULL,'rejected','provider_'||coalesce($7,'failed'),'staff',$5,$6,NULL,$4);
         RETURN CASE WHEN settled THEN 'failed' ELSE 'uncertain' END;
-    END IF;
-    IF inv.state IN ('revoked','expired') THEN
-        UPDATE public.customer_invitations SET provider_cleanup=true WHERE id=inv.id;
-        PERFORM public.customer_event(inv.id,NULL,'rejected','provider_result_after_close','staff',$5,$6,NULL,$4);
-        RETURN 'revoked';
     END IF;
     IF inv.state<>'pending' THEN
         IF (inv.external_id,inv.subject)=($2,$3) THEN RETURN inv.state; END IF;
@@ -529,7 +554,8 @@ BEGIN
         'state',c.state,'organization',c.organization::text,'externalOrganization',c.external_id,
         'staffSubject',c.staff_subject,'createdAt',extract(epoch FROM c.created_at)::bigint,
         'expiresAt',extract(epoch FROM c.expires_at)::bigint,'providerCleanup',c.provider_cleanup,
-        'cleanupHold',c.cleanup_hold,'organizationArchived',o.archived_at IS NOT NULL)
+        'cleanupHold',c.cleanup_hold IS NOT NULL,'holdReason',c.cleanup_hold,'cleanupConfirmed',c.cleanup_confirmed,
+        'providerRemoved',c.provider_removed_at IS NOT NULL,'organizationArchived',o.archived_at IS NOT NULL)
         ORDER BY c.id DESC),'[]')
       INTO page
       FROM (SELECT * FROM public.customer_invitations x WHERE $1 IS NULL OR x.id<$1 ORDER BY x.id DESC LIMIT 51) c
@@ -538,68 +564,94 @@ BEGIN
         CASE WHEN jsonb_array_length(page)>50 THEN page->49->>'id' END);
 END $$;
 
--- The stored inputs of a pending invitation (a retry under its own key) and
--- the invited account (checked before a removal).
+-- The stored inputs of a pending invitation (a retry under its own key).
 CREATE FUNCTION operator_read_customer_invitation(invitation_id bigint)
-RETURNS TABLE (operation_key text, name text, slug text, email text, given_name text, family_name text, state text,
-    subject text, organization_archived boolean)
+RETURNS TABLE (operation_key text, name text, slug text, email text, given_name text, family_name text, state text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT c.operation_key,c.name,c.slug,c.email,c.given_name,c.family_name,c.state,c.subject,
-        o.archived_at IS NOT NULL
-    FROM public.customer_invitations c LEFT JOIN public.cloud_organizations o ON o.id=c.organization WHERE c.id=$1;
+    SELECT c.operation_key,c.name,c.slug,c.email,c.given_name,c.family_name,c.state
+    FROM public.customer_invitations c WHERE c.id=$1;
+$$;
+
+-- Why the provider organization of an invitation must not be removed now
+-- through this connector: another provider invited it, or another Core
+-- organization that is not archived is linked to it. NULL: removable.
+CREATE FUNCTION customer_cleanup_blocker(inv public.customer_invitations, instance_name text, canonical_issuer text)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT CASE
+        WHEN (inv.provider_instance,inv.issuer) IS DISTINCT FROM ($2,$3) THEN 'provider_changed'
+        WHEN EXISTS (SELECT 1 FROM public.identity_organization_links l
+                JOIN public.cloud_organizations o ON o.id=l.organization
+                WHERE l.issuer=inv.issuer AND l.external_id=inv.external_id AND l.state='linked'
+                  AND o.archived_at IS NULL AND l.organization IS DISTINCT FROM inv.organization)
+            THEN 'linked_elsewhere'
+    END;
 $$;
 
 -- Revokes an unjoined invitation (slug free, contact data erased, account no
--- longer admitted) and marks its provider organization for removal. A revoked
--- or expired invitation repeats the removal (a confirmed removal stays
--- confirmed); a joined one only once its organization is archived. `deliberate`: staff confirmed removing a verified
--- account (lifts cleanup_hold). Returns missing, joined (refused), or the
--- state with the key and whether the configured connector is the inviting
--- provider (otherwise the removal stays pending).
+-- longer admitted) and marks its provider organization for removal; a joined
+-- one only once its organization is archived. A revoked or expired invitation
+-- repeats a pending removal; a confirmed one stays confirmed. `deliberate`:
+-- staff confirmed removing verified accounts (lifts cleanup_hold and stays
+-- until the removal succeeds). Returns missing, joined (refused), or the state
+-- with the key, whether a removal is pending, whether it may remove verified
+-- accounts, and what blocks it through this connector.
 CREATE FUNCTION operator_revoke_customer_invitation(invitation_id bigint, correlation text,
     actor_issuer text, actor_subject text, instance_name text, canonical_issuer text, deliberate boolean)
-RETURNS TABLE (status text, operation_key text, same_provider boolean)
+RETURNS TABLE (status text, operation_key text, cleanup boolean, confirmed boolean, blocker text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     inv public.customer_invitations%ROWTYPE;
-    same boolean;
+    reason text;
 BEGIN
     PERFORM public.expire_customer_invitations($2);
     SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=$1 FOR UPDATE;
-    IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::boolean; RETURN; END IF;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'missing'::text,NULL::text,false,false,NULL::text;
+        RETURN;
+    END IF;
     IF inv.state IN ('joined','started') THEN
         IF NOT EXISTS (SELECT 1 FROM public.cloud_organizations o
                 WHERE o.id=inv.organization AND o.archived_at IS NOT NULL) THEN
             PERFORM public.customer_event(inv.id,NULL,'rejected','revoke_after_join','staff',$3,$4,NULL,$2);
-            RETURN QUERY SELECT 'joined'::text,NULL::text,NULL::boolean;
+            RETURN QUERY SELECT 'joined'::text,NULL::text,false,false,NULL::text;
             RETURN;
         END IF;
-        UPDATE public.customer_invitations SET provider_cleanup=true WHERE id=inv.id;
-        PERFORM public.customer_event(inv.id,NULL,'cleanup','organization_archived','staff',$3,$4,NULL,$2);
+        IF NOT inv.provider_cleanup AND inv.provider_removed_at IS NULL THEN
+            UPDATE public.customer_invitations SET provider_cleanup=true WHERE id=inv.id;
+            PERFORM public.customer_event(inv.id,NULL,'cleanup','organization_archived','staff',$3,$4,NULL,$2);
+        END IF;
     ELSIF inv.state IN ('pending','invited') THEN
         UPDATE public.customer_invitations SET state='revoked',email=NULL,given_name=NULL,family_name=NULL,
             provider_cleanup=true WHERE id=inv.id;
         PERFORM public.customer_event(inv.id,NULL,'revoked',NULL,'staff',$3,$4,NULL,$2);
-        inv.state := 'revoked';
     END IF;
-    IF $7 THEN
-        UPDATE public.customer_invitations SET cleanup_hold=false WHERE id=inv.id;
+    SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=$1;
+    -- A foreign account is never overridden; the confirmation lifts only a
+    -- verified-account hold.
+    IF $7 AND inv.provider_cleanup AND NOT inv.cleanup_confirmed
+       AND inv.cleanup_hold IS DISTINCT FROM 'foreign_account' THEN
+        UPDATE public.customer_invitations SET cleanup_confirmed=true,next_cleanup_at=NULL,
+            cleanup_hold=NULLIF(cleanup_hold,'verified_account') WHERE id=inv.id;
         PERFORM public.customer_event(inv.id,NULL,'cleanup','verified_account_confirmed','staff',$3,$4,NULL,$2);
+        inv.cleanup_confirmed := true;
     END IF;
-    same := (inv.provider_instance,inv.issuer)=($5,$6);
-    IF NOT same THEN
-        PERFORM public.customer_event(inv.id,NULL,'remove_failed','provider_changed','staff',$3,$4,NULL,$2);
+    reason := CASE WHEN inv.provider_cleanup THEN public.customer_cleanup_blocker(inv,$5,$6) END;
+    IF reason IS NOT NULL THEN
+        PERFORM public.customer_event(inv.id,NULL,'remove_failed',reason,'staff',$3,$4,NULL,$2);
     END IF;
-    RETURN QUERY SELECT inv.state,inv.operation_key,same;
+    RETURN QUERY SELECT inv.state,inv.operation_key,inv.provider_cleanup,inv.cleanup_confirmed,reason;
 END $$;
 
 -- Outcome of one provider removal: the organization and whether the plugin
--- removed it (false: it saw none), or a failure code. The cleanup ends only
+-- removed it (false: it saw none), or a failure code. `verified_account`,
+-- `foreign_account` (plugin refusals, nothing written) and `removal_unguarded`
+-- (the plugin does not advertise removal_guard, so Core called nothing) hold
+-- the cleanup for staff; other failures back off (an uncertain one is
+-- confirmed by the next removal and its recheck). The cleanup ends only
 -- through the inviting provider, while no invitation call can create the
 -- organization again (no claim, or one older than two minutes), and once the
--- removal is confirmed: removed, or nothing seen although no organization can
--- exist (no confirmed result and no ambiguous call), or nothing seen again at
--- cleanup_recheck_at (set five minutes after the first such snapshot).
+-- removal is confirmed: removed, or nothing seen again at cleanup_recheck_at,
+-- set five minutes after the first "nothing there" (always only a snapshot).
 -- Returns whether the cleanup is still pending. NULL staff is the sweep.
 CREATE FUNCTION operator_customer_invitation_removed(invitation_id bigint, removed_external text, removed boolean,
     failure text, correlation text, actor_issuer text, actor_subject text, instance_name text, canonical_issuer text)
@@ -608,23 +660,45 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     inv public.customer_invitations%ROWTYPE;
     who text := CASE WHEN $7 IS NULL THEN 'system' ELSE 'staff' END;
+    reason text;
 BEGIN
     SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=$1 FOR UPDATE;
     IF NOT FOUND THEN RETURN false; END IF;
-    IF (inv.provider_instance,inv.issuer) IS DISTINCT FROM ($8,$9) THEN
-        PERFORM public.customer_event(inv.id,NULL,'remove_failed','provider_changed',who,$6,$7,NULL,$5);
+    reason := public.customer_cleanup_blocker(inv,$8,$9);
+    IF reason IS NOT NULL THEN
+        PERFORM public.customer_event(inv.id,NULL,'remove_failed',reason,who,$6,$7,NULL,$5);
         RETURN inv.provider_cleanup;
     END IF;
     IF $2 IS NULL THEN
+        -- A verified-account refusal of a call without the stored confirmation
+        -- (a late invitation result) is retried with it, never held.
+        IF $4 IN ('verified_account','foreign_account','removal_unguarded')
+           AND NOT ($4='verified_account' AND inv.cleanup_confirmed) THEN
+            -- Nothing was removed; an event only when the hold begins or changes.
+            IF inv.provider_cleanup AND inv.cleanup_hold IS DISTINCT FROM $4 THEN
+                UPDATE public.customer_invitations SET cleanup_hold=$4 WHERE id=inv.id;
+                PERFORM public.customer_event(inv.id,NULL,'remove_failed',$4,who,$6,$7,NULL,$5);
+            END IF;
+            RETURN inv.provider_cleanup;
+        END IF;
         PERFORM public.customer_event(inv.id,NULL,'remove_failed',coalesce($4,'provider_failed'),who,$6,$7,NULL,$5);
+        IF inv.provider_cleanup THEN
+            UPDATE public.customer_invitations SET cleanup_attempts=least(cleanup_attempts+1,30),
+                next_cleanup_at=clock_timestamp()+least(interval '1 minute'*2^least(cleanup_attempts,6),interval '1 hour')
+                WHERE id=inv.id;
+        END IF;
         RETURN inv.provider_cleanup;
     END IF;
     PERFORM public.customer_event(inv.id,NULL,'removed',CASE WHEN $3 THEN $2 ELSE 'absent:'||$2 END,who,$6,$7,NULL,$5);
     IF NOT inv.provider_cleanup THEN RETURN false; END IF;
+    -- The provider no longer refuses: the sweep may continue.
+    IF inv.cleanup_hold IS NOT NULL THEN
+        UPDATE public.customer_invitations SET cleanup_hold=NULL WHERE id=inv.id;
+    END IF;
     IF inv.inviting_since>=clock_timestamp()-interval '2 minutes' THEN RETURN true; END IF;
-    IF $3 OR (inv.external_id IS NULL AND NOT inv.invite_ambiguous)
-       OR inv.cleanup_recheck_at<=clock_timestamp() THEN
-        UPDATE public.customer_invitations SET provider_cleanup=false,cleanup_recheck_at=NULL,cleanup_hold=false,
+    IF $3 OR inv.cleanup_recheck_at<=clock_timestamp() THEN
+        UPDATE public.customer_invitations SET provider_cleanup=false,cleanup_recheck_at=NULL,cleanup_hold=NULL,
+            cleanup_confirmed=false,cleanup_attempts=0,next_cleanup_at=NULL,provider_removed_at=clock_timestamp(),
             inviting_since=NULL,inviting_request=NULL WHERE id=inv.id;
         RETURN false;
     END IF;
@@ -635,37 +709,19 @@ BEGIN
     RETURN true;
 END $$;
 
--- The invited account verified its email: a pending cleanup is held for a
--- deliberate staff removal; a revoke of an open invitation is refused. NULL
--- staff is the sweep.
-CREATE FUNCTION operator_customer_invitation_verified(invitation_id bigint, correlation text,
-    actor_issuer text, actor_subject text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE
-    inv public.customer_invitations%ROWTYPE;
-    who text := CASE WHEN $4 IS NULL THEN 'system' ELSE 'staff' END;
-BEGIN
-    SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=$1 FOR UPDATE;
-    IF NOT FOUND THEN RETURN; END IF;
-    IF inv.provider_cleanup THEN
-        UPDATE public.customer_invitations SET cleanup_hold=true WHERE id=inv.id;
-        PERFORM public.customer_event(inv.id,NULL,'remove_failed','account_verified',who,$3,$4,NULL,$2);
-    ELSE
-        PERFORM public.customer_event(inv.id,NULL,'rejected','account_verified',who,$3,$4,NULL,$2);
-    END IF;
-END $$;
-
 -- Invitations whose provider organization the cleanup sweep may remove now:
--- marked, invited through this connector, not held for a verified account, no
--- invitation call running and any recheck due.
+-- marked, invited through this connector, not linked to another live Core
+-- organization, not held for a verified account, no invitation call running,
+-- recheck and backoff due; the longest-waiting first.
 CREATE FUNCTION operator_customer_invitation_cleanups(instance_name text, canonical_issuer text)
-RETURNS TABLE (invitation_id bigint, operation_key text, subject text)
+RETURNS TABLE (invitation_id bigint, operation_key text, confirmed boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT c.id,c.operation_key,c.subject FROM public.customer_invitations c
-    WHERE c.provider_cleanup AND NOT c.cleanup_hold AND (c.provider_instance,c.issuer)=($1,$2)
+    SELECT c.id,c.operation_key,c.cleanup_confirmed FROM public.customer_invitations c
+    WHERE c.provider_cleanup AND c.cleanup_hold IS NULL AND public.customer_cleanup_blocker(c,$1,$2) IS NULL
       AND (c.inviting_since IS NULL OR c.inviting_since<clock_timestamp()-interval '2 minutes')
       AND (c.cleanup_recheck_at IS NULL OR c.cleanup_recheck_at<=clock_timestamp())
-    ORDER BY c.id LIMIT 20;
+      AND (c.next_cleanup_at IS NULL OR c.next_cleanup_at<=clock_timestamp())
+    ORDER BY greatest(c.cleanup_recheck_at,c.next_cleanup_at) NULLS FIRST,c.id LIMIT 20;
 $$;
 
 -- Raw account invitation and removal: `requested` before the provider call,
@@ -708,19 +764,19 @@ $$;
 -- still a member of it and the organization is not archived.
 CREATE FUNCTION customer_invitation()
 RETURNS TABLE (invitation_name text, invitation_slug text, invitation_state text, org bigint,
-    project_id bigint, provisioning text)
+    project_id bigint, provisioning text, caller_role text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT c.name,c.slug,c.state,c.organization,r.project,
-        CASE WHEN c.state='started' THEN public.onboarding_saas_state(c.organization) END
+        CASE WHEN c.state='started' THEN public.onboarding_saas_state(c.organization) END,m.role
     FROM public.customer_invitations c
     LEFT JOIN public.organization_onboardings r ON r.organization=c.organization
     LEFT JOIN public.cloud_organizations o ON o.id=c.organization
+    LEFT JOIN public.organization_memberships m
+        ON m.organization=c.organization AND m.principal=public.customer_principal()
     WHERE c.issuer=ANY(public.issuer_forms(current_setting('cloud.issuer',true)))
       AND c.subject=current_setting('cloud.subject',true)
       AND ((c.state='invited' AND c.expires_at>clock_timestamp())
-        OR (c.state IN ('joined','started') AND o.archived_at IS NULL
-            AND EXISTS (SELECT 1 FROM public.organization_memberships m
-                WHERE m.organization=c.organization AND m.principal=public.customer_principal())));
+        OR (c.state IN ('joined','started') AND o.archived_at IS NULL AND m.role IS NOT NULL));
 $$;
 
 -- First sign-in: the invited account becomes owner of a new Core organization
@@ -875,8 +931,8 @@ REVOKE ALL ON FUNCTION customer_invitation_in_progress(bigint), lock_slug(text),
     operator_list_customer_invitations(bigint,text), operator_read_customer_invitation(bigint),
     operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
-    operator_customer_invitation_verified(bigint,text,text,text),
-    operator_customer_invitation_cleanups(text,text),
+    operator_customer_invitation_cleanups(text,text), issuer_forms(text),
+    customer_cleanup_blocker(customer_invitations,text,text),
     operator_audit_identity_account(text,text,text,text,text,text,text,text,text),
     account_organization_admitted(text,text), customer_principal(),
     customer_invitation(), join_customer_invitation(bigint,bigint,bigint,bigint,text,text,text),

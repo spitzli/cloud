@@ -148,7 +148,7 @@ pub(super) async fn authorize<'a>(
         Ok(actor) => {
             tracing::debug!(
                 staff_issuer = actor.issuer(),
-                staff_subject = actor.subject(),
+                staff = super::identity_organizations::masked(actor.subject()),
                 "operator identity verified"
             );
             Ok(Some(actor))
@@ -461,7 +461,7 @@ pub(super) async fn step_up(
         Err(_) => {
             tracing::warn!(
                 staff_issuer = staff.issuer(),
-                staff_subject = staff.subject(),
+                staff = super::identity_organizations::masked(staff.subject()),
                 "operator step-up rejected"
             );
             Err(StatusCode::FORBIDDEN)

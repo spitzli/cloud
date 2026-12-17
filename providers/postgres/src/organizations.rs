@@ -120,6 +120,7 @@ async fn customer_setup(tx: &Transaction<'_>) -> Result<CustomerSetup> {
         organization: id(3)?,
         project: id(4)?,
         provisioning: row.try_get(5).map_err(sql_error)?,
+        role: row.try_get(6).map_err(sql_error)?,
     })
 }
 
