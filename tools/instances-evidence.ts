@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { asRecord } from '../tests/client';
 import { accountAudience, accountClient, type startIssuer } from '../tests/issuer';
 import { instancesBrowserEvidence } from './instances-browser';
+import { testCustomerOnboarding } from './customer-onboarding-evidence';
 
 type Settings = Record<string, string>;
 type Context = {
@@ -546,6 +547,11 @@ export async function testInstances(ctx: Context) {
   const d = await onboard('instances-owner-d', 'delta');
   assert.match(sql(`SELECT slug FROM instances WHERE organization=${d.org}`), /^i[0-9]+$/);
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${d.org}`), '0');
+
+  // Operator invitation: first sign-in joins as owner, "Einrichtung starten" orders the SaaS instance.
+  await testCustomerOnboarding({ dir, server, issuer, publicOrigin, ca, staff, staffSubject, operatorEnv,
+    operatorSettings: asRecord(JSON.parse(readFileSync(operatorConfig, 'utf8'))), other: { org: a.org, token: a.token },
+    sql, launch, port, until });
 
   // Deletion: owner or admin only, after a grace period the customer can cancel; no reveals meanwhile.
   assert.equal((await post(a.org, a.token, `/${id}`, { confirm: 'wrong' }, 'DELETE')).status, 400);

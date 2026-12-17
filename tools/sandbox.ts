@@ -630,7 +630,7 @@ try {
       const { testInstances } = await import('./instances-evidence');
       await testInstances({ dir, server, env, base, adminDsn, revealDsn, operatorRevealDsn, publicOrigin, ca: await Bun.file(trust).text(),
         issuer, ready, run, launch, port, until });
-      log('instances passed grants, split reveal logins, staff-only catalog and activation events, revision compatibility, tenant isolation, role matrix, receipts, reveal policy, IAM-locked reveals and step-up, ciphertext binding, transfer, creation and archive guards, SaaS mode and its single owner, deletion grace and log scan');
+      log('instances passed grants, split reveal logins, staff-only catalog and activation events, revision compatibility, tenant isolation, role matrix, receipts, reveal policy, IAM-locked reveals and step-up, ciphertext binding, transfer, creation and archive guards, SaaS mode and its single owner, customer invitation join and start, deletion grace and log scan');
     } else if (mode === 'instance-worker') {
       const { testInstanceWorker } = await import('./instance-worker-evidence');
       await testInstanceWorker({ dir, server, env, base, adminDsn, revealDsn, publicOrigin, ca: await Bun.file(trust).text(), issuer,
