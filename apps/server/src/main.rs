@@ -873,6 +873,9 @@ async fn run() -> anyhow::Result<()> {
             .with_build_sources(build_sources)
             .with_instance_reveal(reveal_store().await?),
     );
+    let identity = identity
+        .map(|identity| identity.with_admission(store.clone()))
+        .transpose()?;
     if stdio {
         let identity = identity
             .ok_or_else(|| anyhow::anyhow!("mcp-stdio requires a configured identity issuer"))?;
