@@ -57,10 +57,10 @@ function roleSelect(roles: readonly Option[], current = "", label = "Rolle"): st
     `<option value="${e(value)}"${value === current ? " selected" : ""}>${e(name)}</option>`).join("")}</select></label>`;
 }
 
-export function deletionGrace(seconds: number): string {
+export function deletionGrace(seconds?: number): string {
   if (seconds === 0) return "Sofort";
-  if (!Number.isInteger(seconds)) return "Unbekannt";
-  const [unit, divisor] = seconds % 3600 === 0 ? ["hour", 3600] : seconds % 60 === 0 ? ["minute", 60] : ["second", 1];
+  if (seconds === undefined || !Number.isInteger(seconds)) return "–";
+  const [unit, divisor] = seconds % 86400 === 0 ? ["day", 86400] : seconds % 3600 === 0 ? ["hour", 3600] : seconds % 60 === 0 ? ["minute", 60] : ["second", 1];
   return new Intl.NumberFormat("de-DE", { style: "unit", unit, unitDisplay: "long" }).format(seconds / divisor);
 }
 

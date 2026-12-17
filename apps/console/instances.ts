@@ -8,11 +8,11 @@ type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
 type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
 type SpecGenerated = { id: string; reveal?: string };
 type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
-type Offering = { slug: string; name: string; revision: number; spec: Spec };
+type Offering = { slug: string; name: string; revision: number; deleteGraceSeconds?: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
 type Instance = {
   id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
-  desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number; deleteGraceSeconds: number; deleteAfter?: number;
+  desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number; deleteGraceSeconds?: number; deleteAfter?: number;
 };
 type Receipt = { id: string; state: string; desiredGeneration: number };
 type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
@@ -156,6 +156,7 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
     const fields = chosen.spec.fields.filter(field => field.edit.includes("org_admin"));
     const generated = chosen.spec.generated ?? [];
     form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${e(chosen.revision)}</h2>
+      ${chosen.deleteGraceSeconds === undefined ? "" : `<p>Löschfrist: ${e(deletionGrace(chosen.deleteGraceSeconds))}</p>`}
       <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}"><input type="hidden" name="revision" value="${e(chosen.revision)}">
       <label for="project">Projekt</label><select id="project" name="project" required><option value="">Projekt auswählen</option>${options}</select>
       <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
@@ -205,11 +206,11 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
   const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
-  const grace = instance.deleteGraceSeconds === 0
+  const grace = instance.deleteGraceSeconds === undefined ? "" : instance.deleteGraceSeconds === 0
     ? "Die Löschung beginnt sofort und kann nicht abgebrochen werden."
-    : `Die Karenzzeit beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
-  const cancel = manage && instance.state === "deleting" && instance.deleteGraceSeconds > 0
-    && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Karenzzeit kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
+    : `Die Löschfrist beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
+  const cancel = manage && instance.state === "deleting"
+    && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Löschfrist kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
   const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
     <button type="submit">Endgültig löschen</button></form></details></section>` : "";
@@ -305,7 +306,7 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "cancel-delete") {
-      await call(path + "/cancel-delete", "POST", undefined, "Die Karenzzeit ist abgelaufen oder die Instanz wird nicht gelöscht.");
+      await call(path + "/cancel-delete", "POST", undefined, "Die Löschfrist ist abgelaufen oder die Instanz wird nicht gelöscht.");
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "delete") {

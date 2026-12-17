@@ -12,7 +12,7 @@ type Offering = { id: string; slug: string; name: string; visibility: string; sa
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
   revision: number; slug: string; state: string; desiredGeneration: number; observedGeneration: number; progress?: string | null;
-  address: string; createdAt: number;
+  address: string; createdAt: number; deleteAfter?: number | null; deleteGraceSeconds?: number;
   /** false when the project no longer sits in a workspace of the organization. */
   bound: boolean;
 };
@@ -152,6 +152,8 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
       <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
       <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
       <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.offeringName)} · Revision ${e(detail.revision)}</dd>
+      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
+      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
       ${transitional(detail.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 10 Sekunden.</p>' : ""}</section>
     <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt><code>${e(key)}</code></dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
