@@ -925,7 +925,7 @@ async fn run() -> anyhow::Result<()> {
     let rest_enabled = env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1");
     let grpc_enabled = env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1");
     let onboarding_secret = config.onboarding_secret()?;
-    let instance_delete_grace = config.instance_delete_grace()?.default_seconds;
+    let instance_delete_grace = config.instance_delete_grace()?;
     anyhow::ensure!(
         onboarding_secret.is_none() || (rest_enabled && identity.is_some()),
         "organization onboarding requires a REST listener and identity issuer"

@@ -869,7 +869,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 2592000,
-            "description": "Revision override or current installation default."
+            "description": "Revision override or installation default, clamped to current installation limits."
           }
         }
       },

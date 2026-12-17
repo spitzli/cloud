@@ -113,9 +113,14 @@ async fn named_staff<'a>(
     }
 }
 
-fn fill_grace(item: &mut Value, grace: DeleteGrace) {
-    if item["deleteGraceSeconds"].is_null() {
-        item["deleteGraceSeconds"] = json!(grace.default_seconds);
+pub(super) fn fill_grace(item: &mut Value, grace: DeleteGrace) {
+    if item["deleteAfter"].is_null() {
+        let revision = item["deleteGraceSeconds"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok());
+        item["deleteGraceSeconds"] = json!(grace.effective(revision));
+    } else if item["deleteGraceSeconds"].is_null() {
+        item.as_object_mut().unwrap().remove("deleteGraceSeconds");
     }
 }
 

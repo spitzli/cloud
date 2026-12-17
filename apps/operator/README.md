@@ -447,14 +447,14 @@ values outside the inclusive installation limits. Configure both `api` and
 Before upgrading an installation with a default below one hour, explicitly
 lower the minimum. A minimum of zero permits irreversible immediate deletion.
 
-Limits apply when adding a revision. Each instance keeps its own revision.
-When that revision omits `lifecycle`, Core uses the installation default at
-deletion time. Changing the default leaves scheduled deletions untouched.
+Each instance keeps its own revision. At deletion time Core clamps its
+duration to the current installation limits, using the current default if
+the revision omits `lifecycle`. Later changes leave scheduled deletions untouched.
 `GET /v1/operator/offerings` returns `deleteGraceSeconds` on each revision.
 Instance reads include the effective seconds and, once scheduled, the
 `deleteAfter` Unix timestamp. The delete job records the applied seconds and
 request ID even after cancellation. Older jobs retain their existing deadline
-without a retroactive audit value.
+and omit `deleteGraceSeconds` when no duration was recorded.
 
 Creating an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read

@@ -3,21 +3,21 @@
 ALTER TABLE instance_jobs ADD COLUMN delete_grace_seconds integer
     CHECK (delete_grace_seconds IS NULL OR (kind='delete' AND delete_grace_seconds BETWEEN 0 AND 2592000));
 
--- NULL means use the installation default. A scheduled deletion keeps its
--- original duration even if the installation default changes.
+-- Before scheduling, NULL selects the installation default. Afterwards
+-- NULL means the historical duration is unknown.
 CREATE FUNCTION instance_delete_grace(i public.instances) RETURNS integer
 LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
-    SELECT coalesce(
-        CASE WHEN i.delete_after IS NOT NULL THEN
+    SELECT CASE WHEN i.delete_after IS NOT NULL THEN
             (SELECT j.delete_grace_seconds FROM public.instance_jobs j
              WHERE j.instance=i.id AND j.kind='delete' AND j.generation=i.desired_generation)
-        END,
-        (SELECT (r.spec #>> '{lifecycle,delete_grace}')::integer FROM public.offering_revisions r
-         WHERE (r.offering,r.revision)=(i.offering,i.revision)));
+        ELSE (SELECT (r.spec #>> '{lifecycle,delete_grace}')::integer FROM public.offering_revisions r
+         WHERE (r.offering,r.revision)=(i.offering,i.revision)) END;
 $$;
 REVOKE ALL ON FUNCTION instance_delete_grace(public.instances) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION delete_instance(instance_id bigint, confirm_slug text, correlation text, grace_seconds integer)
+DROP FUNCTION delete_instance(bigint,text,text,integer);
+CREATE FUNCTION delete_instance(instance_id bigint, confirm_slug text, correlation text,
+    grace_seconds integer, min_seconds integer, max_seconds integer)
 RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
@@ -25,7 +25,8 @@ DECLARE
     caller_role text;
     effective integer;
 BEGIN
-    IF $4 IS NULL OR $4 NOT BETWEEN 0 AND 2592000 THEN
+    IF $4 IS NULL OR $5 IS NULL OR $6 IS NULL OR $5 < 0 OR $6 > 2592000
+        OR $4 NOT BETWEEN $5 AND $6 THEN
         RAISE EXCEPTION 'Invalid deletion grace period' USING ERRCODE='check_violation';
     END IF;
     SELECT i.* INTO current FROM public.instances i
@@ -37,7 +38,7 @@ BEGIN
     IF caller_role NOT IN ('owner','admin') THEN RETURN -5; END IF;
     IF current.state IN ('deleting','deleted') THEN RETURN -3; END IF;
     IF current.slug IS DISTINCT FROM $2 THEN RETURN 0; END IF;
-    effective := coalesce(public.instance_delete_grace(current), $4);
+    effective := least(greatest(coalesce(public.instance_delete_grace(current), $4), $5), $6);
     UPDATE public.instances SET state='deleting',desired_generation=desired_generation+1,
         delete_after=clock_timestamp()+make_interval(secs=>effective) WHERE id=$1 RETURNING * INTO current;
     UPDATE public.instance_jobs j SET outcome='superseded',finished_at=clock_timestamp()
@@ -46,6 +47,8 @@ BEGIN
         VALUES ($1,'delete',current.desired_generation,public.workspace_account_principal(),$3,current.delete_after,effective);
     RETURN 1;
 END $$;
+REVOKE ALL ON FUNCTION delete_instance(bigint,text,text,integer,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION delete_instance(bigint,text,text,integer,integer,integer) TO spitzli_api;
 
 -- Changing the table return types requires recreating these two functions.
 DROP FUNCTION list_instances(bigint,bigint[],bigint), read_instance(bigint);
@@ -102,12 +105,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
         'organizationSlug',p.organization_slug,'project',p.project::text,'offering',p.offering,
         'revision',p.revision,'slug',p.slug,'state',p.state,'desiredGeneration',p.desired_generation,
         'observedGeneration',p.observed_generation,'progress',p.progress,'address',p.address,
-        'deleteGraceSeconds',p.delete_grace_seconds,
+        'deleteGraceSeconds',p.delete_grace_seconds,'deleteAfter',extract(epoch FROM p.delete_after)::bigint,
         'createdAt',extract(epoch FROM p.created_at)::bigint,'bound',p.bound) ORDER BY p.id),'[]')
     FROM (
         SELECT i.id,i.organization,c.name AS organization_name,c.slug AS organization_slug,i.project,
             o.slug AS offering,i.revision,i.slug,i.state,i.desired_generation,i.observed_generation,
-            i.progress,i.address,i.created_at,public.instance_delete_grace(i) AS delete_grace_seconds,
+            i.progress,i.address,i.created_at,i.delete_after,public.instance_delete_grace(i) AS delete_grace_seconds,
             public.instance_bound(i.project,i.organization) AS bound
         FROM public.instances i
         JOIN public.offerings o ON o.id=i.offering

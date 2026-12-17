@@ -19,21 +19,20 @@ use super::{
 };
 use crate::{
     identity::Identity,
-    instances::Keyring,
+    instances::{DeleteGrace, Keyring},
     storage::{
         AccountStore,
         instances::{InstanceChange, NewInstance},
     },
 };
 
-/// The last element is the deletion grace period in seconds.
-type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>, i32);
+type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>, DeleteGrace);
 
 pub fn router(
     store: Arc<dyn AccountStore>,
     identity: Identity,
     keyring: Arc<Keyring>,
-    delete_grace_seconds: i32,
+    grace: DeleteGrace,
 ) -> Router {
     let base = "/v1/account/organizations/{org}/instances";
     Router::new()
@@ -55,7 +54,7 @@ pub fn router(
         .route(&format!("{base}/{{instance}}/secret-events"), get(events))
         .route("/v1/account/organizations/{org}/offerings", get(catalog))
         .layer(DefaultBodyLimit::max(384 * 1024))
-        .with_state((store, identity, keyring, delete_grace_seconds))
+        .with_state((store, identity, keyring, grace))
 }
 
 #[derive(Deserialize)]
@@ -296,9 +295,7 @@ async fn catalog(
         .await?;
     if let Some(items) = offerings.as_array_mut() {
         for item in items {
-            if item["deleteGraceSeconds"].is_null() {
-                item["deleteGraceSeconds"] = json!(grace);
-            }
+            super::offerings::fill_grace(item, grace);
         }
     }
     Ok(read_response(json!({ "offerings": offerings })))

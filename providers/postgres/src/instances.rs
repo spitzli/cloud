@@ -22,8 +22,10 @@ const ACCOUNT_ACTION: &str = "account.workspaces";
 const COLUMNS: &str = "id,project,offering,revision,slug,state,desired_generation,observed_generation,
     progress,address,extract(epoch FROM delete_after)::bigint,extract(epoch FROM created_at)::bigint";
 
-fn instance(row: &Row, org: i64, default_grace: i32) -> Result<Instance> {
+fn instance(row: &Row, org: i64, grace: DeleteGrace) -> Result<Instance> {
     let get = |index| row.try_get::<_, i64>(index).map_err(sql_error);
+    let delete_after = row.try_get(10).map_err(sql_error)?;
+    let seconds = row.try_get("delete_grace_seconds").map_err(sql_error)?;
     Ok(Instance {
         id: get(0)?.to_string(),
         organization: org.to_string(),
@@ -36,12 +38,12 @@ fn instance(row: &Row, org: i64, default_grace: i32) -> Result<Instance> {
         observed_generation: get(7)?,
         progress: row.try_get(8).map_err(sql_error)?,
         address: row.try_get(9).map_err(sql_error)?,
-        delete_after: row.try_get(10).map_err(sql_error)?,
+        delete_after,
         created_at: get(11)?,
-        delete_grace_seconds: row
-            .try_get::<_, Option<i32>>("delete_grace_seconds")
-            .map_err(sql_error)?
-            .unwrap_or(default_grace),
+        delete_grace_seconds: match delete_after {
+            Some(_) => seconds,
+            None => Some(grace.effective(seconds)),
+        },
     })
 }
 
@@ -229,7 +231,7 @@ impl PostgresStore {
         tx: &Transaction<'_>,
         org: i64,
         id: i64,
-        default_grace: i32,
+        grace: DeleteGrace,
     ) -> Result<InstanceDetail> {
         let row = tx
             .query_opt(
@@ -240,7 +242,7 @@ impl PostgresStore {
             .map_err(sql_error)?
             .ok_or(FailureCode::NotFound)?;
         Ok(InstanceDetail {
-            instance: instance(&row, org, default_grace)?,
+            instance: instance(&row, org, grace)?,
             spec: row.try_get(12).map_err(sql_error)?,
             values: row.try_get(13).map_err(sql_error)?,
             secrets: row.try_get(14).map_err(sql_error)?,
@@ -264,7 +266,7 @@ impl InstanceStore for PostgresStore {
         actor: &AccountActor,
         org: i64,
         after: i64,
-        default_grace: i32,
+        grace: DeleteGrace,
     ) -> Result<AccountPage<Instance>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -306,7 +308,7 @@ impl InstanceStore for PostgresStore {
             .map_err(sql_error)?;
         let items = rows
             .iter()
-            .map(|row| instance(row, org, default_grace))
+            .map(|row| instance(row, org, grace))
             .collect::<Result<Vec<_>>>()?;
         Ok(AccountPage::new(items, |item| &item.id))
     }
@@ -316,12 +318,12 @@ impl InstanceStore for PostgresStore {
         actor: &AccountActor,
         org: i64,
         id: i64,
-        default_grace: i32,
+        grace: DeleteGrace,
     ) -> Result<InstanceDetail> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         self.instance_scope(&tx, actor, org, id, READ).await?;
-        Self::read_instance(&tx, org, id, default_grace).await
+        Self::read_instance(&tx, org, id, grace).await
     }
 
     async fn create_instance(
@@ -537,7 +539,7 @@ impl InstanceStore for PostgresStore {
         org: i64,
         id: i64,
         confirm_slug: &str,
-        grace_seconds: i32,
+        grace: DeleteGrace,
         request_id: &str,
     ) -> Result<InstanceReceipt> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
@@ -547,8 +549,15 @@ impl InstanceStore for PostgresStore {
             .await?;
         let status: Option<i32> = tx
             .query_one(
-                "SELECT public.delete_instance($1,$2,$3,$4)",
-                &[&id, &confirm_slug, &request_id, &grace_seconds],
+                "SELECT public.delete_instance($1,$2,$3,$4,$5,$6)",
+                &[
+                    &id,
+                    &confirm_slug,
+                    &request_id,
+                    &grace.default_seconds,
+                    &grace.min_seconds,
+                    &grace.max_seconds,
+                ],
             )
             .await
             .map_err(sql_error)?
