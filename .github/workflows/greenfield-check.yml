@@ -1,9 +1,9 @@
 name: Greenfield checks
 on:
   pull_request:
-    branches: [feat/refactor]
+    branches: [main]
   push:
-    branches: [feat/refactor]
+    branches: [main]
 
 permissions:
   contents: read

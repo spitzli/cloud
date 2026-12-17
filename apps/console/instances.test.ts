@@ -30,7 +30,7 @@ test("Instance creation sends the revision the form was built from and cancel-de
   const org = "1000000000000000001";
   const calls: { path: string; method?: string; data?: object }[] = [];
   const offering = { slug: "crm", name: "CRM", revision: 2, spec: { fields: [] } };
-  const core = async (path: string, method?: string, data?: object) => {
+  const route = (path: string, method?: string, data?: object) => {
     calls.push({ path, method, data });
     if (path.endsWith("/offerings")) return Response.json({ offerings: [offering] });
     if (method === "POST" && path.endsWith("/instances")) {
@@ -41,6 +41,7 @@ test("Instance creation sends the revision the form was built from and cancel-de
     if (path.endsWith("/cancel-delete")) return Response.json({ id: "1000000000000000009", state: "reconciling", desiredGeneration: 3 });
     return Response.json({ id: org, name: "Org", role: "owner" });
   };
+  const core = (path: string, method?: string, data?: object) => Promise.resolve(route(path, method, data));
   const expired = () => new Response(null, { status: 401 });
   const form = (entries: Record<string, string>) => new URLSearchParams(entries) as unknown as FormData;
   const url = new URL("https://console.example/");
