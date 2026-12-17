@@ -92,6 +92,9 @@ organization. Core pins them by commit in [`plugins.lock.json`](plugins.lock.jso
 | [app-domains](https://github.com/cloud-plugin/app-domains) | domains | Domain reservations, DNS verification and routing |
 | [zitadel](https://github.com/cloud-plugin/zitadel) | identity | Organizations, login and SSO through Zitadel |
 | [rabbitmq](https://github.com/cloud-plugin/rabbitmq) | queue | Durable event delivery through RabbitMQ |
+| [hetzner](https://github.com/cloud-plugin/hetzner) | vm · dns | Hetzner Cloud servers and Hetzner DNS |
+| [cloudflare](https://github.com/cloud-plugin/cloudflare) | dns · bucket | Cloudflare DNS, proxy, tunnels and EU R2 buckets |
+| [dedicated-vm](https://github.com/cloud-plugin/dedicated-vm) | runner | Provisions one VM per offering instance with k3s and Helm |
 | [project-status](https://github.com/cloud-plugin/project-status) | extension | Sample provider and end-to-end test plugin |
 | [release-checklist](https://github.com/cloud-plugin/release-checklist) | UI | Example UI-only plugin in a sandbox |
 
