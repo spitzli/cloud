@@ -1,225 +1,178 @@
+<p align="center">
+  <img src="docs/images/repository/readme-banner.png" alt="Spitzli Cloud — One control plane. Your cloud." width="100%" />
+</p>
+
+<p align="center">
+  <a href="https://spitzli.cloud">Website</a> ·
+  <a href="https://docs.spitzli.cloud">Documentation</a> ·
+  <a href="https://github.com/cloud-plugin">Plugins</a> ·
+  <a href="https://github.com/spitzli/cloud/issues">Issues</a> ·
+  <a href="docs/development.md">Developer guide</a>
+</p>
+
+<p align="center">
+  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-orange" />
+  <img alt="Core: AGPL-3.0" src="https://img.shields.io/badge/core-AGPL--3.0-blue" />
+  <img alt="SDKs and contracts: Apache-2.0" src="https://img.shields.io/badge/SDKs%20%26%20contracts-Apache--2.0-green" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.98-b7410e?logo=rust" />
+  <img alt="Plugins" src="https://img.shields.io/badge/plugins-cloud--plugin-7c3aed" />
+</p>
+
 # Spitzli Cloud
 
-[Website](https://spitzli.cloud) · [Documentation](https://docs.spitzli.cloud) ·
-[Releases](https://github.com/spitzli/cloud/releases) ·
-[Issues and feature requests](https://github.com/spitzli/cloud/issues)
+**The open-source, self-hosted cloud you build out of plugins.**
 
-Greenfield Rust control plane for app lifecycle operations. The local sandbox exercises Connect, native gRPC, REST, WebSocket and MCP against the same PostgreSQL state. Provider execution uses a native fixture or a separate gRPC process with its own PostgreSQL state. The first handoff uses synthetic resources.
+Spitzli Cloud is a control plane written in Rust. It gives you what you
+know from Vercel or Railway: workspaces, projects, deployments, domains,
+team access and an API for all of it. It runs on infrastructure you
+control. Hosting, identity, DNS, VMs, storage and queues are all
+**plugins**. Swap Kubernetes for Docker or Hetzner for another cloud
+without touching the Core.
 
-## Backend composition
+> [!WARNING]
+> **Spitzli Cloud is in active development.** APIs, contracts and
+> database migrations still change. Don't run production workloads on
+> it yet. Feedback, issues and plugin ideas are very welcome.
 
-| Rust crate | Responsibility |
-| --- | --- |
-| [domain](crates/domain/Cargo.toml) | Core app, operation and identity types and validation |
-| [iam](crates/iam/Cargo.toml) | Core permission evaluation with Cedar |
-| [storage](crates/storage/Cargo.toml) | Durable control-plane storage ports, implemented by [PostgreSQL](providers/postgres/README.md) |
-| [cache](crates/cache/README.md) | Bounded reads and TTL writes for disposable bytes, implemented by [Memory](providers/memory-cache/README.md) and [Dragonfly](providers/dragonfly/README.md) |
-| [file-storage](crates/file-storage/Cargo.toml) | S3/SFTP placement configuration and object I/O port, implemented by [OpenDAL](providers/opendal/Cargo.toml) for S3 and SFTP |
-| [provider](crates/provider/Cargo.toml) | Provider traits, gRPC clients and plugin registry |
-| [plugin-server](crates/plugin-server/README.md) | Shared gRPC and HTTP server for standalone plugin processes |
-| [wire](crates/wire/Cargo.toml) | Rust bindings generated from the Protobuf and transport contracts |
-| [cloud-sdk](crates/cloud-sdk/README.md) | Standalone public Rust SDK used by the CLI and external callers |
-| [maylily](crates/maylily/README.md) | Reusable ID generator |
+## Why Spitzli Cloud?
 
-The identity verifier owns JWKS issuer checks and the 30-second freshness
-limit. The configured cache serves OIDC account, API and operator verification.
-GitHub Actions workload verification uses a separate in-process cache.
-The hosting test fixture lives in [providers/fixture](providers/fixture/README.md).
+| You want… | Today you use… | Spitzli Cloud |
+| --- | --- | --- |
+| Build from Git → running app with custom domains | Vercel, Railway, Render | ✅ Self-hosted PaaS on your own servers. Kubernetes, Docker and BuildKit are plugins |
+| Sell hosted apps to customers, with provisioning | WHMCS plus custom scripts | 🚧 **Offerings and instances**: define a SaaS once, and Core provisions a dedicated instance per customer |
+| Full building blocks: VMs, DNS, buckets, queues | Google Cloud, AWS | 🚧 Provider contracts for `vm`, `dns`, `bucket`, `queue` and `cluster`, filled by plugins |
+| Keep data where you want it | Mostly the US | ✅ Runs wherever you deploy it. The reference setup is EU-only |
 
-The executable's composition root selects the adapters. Application services
-and HTTP/RPC handlers use storage interfaces. The server library builds with
-`cargo check -p server --lib --no-default-features`. The shipped executable
-uses `postgres,runtime-adapters`; `fixture` adds the disposable provider.
-Docker and Kubernetes expose provider libraries and standalone executables.
+✅ = usable in the current branch · 🚧 = in active development
 
-Configure `app_domains` to activate the
-[App Domains plugin](https://github.com/cloud-plugin/app-domains).
-App Domains, BuildKit, Docker, Kubernetes, RabbitMQ and Zitadel come from
-the exact commits in [plugins.lock.json](plugins.lock.json).
-Run `just plugin-sources` before using Cargo directly in a fresh checkout.
-The resolver prepares an ignored build directory. Make provider changes in
-their own repositories, then update the Core pin.
-The API and `domain-route-worker` bind App Domains to the active
-hosting provider instance. An optional `hosting_instance` pins that installation. The
-plugin checks the hosting v1 contract and the provider’s live `domain_routes`
-capability at startup. The browser demo uses `mode: reservations_only` to
-exercise hostname claims and DNS proofs with the fixture hosting provider.
+## Plugins first
 
-The simple profile uses `database.backend: postgres`, a memory issuer-key cache
-and a durable database event queue. RabbitMQ and Dragonfly remain selectable.
-`providers/memory-queue` supplies bounded transient delivery within one process;
-the durable outbox relay requires the database or RabbitMQ queue.
-The optional [Spitzli Auth customer profile](apps/auth/README.md) provides
-Better Auth OIDC login by email code and matching Core/Console configuration.
+The Core stays small: identity, organizations, IAM, audit, an API in
+several protocols, and orchestration. Everything that touches a real
+system is a plugin. A plugin is either a Rust library compiled into Core
+or a standalone gRPC process. Both use the same versioned Protobuf
+contracts.
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        CLI[spitzli CLI]
+        Console[Console & Operator panel]
+        SDK[Rust / TypeScript SDK]
+        MCP[AI agents via MCP]
+    end
+    subgraph Core["Spitzli Cloud Core (Rust)"]
+        API[Connect · gRPC · REST · WebSocket · MCP]
+        IAM[Organizations · IAM with Cedar · Audit]
+        ORC[Orchestration · Offerings & Instances · Workers]
+    end
+    subgraph Plugins["Plugins (gRPC contracts)"]
+        H[hosting<br/>Kubernetes · Docker]
+        I[identity<br/>Zitadel]
+        B[builds<br/>BuildKit]
+        Q[queue<br/>RabbitMQ]
+        D[domains & DNS<br/>App Domains]
+        V[vm · dns · bucket<br/>infrastructure plugins]
+        X[your plugin]
+    end
+    Clients --> API --> IAM --> ORC
+    ORC --> H & I & B & Q & D & V & X
+```
+
+### Available plugins
+
+All official plugins live in the **[cloud-plugin](https://github.com/cloud-plugin)**
+organization. Core pins them by commit in [`plugins.lock.json`](plugins.lock.json).
+
+| Plugin | Contract | What it does |
+| --- | --- | --- |
+| [kubernetes](https://github.com/cloud-plugin/kubernetes) | hosting | Run apps on any Kubernetes cluster |
+| [docker](https://github.com/cloud-plugin/docker) | hosting | Run apps on a single Docker host |
+| [buildkit](https://github.com/cloud-plugin/buildkit) | builds | Build images from Git with BuildKit |
+| [app-domains](https://github.com/cloud-plugin/app-domains) | domains | Domain reservations, DNS verification and routing |
+| [zitadel](https://github.com/cloud-plugin/zitadel) | identity | Organizations, login and SSO through Zitadel |
+| [rabbitmq](https://github.com/cloud-plugin/rabbitmq) | queue | Durable event delivery through RabbitMQ |
+| [project-status](https://github.com/cloud-plugin/project-status) | extension | Sample provider and end-to-end test plugin |
+| [release-checklist](https://github.com/cloud-plugin/release-checklist) | UI | Example UI-only plugin in a sandbox |
+
+### Write your own
+
+1. Start from the **[plugin template](https://github.com/cloud-plugin/template)**:
+   `cloud-plugin new` scaffolds a plugin with typed settings and a
+   declarative UI.
+2. Build against the **[Provider SDK](https://github.com/cloud-plugin/sdk)**,
+   the contracts on [Buf](https://buf.build/spitzli/cloud) and the
+   **[Spitzli UI](https://github.com/cloud-plugin/ui)** library.
+3. Run `just test-plugin DIR PROVIDER` to install and call it against a
+   disposable Core.
+
+Plugins can declare feature switches, so operators turn single
+capabilities on or off (for example VM snapshots or DNS proxying), and
+ownership markers, so a plugin never touches resources it didn't create.
+
+## Offerings and instances
+
+Spitzli Cloud's SaaS mode is optional. An operator writes an **offering**
+in YAML: a Helm chart, the fields the customer fills in, generated
+secrets and the target infrastructure. Core turns every new customer into
+a dedicated **instance**:
+
+- Typed fields with edit and reveal rules per role. Secrets are
+  encrypted with AES-256-GCM and bound to their instance and field.
+- Generated values such as a break-glass password, shown once, delivered
+  only as a bcrypt hash.
+- A runner protocol (`PUT/DELETE /v2/instances/<id>`) with generations,
+  idempotency keys and one-time value tokens. Secrets never land in jobs,
+  logs or runner state.
+- Ordered teardown: DNS → server → storage. Deletion only completes once
+  every part is confirmed gone, after a grace period the customer can
+  cancel.
+- Operator access to a secret requires a reason and a fresh MFA login,
+  and the customer sees it in their audit log.
+
+See [`examples/saas`](examples/saas/README.md) for the protocol.
 
 ## Quick start
 
-Requirements are Docker on Linux, Rust 1.98.1, Bun 1.4.3, Node 22+, PostgreSQL client tools, OpenSSL and Just.
+You need Docker on Linux, Rust 1.98, Bun 1.4, Node 22+, the PostgreSQL
+client tools, OpenSSL and [just](https://github.com/casey/just).
 
 ```sh
-just plugin-sources
+git clone https://github.com/spitzli/cloud && cd cloud
+just plugin-sources              # fetch the pinned plugins
 bun install --frozen-lockfile
-bunx --no-install playwright install --only-shell chromium
-just check
-just test-api
-just test-zitadel
-just demo
+just demo-ui                     # disposable Core + browser console
 ```
 
-Run `just demo-ui` for the local browser test console. It starts disposable
-Core databases and uses two synthetic workspaces. Open the loopback URL
-printed by the sandbox. `just test-demo-ui` runs the browser checks headlessly.
+`just demo` starts the API only and prints a TLS address with synthetic
+credentials. `just check` runs the full lint and test suite. The
+[developer guide](docs/development.md) covers profiles, distributions,
+SDK releases and every test recipe.
 
-The API-only `just demo` prints its TLS address and the location of a private environment file containing synthetic credentials. Source that file to call the API locally. The sandbox owns its temporary containers and removes them on shutdown.
+## What's in this repository
 
-```sh
-curl --cacert "$TEST_CA" "$TEST_ORIGIN/healthz"
+| Path | Contents |
+| --- | --- |
+| `apps/server` | The Core server: API, workers, SaaS and instance runners |
+| [`apps/console`](apps/console/README.md), [`apps/operator`](apps/operator/README.md) | Customer console and operator panel |
+| [`apps/cli`](apps/cli/README.md) | The `spitzli` CLI |
+| `crates/` | Domain, IAM (Cedar), storage ports, Provider SDK, wire types, Rust SDK, [Maylily IDs](crates/maylily/README.md) |
+| `contracts/` | Public Protobuf contracts, also on [Buf](https://buf.build/spitzli/cloud) |
+| `providers/` | Built-in adapters: PostgreSQL, OpenDAL storage, Dragonfly, memory cache and queue |
+| `examples/` | Remote provider, SaaS runner protocol, UI-only plugin |
 
-curl --cacert "$TEST_CA" -D - -X POST "$TEST_ORIGIN/v1/projects/$TEST_PROJECT/apps" \
-  -H "Authorization: Bearer $TEST_TOKEN" \
-  -H "Idempotency-Key: demo-job-001" \
-  -H "Content-Type: application/json" \
-  --data '{"name":"hello-cloud","image":"registry.example/hello@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
-```
+## Contributing
 
-Follow the `Location` response header with the same bearer token. Retry a lost create response with the same key and intent. The browser SDK gets a one-use ticket from the same origin. A WebSocket subscription resumes from its last processed operation cursor.
-
-The public Cloud RPCs use Connect-Rust on the HTTP listener. The same
-procedure paths support Connect, native gRPC and binary gRPC-Web. The
-optional separate `CLOUD_GRPC_LISTEN` address serves the same RPC router
-for installations with a dedicated gRPC route. `CLOUD_GRPC_DISABLED=1`
-disables both gRPC protocols and the separate listener. Connect remains
-available on the HTTP listener.
-
-```sh
-curl --cacert "$TEST_CA" -sS "$TEST_ORIGIN/spitzli.cloud.v1.Apps/ListApps" \
-  -H "Authorization: Bearer $TEST_TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data "{\"project\":{\"value\":\"$TEST_PROJECT\"}}"
-```
-
-Import `connectClient` from `@spitzli/cloud` in browsers or servers with `fetch`.
-The REST bindings for Cloud RPCs in `contracts/http.json` use the Google
-HTTP service configuration format. The same rules generate Axum route
-bindings and the OpenAPI paths. Axum also serves WebSockets, webhooks and
-HTTP-specific APIs. Providers continue to use an independent gRPC service.
-
-- [TypeScript create and wait example](packages/client/examples/create.ts)
-- [Public API reference](https://docs.spitzli.cloud/api-reference)
-- [Generated contracts](docs/reference/README.md)
-- [Local development and test profiles](https://docs.spitzli.cloud/developers/local-development)
-
-The Spitzli vault holds project plans, architecture decisions, operations notes
-and acceptance evidence.
-
-Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugin/template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
-
-The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
-
-Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. `just buf-public-push` publishes them through an authorized Buf session.
-
-The Core repository is the source of truth for the Protobuf files. Buf serves
-the published modules and pinned dependencies for consumers. Keep RPC
-documentation in leading comments immediately above each declaration so
-Buf can attach the description to the method.
-
-The Buf publish workflow is restricted to `main` and schema-related changes.
-Set the `BUF_TOKEN` GitHub Actions secret to a limited-access Buf token
-that can publish the Spitzli modules. The publisher uses a stable source URL
-so repeating a push of identical module content reuses the same commits.
-
-
-Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.
-
-## Use the Rust CLI and SDK
-
-Build `spitzli` with `cargo build --locked -p spitzli-cli`. The binary
-supports native gRPC for apps, builds, and operations. Use a configured
-native login client or a private token file. See the [CLI guide](apps/cli/README.md),
-the [generated command reference](docs/reference/cli.md) and the
-[standalone Rust SDK](crates/cloud-sdk/README.md).
-
-## Develop the console and plugin UI
-
-Start the [SvelteKit console scaffold](apps/console/ui/README.md) with
-`bun run console:ui:dev` and the [Storybook workbench](apps/ui/README.md) with
-`bun run ui:storybook`. Build a plugin page using the
-[Svelte release checklist](examples/ui-only-plugin/README.md) as a starting point.
-
-## Package releases
-
-The [crates.io workflow](.github/workflows/publish-crates.yml) and
-[npm workflow](.github/workflows/publish-npm.yml) publish individual packages
-from version tags with Trusted Publishing. Match the package version in the
-tag. Publish the Rust SDK before any CLI version that depends on it.
-
-| Package | Tag prefix | GitHub environment |
-| --- | --- | --- |
-| `spitzli-cloud-sdk` | `crates/spitzli-cloud-sdk/v` | `crates-release` |
-| `spitzli-cli` | `crates/spitzli-cli/v` | `crates-release` |
-| `@spitzli/cloud` | `npm/cloud/v` | `npm-release` |
-| `@spitzli/ui` | `npm/ui/v` | `npm-release` |
-
-For each new package, publish the first approved version through a maintainer
-account, then register `spitzli/cloud`, the matching workflow filename and
-environment on its registry settings page. Enable direct publish in npm's
-trusted publisher configuration. Restrict the release environments and tag
-patterns to the release maintainers. Prerelease versions use npm's `beta`
-tag. When a CLI beta depends on an SDK beta, update both its normal and
-build dependency to that SDK prerelease and refresh `Cargo.lock`.
-
-Run `cargo publish --dry-run --locked -p spitzli-cloud-sdk -p spitzli-cli`
-to verify both crate archives together. Run `just bundle` for installable
-npm package directories, or stage a single one with
-`bash tools/package-npm.sh client target/npm-client` (use `ui` for the
-UI library).
-
-Use the [release checklist](docs/releasing.md) to verify a Greenfield
-candidate and record the results.
-
-## Build a distribution
-
-```sh
-bun tools/distribution.ts plan distribution.example.yml
-bun tools/distribution.ts build distribution.example.yml ./target/my-distribution
-(cd target/my-distribution && sha256sum -c SHA256SUMS)
-```
-
-The builder uses a temporary checkout of the selected Core commit and its
-pinned plugin sources. It emits the binaries, their configuration template,
-process commands, Cargo lockfile, dependency license inventory, notices and
-SHA-256 checksums. The source archive includes the exact Core revision and
-the materialized plugin sources needed to rebuild it. See `SOURCE.md`
-in the bundle for the build command and source publication instructions.
-Builds default to release mode. Use `--debug` for local verification. Set
-`revision` to the full Core SHA to require that exact checkout.
-
-The default uses PostgreSQL, memory cache and the PostgreSQL event queue.
-`hosting` can select an embedded Kubernetes adapter, a separate Kubernetes or
-Docker binary, an external hosting endpoint, or no hosting. Enable
-`app_domains` only with a hosting adapter that supports domain routes.
-For an external adapter, declare `domain_routes: true` to select the feature.
-Core checks the provider's actual advertised capability when it starts.
-The file adapter selection enables the workspace File API and cleanup worker.
-See [File Storage](https://docs.spitzli.cloud/guides/storage) for setup and provider requirements.
-
-Fill in `cloud.yml` and provide each process with its own database credentials
-and configuration. For embedded Kubernetes set
-`CLOUD_EMBEDDED_KUBERNETES_CONFIG` to the Kubernetes provider configuration
-path and set the matching `CLOUD_PROVIDER_INSTANCE` for API and workers.
-Use `./start combined` for API plus provisioning in one process or run
-`./start api` and `./start provisioning` independently. Domain routing and
-event workers have their own process roles. The launcher uses its bundle
-directory as its working directory. Use absolute paths for external configs.
-
-
-## Contribute and report security issues
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) to build the Greenfield branch and
-submit changes. Use [SECURITY.md](SECURITY.md) for private vulnerability
-reports.
+Issues, discussions and pull requests are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first. New plugins belong in their own
+repository; they can be added to the
+[cloud-plugin](https://github.com/cloud-plugin) organization. Please
+report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
-use Apache-2.0. See the [component license map](LICENSING.md).
+The Core server and consoles are licensed under
+[AGPL-3.0-only](LICENSE). Contracts, SDKs, the CLI, provider adapters and
+plugin tooling use [Apache-2.0](LICENSES/Apache-2.0.txt), so plugins and
+clients can use any license. The [license map](LICENSING.md) has the
+details.
