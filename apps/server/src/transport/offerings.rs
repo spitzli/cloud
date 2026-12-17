@@ -16,8 +16,14 @@ use crate::{
     domain::offering::OfferingSpec,
     identity::IdentityBinding,
     instances::Keyring,
-    storage::instances::{Activation, NewOffering, OperatorReveal, OperatorSecretReveal},
+    storage::instances::{
+        Activation, NewOffering, OperatorReveal, OperatorSecretReveal, OperatorViewer,
+    },
+    transport::viewer,
 };
+
+/// `database_viewer` settings; `None` when the installation has no viewer.
+type ViewerSettings = Option<Arc<viewer::Settings>>;
 
 pub(super) fn router() -> Router<Admin> {
     Router::new()
@@ -35,6 +41,15 @@ pub(super) fn router() -> Router<Admin> {
         .route(
             "/v1/operator/instances/{instance}/secrets/{field}/reveal",
             post(reveal),
+        )
+        .route("/v1/operator/instances/{instance}/viewer", get(viewer))
+        .route(
+            "/v1/operator/instances/{instance}/viewer/grant",
+            post(grant_viewer).delete(revoke_viewer),
+        )
+        .route(
+            "/v1/operator/instances/{instance}/viewer/ticket",
+            post(viewer_ticket),
         )
 }
 
@@ -257,6 +272,22 @@ async fn add_revision(
     if !admin.saas.runners.contains(&spec.target.runner) {
         return reply(StatusCode::BAD_REQUEST, "unknown runner");
     }
+    // Owner policy (ADR 0010); migration 0066 refuses it again in PostgreSQL.
+    let Ok(offerings) = admin.settings.offerings().await else {
+        return unavailable();
+    };
+    let saas_mode = offerings.as_array().into_iter().flatten().any(|item| {
+        item["id"].as_str() == Some(offering.to_string().as_str())
+            && item["saasMode"] == Value::Bool(true)
+    });
+    if let Err(error) = spec.check_mode(saas_mode) {
+        return (
+            StatusCode::BAD_REQUEST,
+            [("cache-control", "no-store")],
+            Json(json!({ "error": "invalid offering specification", "detail": error })),
+        )
+            .into_response();
+    }
     let Ok(canonical) = serde_json::to_value(&spec) else {
         return unavailable();
     };
@@ -275,6 +306,10 @@ async fn add_revision(
         Ok(Some(-2)) => reply(
             StatusCode::CONFLICT,
             "an existing field or generated ID changes kind, secrecy or type",
+        ),
+        Ok(Some(-3)) => reply(
+            StatusCode::BAD_REQUEST,
+            "SaaS-mode offerings cannot include the database-viewer tool",
         ),
         Ok(Some(revision)) => written(
             StatusCode::CREATED,
@@ -393,5 +428,163 @@ async fn reveal(
             tracing::error!(instance, field, "operator instance secret reveal failed");
             unavailable()
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grant {
+    reason: String,
+}
+
+fn viewer_refused(outcome: OperatorViewer) -> Response {
+    match outcome {
+        OperatorViewer::Disabled => reply(
+            StatusCode::CONFLICT,
+            "the instance offers no database viewer",
+        ),
+        OperatorViewer::NotApproved => reply(
+            StatusCode::FORBIDDEN,
+            "the customer organization has not allowed operator viewer access",
+        ),
+        OperatorViewer::NoGrant => reply(
+            StatusCode::FORBIDDEN,
+            "request viewer access with a reason first",
+        ),
+        _ => reply(StatusCode::NOT_FOUND, "unknown instance"),
+    }
+}
+
+async fn viewer(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    match admin.settings.operator_instance_viewer(instance).await {
+        Ok(Some(detail)) => ([("cache-control", "no-store")], Json(detail)).into_response(),
+        Ok(None) => reply(StatusCode::NOT_FOUND, "unknown instance"),
+        Err(_) => unavailable(),
+    }
+}
+
+/// A persistent, customer-visible grant: named staff, a fresh MFA login, a
+/// reason and the customer organization's approval.
+async fn grant_viewer(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+    Json(body): Json<Grant>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    match step_up(&admin, &headers, &staff).await {
+        Ok(()) => {}
+        Err(StatusCode::FORBIDDEN) => {
+            return (
+                StatusCode::FORBIDDEN,
+                [("cache-control", "no-store")],
+                Json(json!({
+                    "error": "re-authenticate with a fresh multi-factor login to open customer databases",
+                    "code": "reauthenticate",
+                })),
+            )
+                .into_response();
+        }
+        Err(status) => return reply(status, "step-up verification unavailable"),
+    }
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    let reason = body.reason.trim();
+    if !(1..=500).contains(&reason.chars().count()) || reason.chars().any(char::is_control) {
+        return reply(StatusCode::BAD_REQUEST, "a reason is required");
+    }
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .operator_grant_instance_viewer(instance, reason, staff, &request_id)
+        .await
+    {
+        Ok(OperatorViewer::Granted(grant)) => written(
+            StatusCode::OK,
+            request_id,
+            json!({ "grant": grant.to_string() }),
+        ),
+        Ok(outcome) => viewer_refused(outcome),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn revoke_viewer(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .operator_revoke_instance_viewer(instance, staff, &request_id)
+        .await
+    {
+        Ok(revoked) => written(StatusCode::OK, request_id, json!({ "revoked": revoked })),
+        Err(_) => unavailable(),
+    }
+}
+
+/// One-time ticket for the staff member's grant; the panel navigates to the
+/// view origin top-level, never in a frame.
+async fn viewer_ticket(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Extension(settings): Extension<ViewerSettings>,
+    Path(instance): Path<String>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(settings) = settings else {
+        return reply(
+            StatusCode::NOT_FOUND,
+            "the database viewer is not configured",
+        );
+    };
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    let Ok((ticket, hash)) = viewer::token() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .operator_instance_viewer_ticket(instance, &hash, &settings.origin(instance), staff)
+        .await
+    {
+        Ok(OperatorViewer::Issued) => (
+            [("cache-control", "no-store")],
+            Json(viewer::ticket_url(&settings, instance, &ticket)),
+        )
+            .into_response(),
+        Ok(outcome) => viewer_refused(outcome),
+        Err(_) => unavailable(),
     }
 }

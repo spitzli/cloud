@@ -146,6 +146,7 @@ async fn run() -> anyhow::Result<()> {
             let mut config = config::Config::load(config_path.as_deref())?;
             let plugins = config.take_extensions();
             let instance_keys = config.instance_keyring()?;
+            let viewer = config.database_viewer.take().map(Arc::new);
             let operator = config
                 .operator_identity
                 .map(|profile| {
@@ -184,6 +185,7 @@ async fn run() -> anyhow::Result<()> {
                 organization_connector,
             )?
             .layer(axum::Extension(instance_keys))
+            .layer(axum::Extension(viewer))
             .layer(axum::Extension(operator_reveal_store().await?));
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -991,6 +993,13 @@ async fn run() -> anyhow::Result<()> {
                         instance_delete_grace,
                     ));
                 }
+                if let Some(viewer) = &config.database_viewer {
+                    router = router.merge(server::transport::viewer::customer_router(
+                        store.clone(),
+                        identity.clone(),
+                        Arc::new(viewer.clone()),
+                    ));
+                }
                 #[cfg(feature = "file-storage")]
                 if let Some(secrets) = config.file_secret_dir.take() {
                     router = router.merge(server::transport::file_objects::router(
@@ -999,6 +1008,16 @@ async fn run() -> anyhow::Result<()> {
                         secrets,
                     ));
                 }
+            }
+            if let Some(token_file) = config
+                .database_viewer
+                .as_ref()
+                .and_then(|viewer| viewer.token_file.as_deref())
+            {
+                router = router.merge(server::transport::viewer::internal_router(
+                    store.clone(),
+                    token_file,
+                )?);
             }
             if config.workload_exchange {
                 router = router.merge(workload_exchange::router(

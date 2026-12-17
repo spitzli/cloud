@@ -116,6 +116,12 @@ event_queue:
 # Seconds before a requested instance deletion starts; the customer can cancel
 # until then. Default 86400 (24 hours), at most 2592000.
 # instance_delete_grace_seconds: 86400
+# Database viewer plugin (ADR 0010). Never for SaaS-mode offerings. Tickets
+# open https://<instance>.<views_domain>; the plugin redeems and re-admits
+# sessions at /internal/v1/viewer/* with token_file (api only, private file).
+# database_viewer:
+#   views_domain: views.example.eu
+#   token_file: /run/secrets/viewer-plugin-token
 
 # Public source archive of the exact deployed Core build. Enables GET /source.
 # source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz

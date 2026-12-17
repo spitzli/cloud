@@ -109,7 +109,7 @@ export async function testInstanceWorker(ctx: Context) {
     derived: [{ target: 'env.ENTRA_REDIRECT_URI', value: 'https://{host}/api/auth/callback' }],
     deploy: { engine: 'compose', plan: pin },
     target: { runner: 'eu', vm_profile: 'cx22', address_domain: 'apps.example.invalid' },
-    tools: [{ id: 'database-viewer' }],
+    tools: [{ id: 'status-page' }],
   };
   const offering = '7000000000000001';
   sql(`INSERT INTO saas_plan_versions VALUES ('${pin}','${JSON.stringify(plan.plan)}'::jsonb,convert_to('${bundle}','UTF8'));
@@ -192,7 +192,7 @@ export async function testInstanceWorker(ctx: Context) {
   assert.match(put.headers.get('x-request-id') ?? '', /^[0-9a-f]{32}$/);
   assert.deepEqual({ ...put.body, values_url: undefined, values_token: undefined, job: undefined }, {
     instance: x, organization: a.org, offering: 'pachtify', revision: 1, generation: 1, slug: 'acme-prod',
-    host: 'acme-prod.apps.example.invalid', tools: [{ id: 'database-viewer', theme: null }],
+    host: 'acme-prod.apps.example.invalid', tools: [{ id: 'status-page', theme: null }],
     deploy: { engine: 'compose', plan: pin, sha256: settings.saas.sha256 },
     target: { vm_profile: 'cx22', address_domain: 'apps.example.invalid' },
     values_url: undefined, values_token: undefined, job: undefined,
