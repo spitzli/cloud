@@ -174,6 +174,15 @@ async fn run() -> anyhow::Result<()> {
                 .map(identity_plugins::embedded_management)
                 .transpose()?
                 .or(administration);
+            let invitations = organization_connector.is_some().then(|| {
+                tokio::spawn(expire_customer_invitations(
+                    settings.clone(),
+                    env::var("CLOUD_INVITATION_EXPIRY_SECONDS")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(600),
+                ))
+            });
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
@@ -195,6 +204,9 @@ async fn run() -> anyhow::Result<()> {
                 .await;
             if let Some(sync) = sync {
                 sync.abort();
+            }
+            if let Some(invitations) = invitations {
+                invitations.abort();
             }
             outcome?;
         }
@@ -1264,6 +1276,34 @@ fn provider_instance() -> anyhow::Result<String> {
         "invalid provider instance identifier"
     );
     Ok(instance)
+}
+
+/// Erases the personal data of lapsed customer invitations on a fixed cadence.
+async fn expire_customer_invitations(settings: Arc<dyn InstallationStore>, seconds: u64) {
+    let mut timer = tokio::time::interval(Duration::from_secs(seconds.max(1)));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        timer.tick().await;
+        let mut correlation = [0; 16];
+        if getrandom::fill(&mut correlation).is_err() {
+            continue;
+        }
+        let request_id = hex::encode(correlation);
+        match settings.expire_customer_invitations(&request_id).await {
+            Ok(0) => {}
+            Ok(expired) => tracing::info!(
+                event = "customer_invitations_expired",
+                %request_id,
+                expired,
+                "lapsed customer invitations erased"
+            ),
+            Err(_) => tracing::warn!(
+                event = "customer_invitation_expiry_failed",
+                %request_id,
+                "customer invitation expiry temporarily unavailable"
+            ),
+        }
+    }
 }
 
 async fn sync_config_file(settings: Arc<dyn InstallationStore>, path: PathBuf) {
