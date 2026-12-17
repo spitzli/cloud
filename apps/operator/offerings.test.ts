@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ConsoleConfig } from "../console/auth.js";
+import { now, type ConsoleConfig } from "../console/auth.js";
 import { offeringsPanel } from "./offerings.js";
 
 test("Break-glass reveal forwards the step-up ID token and asks for a fresh login otherwise", async () => {
@@ -22,12 +22,28 @@ test("Break-glass reveal forwards the step-up ID token and asks for a fresh logi
   expect(await missing.text()).toContain("/login?next=%2Finstances%2F123");
   expect(sent).toHaveLength(0);
 
-  const shown = await offeringsPanel(config, fetcher, reveal(), session, same, "id.token.value");
+  const fresh = { idToken: "id.token.value", issued: now() };
+  const shown = await offeringsPanel(config, fetcher, reveal(), session, same, fresh);
   expect(shown.status).toBe(200);
   expect(sent[0]?.get("x-spitzli-step-up")).toBe("id.token.value");
 
   reply = () => Response.json({ error: "re-authenticate", code: "reauthenticate" }, { status: 403 });
-  const stale = await offeringsPanel(config, fetcher, reveal(), session, same, "id.token.value");
+  const stale = await offeringsPanel(config, fetcher, reveal(), session, same, { ...fresh, issued: now() - 300 });
   expect(stale.status).toBe(403);
   expect(await stale.text()).toContain("Erneut anmelden");
+
+  // A login that just happened and is still refused, or left no storable ID token,
+  // explains the cause instead of offering the same login again.
+  const rejected = await offeringsPanel(config, fetcher, reveal(), session, same, fresh);
+  expect(rejected.status).toBe(403);
+  expect(await rejected.text()).toContain("<code>amr</code>");
+  for (const problem of ["oversized", "missing"] as const) {
+    const before = sent.length;
+    const unavailable = await offeringsPanel(config, fetcher, reveal(), session, same, { issued: now(), problem });
+    expect(unavailable.status).toBe(403);
+    const text = await unavailable.text();
+    expect(text).toContain("Eine weitere Anmeldung ändert daran nichts");
+    expect(text).not.toContain("/login?next=");
+    expect(sent).toHaveLength(before);
+  }
 });

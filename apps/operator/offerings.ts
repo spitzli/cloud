@@ -1,16 +1,20 @@
 // Offerings and instances in the operator panel. Core authorizes the staff
 // identity on every call; reveals need a reason the customer can read.
 import { date } from "../console/account-view.js";
-import type { ConsoleConfig, Fetch } from "../console/auth.js";
+import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
 import { escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
+/** Step-up evidence of the latest login, or why there is none. */
+export type StepUpState = { idToken?: string; issued: number; problem?: "missing" | "oversized" };
 type Revision = { revision: number; plan: string; approved: boolean; spec: Record<string, unknown> };
 type Offering = { id: string; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
   revision: number; slug: string; state: string; desiredGeneration: number; observedGeneration: number; progress?: string | null;
   address: string; createdAt: number;
+  /** false when the project no longer sits in a workspace of the organization. */
+  bound: boolean;
 };
 type Spec = { fields?: { id: string; secret?: boolean; operator?: string }[]; generated?: { id: string; operator?: string }[] };
 type Detail = Instance & {
@@ -88,6 +92,8 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
       <button type="submit">Angebot erstellen</button></form></section></div>`);
 }
 
+const unboundBadge = ' <span class="badge" data-state="paused">Zuordnung unterbrochen</span>';
+
 function instancesView(items: Instance[], next: string | undefined, offerings: Offering[], query: URLSearchParams): Response {
   const selected = (name: string, value: string) => query.get(name) === value ? " selected" : "";
   const filters = `<form method="get" action="/instances" class="actions">
@@ -95,7 +101,7 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
     <label>Angebot<select name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></label>
     ${query.get("organization") ? `<input type="hidden" name="organization" value="${e(query.get("organization") ?? "")}">` : ""}
     <button type="submit" class="secondary">Filtern</button></form>${query.get("organization") ? `<p>Gefiltert nach Organisation <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">Filter entfernen</a></p>` : ""}`;
-  const rows = items.map(item => `<tr><td><a href="/instances/${e(item.id)}">${e(item.slug)}</a></td><td><a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a></td><td>${e(item.offering)} · ${e(item.revision)}</td><td>${stateBadge(item.state)}</td><td>${e(item.progress ?? "–")}</td><td>${e(item.observedGeneration)}/${e(item.desiredGeneration)}</td></tr>`).join("");
+  const rows = items.map(item => `<tr><td><a href="/instances/${e(item.id)}">${e(item.slug)}</a></td><td><a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a></td><td>${e(item.offering)} · ${e(item.revision)}</td><td>${stateBadge(item.state)}${item.bound ? "" : unboundBadge}</td><td>${e(item.progress ?? "–")}</td><td>${e(item.observedGeneration)}/${e(item.desiredGeneration)}</td></tr>`).join("");
   const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">Weitere anzeigen</a></p>`; })() : "";
   return page("Instanzen", `<div class="wide-page">${nav()}<section>${filters}</section><section>${rows
     ? `<div class="table-scroll"><table><thead><tr><th scope="col">Kurzname</th><th scope="col">Organisation</th><th scope="col">Angebot · Revision</th><th scope="col">Status</th><th scope="col">Fortschritt</th><th scope="col">Generation</th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -107,17 +113,18 @@ function detailView(detail: Detail, session: Session): Response {
     ?? detail.spec.generated?.find(item => item.id === field)?.operator;
   const values = Object.entries(detail.values);
   const secrets = detail.secrets.map(secret => {
-    const allowed = operatorPolicy(secret.field) === "reveal_with_reason" && detail.state !== "deleted";
+    const allowed = operatorPolicy(secret.field) === "reveal_with_reason" && detail.state !== "deleted" && detail.bound;
     return `<div class="iam-row"><strong><code>${e(secret.field)}</code></strong> <span class="notice">${secret.origin === "generated" ? "Erzeugt" : "Vom Kunden gesetzt"} · Revision ${e(secret.revision)}${secret.revealed ? " · vom Kunden angezeigt" : ""}</span>${
       allowed ? `<details><summary>Mit Begründung anzeigen</summary><form method="post" action="/instances/${e(detail.id)}/secrets/${e(secret.field)}/reveal">${csrfField(session)}
         <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Geheimnis-Protokoll der Instanz.</p>
         <label for="reason-${e(secret.field)}">Begründung</label><textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
-        <button type="submit">Wert anzeigen</button></form></details>` : '<p class="notice">Die Feldrichtlinie erlaubt dem Betreiber keine Anzeige.</p>'}</div>`;
+        <button type="submit">Wert anzeigen</button></form></details>` : `<p class="notice">${detail.bound ? "Die Feldrichtlinie erlaubt dem Betreiber keine Anzeige." : "Anzeigen sind gesperrt, solange die Zuordnung unterbrochen ist."}</p>`}</div>`;
   }).join("");
   const events = detail.events.map(event => `<tr><td>${e(date(event.at))}</td><td><code>${e(event.field)}</code></td><td>${e(actions[event.action] ?? event.action)}</td><td>${
     event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
   return page(detail.slug, `<div class="wide-page">${nav()}
-    <section><h2>Status</h2><dl><dt>Status</dt><dd>${stateBadge(detail.state)}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
+    ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>Zuordnung unterbrochen.</strong> Das Projekt liegt nicht mehr in einem Arbeitsbereich dieser Organisation. Kunde, Runner und Anzeigen erreichen die Instanz nicht, bis die Zuordnung wiederhergestellt ist.</p></section>`}
+    <section><h2>Status</h2><dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
       <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
       <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
       <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.offeringName)} · Revision ${e(detail.revision)}</dd>
@@ -128,6 +135,21 @@ function detailView(detail: Detail, session: Session): Response {
     <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section></div>`,
   200, transitional(detail.state) ? { refresh: 10 } : {});
 }
+
+// A login that just happened and still has no usable evidence would only repeat:
+// explain the cause instead of offering another login.
+const STEP_UP_FRESH_SECONDS = 120;
+
+function stepUpUnavailable(instance: string, cause: string): Response {
+  return page("Anzeige nicht möglich", `<a href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Die Anmeldung kann die Anzeige nicht bestätigen.</strong> ${cause}</p>
+    <p>Eine weitere Anmeldung ändert daran nichts. Wende dich an die Verwaltung des Identitätsanbieters.</p></section>`, 403);
+}
+
+const stepUpCauses = {
+  missing: "Der Identitätsanbieter hat bei der Anmeldung kein ID-Token geliefert (Scope <code>openid</code> fehlt?).",
+  oversized: "Das ID-Token des Identitätsanbieters ist zu groß, um es als Bestätigung zu speichern (höchstens etwa 5,6 KB). Reduziere die Claims im ID-Token des Operator-Clients.",
+  rejected: "Core hat die frische Anmeldung nicht akzeptiert. Nötig sind ein ID-Token des Operator-Clients (<code>azp</code>) und ein zweiter Faktor (<code>amr</code>, etwa <code>mfa</code>). Prüfe die MFA-Einrichtung deines Staff-Kontos.",
+} as const;
 
 // Break-glass reveals need a fresh multi-factor login; its ID token is the evidence Core checks.
 function reauthenticate(instance: string): Response {
@@ -144,7 +166,7 @@ function revealedView(instance: string, field: string, value: string): Response 
 export async function offeringsPanel(
   config: ConsoleConfig, fetcher: Fetch, request: Request, session: Session,
   checkCsrf: (given: string, expected: string) => boolean,
-  stepUp?: string,
+  stepUp?: StepUpState,
 ): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").slice(1);
@@ -231,10 +253,11 @@ export async function offeringsPanel(
   if (parts.length === 5 && parts[0] === "instances" && ID.test(instance) && parts[2] === "secrets" && FIELD.test(field) && parts[4] === "reveal") {
     const reason = form.get("reason");
     if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);
-    if (!stepUp) return reauthenticate(instance);
-    const response = await core(`/instances/${instance}/secrets/${field}/reveal`, { reason }, { "x-spitzli-step-up": stepUp });
+    if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+    if (!stepUp?.idToken) return reauthenticate(instance);
+    const response = await core(`/instances/${instance}/secrets/${field}/reveal`, { reason }, { "x-spitzli-step-up": stepUp.idToken });
     if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
-      return reauthenticate(instance);
+      return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
     }
     if (!response.ok) return result(response.status, back);
     const revealed = await response.json() as { value?: unknown };

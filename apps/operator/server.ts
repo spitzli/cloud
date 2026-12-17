@@ -1,6 +1,9 @@
-import { authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "../console/auth.js";
+import {
+  authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, now, openCookie, openValue, random, sameSecret,
+  sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
+} from "../console/auth.js";
 import { copyScript, escaping as e, page, stylesheet } from "../console/view.js";
-import { isOfferingsPath, offeringsPanel } from "./offerings.js";
+import { isOfferingsPath, offeringsPanel, type StepUpState } from "./offerings.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
 import { identitySettings } from "./identity.js";
@@ -12,10 +15,12 @@ const SESSION = "__Host-spitzli-operator-session";
 /** ID token of the latest login; Core requires it for break-glass reveals. */
 const STEP_UP = "__Host-spitzli-operator-step-up";
 const STEP_UP_SECONDS = 600;
+/** ID tokens can exceed one cookie; two parts hold about 5.6 KB and keep the request headers well below 16 KB. */
+const STEP_UP_PARTS = 2;
 const NEXT = /^\/instances\/[1-9][0-9]{0,18}$/;
 
 type Login = { state: string; verifier: string; docs?: boolean; next?: string; expires: number };
-type StepUp = { idToken: string; expires: number };
+type StepUp = StepUpState & { expires: number };
 type Session = { accessToken: string; csrf: string; expires: number };
 type Configuration = { revision: number; settings: Record<string, unknown> };
 type Plugin = { revision: number; etag: string; title: string; fields: Field[]; configuration: Record<string, unknown> };
@@ -71,6 +76,31 @@ main:has(.identity-layout){width:min(1120px,calc(100% - 32px))}
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
+}
+
+/**
+ * The step-up state of a login, sealed once and split over STEP_UP_PARTS cookies.
+ * Without a storable ID token it records why, so the panel explains instead of
+ * sending staff into another login that cannot help.
+ */
+export function stepUpCookies(config: ConsoleConfig, idToken: string | undefined): string[] {
+  const issued = now(), expires = issued + STEP_UP_SECONDS;
+  let value = sealValue(config, STEP_UP, idToken ? { idToken, issued } : { issued, problem: "missing" }, expires);
+  if (value.length > COOKIE_VALUE_LIMIT * STEP_UP_PARTS) value = sealValue(config, STEP_UP, { issued, problem: "oversized" }, expires);
+  return Array.from({ length: STEP_UP_PARTS }, (_, index) => {
+    const part = value.slice(index * COOKIE_VALUE_LIMIT, (index + 1) * COOKIE_VALUE_LIMIT);
+    return part ? setCookie(`${STEP_UP}-${index}`, part, expires) : clearCookie(`${STEP_UP}-${index}`);
+  });
+}
+
+export function openStepUp(config: ConsoleConfig, request: Request): StepUpState | undefined {
+  const parts: string[] = [];
+  for (let index = 0; index < STEP_UP_PARTS; index++) {
+    const part = cookieValue(request, `${STEP_UP}-${index}`);
+    if (part === undefined) break;
+    parts.push(part);
+  }
+  return parts.length ? openValue<StepUp>(config, STEP_UP, parts.join(""), COOKIE_VALUE_LIMIT * STEP_UP_PARTS) : undefined;
 }
 
 function redirect(location: string, ...cookies: string[]): Response {
@@ -304,7 +334,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
       }
       if (isOfferingsPath(path)) {
         if (!session) return redirect("/");
-        return await offeringsPanel(config, fetcher, request, session, sameSecret, openCookie<StepUp>(config, request, STEP_UP)?.idToken);
+        return await offeringsPanel(config, fetcher, request, session, sameSecret, openStepUp(config, request));
       }
       if (request.method === "GET") {
         const asset = referenceAsset(path);
@@ -355,14 +385,9 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             return response;
           }
           const { idToken, ...session } = token;
-          let stepUp = clearCookie(STEP_UP);
-          try {
-            if (idToken) stepUp = sealCookie(config, STEP_UP, { idToken }, now() + STEP_UP_SECONDS);
-          } catch {
-            // An oversized ID token leaves reveals unavailable; the panel asks to sign in again.
-          }
           const next = login.docs ? "/docs" : login.next && NEXT.test(login.next) ? login.next : "/setup";
-          return redirect(next, clearCookie(LOGIN), sealCookie(config, SESSION, { ...session, csrf: random() }, token.expires), stepUp);
+          return redirect(next, clearCookie(LOGIN), sealCookie(config, SESSION, { ...session, csrf: random() }, token.expires),
+            ...stepUpCookies(config, idToken));
         }
         if (path === "/updates") {
           if (!session) return redirect("/");
@@ -403,7 +428,8 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
-        if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN), clearCookie(STEP_UP));
+        if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN),
+          ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${STEP_UP}-${index}`)));
         if (path === "/updates") {
           const target = form.get("target"), current = form.get("current"), approval = form.get("approval");
           if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||

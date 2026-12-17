@@ -126,29 +126,54 @@ export function sameSecret(left: string, right: string): boolean {
 
 const COOKIE_OPTIONS = "Path=/; Secure; HttpOnly; SameSite=Lax";
 
-export function sealCookie(
-  config: ConsoleConfig, name: string, data: Record<string, unknown>, expires: number,
+/** Largest sealed value one cookie carries. */
+export const COOKIE_VALUE_LIMIT = 3800;
+
+/** AES-GCM sealed, base64url value bound to `name`; callers pick the cookie layout. */
+export function sealValue(
+  config: Pick<ConsoleConfig, "key">, name: string, data: Record<string, unknown>, expires: number,
 ): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", config.key, iv);
   cipher.setAAD(Buffer.from(name));
-  const value = Buffer.concat([iv, cipher.update(JSON.stringify({ ...data, expires })), cipher.final(), cipher.getAuthTag()]).toString("base64url");
-  if (value.length > 3800) throw new Error("Console session exceeds the cookie size limit");
+  return Buffer.concat([iv, cipher.update(JSON.stringify({ ...data, expires })), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+}
+
+export function setCookie(name: string, value: string, expires: number): string {
   return `${name}=${value}; ${COOKIE_OPTIONS}; Max-Age=${Math.max(0, expires - now())}`;
+}
+
+export function sealCookie(
+  config: ConsoleConfig, name: string, data: Record<string, unknown>, expires: number,
+): string {
+  const value = sealValue(config, name, data, expires);
+  if (value.length > COOKIE_VALUE_LIMIT) throw new Error("Console session exceeds the cookie size limit");
+  return setCookie(name, value, expires);
 }
 
 export function clearCookie(name: string): string {
   return `${name}=; ${COOKIE_OPTIONS}; Max-Age=0`;
 }
 
+/** The raw value of exactly one cookie called `name`. */
+export function cookieValue(request: Request, name: string): string | undefined {
+  const field = request.headers.get("cookie")?.split(";").map((entry) => entry.trim())
+    .filter((entry) => entry.startsWith(`${name}=`));
+  return field?.length === 1 ? field[0]!.slice(name.length + 1) : undefined;
+}
+
 export function openCookie<T extends { expires: number }>(
   config: ConsoleConfig, request: Request, name: string,
 ): T | undefined {
-  const field = request.headers.get("cookie")?.split(";").map((entry) => entry.trim())
-    .filter((entry) => entry.startsWith(`${name}=`));
-  if (field?.length !== 1) return;
-  const raw = field[0]!.slice(name.length + 1);
-  if (!/^[A-Za-z0-9_-]{38,3800}$/.test(raw)) return;
+  const raw = cookieValue(request, name);
+  return raw === undefined ? undefined : openValue<T>(config, name, raw);
+}
+
+/** Open a value of [`sealValue`]; `limit` allows values spread over several cookies. */
+export function openValue<T extends { expires: number }>(
+  config: Pick<ConsoleConfig, "key">, name: string, raw: string, limit = COOKIE_VALUE_LIMIT,
+): T | undefined {
+  if (raw.length > limit || !/^[A-Za-z0-9_-]{38,}$/.test(raw)) return;
   try {
     const value = Buffer.from(raw, "base64url");
     const decipher = createDecipheriv("aes-256-gcm", config.key, value.subarray(0, 12));
@@ -221,9 +246,10 @@ export function authorizationCode(
       const token = await response.json() as { access_token?: string; token_type?: string; expires_in?: number; id_token?: unknown };
       if (!token.access_token || !/^[!-~]{1,12288}$/.test(token.access_token) || token.token_type?.toLowerCase() !== "bearer" ||
           typeof token.expires_in !== "number" || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) return;
-      // The ID token is kept only as step-up evidence; Core verifies it.
+      // The ID token is kept only as step-up evidence; Core verifies it and
+      // accepts at most 12288 characters. Callers handle tokens they cannot store.
       const idToken = keepIdToken && typeof token.id_token === "string" && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token.id_token)
-        && token.id_token.length <= 2600 ? token.id_token : undefined;
+        && token.id_token.length <= 12288 ? token.id_token : undefined;
       return { accessToken: token.access_token, expires: now() + Math.min(token.expires_in, 3600), ...(idToken ? { idToken } : {}) };
     },
   };
