@@ -44,6 +44,10 @@ test-instances: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts instances
 
+test-instance-worker: plugin-sources
+    cargo build --locked -p server
+    bun tools/sandbox.ts instance-worker
+
 test-rollout previous="": plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts rollout {{quote(previous)}}
