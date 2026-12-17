@@ -1,0 +1,198 @@
+[
+  {
+    "repository": "https://github.com/anthropics/buffa",
+    "revision": "fe5635fb63c9acf1b3ac017246bd4d51df5d5ce1",
+    "packages": {
+      "buffa-descriptor": "0.9.1"
+    },
+    "files": [
+      "buffa/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/cedar-policy/cedar",
+    "revision": "5f9f92e9af79bb0314ca290a832348c30879cd86",
+    "packages": {
+      "cedar-policy": "4.15.0",
+      "cedar-policy-core": "4.15.0",
+      "cedar-policy-formatter": "4.15.0"
+    },
+    "files": [
+      "cedar/LICENSE",
+      "cedar/NOTICE"
+    ]
+  },
+  {
+    "repository": "https://github.com/Stranger6667/jsonschema",
+    "revision": "d59ab79cb6eab73bb2d3caa6d1b4e538ca81567f",
+    "packages": {
+      "jsonschema-regex": "0.59.0",
+      "jsonschema-value": "0.59.0"
+    },
+    "files": [
+      "jsonschema/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/open-telemetry/opentelemetry-rust",
+    "revision": "372ebbc74d4dba71bb9820732f57f7316b4e7a1e",
+    "packages": {
+      "opentelemetry": "0.33.1",
+      "opentelemetry-http": "0.33.1",
+      "opentelemetry-otlp": "0.33.1",
+      "opentelemetry-proto": "0.33.1",
+      "opentelemetry_sdk": "0.33.1"
+    },
+    "files": [
+      "opentelemetry-rust/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/influxdata/pbjson",
+    "revision": "48ee5989564e0ace82ad71b87736d3d1b2e0e1cd",
+    "packages": {
+      "pbjson": "0.9.0",
+      "pbjson-build": "0.9.0"
+    },
+    "files": [
+      "pbjson/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/stepancheg/rust-protoc-bin-vendored",
+    "revision": "d7cc7356ead5b0efd14c415103406b2221a3f8fb",
+    "packages": {
+      "protoc-bin-vendored": "3.3.0",
+      "protoc-bin-vendored-linux-aarch_64": "3.3.0",
+      "protoc-bin-vendored-linux-ppcle_64": "3.3.0",
+      "protoc-bin-vendored-linux-s390_64": "3.3.0",
+      "protoc-bin-vendored-linux-x86_32": "3.3.0",
+      "protoc-bin-vendored-linux-x86_64": "3.3.0",
+      "protoc-bin-vendored-macos-aarch_64": "3.3.0",
+      "protoc-bin-vendored-macos-x86_64": "3.3.0",
+      "protoc-bin-vendored-win32": "3.3.0"
+    },
+    "files": [
+      "rust-protoc-bin-vendored/LICENSE.txt"
+    ]
+  },
+  {
+    "repository": "https://github.com/grpc/grpc-rust",
+    "revision": "4c0f455c264fe2ec9f9ab5d0cc7fd2824d5daf70",
+    "packages": {
+      "tonic-prost": "0.14.9",
+      "tonic-prost-build": "0.14.9"
+    },
+    "files": [
+      "grpc-rust/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/Nugine/simd",
+    "revision": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "packages": {
+      "uuid-simd": "0.8.0",
+      "vsimd": "0.8.0"
+    },
+    "files": [
+      "simd/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/rusticata/asn1-rs",
+    "revision": "a20e5f7319c896737ad0f2557037817b91ad854f",
+    "packages": {
+      "asn1-rs-impl": "0.2.0"
+    },
+    "files": [
+      "asn1-rs-a20e5f73/LICENSE-APACHE",
+      "asn1-rs-a20e5f73/LICENSE-MIT"
+    ]
+  },
+  {
+    "repository": "https://github.com/NobodyXu/awaitable",
+    "revision": "637d6b1bffdae213d2132f4554d95e98be4d5318",
+    "packages": {
+      "awaitable-error": "0.1.0"
+    },
+    "files": [
+      "awaitable-637d6b1b/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/llogiq/bytecount",
+    "revision": "f06647f90a45ab302d9423dbe85019d595abf8c2",
+    "packages": {
+      "bytecount": "0.6.9"
+    },
+    "files": [
+      "bytecount-f06647f9/LICENSE.Apache2",
+      "bytecount-f06647f9/LICENSE.MIT"
+    ]
+  },
+  {
+    "repository": "https://github.com/fast/fastpool",
+    "revision": "962313df2799662bead41de113d12bc74f1167f4",
+    "packages": {
+      "fastpool": "1.1.2"
+    },
+    "files": [
+      "fastpool-962313df/LICENSE",
+      "fastpool-962313df/licenserc.toml"
+    ]
+  },
+  {
+    "repository": "https://github.com/kube-rs/kube",
+    "revision": "20caef3af5f000eeaa4837d7e91486f1fbaeca84",
+    "packages": {
+      "kube": "4.2.1",
+      "kube-client": "4.2.1",
+      "kube-core": "4.2.1"
+    },
+    "files": [
+      "kube-20caef3a/LICENSE"
+    ]
+  },
+  {
+    "repository": "https://github.com/rust-bakery/cookie-factory",
+    "revision": "d36b805dbd7dd65f2df947235c5bcc573afe2c76",
+    "packages": {
+      "cookie-factory": "0.3.3"
+    },
+    "files": [
+      "cookie-factory-d36b805d/MIT.txt"
+    ]
+  },
+  {
+    "repository": "https://github.com/RustCrypto/formats",
+    "revision": "5821a21553509dbd03eae593b0a1fad4e2083d4e",
+    "packages": {
+      "cms": "0.2.3"
+    },
+    "files": [
+      "cms-5821a215/upstream-README.md",
+      "cms-5821a215/LICENSE-APACHE"
+    ]
+  },
+  {
+    "repository": "https://github.com/ancwrd1/p12-keystore",
+    "revision": "a9505f993d3ada0c3be3c03eba8c3cce2f2490f5",
+    "packages": {
+      "p12-keystore": "0.2.1"
+    },
+    "files": [
+      "p12-keystore-a9505f99/upstream-README.md",
+      "p12-keystore-a9505f99/LICENSE-APACHE"
+    ]
+  },
+  {
+    "repository": "https://github.com/openssh-rust/openssh-sftp-protocol",
+    "revision": "36be7e66e2ec45576fc0f0729310800f1d8019a4",
+    "packages": {
+      "openssh-sftp-protocol-error": "0.1.1"
+    },
+    "files": [
+      "openssh-sftp-protocol-error-36be7e66/LICENSE"
+    ]
+  }
+]

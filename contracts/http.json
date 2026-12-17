@@ -1,0 +1,47 @@
+{
+  "type": "google.api.Service",
+  "config_version": 3,
+  "http": {
+    "rules": [
+      {
+        "selector": "spitzli.cloud.v1.Apps.CreateApp",
+        "post": "/v1/projects/{project.value}/apps",
+        "body": "*"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.GetApp",
+        "get": "/v1/projects/{project.value}/apps/{app.value}"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.ListApps",
+        "get": "/v1/projects/{project.value}/apps"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.UpdateApp",
+        "put": "/v1/projects/{project.value}/apps/{app.value}",
+        "body": "*"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.DeleteApp",
+        "delete": "/v1/projects/{project.value}/apps/{app.value}"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.QueueAppBuild",
+        "post": "/v1/projects/{project.value}/apps/{app.value}/builds",
+        "body": "*"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Apps.GetAppBuild",
+        "get": "/v1/projects/{project.value}/apps/{app.value}/builds/{build.value}"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Operations.GetOperation",
+        "get": "/v1/projects/{project.value}/operations/{operation.value}"
+      },
+      {
+        "selector": "spitzli.cloud.v1.Operations.ListEvents",
+        "get": "/v1/projects/{project.value}/operations/{operation.value}/events"
+      }
+    ]
+  }
+}

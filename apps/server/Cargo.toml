@@ -1,0 +1,98 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[lints]
+workspace = true
+
+[features]
+default = ["fixture", "postgres", "runtime-adapters"]
+runtime-adapters = ["app-domains", "dragonfly", "rabbitmq", "zitadel"]
+dragonfly = ["dep:dragonfly-cache-provider"]
+rabbitmq = ["dep:rabbitmq-queue-provider"]
+zitadel = ["dep:zitadel-identity-provider"]
+kubernetes = ["dep:kubernetes-provider"]
+app-domains = ["dep:spitzli-app-domains"]
+postgres = ["dep:spitzli-postgres"]
+fixture = ["dep:spitzli-fixture-provider"]
+file-storage = ["spitzli-file-storage/prototype", "dep:opendal-file-provider", "dep:percent-encoding"]
+
+[dependencies]
+spitzli-app-domains = { path = "../../.plugin-sources/app-domains", optional = true }
+spitzli-file-storage.workspace = true
+opendal-file-provider = { path = "../../providers/opendal", optional = true }
+percent-encoding = { version = "2", optional = true }
+anyhow.workspace = true
+async-stream.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+buffa = { version = "=0.9.1", features = ["json"] }
+connectrpc = { version = "=0.9.1", default-features = false, features = ["axum", "json"] }
+futures-util.workspace = true
+iam.workspace = true
+kubernetes-provider = { path = "../../.plugin-sources/kubernetes", optional = true }
+jsonwebtoken = { workspace = true, features = ["use_pem"] }
+jsonschema.workspace = true
+prost.workspace = true
+prost-reflect.workspace = true
+prost-types.workspace = true
+provider.workspace = true
+rabbitmq-queue-provider = { path = "../../.plugin-sources/rabbitmq", optional = true }
+reqwest.workspace = true
+cache.workspace = true
+spitzli-memory-cache = { path = "../../providers/memory-cache" }
+spitzli-fixture-provider = { path = "../../providers/fixture", optional = true }
+dragonfly-cache-provider = { path = "../../providers/dragonfly", optional = true }
+spitzli-domain.workspace = true
+spitzli-storage.workspace = true
+spitzli-postgres = { path = "../../providers/postgres", optional = true }
+rustls.workspace = true
+rustix = { version = "1", features = ["fs", "process"] }
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+semver = "1"
+sha2.workspace = true
+subtle.workspace = true
+yaml_serde.workspace = true
+thiserror.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["process", "io-util", "fs"] }
+tokio-stream.workspace = true
+tonic.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "rt-tokio", "experimental_trace_batch_span_processor_with_async_runtime"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-rustls", "trace"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
+base64.workspace = true
+getrandom.workspace = true
+hex = "0.4"
+http-body = "1"
+hmac = "0.12"
+url = { workspace = true, features = ["serde"] }
+wire.workspace = true
+zitadel-identity-provider = { path = "../../.plugin-sources/zitadel", optional = true }
+lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "rustls-native-certs"] }
+ring = "0.17"
+plugin-server = { version = "0.1.0", path = "../../crates/plugin-server" }
+bcrypt.workspace = true
+
+[build-dependencies]
+connectrpc-build = "=0.9.0"
+wire.workspace = true
+
+[dev-dependencies]
+spitzli-file-storage = { workspace = true, features = ["fixture"] }
+spitzli-postgres = { path = "../../providers/postgres", features = ["test-support"] }
+tokio-postgres.workspace = true
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+required-features = ["postgres"]

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "plugins": {
+    "app-domains": {
+      "repository": "https://github.com/cloud-plugin/app-domains.git",
+      "commit": "e1440360cf848560ad17423589b496000fce4642"
+    },
+    "buildkit": {
+      "repository": "https://github.com/cloud-plugin/buildkit.git",
+      "commit": "1b740ffb64c924756f0549ff5eaf0fabab74675f",
+      "crate": "provider"
+    },
+    "docker": {
+      "repository": "https://github.com/cloud-plugin/docker.git",
+      "commit": "cf3e44fad21baad18498515105f2d537c4f49cad",
+      "crate": "provider",
+      "library": { "module": "docker", "type": "Docker", "modules": ["engine"] }
+    },
+    "kubernetes": {
+      "repository": "https://github.com/cloud-plugin/kubernetes.git",
+      "commit": "9b7a1e809e474d166cf6b6b4c574d2311c18d6e5",
+      "crate": "provider",
+      "library": { "module": "kubernetes", "type": "Kubernetes", "modules": [] }
+    },
+    "rabbitmq": {
+      "repository": "https://github.com/cloud-plugin/rabbitmq.git",
+      "commit": "8a2ab5ab0bcad09adfa252df53398d6c675a7194",
+      "crate": "provider"
+    },
+    "zitadel": {
+      "repository": "https://github.com/cloud-plugin/zitadel.git",
+      "commit": "469f6efd385cb73f240501b1ce9bbda849f438a0",
+      "crate": "provider"
+    }
+  }
+}

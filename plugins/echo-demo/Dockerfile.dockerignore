@@ -1,9 +1,0 @@
-*
-!Cargo.toml
-!Cargo.lock
-!rust-toolchain.toml
-!clippy.toml
-!crates/
-!proto/
-!plugins/echo-demo/
-**/target/

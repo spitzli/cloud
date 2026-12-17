@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package spitzli.provider.cluster.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+}
+
+message ClusterRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+}
+
+message ClusterRegistration {
+  string external_id = 1;
+}
+
+message FleetObservation {
+  string git_repo = 1;
+  string revision = 2;
+}
+
+// Reconcile a managed registration and a deployment profile for one installation.
+service Clusters {
+  // Check access to the configured Rancher and Fleet APIs.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Reserve or find the installation's Rancher import record.
+  rpc EnsureRegistration(ClusterRequest) returns (ClusterRegistration);
+  // Apply the configured Fleet profile only to the registered installation target.
+  rpc EnsureFleet(ClusterRequest) returns (FleetObservation);
+}

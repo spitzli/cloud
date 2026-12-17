@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package spitzli.provider.bucket.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+  // Features the operator enabled: "buckets", "credentials", "cors",
+  // "lifecycle". RPCs of disabled features fail with FAILED_PRECONDITION.
+  repeated string features = 3;
+}
+
+message BucketRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Short bucket name within the installation, a DNS label.
+  string name = 3;
+}
+
+message Bucket {
+  // Provider-side bucket name, <prefix><installation>-<name>.
+  string bucket = 1;
+  string name = 2;
+  // S3 endpoint of the bucket's jurisdiction or region.
+  string endpoint = 3;
+  // Region or jurisdiction, for example "eu".
+  string location = 4;
+}
+
+message BucketList {
+  repeated Bucket buckets = 1;
+}
+
+message CredentialRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Bucket the credential is limited to.
+  string name = 3;
+  bool read_only = 4;
+}
+
+message Credential {
+  string credential_id = 1;
+  string access_key_id = 2;
+  // Returned only when the credential is created. Secret.
+  string secret_access_key = 3;
+}
+
+message CredentialRemoval {
+  bool removed = 1;
+}
+
+message CorsRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  string name = 3;
+  repeated string allowed_origins = 4;
+  repeated string allowed_methods = 5;
+}
+
+message LifecycleRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  string name = 3;
+  // Delete objects older than this many days; 0 removes the rule.
+  uint32 expire_after_days = 4;
+  // Optional key prefix the rule applies to.
+  string prefix = 5;
+}
+
+// Reconcile object storage buckets of installations in one operator-configured
+// account and location. Every RPC acts only on buckets carrying this provider
+// installation's ownership markers.
+service Buckets {
+  // Check access and list enabled features.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Ensure a bucket for the installation (feature "buckets").
+  rpc EnsureBucket(BucketRequest) returns (Bucket);
+  // List the installation's buckets (feature "buckets").
+  rpc ListBuckets(BucketRequest) returns (BucketList);
+  // Empty and delete a bucket of the installation. Repeat until it is absent
+  // (feature "buckets").
+  rpc DeleteBucket(BucketRequest) returns (BucketList);
+  // Create an S3 credential limited to one bucket (feature "credentials").
+  rpc CreateCredential(CredentialRequest) returns (Credential);
+  // Revoke a credential created for the installation (feature "credentials").
+  rpc RevokeCredential(CredentialRequest) returns (CredentialRemoval);
+  // Replace the bucket's CORS rules (feature "cors").
+  rpc SetCors(CorsRequest) returns (Bucket);
+  // Set an expiry rule (feature "lifecycle").
+  rpc SetLifecycle(LifecycleRequest) returns (Bucket);
+}

@@ -1,0 +1,18 @@
+[package]
+name = "spitzli-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+
+[lints]
+workspace = true
+
+[dependencies]
+wire.workspace = true
+provider.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+url.workspace = true
+

@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+// Shared request correlation and pagination types for providers and plugins.
+package spitzli.provider.common.v1;
+
+// Correlation supplied by Core. It is not an identity or an authorization
+// grant and must not be forwarded as an upstream credential.
+message RequestContext {
+  // Core-issued request identifier for logs and audit correlation.
+  string request_id = 1;
+}
+
+// Request a bounded page from a provider's result set.
+message PageRequest {
+  // Opaque token from the previous page. Leave empty for the first page.
+  string cursor = 1;
+  // Maximum requested items, subject to the provider's page limit.
+  uint32 limit = 2;
+}

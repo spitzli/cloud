@@ -1,0 +1,322 @@
+syntax = "proto3";
+
+package spitzli.iam.v1;
+
+// IAM manages policies with an account credential. Product and delegated
+// credentials have a separate audience and cannot administer policies.
+service Iam {
+  // Reads the resource's direct policy.
+  rpc GetIamPolicy(GetIamPolicyRequest) returns (Policy);
+  // Replaces the direct policy if its ETag still matches.
+  rpc SetIamPolicy(SetIamPolicyRequest) returns (Policy);
+  // Lists account projects visible through IAM policy bindings.
+  rpc ListIamProjects(ListIamProjectsRequest) returns (ProjectPage);
+  // Shows policies on ancestors the caller can administer.
+  rpc ListInheritedIamPolicies(ListInheritedIamPoliciesRequest) returns (InheritedPolicies);
+  // Lists roles grantable on the resource and permissions eligible for Deny.
+  rpc QueryGrantableRoles(QueryGrantableRolesRequest) returns (GrantableRoles);
+  // Tests the current account's effective permissions on a project.
+  rpc TestIamPermissions(TestIamPermissionsRequest) returns (TestIamPermissionsResponse);
+  // Explains the current account's effective permissions on a project.
+  rpc ExplainIamAccess(ExplainIamAccessRequest) returns (ExplainIamAccessResponse);
+  // Lists custom roles defined on the resource.
+  rpc ListCustomRoles(ListCustomRolesRequest) returns (CustomRoles);
+  // Creates a role in the target resource scope.
+  rpc CreateCustomRole(CreateCustomRoleRequest) returns (CustomRole);
+  // Revises or disables a role using its expected revision.
+  rpc UpdateCustomRole(UpdateCustomRoleRequest) returns (CustomRole);
+  // Lists groups administered by an organization owner.
+  rpc ListGroups(ListGroupsRequest) returns (GroupPage);
+  // Creates a group in an organization.
+  rpc CreateGroup(CreateGroupRequest) returns (Group);
+  // Replaces a group's members if its ETag still matches.
+  rpc SetGroupMembers(SetGroupMembersRequest) returns (Group);
+  // Reads a project's authorization tags and ETag.
+  rpc GetProjectTags(GetProjectTagsRequest) returns (ProjectTags);
+  // Replaces authorization tags if their ETag still matches.
+  rpc SetProjectTags(SetProjectTagsRequest) returns (ProjectTags);
+  // Adds or revokes the project's read-only impersonation grant.
+  rpc SetServiceAccountImpersonator(SetServiceAccountImpersonatorRequest) returns (SetServiceAccountImpersonatorResponse);
+  // Issues a short-lived access credential from a live impersonation grant.
+  rpc GenerateServiceAccountAccessToken(GenerateServiceAccountAccessTokenRequest) returns (ServiceAccountAccessToken);
+  // Lists apps using an impersonated access credential, not an account token.
+  rpc ListServiceAccountApps(ListServiceAccountAppsRequest) returns (ServiceAccountAppPage);
+  // Sets or revokes the owner's grant of bounded project policy administration.
+  rpc SetProjectPolicyDelegate(SetProjectPolicyDelegateRequest) returns (ProjectPolicyDelegate);
+  // Reads only the bindings this delegate can manage and the current ETag.
+  rpc GetDelegatedProjectPolicy(GetDelegatedProjectPolicyRequest) returns (Policy);
+  // Adds or removes one of the delegate's own permitted project bindings.
+  rpc ChangeDelegatedProjectBinding(ChangeDelegatedProjectBindingRequest) returns (Policy);
+
+
+}
+
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  SCOPE_ORGANIZATION = 1;
+  SCOPE_WORKSPACE = 2;
+  SCOPE_PROJECT = 3;
+}
+
+enum PolicyEffect {
+  POLICY_EFFECT_UNSPECIFIED = 0;
+  POLICY_EFFECT_ALLOW = 1;
+  POLICY_EFFECT_DENY = 2;
+}
+
+enum PermissionReason {
+  PERMISSION_REASON_UNSPECIFIED = 0;
+  PERMISSION_REASON_ALLOWED = 1;
+  PERMISSION_REASON_DENY_POLICY = 2;
+  PERMISSION_REASON_NO_GRANT = 3;
+  PERMISSION_REASON_UNSUPPORTED_PERMISSION = 4;
+}
+
+message Resource {
+  Scope scope = 1;
+  string id = 2;
+}
+
+message Tag {
+  string key = 1;
+  string value = 2;
+}
+
+message Binding {
+  string principal = 1;
+  string grant = 2;
+  optional int64 expires_at = 3;
+  Tag tag = 4;
+}
+
+message Policy {
+  string etag = 1;
+  repeated Binding bindings = 2;
+}
+
+message GetIamPolicyRequest {
+  Resource resource = 1;
+  PolicyEffect effect = 2;
+}
+
+message SetIamPolicyRequest {
+  Resource resource = 1;
+  PolicyEffect effect = 2;
+  Policy policy = 3;
+}
+
+message ListIamProjectsRequest {
+  string after = 1;
+}
+
+message Project {
+  string id = 1;
+  optional string name = 2;
+  string icon = 3;
+}
+
+message ProjectPage {
+  repeated Project items = 1;
+  optional string next_cursor = 2;
+}
+
+message ListInheritedIamPoliciesRequest {
+  Resource resource = 1;
+}
+
+message InheritedPolicy {
+  Resource resource = 1;
+  PolicyEffect effect = 2;
+  Policy policy = 3;
+}
+
+message InheritedPolicies {
+  repeated InheritedPolicy items = 1;
+}
+
+message QueryGrantableRolesRequest {
+  Resource resource = 1;
+}
+
+message GrantableRole {
+  string id = 1;
+  string title = 2;
+  repeated string permissions = 3;
+}
+
+message GrantableRoles {
+  repeated GrantableRole roles = 1;
+  // Permissions that can be used in a Deny policy on this resource.
+  repeated string permissions = 2;
+  // Permissions selectable when defining a custom role in this scope.
+  repeated string grantable_permissions = 3;
+}
+
+message TestIamPermissionsRequest {
+  string project = 1;
+  repeated string permissions = 2;
+}
+
+message TestIamPermissionsResponse {
+  repeated string permissions = 1;
+}
+
+message ExplainIamAccessRequest {
+  string project = 1;
+  repeated string permissions = 2;
+}
+
+message PermissionDecision {
+  string permission = 1;
+  bool allowed = 2;
+  PermissionReason reason = 3;
+}
+
+message ExplainIamAccessResponse {
+  repeated PermissionDecision decisions = 1;
+}
+
+message ListCustomRolesRequest {
+  Resource resource = 1;
+}
+
+message CustomRole {
+  string id = 1;
+  string title = 2;
+  repeated string permissions = 3;
+  int64 revision = 4;
+  bool disabled = 5;
+}
+
+message CustomRoles {
+  repeated CustomRole items = 1;
+}
+
+message CreateCustomRoleRequest {
+  Resource resource = 1;
+  string title = 2;
+  repeated string permissions = 3;
+}
+
+message UpdateCustomRoleRequest {
+  Resource resource = 1;
+  CustomRole role = 2;
+}
+
+message ListGroupsRequest {
+  string organization = 1;
+  string after = 2;
+}
+
+message Group {
+  string id = 1;
+  string name = 2;
+  string etag = 3;
+  repeated string members = 4;
+}
+
+message GroupPage {
+  repeated Group items = 1;
+  optional string next_cursor = 2;
+}
+
+message CreateGroupRequest {
+  string organization = 1;
+  string name = 2;
+}
+
+message SetGroupMembersRequest {
+  string organization = 1;
+  string group = 2;
+  string etag = 3;
+  repeated string members = 4;
+}
+
+message ProjectTags {
+  string etag = 1;
+  map<string, string> tags = 2;
+}
+
+message GetProjectTagsRequest {
+  string project = 1;
+}
+
+message SetProjectTagsRequest {
+  string project = 1;
+  ProjectTags tags = 2;
+}
+
+message ServiceAccountProject {
+  string workspace = 1;
+  string service_account = 2;
+  string project = 3;
+}
+
+message SetServiceAccountImpersonatorRequest {
+  ServiceAccountProject target = 1;
+  string principal = 2;
+  int64 expires_at = 3;
+  bool enabled = 4;
+}
+
+message SetServiceAccountImpersonatorResponse {
+  int64 revision = 1;
+}
+
+message GenerateServiceAccountAccessTokenRequest {
+  ServiceAccountProject target = 1;
+  string audience = 2;
+  repeated string scopes = 3;
+}
+
+message ServiceAccountAccessToken {
+  string access_token = 1;
+  string token_type = 2;
+  int64 expires_in = 3;
+  string project = 4;
+  string audience = 5;
+  repeated string scopes = 6;
+}
+
+message ListServiceAccountAppsRequest {
+  string project = 1;
+  string after = 2;
+}
+
+message ServiceAccountApp {
+  string id = 1;
+  string name = 2;
+  string image = 3;
+  uint64 generation = 4;
+  string state = 5;
+}
+
+message ServiceAccountAppPage {
+  repeated ServiceAccountApp items = 1;
+  optional string next_cursor = 2;
+}
+
+message SetProjectPolicyDelegateRequest {
+  string project = 1;
+  string principal = 2;
+  optional int64 expires_at = 3;
+}
+
+message ProjectPolicyDelegate {
+  string project = 1;
+  string principal = 2;
+  optional int64 expires_at = 3;
+}
+
+message GetDelegatedProjectPolicyRequest {
+  string project = 1;
+}
+
+message ChangeDelegatedProjectBindingRequest {
+  string project = 1;
+  string principal = 2;
+  string role = 3;
+  optional int64 expires_at = 4;
+  bool remove = 5;
+  string etag = 6;
+}

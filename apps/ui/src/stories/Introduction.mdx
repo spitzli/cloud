@@ -1,0 +1,68 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Start here" />
+
+# Spitzli Design
+
+Explore the [Figma design system](https://www.figma.com/design/GBiXN0rk1It0NaPjceemen/Spitzli-Cloud?node-id=3-4) in Svelte 5. Open **Foundations** for the paired color palettes and type scale. Open **Controls** to try buttons, fields, navigation tabs, deployment statuses and avatars. Switch themes in the toolbar.
+
+## Explore a workspace
+
+Open **Workspace / Overview** to switch workspaces and inspect usage and build alerts.
+Choose **View all 6** to search and sort projects. Press **Ctrl+K** or **⌘K** to find
+a page or project. The demo uses local data and resets when you reload it.
+
+## Use the components
+
+Import the stylesheet once in your app layout. Set the `dark` class on the document root for dark mode.
+
+```svelte
+<script lang="ts">
+	import '@spitzli/ui/design.css';
+	import { Button, Field, StatusBadge } from '@spitzli/ui';
+
+	let name = $state('');
+</script>
+
+<Field label="Project name" bind:value={name} />
+<Button disabled={!name.trim()}>Deploy</Button>
+<StatusBadge status="live" />
+```
+
+## Start locally
+
+From the repository root:
+
+```sh
+bun install --frozen-lockfile
+bun run ui:storybook
+```
+
+Storybook runs on `http://127.0.0.1:6006`. Select **Stories / Foundation** to inspect controls,
+keyboard interaction, disabled states, dark mode and accessibility.
+
+## Reuse first
+
+The seed button comes from **shadcn-svelte**, whose interactive primitives build on **Bits UI**.
+Use its registry for additional components. Tailwind tokens live in `src/routes/layout.css`
+and are shared by SvelteKit and Storybook. The workbench uses the established Spitzli palette and Stack Sans fonts.
+Select **Light** or **Dark** in the toolbar to switch the entire canvas to that theme.
+
+## Agent workflow
+
+The repository includes official Storybook skills for component discovery, story authoring,
+tests and UI review. Run commands from `apps/ui`:
+
+```sh
+bunx --bun --no-install storybook tools docs list
+bunx --bun --no-install storybook tools test run
+```
+
+The local MCP endpoint is `http://127.0.0.1:6006/mcp` while Storybook is running.
+The hosted site publishes component documentation and story metadata. It does not expose a dev server.
+
+## Quality gates
+
+Type checking, ESLint, Prettier, Chromium interaction tests and axe accessibility checks run in CI.
+The fixture proves the integration. Future components need their own meaningful stories and assertions.
+Use synthetic fixtures only: stories and source documentation on this site are public.

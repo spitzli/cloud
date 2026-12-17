@@ -1,0 +1,12 @@
+{
+  "Apps.CreateApp": ["apps", "create"],
+  "Apps.GetApp": ["apps", "get"],
+  "Apps.ListApps": ["apps", "list"],
+  "Apps.UpdateApp": ["apps", "update"],
+  "Apps.DeleteApp": ["apps", "delete"],
+  "Apps.QueueAppBuild": ["builds", "queue"],
+  "Apps.GetAppBuild": ["builds", "get"],
+  "Operations.GetOperation": ["operations", "get"],
+  "Operations.ListEvents": ["operations", "events"],
+  "Operations.WatchEvents": ["operations", "watch"]
+}

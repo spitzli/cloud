@@ -4,140 +4,175 @@
 
 <p align="center">
   <a href="https://spitzli.cloud">Website</a> ·
-  <a href="https://console.spitzli.cloud">Console</a> ·
   <a href="https://docs.spitzli.cloud">Documentation</a> ·
-  <a href="https://registry.spitzli.cloud">Plugin registry</a>
+  <a href="https://github.com/cloud-plugin">Plugins</a> ·
+  <a href="https://github.com/spitzli/cloud/issues">Issues</a> ·
+  <a href="docs/development.md">Developer guide</a>
+</p>
+
+<p align="center">
+  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-orange" />
+  <img alt="Core: AGPL-3.0" src="https://img.shields.io/badge/core-AGPL--3.0-blue" />
+  <img alt="SDKs and contracts: Apache-2.0" src="https://img.shields.io/badge/SDKs%20%26%20contracts-Apache--2.0-green" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.98-b7410e?logo=rust" />
+  <img alt="Plugins" src="https://img.shields.io/badge/plugins-cloud--plugin-7c3aed" />
 </p>
 
 # Spitzli Cloud
 
-Manage applications, databases and team access from one workspace. Spitzli Cloud combines a
-Rust control plane, a React Console and product plugins that connect the services you choose.
-Bring your own provider credentials; keep your projects and permissions in one place.
+**The open-source, self-hosted cloud you build out of plugins.**
 
-**Early access.** This is the active platform repository. Features are enabled deliberately per
-workspace; code in this repository does not mean a product is publicly available. Preview
-environments and billing are not released. Arbitrary public customer builds remain behind a
-separate isolation and security qualification gate.
+Spitzli Cloud is a control plane written in Rust. It gives you what you
+know from Vercel or Railway: workspaces, projects, deployments, domains,
+team access and an API for all of it. It runs on infrastructure you
+control. Hosting, identity, DNS, VMs, storage and queues are all
+**plugins**. Swap Kubernetes for Docker or Hetzner for another cloud
+without touching the Core.
 
-![Spitzli Cloud Console showing workspace branding and member management](docs/images/repository/console-workspace.png)
+> [!WARNING]
+> **Spitzli Cloud is in active development.** APIs, contracts and
+> database migrations still change. Don't run production workloads on
+> it yet. Feedback, issues and plugin ideas are very welcome.
 
-*Actual Console components, captured with synthetic demo data. No customer data or credentials
-are shown. The workspace-icon controls are part of this branch; see the
-[qualification record](docs/verification/2026-11-04-workspace-icons.json) for rollout status.*
+## Why Spitzli Cloud?
 
-## What lives here
+| You want… | Today you use… | Spitzli Cloud |
+| --- | --- | --- |
+| Build from Git → running app with custom domains | Vercel, Railway, Render | ✅ Self-hosted PaaS on your own servers. Kubernetes, Docker and BuildKit are plugins |
+| Sell hosted apps to customers, with provisioning | WHMCS plus custom scripts | 🚧 **Offerings and instances**: define a SaaS once, and Core provisions a dedicated instance per customer |
+| Full building blocks: VMs, DNS, buckets, queues | Google Cloud, AWS | 🚧 Provider contracts for `vm`, `dns`, `bucket`, `queue` and `cluster`, filled by plugins |
+| Keep data where you want it | Mostly the US | ✅ Runs wherever you deploy it. The reference setup is EU-only |
 
-- **Workspaces and projects:** member roles, customer plans, finite limits and usage, with separate
-  operator and customer access.
-- **Account security:** Neon Auth for the primary login, with Core-enforced account access, MFA
-  and passkey support. [Account security](crates/identity/README.md).
-- **Product plugins:** native Console screens backed by authorized plugin actions. Neon focuses
-  on connecting existing databases, inspecting branches and revealing connection details on demand.
-  Provider credentials remain behind Core. [Neon rollout](docs/operations/neon-plugin-rollout.md).
-- **Git-based deployments:** a dedicated Kubernetes build backend and a separate workload runtime.
-  Build success and deployment readiness have different lifecycles.
-  [Git build guide](https://docs.spitzli.cloud/guides/git-deployments).
-- **Workspace API:** scoped tokens for scripts and CI, subject to the same membership and limits.
-  [API guide](docs/workspace-api.md).
+✅ = usable in the current branch · 🚧 = in active development
 
-Product plugins are developed in separate repositories under the
-[Spitzli GitHub organization](https://github.com/spitzli). The `plugins/` directory also contains
-compatibility sources and local fixtures; it is not the authoritative list of published products.
-Customer websites retain their own repositories, deployments and content stores.
+## Plugins first
 
-## Local development
+The Core stays small: identity, organizations, IAM, audit, an API in
+several protocols, and orchestration. Everything that touches a real
+system is a plugin. A plugin is either a Rust library compiled into Core
+or a standalone gRPC process. Both use the same versioned Protobuf
+contracts.
 
-Use the pinned Rust toolchain from [`rust-toolchain.toml`](rust-toolchain.toml), **Bun 1.4.3**,
-**Node.js 24**, Docker and Tilt.
+```mermaid
+flowchart LR
+    subgraph Clients
+        CLI[spitzli CLI]
+        Console[Console & Operator panel]
+        SDK[Rust / TypeScript SDK]
+        MCP[AI agents via MCP]
+    end
+    subgraph Core["Spitzli Cloud Core (Rust)"]
+        API[Connect · gRPC · REST · WebSocket · MCP]
+        IAM[Organizations · IAM with Cedar · Audit]
+        ORC[Orchestration · Offerings & Instances · Workers]
+    end
+    subgraph Plugins["Plugins (gRPC contracts)"]
+        H[hosting<br/>Kubernetes · Docker]
+        I[identity<br/>Zitadel]
+        B[builds<br/>BuildKit]
+        Q[queue<br/>RabbitMQ]
+        D[domains & DNS<br/>App Domains]
+        V[vm · dns · bucket<br/>infrastructure plugins]
+        X[your plugin]
+    end
+    Clients --> API --> IAM --> ORC
+    ORC --> H & I & B & Q & D & V & X
+```
+
+### Available plugins
+
+All official plugins live in the **[cloud-plugin](https://github.com/cloud-plugin)**
+organization. Core pins them by commit in [`plugins.lock.json`](plugins.lock.json).
+
+| Plugin | Contract | What it does |
+| --- | --- | --- |
+| [kubernetes](https://github.com/cloud-plugin/kubernetes) | hosting | Run apps on any Kubernetes cluster |
+| [docker](https://github.com/cloud-plugin/docker) | hosting | Run apps on a single Docker host |
+| [buildkit](https://github.com/cloud-plugin/buildkit) | builds | Build images from Git with BuildKit |
+| [app-domains](https://github.com/cloud-plugin/app-domains) | domains | Domain reservations, DNS verification and routing |
+| [zitadel](https://github.com/cloud-plugin/zitadel) | identity | Organizations, login and SSO through Zitadel |
+| [rabbitmq](https://github.com/cloud-plugin/rabbitmq) | queue | Durable event delivery through RabbitMQ |
+| [project-status](https://github.com/cloud-plugin/project-status) | extension | Sample provider and end-to-end test plugin |
+| [release-checklist](https://github.com/cloud-plugin/release-checklist) | UI | Example UI-only plugin in a sandbox |
+
+### Write your own
+
+1. Start from the **[plugin template](https://github.com/cloud-plugin/template)**:
+   `cloud-plugin new` scaffolds a plugin with typed settings and a
+   declarative UI.
+2. Build against the **[Provider SDK](https://github.com/cloud-plugin/sdk)**,
+   the contracts on [Buf](https://buf.build/spitzli/cloud) and the
+   **[Spitzli UI](https://github.com/cloud-plugin/ui)** library.
+3. Run `just test-plugin DIR PROVIDER` to install and call it against a
+   disposable Core.
+
+Plugins can declare feature switches, so operators turn single
+capabilities on or off (for example VM snapshots or DNS proxying), and
+ownership markers, so a plugin never touches resources it didn't create.
+
+## Offerings and instances
+
+Spitzli Cloud's SaaS mode is optional. An operator writes an **offering**
+in YAML: a Helm chart, the fields the customer fills in, generated
+secrets and the target infrastructure. Core turns every new customer into
+a dedicated **instance**:
+
+- Typed fields with edit and reveal rules per role. Secrets are
+  encrypted with AES-256-GCM and bound to their instance and field.
+- Generated values such as a break-glass password, shown once, delivered
+  only as a bcrypt hash.
+- A runner protocol (`PUT/DELETE /v2/instances/<id>`) with generations,
+  idempotency keys and one-time value tokens. Secrets never land in jobs,
+  logs or runner state.
+- Ordered teardown: DNS → server → storage. Deletion only completes once
+  every part is confirmed gone, after a grace period the customer can
+  cancel.
+- Operator access to a secret requires a reason and a fresh MFA login,
+  and the customer sees it in their audit log.
+
+See [`examples/saas`](examples/saas/README.md) for the protocol.
+
+## Quick start
+
+You need Docker on Linux, Rust 1.98, Bun 1.4, Node 22+, the PostgreSQL
+client tools, OpenSSL and [just](https://github.com/casey/just).
 
 ```sh
+git clone https://github.com/spitzli/cloud && cd cloud
+just plugin-sources              # fetch the pinned plugins
 bun install --frozen-lockfile
-bun run dev
+just demo-ui                     # disposable Core + browser console
 ```
 
-Tilt starts the local database, Rust services, Console and account UI. Console listens on
-`http://127.0.0.1:3121`, account UI on `http://localhost:3125`, and Core on port `3130`.
-Generated private configuration stays in `.dev-local/`; development email goes to Mailpit.
-Never use a customer database or real outbound email as a test fixture.
+`just demo` starts the API only and prints a TLS address with synthetic
+credentials. `just check` runs the full lint and test suite. The
+[developer guide](docs/development.md) covers profiles, distributions,
+SDK releases and every test recipe.
 
-For separately configured processes:
+## What's in this repository
 
-```sh
-bun run dev:api
-bun run dev:console
-bun run dev:auth
-```
-
-The public website is a separate application in `apps/website`; start it with `bun run dev:web`.
-Local S3 tests use Tilt's retained MinIO volume: API `http://127.0.0.1:55900`, console
-`http://127.0.0.1:55901`, path-style addressing. Its generated credentials are in
-`.dev-local/minio.env`; this is development storage, not a customer storage offering.
-See [Core development](crates/control-plane/README.md) and [Console development](apps/console/README.md).
-
-## Checks
-
-```sh
-bun run quality                      # Native, contracts, frontend and local browser fixtures
-bun run --cwd apps/console check       # Console TypeScript
-bun run --cwd apps/console test        # Console unit tests
-bun run --cwd packages/i18n catalog:check
-bun run test:distribution             # Native distribution contracts
-```
-
-Database integration tests require explicitly owned, disposable local PostgreSQL fixtures.
-A successful unit or browser-fixture run is not evidence of a production rollout. Dated
-[verification records](docs/verification) separate local checks, deployed versions and remaining gates.
-Spitzli's GitHub CI uses [Blacksmith](tools/plugin-ci/BLACKSMITH.md).
-
-## Architecture and operations
-
-| Location | Responsibility |
+| Path | Contents |
 | --- | --- |
-| `crates/control-plane` | Core HTTP API, account/OAuth protocols and orchestration |
-| `apps/console` | React Console and account screens; Vite |
-| `apps/website` | Public website and CMS; Vinext / Vite |
-| `crates/agent`, `crates/agent-control` | Authorized workload execution and reporting |
-| `crates/build` | Durable build lifecycle and Kubernetes execution |
-| `crates/plugin-host`, `crates/plugin-runtime` | Plugin admission, limits, pinned workloads and RPC |
-| `crates/persistence` | Native schema, migrations and restricted-role persistence |
-| `deploy/` | Container, Compose and Helm definitions |
-| `legacy/` | Retired TypeScript applications and historical tooling |
+| `apps/server` | The Core server: API, workers, SaaS and instance runners |
+| [`apps/console`](apps/console/README.md), [`apps/operator`](apps/operator/README.md) | Customer console and operator panel |
+| [`apps/cli`](apps/cli/README.md) | The `spitzli` CLI |
+| `crates/` | Domain, IAM (Cedar), storage ports, Provider SDK, wire types, Rust SDK, [Maylily IDs](crates/maylily/README.md) |
+| `contracts/` | Public Protobuf contracts, also on [Buf](https://buf.build/spitzli/cloud) |
+| `providers/` | Built-in adapters: PostgreSQL, OpenDAL storage, Dragonfly, memory cache and queue |
+| `examples/` | Remote provider, SaaS runner protocol, UI-only plugin |
 
-The managed installation separates Core, the customer run cluster and the build cluster.
-Console and Auth frontend artifacts are built separately and hosted on Vercel. Core can also
-serve first-party UI artifacts for separately configured installations. Keep deployment
-configuration explicit; do not infer the production topology from a local Compose file.
+## Contributing
 
-Build the standalone backend image from the repository root:
+Issues, discussions and pull requests are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first. New plugins belong in their own
+repository; they can be added to the
+[cloud-plugin](https://github.com/cloud-plugin) organization. Please
+report security issues privately as described in [SECURITY.md](SECURITY.md).
 
-```sh
-docker build -f deploy/docker/backend.Dockerfile --target backend -t spitzli-cloud-core:local .
-```
+## License
 
-The image contains the runtime and independent migration/bootstrap tools. Runtime startup does
-not migrate schemas or create operator credentials. Use restricted runtime database roles and
-separate offline migration credentials. See [native setup](crates/control-plane/README.md),
-[runtime configuration](crates/control-plane/.env.example), and
-[signed plugin installation](docs/operations/native-plugin-installation.md).
-
-The older Next.js Console/Auth and TypeScript control plane are archived under `legacy/` and
-excluded from the active Bun workspace. They are historical references, not alternate production
-entry points. Source packages use `@spitzli/*` and Rust crates use `spitzli-*`. Retained protocol
-identifiers and persisted data require a coordinated migration; preserve registered OAuth
-issuers, audiences, clients and existing encryption keys.
-Platform IDs are decimal Snowflake **strings**.
-
-Incoming mail is explicitly enabled per customer, using an isolated Stalwart Community Edition
-instance. Outgoing-only customers do not receive Stalwart. Suspension retains data; deletion is
-a separate action. See the [mail deployment decision](docs/architecture/mail-deployment-decision.md).
-
-## Contributing and license
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing. Preserve tenant isolation, use real
-provider access only when explicitly authorized, and keep secrets out of source, logs and screenshots.
-[Repository graphics and screenshot provenance](docs/images/repository/README.md) are documented
-alongside the assets.
-
-Original Spitzli Cloud code is **Apache-2.0**. See [LICENSE](LICENSE) and
-[licensing scope](COMMERCIAL-LICENSING.md). Third-party components retain their own licenses.
+The Core server and consoles are licensed under
+[AGPL-3.0-only](LICENSE). Contracts, SDKs, the CLI, provider adapters and
+plugin tooling use [Apache-2.0](LICENSES/Apache-2.0.txt), so plugins and
+clients can use any license. The [license map](LICENSING.md) has the
+details.

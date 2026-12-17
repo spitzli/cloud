@@ -1,5 +1,0 @@
-.env*
-*.acl
-*.key
-*.pem
-!env.example

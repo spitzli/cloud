@@ -1,10 +1,7 @@
 {
-  "regions": [
-    "fra1"
-  ],
   "git": {
-    "deploymentEnabled": false
-  },
-  "framework": null,
-  "buildCommand": "bun run build:vercel"
+    "deploymentEnabled": {
+      "feat/refactor": false
+    }
+  }
 }

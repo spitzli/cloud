@@ -1,0 +1,31 @@
+[package]
+name = "provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+prost = { workspace = true, optional = true }
+tokio-postgres = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+semver = "1"
+subtle.workspace = true
+thiserror.workspace = true
+tonic.workspace = true
+wire.workspace = true
+
+[dev-dependencies]
+yaml_serde.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+
+[features]
+plugin-jobs = ["dep:tokio-postgres", "dep:prost", "dep:tracing"]

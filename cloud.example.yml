@@ -1,0 +1,190 @@
+# Durable Core state and job queues use this distribution's PostgreSQL adapter.
+# Bootstrap DSNs remain role-specific secrets.
+database:
+  backend: postgres
+
+# Dedicated PostgreSQL database for plugin-owned schemas.
+# plugin_database:
+#   admin_dsn_file: plugin-postgres-admin.dsn
+#   credentials_directory: plugin-db-credentials
+#   installations:
+#     example.background.v1:
+#       jobs: true
+
+# Require organization-owned workspaces. Enable on a fresh database or after
+# all account-owned workspaces have been migrated. The policy persists in
+# PostgreSQL and must match the configuration of every API replica.
+# organization_only: true
+# Optional BFF onboarding. Protect /internal/* at the ingress and use a
+# private 0600 file with a 32-byte random credential encoded as lowercase hex.
+# organization_onboarding_token_file: /run/secrets/organization-onboarding
+# organization_onboarding_identity:
+#   audience: portal-onboarding-audience
+#   client_id: portal-onboarding-client
+#   userinfo_url: https://auth.example.com/oidc/v1/userinfo
+
+# Optional SaaS installation. Requires the organization-only portal settings
+# above and an independently operated local reconciler. Use one immutable
+# Helm chart package, Compose YAML or IaC bundle per plan.
+# saas:
+#   engine: helm  # helm | compose | iac
+#   artifact: tenant-chart.tgz
+#   sha256: "<lowercase SHA-256 of exact artifact bytes>"
+#   endpoint: http://127.0.0.1:8181
+#   token_file: saas-runner.secret
+#   plugins:
+#     hosting: providers/hosting.yml  # must declare saas: true
+#
+# For plans managed entirely from the operator API, the saas block can be
+# omitted. Define the trusted runner aliases and available plugin manifests
+# on the deployment. Organization-only portal settings are still required.
+# saas_runners:
+#   eu:
+#     endpoint: http://127.0.0.1:8181
+#     token_file: saas-runner.secret
+# saas_plugins:
+#   hosting: providers/hosting.yml
+#
+# Concurrent provisioning lanes in one worker process. Defaults to 1.
+worker_concurrency: 1
+# Opt in after qualifying the account profile and a staging GitHub Actions exchange.
+# workload_exchange: true
+# The app-domains plugin binds to the selected hosting instance. Routing requires
+# its live domain_routes capability. reservations_only enables claims and TXT checks.
+# app_domains:
+#   mode: routing
+#   hosting_instance: eu-hosting  # Optional pin matching CLOUD_PROVIDER_INSTANCE.
+#   dns_resolver: "127.0.0.1:53"
+#   allow_site: false
+# file_storage:
+#   backends:
+#     box-eu:
+#       backend: sftp
+#       endpoint: "ssh://box.example.test:23"
+#       credentials:
+#         area-box-key:
+#           user: area_box
+#           key_file: /run/secrets/area-box-ssh-key
+#     objects-eu:
+#       backend: s3
+#       endpoint: "https://objects.example.test"
+#       bucket: primary-customer-files
+#       region: eu-central-003
+#       credentials:
+#         area-object-key:
+#           access_key_file: /run/secrets/area-object-access
+#           secret_key_file: /run/secrets/area-object-secret
+#   placement:
+#     customer_files:
+#       default: box-eu
+#     uploads:
+#       default: objects-eu
+#       workspaces:
+#         "123456789": box-eu
+# For managed PostgreSQL settings, import with config-import or start
+# config-serve with --config. Use single-component secret references such
+# as area-box-ssh-key in managed file_storage fields.
+# Standard local installation uses PostgreSQL-backed durable job queues.
+# Supply the database roles/DSNs at bootstrap; no database password default.
+# Provisioning/build queues are part of the selected storage adapter.
+# Local issuer-key caching needs no separate service.
+cache:
+  backend: memory
+
+# Durable plugin-event handoff defaults to the configured PostgreSQL backend.
+# Start plugin-event-relay with its dedicated CLOUD_EVENT_RELAY_DSN.
+event_queue:
+  backend: database
+
+# Enable the workspace File API for managed areas with a file-storage build.
+# Mount the same private area credentials in the API and file cleanup worker.
+# file_secret_dir: /run/secrets/spitzli-files
+
+# Dedicated instance secrets (offerings and instances). Enables the instance
+# account routes and operator break-glass reveal. Each file holds 32 random raw
+# bytes, private to the service user and separate from session and mail keys.
+# Rotate by adding a key and switching active; keep old IDs until rewritten.
+# instance_secrets:
+#   active: k1
+#   keys:
+#     k1: /run/secrets/instance-secret-key-k1
+# Secret reveals run under separate database logins: the spitzli_reveal role
+# as CLOUD_REVEAL_DSN for the API (customer reveals) and the
+# spitzli_operator_reveal role as CLOUD_OPERATOR_REVEAL_DSN for config-serve
+# (operator reveals). Each process refuses the other's login. Without its DSN,
+# reveal routes answer 503.
+# Seconds before a requested instance deletion starts; the customer can cancel
+# until then. Default 86400 (24 hours), at most 2592000.
+# instance_delete_grace_seconds: 86400
+
+# Public source archive of the exact deployed Core build. Enables GET /source.
+# source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz
+
+# Optional shared issuer-key cache. Mount private read-only secret files.
+# Validate deployed cache and broker files with check-config --runtime-secrets.
+# cache:
+#   backend: dragonfly
+#   url: redis://127.0.0.1:6379/0
+#   password_file: /run/secrets/dragonfly-password
+#   integrity_key_file: /run/secrets/jwks-cache-integrity-key # 32 random raw bytes, shared by Core replicas
+
+# Optional trusted identity provider. The same installation may serve all
+# three independent roles. Omit organizations to keep login and native Cloud
+# organizations without an external directory. The Operator API also requires operator_identity.
+# identity_plugins:
+#   login:
+#     manifest: .plugin-sources/zitadel/plugin.yml
+#     endpoint: https://zitadel-plugin.internal.example.com:8443
+#     token_file: /run/secrets/identity-provider-grpc
+#     issuer: https://auth.example.com
+# identity_provider:
+#   login: login
+#   administration:
+#     plugin: login
+#     subjects: ["10000001"]
+#   organizations:
+#     plugin: login
+#     subjects: ["10000001"]
+#     organization_ids: ["10000002"] # Optional scope for lookup, link, unlink and directory reads.
+#     # Recovery checks the saved target or provisioning permission before claiming the operation.
+#     allow_provisioning: false     # Requires provider opt-in and instance-wide scope when true.
+#     allow_account_invitations: false # Requires provisioning and provider invitation support.
+#     allow_organization_archive: false # Lets these staff archive onboarded organizations; instance-wide scope.
+
+# RabbitMQ is an optional event transport. Durable job queues already use PostgreSQL.
+# RabbitMQ publishes Core plugin events from a PostgreSQL outbox.
+# Import plugin_events through config-import or set it in the operator API.
+# plugin_events: true
+# Configure the broker connection in the plugin-event-relay process.
+# event_queue:
+#   backend: rabbitmq
+#   queue: spitzli-plugin-events
+#   uri_file: /run/secrets/rabbitmq-amqp-uri
+#   topic_exchange:           # Optional durable topic exchange for the same relay.
+#     name: spitzli.events
+#     binding_key: "spitzli.plugin.events.v1.#"
+#   stream:                   # Optional. Use a fresh name for the retained stream.
+#     max_age_seconds: 3600
+#     max_length_bytes: 1073741824
+
+# Installation-wide outbound mail profile. Seed this through config-import.
+# smtp:
+#   host: pro.eu.turbo-smtp.com
+#   port: 587
+#   tls: starttls
+#   sender_address: noreply@spitzli.cloud
+#   sender_name: Spitzli Cloud
+#   credential_ref: upstream-smtp
+#
+# Run `server --config cloud.yml mail-serve` with a dedicated CLOUD_MAIL_DSN.
+# mail_runtime:
+#   secret_dir: /run/spitzli/mail
+#   queue_key_ref: mail-queue-key
+#   smtp_credentials: [upstream-smtp]
+#   smtp_endpoints: ["pro.eu.turbo-smtp.com:587"]
+#   callers:
+#     zitadel:
+#       credential_ref: zitadel-relay-api
+#       sender_address: noreply@spitzli.cloud
+#       recipient_domains: ["*"]
+#       per_minute: 30

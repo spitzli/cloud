@@ -1,0 +1,11 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["$app/types", "bun"],
+    "noEmit": true
+  },
+  "include": ["src/**/*", "entries/**/*", "*.ts"]
+}

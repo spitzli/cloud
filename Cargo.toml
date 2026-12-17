@@ -1,82 +1,85 @@
 [workspace]
-members = ["crates/*"]
-exclude = ["crates/maylily", "vendor/maylily"]
 resolver = "3"
+members = [
+    "apps/cli",
+    "apps/server",
+    "crates/cache",
+    "crates/cloud-sdk",
+    "crates/domain",
+    "crates/file-storage",
+    "crates/iam",
+    "crates/maylily",
+    "crates/plugin-server",
+    "crates/provider",
+    "crates/storage",
+    "crates/wire",
+    "examples/m5-project-status/provider",
+    "examples/remote-provider",
+    ".plugin-sources/app-domains",
+    ".plugin-sources/buildkit",
+    ".plugin-sources/docker",
+    "providers/dragonfly",
+    "providers/fixture",
+    ".plugin-sources/kubernetes",
+    "providers/memory-cache",
+    "providers/memory-queue",
+    "providers/opendal",
+    "providers/postgres",
+    ".plugin-sources/rabbitmq",
+    ".plugin-sources/zitadel",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.98"
 license = "Apache-2.0"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [workspace.dependencies]
+anyhow = "1"
+async-stream = "0.3"
+async-trait = "0.1"
+base64 = "0.22"
+bcrypt = { version = "0.19", default-features = false, features = ["std"] }
+getrandom = "0.4"
+axum = { version = "0.8.9", features = ["ws", "http2"] }
+cedar-policy = { version = "=4.15.0", default-features = false }
+deadpool-postgres = "0.14.2"
+futures-util = "0.3"
+jsonwebtoken = { version = "10.4", default-features = false, features = ["aws_lc_rs"] }
+jsonschema = { version = "=0.59.0", default-features = false }
+pbjson = "0.9"
+prost = "0.14.6"
+prost-reflect = { version = "=0.16.5", features = ["serde"] }
+prost-types = "0.14.6"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "rustls"] }
+redis = { version = "1.8", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+rmcp = { version = "=3.9.0", default-features = false, features = ["server", "client", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10.9"
+yaml_serde = "0.10"
+subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "sync", "time", "fs"] }
-sea-orm = { version = "=2.0.4", default-features = false, features = ["macros", "sqlx-postgres", "runtime-tokio-rustls", "with-json", "with-chrono"] }
-axum = "0.8"
-async-trait = "0.1"
-url = { version = "2", features = ["serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net"] }
+tokio-postgres = "0.7.18"
+tokio-stream = { version = "0.1", features = ["net"] }
+url = "2"
+tonic = { version = "0.14.9", features = ["tls-ring", "tls-native-roots"] }
+tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"
+tower = "0.5"
 tracing = "0.1"
-mimalloc = "0.1.52"
-
-[profile.release]
-opt-level = 3
-lto = "fat"
-strip = "debuginfo"
-# One codegen unit: better inlining and smaller binaries at the cost of longer release builds.
-# panic stays "unwind": plugin and recovery code relies on catching panics.
-codegen-units = 1
-
-[profile.release-fast]
-inherits = "release"
-lto = false
-codegen-units = 16
-
-
-# Keep standalone plugin lint tables identical; tools/quality checks parity.
-[workspace.lints.rust]
-unsafe_op_in_unsafe_fn = "deny"
-unused_must_use = "deny"
-unfulfilled_lint_expectations = "deny"
-
-[workspace.lints.clippy]
-correctness = { level = "deny", priority = -1 }
-suspicious = { level = "deny", priority = -1 }
-complexity = { level = "deny", priority = -1 }
-perf = { level = "deny", priority = -1 }
-style = { level = "deny", priority = -1 }
-allow_attributes_without_reason = "deny"
-as_ptr_cast_mut = "deny"
-await_holding_lock = "deny"
-await_holding_refcell_ref = "deny"
-cast_lossless = "deny"
-checked_conversions = "deny"
-dbg_macro = "deny"
-excessive_nesting = "deny"
-exit = "deny"
-fallible_impl_from = "deny"
-implicit_clone = "deny"
-let_underscore_future = "deny"
-lossy_float_literal = "deny"
-manual_assert = "deny"
-manual_let_else = "deny"
-match_wildcard_for_single_variants = "deny"
-mem_forget = "deny"
-mut_mut = "deny"
-needless_continue = "deny"
-needless_pass_by_ref_mut = "deny"
-option_option = "deny"
-rc_mutex = "deny"
-redundant_else = "deny"
-ref_option_ref = "deny"
-todo = "deny"
-unchecked_time_subtraction = "deny"
-undocumented_unsafe_blocks = "deny"
-unimplemented = "deny"
-unnecessary_box_returns = "deny"
-unnecessary_safety_comment = "deny"
-unnecessary_safety_doc = "deny"
-unnested_or_patterns = "deny"
+tracing-subscriber = "0.3"
+iam = { path = "crates/iam" }
+maylily = { path = "crates/maylily" }
+wire = { path = "crates/wire" }
+provider = { path = "crates/provider" }
+cache = { path = "crates/cache" }
+spitzli-domain = { path = "crates/domain" }
+spitzli-storage = { path = "crates/storage" }
+spitzli-file-storage = { path = "crates/file-storage" }

@@ -1,0 +1,20 @@
+{
+  "permissions": [
+    { "id": "apps.read", "kind": "workspace" },
+    { "id": "apps.create", "kind": "workspace" },
+    { "id": "apps.update", "kind": "workspace" },
+    { "id": "apps.delete", "kind": "workspace" },
+    { "id": "apps.deploy", "kind": "workspace" },
+    { "id": "apps.logs.read", "kind": "log" },
+    { "id": "builds.logs.read", "kind": "log" }
+  ],
+  "roles": [
+    { "id": "viewer", "title": "Reader", "scope": "workspace", "permissions": ["apps.read"] },
+    { "id": "operator", "title": "Writer", "scope": "workspace", "permissions": ["apps.read", "apps.update", "apps.deploy"] },
+    { "id": "deployer", "title": "Admin", "scope": "workspace", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy"] },
+    { "id": "owner", "title": "Owner", "scope": "workspace", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy"] },
+    { "id": "project.reader", "title": "Reader", "scope": "project", "permissions": ["apps.read"] },
+    { "id": "project.deployer", "title": "Deployer", "scope": "project", "permissions": ["apps.read", "apps.deploy"] },
+    { "id": "project.admin", "title": "Admin", "scope": "project", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy"] }
+  ]
+}

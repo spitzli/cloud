@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+// Contracts for container reconciliation, workload logs, and domain routing.
+package spitzli.provider.hosting.v1;
+
+message InspectRequest {}
+message Capabilities {
+  string contract = 1;
+  uint32 max_replicas = 2;
+  bool private_http = 3;
+  bool domain_routes = 4;
+}
+message HostingConfig {
+  string instance = 1;
+  string database_secret_ref = 2;
+}
+message ConfigStatus { bool valid = 1; }
+message AppHttp {
+  uint32 port = 1;
+  string readiness_path = 2;
+}
+message Allocation {
+  string resource = 1;
+  string operation = 2;
+  uint32 generation = 3;
+  string image = 4;
+  uint32 replicas = 5;
+  // Canonical Cloud project ID from the durable operation. Namespace-scoped providers require it.
+  string project = 6;
+  AppHttp http = 7;
+}
+message ResourceRef {
+  string resource = 1;
+  // The same owning Cloud project used for Ensure and Delete.
+  string project = 2;
+  // Reports about an older generation are only used to decide whether to retry.
+  optional uint32 expected_generation = 3;
+}
+enum AllocationState {
+  ALLOCATION_STATE_UNSPECIFIED = 0;
+  ALLOCATION_STATE_READY = 1;
+  ALLOCATION_STATE_DELETED = 2;
+  ALLOCATION_STATE_ABSENT = 3;
+  ALLOCATION_STATE_REJECTED = 4;
+  // The provider durably accepted the generation. Observe reports its progress.
+  ALLOCATION_STATE_PROGRESSING = 5;
+}
+message Observation {
+  AllocationState state = 1;
+  uint32 generation = 2;
+  optional string external_ref = 3;
+  // Project-scoped providers report the durable operation that wrote the generation.
+  optional string operation = 4;
+}
+// Reconcile a container allocation to a desired generation.
+service Container {
+  // Report the provider contract and supported capabilities for deployment selection.
+  rpc InspectCapabilities(InspectRequest) returns (Capabilities);
+  // Check whether the provider accepts the supplied configuration.
+  rpc ValidateConfig(HostingConfig) returns (ConfigStatus);
+  // Repeated or overlapping calls for the same resource, operation and generation must deduplicate.
+  // Older generations must never replace a newer allocation or a deletion tombstone.
+  rpc Ensure(Allocation) returns (Observation);
+  // Read authoritative provider state without creating, changing or deleting an allocation.
+  rpc Observe(ResourceRef) returns (Observation);
+  // Keep the generation and external reference available to Observe after deletion.
+  rpc Delete(Allocation) returns (Observation);
+}
+
+message RuntimeLogRequest {
+  string resource = 1;
+  uint32 generation = 2;
+  uint32 tail_lines = 3;
+  bool follow = 4;
+  string request_id = 5;
+  // The owning Cloud project checked by the app log grant in Core.
+  string project = 6;
+}
+enum LogChannel {
+  LOG_CHANNEL_UNSPECIFIED = 0;
+  LOG_CHANNEL_STDOUT = 1;
+  LOG_CHANNEL_STDERR = 2;
+  LOG_CHANNEL_COMBINED = 3;
+}
+message RuntimeLogRecord {
+  string source = 1;
+  optional string timestamp = 2;
+  LogChannel channel = 3;
+  string message = 4;
+  bool truncated = 5;
+}
+// Read runtime logs for an allocation through a separately authorized capability.
+service WorkloadLogs {
+  // Stream authorized runtime log records for the requested resource generation.
+  rpc ReadRuntimeLogs(RuntimeLogRequest) returns (stream RuntimeLogRecord);
+}
+
+message DomainRoute {
+  string assignment = 1;
+  string project = 2;
+  string resource = 3;
+  string hostname = 4;
+  uint32 expected_generation = 5;
+  bool custom = 6;
+  bool withdraw = 7;
+  string request_id = 8;
+}
+
+enum DomainRouteState {
+  DOMAIN_ROUTE_STATE_UNSPECIFIED = 0;
+  DOMAIN_ROUTE_STATE_PENDING = 1;
+  DOMAIN_ROUTE_STATE_ACTIVE = 2;
+  DOMAIN_ROUTE_STATE_RETIRED = 3;
+  DOMAIN_ROUTE_STATE_TLS_PENDING = 4;
+}
+
+message DomainRouteObservation {
+  DomainRouteState state = 1;
+}
+
+// Reconcile public domain assignments and report edge and TLS readiness.
+service DomainRoutes {
+  // Repeat safely. A RETIRED assignment must reject delayed requests to publish.
+  // ACTIVE and RETIRED require confirmation from the edge, including TLS for ACTIVE.
+  rpc ReconcileDomainRoute(DomainRoute) returns (DomainRouteObservation);
+}

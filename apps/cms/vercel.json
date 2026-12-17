@@ -1,8 +1,7 @@
 {
-  "regions": [
-    "fra1"
-  ],
   "git": {
-    "deploymentEnabled": false
+    "deploymentEnabled": {
+      "feat/refactor": false
+    }
   }
 }

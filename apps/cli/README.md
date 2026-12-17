@@ -1,0 +1,193 @@
+# Spitzli CLI
+
+Build `target/debug/spitzli` with `cargo build --locked -p spitzli-cli`.
+The Apps, Builds and Operations commands and flags are generated from the
+public Protobuf descriptor and the checked CLI mapping. Distribution commands
+wrap the existing builder from inside a Spitzli Cloud checkout.
+
+```sh
+spitzli --endpoint https://api.example.net auth login \
+  --issuer https://auth.example.net \
+  --client-id spitzli-cli --resource https://api.example.net
+spitzli apps list --project 123456789012345678
+spitzli --output json deploy --project 123456789012345678 \
+  --name sample --image registry.example.net/example@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --idempotency-key release-012345 --wait
+spitzli operations watch --project 123456789012345678 \
+  --operation 123456789012345679 --after 42
+spitzli completions bash
+spitzli dist plan distribution.example.yml
+```
+
+Browser login requires a native public client registered at the selected issuer
+with S256 PKCE and a `http://127.0.0.1:<port>/callback` redirect. Use `--port`
+when the issuer requires a registered fixed port. Supply the issuer's scope or
+resource for the Core product API. Login stores the expiring access token in a
+private file bound to the selected Core endpoint. Sign in again after expiry.
+Use `--session-file` for separate profiles and `auth logout` to remove one
+saved session. For CI, supply your scoped bearer credential in a private file
+via `--token-file` and set `--endpoint` explicitly. `--ca-file` supports local
+certificates.
+
+## Spitzli Cloud login and accounts
+
+```sh
+spitzli login
+spitzli auth login
+spitzli auth list
+spitzli config set account you@example.net
+spitzli --account other@example.net apps list --project 123456789012345678
+spitzli auth logout other@example.net
+```
+
+The two login commands use Spitzli's hosted native PKCE client by default.
+The browser shows a confirmation after the CLI has saved the session. Use
+`spitzli login --open-guide` to continue to the CLI guide automatically.
+The latest successful login becomes active. Select a different saved account
+by its verified email or the ID printed by `auth list`. Each saved account
+is bound to the issuer, OAuth client, immutable subject and configured Core
+endpoint. Use `--session-file` for an independent credential store. Logout
+removes the selected local session. An expired session needs a new login.
+
+Run `spitzli tui` to open the interactive account dashboard. It shows saved
+sessions, the login issuer and the configured Core endpoint. Use `↑`/`↓` to
+move, `/` to filter, `Enter` to activate a session, `n` to sign in through the
+browser, and `q` to close the dashboard. Use `spitzli auth list --output json`
+for scripts. The dashboard also supports `NO_COLOR`.
+
+Press `:` in the dashboard to open the command palette. Type a command such as
+`apps list`, `config set project PROJECT_ID` or `deploy`, with the same options
+as in the CLI. Select a suggestion with the arrow keys, complete it with `Tab`,
+and use `F1` for the selected command's help. `Enter` runs the command and shows
+its output. Use `Ctrl+C` to cancel a running command and `Esc` to return after
+it finishes. Cancelling stops the local command. Operations Core has already
+accepted keep running. The palette uses the current CLI command tree and inherits the
+dashboard's explicitly configured account, endpoint, project and credential
+file. Commands execute directly. Shell pipelines and redirection belong in
+the normal terminal.
+
+The Cloud-owned project grants `customer-login` individually. An authorized
+Admin-organization account may sign in using the same identity and Admin MFA
+policy. The product token grants no Staff API access. Core still applies its
+project permissions.
+
+Hosted accounts default to `https://api.spitzli.cloud`, including accounts
+saved before the default existed. Remote commands at that origin probe for
+Core gRPC without sending the saved token while the public API is being
+rolled out. For testing another Core, sign in with `--endpoint` or
+`SPITZLI_ENDPOINT` set to that installation. Use
+`CLOUD_API_AUDIENCE=403471831660495035` and an explicit `api_clients` list
+containing `403471924639826107` for a CLI-specific Staging profile. A custom
+issuer requires an explicit `--issuer`, `--client-id` and `--endpoint`.
+
+## Provider-backed commands
+
+Standard command groups follow public Core contracts. The
+[`spitzli storage` commands](#workspace-file-storage) use the account HTTP
+API for workspace files. The configured S3 or SFTP provider handles the
+bytes behind Core.
+
+The extension integration test uses a hidden diagnostic subcommand to verify
+release pinning and authorization through Core against Project Status. It does
+not represent the public command layout.
+
+## Set a project and workspace
+
+```sh
+spitzli config set workspace "$WORKSPACE_ID"
+spitzli config set project "$PROJECT_ID"
+spitzli config list
+spitzli apps list
+```
+
+Defaults are saved for the selected account and Core endpoint. Re-signing in
+to the same profile keeps them. Use `--account` to inspect or edit another
+saved profile. `--project` overrides `SPITZLI_PROJECT`, which overrides the saved
+project. Explicit flags and environment variables do not change the stored
+defaults. For token-file automation, set the project with the flag or environment.
+
+Changing or unsetting the workspace clears the previous project default. App,
+build and operation RPCs require a project ID. The workspace default is stored
+as context for workspace commands and is not used to infer a project. Use
+`spitzli config unset project` to remove only the project default.
+
+Use `--output json` for compact ProtoJSON. `operations watch` emits one JSON
+record per event. `deploy --wait` emits the receipt first, then those event
+records. Advance the resume cursor only after consuming an event. RPC and local
+failures go to stderr with exit status 1. Argument errors use clap's exit
+status 2. A failed or unknown operation causes a nonzero exit even when Core
+initially accepted the deployment. Retrying a mutation requires identical
+input and the same explicit idempotency key.
+
+Regular terminal output uses tables, status lines and confirmations. For
+example, `auth list` marks the active account and shows its session state.
+Colors are used only on a terminal and can be disabled with `NO_COLOR`.
+Use `--output json` when parsing responses in scripts.
+
+See the [generated command reference](../../docs/reference/cli.md) and each
+command's `--help` for the available flags.
+
+## Workspace file storage
+
+Storage commands use the account HTTP API. Select a saved account whose access
+token Core accepts for account requests, or pass its access token in a private
+`--token-file` with an explicit `--endpoint`. Supply the workspace and file
+area for every command. File IDs come from upload receipts and list results.
+
+```sh
+spitzli storage upload --workspace 12 --area 34 --idempotency-key invoice-2026-12 invoice.pdf
+spitzli storage list --workspace 12 --area 34
+spitzli storage get --workspace 12 --area 34 "$FILE_ID"
+spitzli storage download --workspace 12 --area 34 "$FILE_ID" invoice-copy.pdf
+spitzli storage delete --workspace 12 --area 34 "$FILE_ID"
+```
+
+Upload accepts regular files from 1 byte to 64 MiB. It stages a private
+temporary copy while computing SHA-256. Retry with the same idempotency key and
+file contents after an uncertain upload. Use `--name` to override the local
+filename. Downloads verify the length and SHA-256 before publishing a new file
+at the chosen destination. List accepts `--after` with the previous page's
+`nextCursor`. All five commands also appear in the TUI command palette.
+
+## Resource IAM policies
+
+IAM commands use the native Protobuf gRPC service. Supply a verified account access token
+via an account session or a token file. An API-audience token used for
+ordinary app commands does not satisfy account authentication.
+
+```sh
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam get projects "$PROJECT_ID" > policy.json
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam set projects "$PROJECT_ID" policy.json
+spitzli --endpoint "$CLOUD_ENDPOINT" --token-file "$ACCOUNT_TOKEN_FILE" \
+  iam test "$PROJECT_ID" apps.read apps.deploy
+```
+
+Edit the exported bindings and keep the ETag. If another admin has already
+changed the policy, fetch it again and merge your edit. Adding `--deny` to
+`iam get` or `iam set` selects the Deny policy. The resource kind can also be
+`organizations` or `workspaces`. Allow bindings use a catalog role as
+`grant` and may have an absolute Unix expiration in `expiresAt`. Deny bindings
+use an app permission as `grant`. Each binding identifies the affected
+principal by its decimal ID.
+
+Use `iam groups ORGANIZATION_ID` and `iam create-group ORGANIZATION_ID NAME`
+to find or create organization groups. `iam set-group-members ORGANIZATION_ID
+GROUP_ID FILE` takes a JSON object with the group's `etag` and a `members`
+array of decimal principal IDs. Use a group ID in an IAM binding to give the
+group access to a resource in its organization.
+
+
+Project owners can use `iam set-delegate PROJECT PRINCIPAL --expires-at UNIX_SECONDS`.
+Delegates use `iam delegated-policy PROJECT` to get the bindings they own and the
+ETag needed by `iam change-delegated-binding FILE`. Only Reader and Deployer
+bindings for other active workspace users are eligible. Omitting `--expires-at`
+revokes the delegation and removes its outstanding grants.
+
+When workload exchange is enabled, `iam set-impersonator FILE` configures a
+project-scoped grant. `iam impersonate WORKSPACE SERVICE_ACCOUNT PROJECT` returns
+a short-lived bearer credential for the `spitzli.workload.apps` audience and
+`apps.read` scope. Treat its stdout as a secret. With that bearer in a protected
+token file, use `iam service-account-apps PROJECT`. Core reevaluates the grant
+and the service account's app access when the credential is used.

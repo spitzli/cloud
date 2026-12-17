@@ -1,0 +1,31 @@
+[package]
+name = "spitzli-file-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+prototype = ["dep:async-trait", "dep:bytes", "dep:futures-util", "dep:getrandom", "dep:http", "dep:spitzli-domain"]
+# Disposable loopback HTTP fixtures only; never enable in production builds.
+fixture = []
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url = { workspace = true, features = ["serde"] }
+wire.workspace = true
+async-trait = { workspace = true, optional = true }
+bytes = { version = "1", optional = true }
+futures-util = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+http = { version = "1", optional = true }
+spitzli-domain = { workspace = true, optional = true }
+
+[dev-dependencies]
+yaml_serde.workspace = true

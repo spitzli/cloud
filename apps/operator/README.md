@@ -1,0 +1,300 @@
+# Spitzli Cloud operator panel
+
+The first setup page shows the database connection and configuration
+revision. Staff can edit provisioning concurrency and choose a configured
+storage backend as the default for an existing purpose. Workspace overrides
+stay in the configuration. Revision checks reject stale saves. Changes to
+worker concurrency take effect on worker restart.
+
+When Core's config service has an approved extension with an
+`installation_settings` contribution, the setup page links to
+`/plugins/default`. Other provider instances use `/plugins/{instance}`.
+The form is generated from the Protobuf-derived configuration schema of the
+approved revision. Scalar fields are editable. Nested messages, lists and
+maps are shown read-only and kept on save. Saves use the same CSRF,
+revision and audit path as the wizard. Keep credentials out of plugin
+settings.
+
+Run the panel behind an HTTPS reverse proxy on its own origin. Keep the
+panel and the configuration API bound to loopback. Configure the Staff
+OIDC profile through the Core YAML `operator_identity` section.
+Use a dedicated public staff client with S256 PKCE, JWT access tokens and
+the exact callback `https://ops.example.com/api/auth/callback`. Mount a
+dedicated 32-byte session key encoded as 64 lowercase hexadecimal characters
+and readable only by the panel's service user.
+
+```json
+{
+  "origin": "https://ops.example.com",
+  "coreOrigin": "http://127.0.0.1:8090",
+  "issuer": "https://auth.example.com",
+  "clientId": "STAFF_OPERATOR_CLIENT_ID",
+  "scopes": "openid email urn:zitadel:iam:user:resourceowner urn:zitadel:iam:org:project:id:STAFF_RESOURCE_ID:aud",
+  "sessionKeyFile": "/run/secrets/operator-session.key",
+  "bind": "127.0.0.1",
+  "port": 3001
+}
+```
+
+```sh
+bun apps/operator/server.ts /etc/spitzli/operator.json
+```
+
+Keep OAuth callback query strings and cookies out of proxy logs. Run
+`just test-config` for the local staff, wizard and customer registration
+flows against Core and PostgreSQL.
+
+## Identity settings
+
+Open `/identity` to manage a configured Zitadel installation. The page
+lists the available instance and organization settings. It edits signup,
+password, lockout, domain, MFA and session policies, links, feature flags,
+standard organization and language, branding colors, notification text,
+Login V2 translations, token lifetimes, code generators and SMTP sender
+details. Existing external login providers can be assigned to login
+policies. Organization policy overrides can be reset where Zitadel offers
+that operation.
+
+Configure the adapter on the private `config-serve` process with its own
+short-lived or rotatable Zitadel management credential:
+
+```yaml
+identity_management:
+  provider: zitadel
+  origin: https://auth.example.com
+  token_file: /run/secrets/zitadel-management.token
+  subjects: [STAFF_SUBJECT_ALLOWED_TO_MANAGE_IDENTITY]
+  organization_ids: ["123456789012345678", "123456789012345679"]
+  allow_instance_settings: true
+  login_redirect_origins: [https://console.example.com, https://login.example.com]
+```
+
+The credential file must be private and owned by the service user. The
+Staff subject list here is checked in addition to `operator_identity`.
+Only the designated subjects can use the adapter. When `organization_ids`
+is omitted, the adapter can manage the organizations visible to its
+Zitadel credential. Set `allow_instance_settings` to enable global changes.
+Login redirects may point to the issuer itself or an approved origin in the
+list. Keep a working native admin recovery route when changing login or MFA.
+
+Grant the config database role only the audit operations it needs:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
+  finish_identity_settings_change(text,text,text)
+TO your_config_service_role;
+```
+
+Core compares the current provider state before applying changes, records
+the Staff identity and request ID, and reads back the result. A provider
+timeout can leave the result unconfirmed. Read the setting again before
+retrying. The provider APIs lack a conditional write, so edits made directly
+in the native console can still race with a save. Credentials, keys,
+organization lifecycle and domain verification challenges, asset uploads,
+and the creation of new SMTP or IdP integrations use their native management
+flows. SMTP sender changes retain the configured server and authentication.
+
+## Operator API reference
+
+Open `/docs` on the operator panel. Both the Scalar page and
+`/docs/openapi.json` require a Staff session that the private operator API
+still accepts. The reference covers installation and plugin configuration.
+The panel serves Scalar locally from the pinned dependencies installed by
+`bun install --frozen-lockfile`. Use the private config-serve listener for
+requests to the documented endpoints.
+
+## Installation updates
+
+`/updates` compares the current Fleet-confirmed installation with a signed
+release catalog. It shows component versions for Core, UI, plugins and other
+services. The operator confirms a compatible **deployment bundle**. A plugin
+compiled into Core is updated within that bundle. The controller applies a
+pinned GitRepo commit and the page re-observes Fleet after the rollout. This
+also works when an update restarts the operator UI or Core.
+
+The release publisher records deployment commit SHAs, component versions and
+artifact SHA-256 digests in the catalog. The catalog belongs to one named
+installation and expires. Each destination explicitly lists its accepted
+predecessor commits and has a strictly higher sequence. Publish metadata only
+after the release's deployment manifests pin their image digests and qualify
+configuration, schema migrations and recovery. Keep the signing key with the
+release approver. Put the matching Ed25519 public key in the controller's
+configuration. To edit or rotate the trust anchor, update it as part of the
+operator-managed controller deployment.
+
+```json
+{
+  "schemaVersion": 1,
+  "installation": "cloud-staging",
+  "target": { "namespace": "fleet-default", "name": "cloud", "uid": "fleet-gitrepo-uid", "specSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" },
+  "expiresAt": "2030-01-01T00:00:00Z",
+  "releases": [
+    {
+      "revision": "1111111111111111111111111111111111111111",
+      "sequence": 1,
+      "from": [],
+      "components": [
+        { "id": "core", "title": "Spitzli Core", "kind": "core", "version": "0.1.0", "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ]
+    },
+    {
+      "revision": "2222222222222222222222222222222222222222",
+      "sequence": 2,
+      "from": ["1111111111111111111111111111111111111111"],
+      "components": [
+        { "id": "core", "title": "Spitzli Core", "kind": "core", "version": "0.2.0", "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ]
+    }
+  ]
+}
+```
+
+Set the example expiry to a date no more than 31 days ahead. Generate `target`
+from the controller configuration with `bun tools/sign-update-catalog.ts
+--target updates.json`, then sign:
+
+```sh
+bun tools/sign-update-catalog.ts releases.json approver-ed25519.pem catalog.json
+```
+
+The controller accepts `catalog.file` or an HTTPS `catalog.url`. Its `fleet`
+settings identify the API origin, GitRepo namespace, name, UID, private `tokenFile`,
+optional `caFile`, and the complete approved `expectedSpec` with `revision`
+omitted. Capture the canonical spec from the managed GitRepo, including any
+API defaults. Access is limited to this one pinned target. Grant its service
+account `get` and `patch` only on the named `gitrepos.fleet.cattle.io` resource.
+Materialize projected service-account credentials in an owner-only file and
+rotate it as the credential changes.
+Keep the controller independent of the workloads it updates. Before enabling
+it on a live installation, hand deployment ownership to Fleet for the entire
+bundle. The existing UI workbench updater currently owns its UI Deployment.
+
+```sh
+bun apps/operator/update-controller.ts updates.json /run/secrets/update-bridge http://127.0.0.1:8090
+```
+
+Set `SPITZLI_OPERATOR_UPDATES_ORIGIN=http://127.0.0.1:8098` and
+`SPITZLI_OPERATOR_UPDATES_TOKEN_FILE=/run/secrets/update-bridge` for the
+operator panel. Use a private file containing 64 lowercase hex characters.
+The bridge is loopback-only and Core re-authorizes staff on each request.
+Catalog approval authorizes a forward transition and the request sets only
+`spec.revision`, with Kubernetes resource-version and prior-commit tests. The confirmation
+also binds the signed release currently shown to the operator.
+Fleet must observe the desired commit and generation and report ready bundles
+and clusters before the panel displays the new inventory. Use the existing
+installation recovery runbook for rollback or a stalled Fleet rollout.
+
+`just demo-ui` has an **Updates** page with an isolated signed catalog and
+simulated Fleet reporting. `just test-demo-ui` verifies signature rejection,
+operator authentication at the bridge, explicit confirmation and a stale
+update conflict. It runs without a production Fleet credential.
+
+## Offerings and instances
+
+`/offerings` lists offerings with visibility, SaaS mode and revisions. Staff
+create offerings, add a revision by pasting or uploading a YAML or JSON
+specification and approve and activate a revision. Core's validation error
+is shown next to the submitted text. `/instances` lists instances across
+organizations with state, offering and organization filters.
+`/instances/{id}` shows status, non-secret values, secret status and the
+secret event trail. A secret whose field policy is `reveal_with_reason` can
+be shown once a reason is entered; the customer sees the reason and the staff
+identity in the instance's secret log.
+
+Creating an offering, adding a revision and activating one need a named staff
+identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
+but gets 403 for these changes and for reveals, so every approval records the
+staff issuer and subject; every activation also writes an `offering_events`
+row with the staff issuer, subject and request ID, and logs the staff subject.
+A revision may not change the kind, secrecy or type
+of an ID used by an earlier revision (409). A SaaS-mode revision must pin the
+active SaaS plan, and the config service needs `instance_secrets`; otherwise
+activation answers 409. Switching the SaaS plan away from that pin is refused
+the same way. Activating a SaaS-mode revision locks the SaaS control row, so an
+onboarding running at the same time either completes before the activation or
+waits for it and then creates the instance; each onboarding has exactly one
+owner (the instance or the legacy installation job).
+
+### Break-glass step-up
+
+A reveal also needs a fresh multi-factor login. The panel always signs staff
+in with `prompt=login` and `max_age=0`. It keeps the ID token of that login
+in a separate sealed cookie for 10 minutes and forwards it as
+`x-spitzli-step-up`. Core verifies the token against the issuer's keys. Its
+audience and `azp` must be the operator client (a token without `azp` is
+refused), `sub` the staff subject of the access token, `auth_time` at most
+`step_up.max_age_seconds` old (default and ceiling 600) and `amr` must contain
+one of `step_up.required_amr` (default `["mfa"]`). MFA cannot be waived:
+`required_amr` must name at least one multi-factor method (`mfa`, `otp`, `hwk`,
+`sms`, `fpt`, `face`, `iris`, `retina`, `vbm`), and Core refuses to start
+otherwise. Missing claims fail closed with 403 and `"code": "reauthenticate"`.
+The panel then offers **Erneut anmelden**, which returns to the instance after
+the new login. If a login that just happened is refused again, or the IdP
+returned no ID token or one larger than the panel can keep (about 5.6 KB,
+stored in two sealed cookies), the panel names the cause instead of offering
+another login. ZITADEL puts `auth_time` and `amr` only into ID tokens, not
+into access tokens or UserInfo.
+
+```yaml
+operator_identity:
+  # issuer, audience, client_id, userinfo_url, subjects as above
+  step_up:
+    max_age_seconds: 600  # 30 to 600
+    required_amr: [mfa]   # MFA methods only; never empty
+```
+
+### Database grants
+
+Grant the config database role the operator catalog and views:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
+  operator_add_offering_revision(bigint,jsonb,text),
+  operator_activate_offering_revision(bigint,integer,text,boolean),
+  operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint)
+TO your_config_service_role;
+```
+
+Reveals run under two separate logins, in roles created by migration 62.
+`spitzli_reveal` executes only the customer `reveal_instance_secret`; set its
+login as `CLOUD_REVEAL_DSN` for `api`. `spitzli_operator_reveal` executes only
+`operator_reveal_instance_secret`; set its login as
+`CLOUD_OPERATOR_REVEAL_DSN` for `config-serve`. Neither the API role nor the
+config role can run either function. Each process refuses to start with a
+login that holds the other reveal role (or any other runtime role). Without
+its DSN, the process answers reveals with 503.
+
+```sql
+CREATE ROLE spitzli_cloud_reveal LOGIN PASSWORD '...' IN ROLE spitzli_reveal;
+CREATE ROLE spitzli_cloud_operator_reveal LOGIN PASSWORD '...' IN ROLE spitzli_operator_reveal;
+```
+
+A customer reveal keeps the transaction that authorized
+`instances.secrets.reveal` open until the reveal committed. That transaction
+holds the project's IAM policy locks, so a policy change revoking the
+permission either commits first (the reveal is refused) or waits for the
+reveal.
+
+The operator instance views also list instances whose project no longer sits
+in a workspace of their organization, flagged with `bound: false` and shown as
+**Zuordnung unterbrochen**. Customers, runners and reveals cannot reach them.
+
+The worker role keeps `claim_instance_job`, `finish_instance_job`,
+`instance_job_entries`, `instance_job_secrets`, `instance_job_artifact`,
+`store_instance_generated`, `mint_instance_job_token` and
+`consume_instance_job_token` (migrations 63 and 64). None of the runtime
+roles hold table privileges on the offering and instance tables; internal
+helpers such as `write_instance_entries`, `enqueue_instance_job` and
+`next_cloud_id` are not executable by them. `just test-instances` asserts
+these grants.
+
+Deferred: encrypting values to a public key held only by the reveal and
+worker paths (HPKE), so the API process never holds the decryption key;
+background re-encryption after a key rotation; per-organization instance
+quotas; adding the instance address domain to the Public Suffix List; and
+zeroizing plaintext buffers.
+
+Run `just test-instances` for the API, tenant isolation and the Chromium
+flows of the Console and the operator panel.

@@ -1,0 +1,397 @@
+//! Installation operator: offerings, revisions and break-glass secret reveal.
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use std::sync::Arc;
+
+use super::installation_config::{Admin, authorize, reply, step_up};
+use crate::{
+    domain::offering::OfferingSpec,
+    identity::IdentityBinding,
+    instances::Keyring,
+    storage::instances::{Activation, NewOffering, OperatorReveal, OperatorSecretReveal},
+};
+
+pub(super) fn router() -> Router<Admin> {
+    Router::new()
+        .route("/v1/operator/offerings", get(list).post(create))
+        .route(
+            "/v1/operator/offerings/{offering}/revisions",
+            post(add_revision),
+        )
+        .route(
+            "/v1/operator/offerings/{offering}/revisions/{revision}/activate",
+            post(activate),
+        )
+        .route("/v1/operator/instances", get(instances))
+        .route("/v1/operator/instances/{instance}", get(instance))
+        .route(
+            "/v1/operator/instances/{instance}/secrets/{field}/reveal",
+            post(reveal),
+        )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Filter {
+    state: Option<String>,
+    offering: Option<String>,
+    organization: Option<String>,
+    after: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Create {
+    slug: String,
+    name: String,
+    visibility: String,
+    #[serde(default)]
+    saas_mode: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revision {
+    spec: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reveal {
+    reason: String,
+}
+
+fn written(status: StatusCode, request_id: String, body: Value) -> Response {
+    (
+        status,
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("x-request-id", request_id),
+        ],
+        Json(body),
+    )
+        .into_response()
+}
+
+fn unavailable() -> Response {
+    reply(StatusCode::SERVICE_UNAVAILABLE, "offerings unavailable")
+}
+
+/// Catalog changes and reveals are attributed to a named staff member; the
+/// shared service token may only read.
+async fn named_staff<'a>(
+    admin: &'a Admin,
+    headers: &HeaderMap,
+) -> Result<IdentityBinding<'a>, Response> {
+    match authorize(admin, headers).await {
+        Ok(Some(staff)) => Ok(staff),
+        Ok(None) => Err(reply(StatusCode::FORBIDDEN, "staff identity required")),
+        Err(status) => Err(reply(status, "operator authentication rejected")),
+    }
+}
+
+async fn list(State(admin): State<Admin>, headers: HeaderMap) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    match admin.settings.offerings().await {
+        Ok(offerings) => (
+            [("cache-control", "no-store")],
+            Json(json!({ "offerings": offerings })),
+        )
+            .into_response(),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn instances(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let parse = |value: Option<String>| match value.filter(|value| !value.is_empty()) {
+        None => Some(None),
+        Some(value) => wire::id::parse(&value).map(Some),
+    };
+    let (Some(organization), Some(after)) = (parse(filter.organization), parse(filter.after))
+    else {
+        return reply(StatusCode::BAD_REQUEST, "invalid filter");
+    };
+    let state = filter.state.filter(|value| !value.is_empty());
+    let offering = filter.offering.filter(|value| !value.is_empty());
+    if state.as_ref().is_some_and(|value| value.len() > 16)
+        || offering.as_ref().is_some_and(|value| value.len() > 48)
+    {
+        return reply(StatusCode::BAD_REQUEST, "invalid filter");
+    }
+    match admin
+        .settings
+        .operator_instances(
+            state.as_deref(),
+            offering.as_deref(),
+            organization,
+            after.unwrap_or(0),
+        )
+        .await
+    {
+        Ok(Value::Array(mut items)) => {
+            let next_cursor = (items.len() > 50).then(|| {
+                items.truncate(50);
+                items[49]["id"].clone()
+            });
+            (
+                [("cache-control", "no-store")],
+                Json(json!({ "items": items, "nextCursor": next_cursor })),
+            )
+                .into_response()
+        }
+        _ => unavailable(),
+    }
+}
+
+async fn instance(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    match admin.settings.operator_instance(instance).await {
+        Ok(Some(detail)) => ([("cache-control", "no-store")], Json(detail)).into_response(),
+        Ok(None) => reply(StatusCode::NOT_FOUND, "unknown instance"),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn create(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Json(body): Json<Create>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let slug_ok = (1..=48).contains(&body.slug.len())
+        && !body.slug.starts_with('-')
+        && !body.slug.ends_with('-')
+        && body
+            .slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let name = body.name.trim();
+    if !slug_ok
+        || name.is_empty()
+        || name.chars().count() > 100
+        || name.chars().any(char::is_control)
+        || !matches!(body.visibility.as_str(), "operator_invite" | "catalog")
+    {
+        return reply(StatusCode::BAD_REQUEST, "invalid offering");
+    }
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    let offering = NewOffering {
+        slug: &body.slug,
+        name,
+        visibility: &body.visibility,
+        saas_mode: body.saas_mode,
+    };
+    match admin
+        .settings
+        .create_offering(&offering, staff, &request_id)
+        .await
+    {
+        Ok(Some(id)) => written(
+            StatusCode::CREATED,
+            request_id,
+            json!({ "id": id.to_string() }),
+        ),
+        Ok(None) => reply(
+            StatusCode::CONFLICT,
+            "slug taken or another offering uses SaaS mode",
+        ),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn add_revision(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(offering): Path<String>,
+    Json(body): Json<Revision>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(offering) = wire::id::parse(&offering) else {
+        return reply(StatusCode::NOT_FOUND, "unknown offering");
+    };
+    let spec = match OfferingSpec::parse(body.spec) {
+        Ok(spec) => spec,
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                [("cache-control", "no-store")],
+                Json(json!({ "error": "invalid offering specification", "detail": error })),
+            )
+                .into_response();
+        }
+    };
+    if !admin.saas.runners.contains(&spec.target.runner) {
+        return reply(StatusCode::BAD_REQUEST, "unknown runner");
+    }
+    let Ok(canonical) = serde_json::to_value(&spec) else {
+        return unavailable();
+    };
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .add_offering_revision(offering, &canonical, staff, &request_id)
+        .await
+    {
+        Ok(Some(-1)) => reply(
+            StatusCode::BAD_REQUEST,
+            "deploy.plan is not a staged SaaS plan for this engine",
+        ),
+        Ok(Some(-2)) => reply(
+            StatusCode::CONFLICT,
+            "an existing field or generated ID changes kind, secrecy or type",
+        ),
+        Ok(Some(revision)) => written(
+            StatusCode::CREATED,
+            request_id,
+            json!({ "offering": offering.to_string(), "revision": revision }),
+        ),
+        Ok(None) => reply(StatusCode::NOT_FOUND, "unknown offering"),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn activate(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Extension(keyring): Extension<Option<Arc<Keyring>>>,
+    Path((offering, revision)): Path<(String, i32)>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(offering) = wire::id::parse(&offering) else {
+        return reply(StatusCode::NOT_FOUND, "unknown offering revision");
+    };
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .activate_offering_revision(offering, revision, staff, keyring.is_some(), &request_id)
+        .await
+    {
+        Ok(Activation::Activated) => written(
+            StatusCode::OK,
+            request_id,
+            json!({ "offering": offering.to_string(), "activeRevision": revision }),
+        ),
+        Ok(Activation::Unknown) => reply(StatusCode::NOT_FOUND, "unknown offering revision"),
+        Ok(Activation::PlanMismatch) => reply(
+            StatusCode::CONFLICT,
+            "a SaaS-mode revision must pin the active SaaS plan",
+        ),
+        Ok(Activation::KeyringMissing) => reply(
+            StatusCode::CONFLICT,
+            "a SaaS-mode offering needs the instance secret keyring (instance_secrets)",
+        ),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn reveal(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Extension(keyring): Extension<Option<Arc<Keyring>>>,
+    Extension(revealer): Extension<Option<Arc<dyn OperatorSecretReveal>>>,
+    Path((instance, field)): Path<(String, String)>,
+    Json(body): Json<Reveal>,
+) -> Response {
+    // Break-glass needs a named staff identity, never the shared service
+    // token, and a fresh MFA login proven by the step-up ID token.
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    match step_up(&admin, &headers, &staff).await {
+        Ok(()) => {}
+        Err(StatusCode::FORBIDDEN) => {
+            return (
+                StatusCode::FORBIDDEN,
+                [("cache-control", "no-store")],
+                Json(json!({
+                    "error": "re-authenticate with a fresh multi-factor login to reveal secrets",
+                    "code": "reauthenticate",
+                })),
+            )
+                .into_response();
+        }
+        Err(status) => return reply(status, "step-up verification unavailable"),
+    }
+    let Some(keyring) = keyring else {
+        return reply(StatusCode::NOT_FOUND, "instance secrets are not configured");
+    };
+    let Some(revealer) = revealer else {
+        return reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "operator secret reveal is not configured (CLOUD_OPERATOR_REVEAL_DSN)",
+        );
+    };
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance secret");
+    };
+    let reason = body.reason.trim();
+    if !(1..=500).contains(&reason.chars().count()) || reason.chars().any(char::is_control) {
+        return reply(StatusCode::BAD_REQUEST, "a reason is required");
+    }
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match revealer
+        .reveal_instance_secret(instance, &field, reason, staff, &*keyring, &request_id)
+        .await
+    {
+        Ok(OperatorReveal::Value(value)) => written(
+            StatusCode::OK,
+            request_id,
+            json!({ "field": field, "value": value }),
+        ),
+        Ok(OperatorReveal::Denied) => {
+            reply(StatusCode::FORBIDDEN, "field policy denies operator reveal")
+        }
+        Ok(OperatorReveal::Deleting) => {
+            reply(StatusCode::CONFLICT, "the instance is being deleted")
+        }
+        Ok(OperatorReveal::Missing) => reply(StatusCode::NOT_FOUND, "unknown instance secret"),
+        Err(_) => {
+            tracing::error!(instance, field, "operator instance secret reveal failed");
+            unavailable()
+        }
+    }
+}

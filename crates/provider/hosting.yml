@@ -1,0 +1,4 @@
+# The Core hosting adapter negotiates capabilities with the installed provider.
+name: hosting-adapter
+kind: hosting
+version: 0.1.0

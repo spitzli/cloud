@@ -1,0 +1,4 @@
+/.svelte-kit/
+/dist/
+/artifacts/
+/bench-results/

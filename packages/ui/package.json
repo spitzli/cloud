@@ -1,0 +1,37 @@
+{
+  "name": "@spitzli/ui",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/svelte/index.ts",
+    "./design.css": "./src/design.css",
+    "./styles": "./src/styles.ts",
+    "./build": "./src/build.ts",
+    "./plugin": "./src/plugin.ts"
+  },
+  "files": [
+    "src",
+    "dist",
+    "NOTICE"
+  ],
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "svelte": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/ui"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "svelte": "5.60.2"
+  }
+}

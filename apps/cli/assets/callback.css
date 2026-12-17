@@ -1,0 +1,127 @@
+:root {
+  color-scheme: light dark;
+  --canvas: #edf4f2;
+  --surface: #fbfdfc;
+  --ink: #102323;
+  --muted: #45605f;
+  --line: #c6d9d4;
+  --accent: #006c5d;
+  --badge: #d6f1e9;
+  --danger: #8d2929;
+  --danger-bg: #f9e3df;
+  font-family: system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #10191c;
+    --surface: #152326;
+    --ink: #ebf7f4;
+    --muted: #a4bcba;
+    --line: #314649;
+    --accent: #89e8cd;
+    --badge: #1d453e;
+    --danger: #ffaaa4;
+    --danger-bg: #482b2d;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  min-block-size: 100svh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: clamp(1.25rem, 5vw, 3rem);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+main {
+  inline-size: min(100%, 40rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  overflow: hidden;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: 1.1rem clamp(1.25rem, 5vw, 2.5rem);
+  border-block-end: 1px solid var(--line);
+  font-size: .95rem;
+  font-weight: 650;
+}
+
+header img { display: block; border-radius: .45rem; }
+
+section {
+  padding: clamp(1.5rem, 5vw, 2.5rem);
+}
+
+.status {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  border-radius: .9rem;
+  color: var(--accent);
+  background: var(--badge);
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+[data-status="error"] .status { color: var(--danger); background: var(--danger-bg); }
+
+h1 {
+  margin: 1rem 0 .65rem;
+  font-size: clamp(1.8rem, 6vw, 2.9rem);
+  line-height: 1.08;
+  letter-spacing: -.042em;
+  font-weight: 670;
+}
+
+p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.65;
+  max-inline-size: 42ch;
+}
+
+.command {
+  margin-block-start: 1.5rem;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line);
+  border-inline-start: .2rem solid var(--accent);
+  border-radius: .35rem;
+  display: flex;
+  align-items: baseline;
+  gap: .65rem;
+  color: var(--accent);
+  background: var(--canvas);
+  font-family: ui-monospace, monospace;
+  font-size: .9rem;
+}
+
+.command code { color: var(--ink); overflow-wrap: anywhere; }
+
+footer {
+  padding: 1rem clamp(1.25rem, 5vw, 2.5rem);
+  border-block-start: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-start;
+}
+
+a {
+  color: var(--accent);
+  font-size: .9rem;
+  font-weight: 650;
+  text-underline-offset: .23em;
+  padding-block: .35rem;
+}
+
+a:focus-visible { outline: 2px solid currentColor; outline-offset: .25rem; }

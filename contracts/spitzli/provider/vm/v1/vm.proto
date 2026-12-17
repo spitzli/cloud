@@ -1,0 +1,245 @@
+syntax = "proto3";
+
+package spitzli.provider.vm.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+  // Features the operator enabled for this provider installation, for example
+  // "power", "resize", "snapshots", "backups", "volumes", "firewall",
+  // "protection", "metrics", "catalog". RPCs of disabled features fail with
+  // FAILED_PRECONDITION.
+  repeated string features = 3;
+}
+
+message VmRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Optional customer address label for the bootstrap (Ensure only).
+  string host_label = 3;
+  // Operator-defined machine profile (server type, location, image). Empty
+  // selects the provider's default profile. Ensure only.
+  string profile = 4;
+  // OpenSSH public key that may log in as root (Ensure only). Lets the caller
+  // use one key per VM instead of a fleet-wide key.
+  string ssh_authorized_key = 5;
+  // OpenSSH ed25519 host private key the VM must use (Ensure only), so the
+  // caller can pin the host key before the first connection. Secret.
+  string ssh_host_private_key = 6;
+}
+
+enum VmState {
+  VM_STATE_UNSPECIFIED = 0;
+  VM_STATE_ABSENT = 1;
+  VM_STATE_PROVISIONING = 2;
+  VM_STATE_RUNNING = 3;
+  VM_STATE_STOPPED = 4;
+}
+
+message VmObservation {
+  VmState state = 1;
+  string external_id = 2;
+  string public_ipv4 = 3;
+  string public_ipv6 = 4;
+  // Profile the VM currently runs with, if known.
+  string profile = 5;
+  string location = 6;
+  bool delete_protected = 7;
+  bool backups_enabled = 8;
+}
+
+enum PowerAction {
+  POWER_ACTION_UNSPECIFIED = 0;
+  POWER_ACTION_START = 1;
+  // Graceful ACPI shutdown.
+  POWER_ACTION_SHUTDOWN = 2;
+  // Hard power off.
+  POWER_ACTION_STOP = 3;
+  POWER_ACTION_REBOOT = 4;
+  POWER_ACTION_RESET = 5;
+}
+
+message PowerRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  PowerAction action = 3;
+}
+
+message ResizeRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Target profile; its server type replaces the current one. The VM must be
+  // stopped. Location and image are not changed.
+  string profile = 3;
+  // Also grow the disk. A grown disk cannot be shrunk again.
+  bool upgrade_disk = 4;
+}
+
+message ProtectionRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  bool delete = 3;
+  bool rebuild = 4;
+}
+
+message BackupsRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  bool enabled = 3;
+}
+
+message SnapshotRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Snapshot to delete or restore. Ignored by CreateSnapshot and ListSnapshots.
+  string snapshot_id = 3;
+  // Description for CreateSnapshot (max 64 printable characters).
+  string description = 4;
+}
+
+message Snapshot {
+  string snapshot_id = 1;
+  string description = 2;
+  // RFC 3339 creation time.
+  string created_at = 3;
+  double size_gb = 4;
+  // "snapshot" or "backup".
+  string kind = 5;
+}
+
+message SnapshotList {
+  repeated Snapshot snapshots = 1;
+}
+
+message VolumeRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Short name of the volume within the installation, a DNS label.
+  string name = 3;
+  // Requested size in GB (Ensure only). An existing volume only grows.
+  uint32 size_gb = 4;
+}
+
+message Volume {
+  string external_id = 1;
+  string name = 2;
+  uint32 size_gb = 3;
+  // Device path on the VM, for example /dev/disk/by-id/scsi-0HC_Volume_1.
+  string device = 4;
+}
+
+message VolumeList {
+  repeated Volume volumes = 1;
+}
+
+message FirewallRule {
+  // "in" or "out".
+  string direction = 1;
+  // "tcp", "udp", "icmp".
+  string protocol = 2;
+  // Port or range like "443" or "8000-8100"; empty for icmp.
+  string port = 3;
+  // CIDR sources (in) or destinations (out).
+  repeated string addresses = 4;
+}
+
+message FirewallRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Complete rule set of the installation's own firewall. Replaces the
+  // previous rules. Empty keeps only the provider's baseline rules.
+  repeated FirewallRule rules = 3;
+}
+
+message FirewallObservation {
+  string external_id = 1;
+  repeated FirewallRule rules = 2;
+}
+
+message MetricsRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // "cpu", "disk" or "network".
+  string kind = 3;
+  // Window in seconds ending now, at most 30 days.
+  uint32 window_seconds = 4;
+}
+
+message MetricSeries {
+  string name = 1;
+  // Pairs of Unix seconds and value.
+  repeated double timestamps = 2;
+  repeated double values = 3;
+}
+
+message Metrics {
+  repeated MetricSeries series = 1;
+}
+
+message CatalogRequest {}
+
+message Profile {
+  string name = 1;
+  string server_type = 2;
+  string location = 3;
+  string image = 4;
+  uint32 cores = 5;
+  double memory_gb = 6;
+  uint32 disk_gb = 7;
+  // Monthly gross price in EUR as a decimal string, if the provider knows it.
+  string monthly_price_eur = 8;
+}
+
+message Catalog {
+  repeated Profile profiles = 1;
+  string default_profile = 2;
+}
+
+// Reconcile VMs within one operator-configured infrastructure profile. Every
+// RPC acts only on resources carrying this provider installation's ownership
+// markers for the given installation ID.
+service VirtualMachines {
+  // Check access to the configured cloud project and list enabled features.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Observe the VM bound to this installation without changing it.
+  rpc Observe(VmRequest) returns (VmObservation);
+  // Ensure one VM for this installation, reconciling ambiguous create effects.
+  rpc Ensure(VmRequest) returns (VmObservation);
+  // Delete the VM owned by this installation, its volumes, firewall and SSH
+  // key. Never touches a VM without the ownership markers or with delete
+  // protection. Returns ABSENT once it is gone; repeat the call until then.
+  rpc Delete(VmRequest) returns (VmObservation);
+  // Start, shut down, stop, reboot or reset the VM (feature "power").
+  rpc Power(PowerRequest) returns (VmObservation);
+  // Change the machine profile of a stopped VM (feature "resize").
+  rpc Resize(ResizeRequest) returns (VmObservation);
+  // Set delete and rebuild protection (feature "protection").
+  rpc SetProtection(ProtectionRequest) returns (VmObservation);
+  // Enable or disable provider backups (feature "backups").
+  rpc SetBackups(BackupsRequest) returns (VmObservation);
+  // Create a snapshot of the VM's disk (feature "snapshots").
+  rpc CreateSnapshot(SnapshotRequest) returns (Snapshot);
+  // List snapshots and backups of the VM (feature "snapshots").
+  rpc ListSnapshots(SnapshotRequest) returns (SnapshotList);
+  // Delete one snapshot of the VM (feature "snapshots").
+  rpc DeleteSnapshot(SnapshotRequest) returns (SnapshotList);
+  // Rebuild the VM from one of its snapshots or backups (feature "snapshots").
+  rpc RestoreSnapshot(SnapshotRequest) returns (VmObservation);
+  // Ensure an attached data volume (feature "volumes").
+  rpc EnsureVolume(VolumeRequest) returns (Volume);
+  // List the installation's volumes (feature "volumes").
+  rpc ListVolumes(VolumeRequest) returns (VolumeList);
+  // Detach and delete one volume (feature "volumes").
+  rpc DeleteVolume(VolumeRequest) returns (VolumeList);
+  // Replace the rules of the installation's own firewall (feature "firewall").
+  rpc SetFirewall(FirewallRequest) returns (FirewallObservation);
+  // Read CPU, disk or network metrics (feature "metrics").
+  rpc ReadMetrics(MetricsRequest) returns (Metrics);
+  // List the operator-defined machine profiles with sizes and prices
+  // (feature "catalog").
+  rpc ListProfiles(CatalogRequest) returns (Catalog);
+}

@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package spitzli.provider.dns.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+
+message InspectRequest {}
+
+message InspectResponse {
+  string provider = 1;
+  bool reachable = 2;
+  // Features the operator enabled for this provider installation: "address",
+  // "records", "proxy", "tunnel". RPCs of disabled features fail
+  // with FAILED_PRECONDITION.
+  repeated string features = 3;
+}
+
+message AddressRequest {
+  string installation_id = 1;
+  string public_ipv4 = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+  // Optional customer address label. Empty keeps the <prefix><installation_id> name.
+  string host_label = 4;
+  // Optional public IPv6 address; adds or updates an AAAA record.
+  string public_ipv6 = 5;
+  // Route through the provider's proxy/CDN where supported (feature "proxy").
+  bool proxied = 6;
+}
+
+message AddressRecord {
+  string external_id = 1;
+  string hostname = 2;
+  string public_ipv4 = 3;
+  string public_ipv6 = 4;
+  bool proxied = 5;
+}
+
+message AddressRef {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Must match the label used by EnsureAddress.
+  string host_label = 3;
+}
+
+message AddressRemoval {
+  // False when no owned record existed.
+  bool removed = 1;
+}
+
+message RecordRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Label below the installation's address, for example "_acme-challenge" or
+  // "mail". Empty means the installation's address itself.
+  string name = 3;
+  // "A", "AAAA", "CNAME", "TXT", "MX", "CAA" or "SRV".
+  string type = 4;
+  string content = 5;
+  // Seconds; 0 lets the provider choose.
+  uint32 ttl = 6;
+  // MX and SRV priority.
+  uint32 priority = 7;
+  bool proxied = 8;
+  // Must match the label used by EnsureAddress.
+  string host_label = 9;
+}
+
+message Record {
+  string external_id = 1;
+  string name = 2;
+  string type = 3;
+  string content = 4;
+  uint32 ttl = 5;
+  uint32 priority = 6;
+  bool proxied = 7;
+}
+
+message RecordList {
+  repeated Record records = 1;
+}
+
+message TunnelRequest {
+  string installation_id = 1;
+  spitzli.provider.common.v1.RequestContext context = 2;
+  // Must match the label used by EnsureAddress.
+  string host_label = 3;
+  // Origin service inside the instance, for example "http://localhost:80".
+  string service = 4;
+}
+
+message Tunnel {
+  string external_id = 1;
+  string hostname = 2;
+  // Connector token for the tunnel daemon on the instance. Secret.
+  string token = 3;
+}
+
+message TunnelRemoval {
+  bool removed = 1;
+}
+
+// Reconcile installation DNS records and tunnels in one operator-configured
+// zone and account. Every RPC acts only on resources
+// carrying this provider installation's ownership markers.
+service Dns {
+  // Check access to the configured zone and list enabled features.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+  // Create or update the installation's owned address records (feature "address").
+  rpc EnsureAddress(AddressRequest) returns (AddressRecord);
+  // Delete the installation's owned address records. Succeeds when they are
+  // absent (feature "address").
+  rpc DeleteAddress(AddressRef) returns (AddressRemoval);
+  // Create or update one additional owned record (feature "records").
+  rpc EnsureRecord(RecordRequest) returns (Record);
+  // List the installation's owned records (feature "records").
+  rpc ListRecords(AddressRef) returns (RecordList);
+  // Delete one owned record matching name and type (feature "records").
+  rpc DeleteRecord(RecordRequest) returns (RecordList);
+  // Ensure a tunnel that publishes the installation's address without an
+  // inbound port (feature "tunnel").
+  rpc EnsureTunnel(TunnelRequest) returns (Tunnel);
+  // Delete the installation's tunnel and its route (feature "tunnel").
+  rpc DeleteTunnel(TunnelRequest) returns (TunnelRemoval);
+}

@@ -1,0 +1,215 @@
+syntax = "proto3";
+
+// Contracts for scoped plugin installation, configuration, and action dispatch.
+package spitzli.plugin.control.v1;
+
+import "google/protobuf/any.proto";
+import "spitzli/provider/common/v1/common.proto";
+
+// Private control-plane contract. Only Core operates it after resolving the
+// caller, deployment approval, exact resource ownership and current Core IAM.
+service PluginControl {
+  // Create a scoped installation for an approved plugin release and idempotency key.
+  rpc Install(InstallPluginRequest) returns (PluginInstallation);
+  // Read the installation's release, state, revision, dependencies, and grants.
+  rpc ReadInstallation(ReadInstallationRequest) returns (PluginInstallation);
+  // Apply a lifecycle change to the expected installation revision.
+  rpc ChangeInstallation(ChangeInstallationRequest) returns (PluginInstallation);
+  // Read the typed configuration and revision at an installation scope.
+  rpc ReadConfiguration(ReadConfigurationRequest) returns (Configuration);
+  // Replace scoped settings conditional on the supplied configuration revision.
+  rpc ReplaceConfiguration(ReplaceConfigurationRequest) returns (Configuration);
+}
+
+// Core validates that the target exists and is visible to the caller. IDs are
+// canonical decimal Core IDs. An unset target is invalid.
+message Scope {
+  oneof target {
+    InstallationScope installation = 1;
+    string organization_id = 2;
+    string workspace_id = 3;
+    string project_id = 4;
+    string app_id = 5;
+  }
+}
+
+message InstallationScope {}
+
+message ReleaseRef {
+  string plugin_id = 1;
+  string version = 2;
+  // Exactly 32 bytes. Names or versions alone confer no release approval.
+  bytes manifest_sha256 = 3;
+}
+
+message DependencyBinding {
+  string requirement = 1;
+  string installation_id = 2;
+}
+
+// An approved grant is bound to the exact installation, release and scope.
+// It limits what that installation can request from Core. Per-user actions
+// also require current authorization for the originating principal.
+message CapabilityGrant {
+  string capability = 1;
+  Scope scope = 2;
+}
+
+enum InstallationState {
+  INSTALLATION_STATE_UNSPECIFIED = 0;
+  INSTALLATION_STATE_DISABLED = 1;
+  INSTALLATION_STATE_ACTIVE = 2;
+  // Terminal tombstone for auditing and in-flight request fencing.
+  INSTALLATION_STATE_UNINSTALLED = 3;
+}
+
+message PluginInstallation {
+  string installation_id = 1;
+  Scope scope = 2;
+  ReleaseRef release = 3;
+  // Activation is intent. Current admission also checks for active dependency
+  // revisions and provider availability after any disable, revocation or outage.
+  InstallationState state = 4;
+  // Revisions are positive and monotonically increasing within the scope.
+  uint64 revision = 5;
+  repeated DependencyBinding dependencies = 6;
+  repeated CapabilityGrant grants = 7;
+}
+
+message InstallPluginRequest {
+  Scope scope = 1;
+  ReleaseRef release = 2;
+  // Core binds the key to actor, scope and operation. An identical request
+  // returns its original result, a conflicting reuse fails.
+  string idempotency_key = 3;
+  spitzli.provider.common.v1.RequestContext context = 4;
+}
+
+message ReadInstallationRequest {
+  string installation_id = 1;
+}
+
+message ChangeInstallationRequest {
+  string installation_id = 1;
+  uint64 expected_revision = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+  oneof change {
+    ActivateInstallation activate = 4;
+    DisableInstallation disable = 5;
+    ChangeRelease change_release = 6;
+    ReplaceDependencies replace_dependencies = 7;
+    UninstallInstallation uninstall = 8;
+  }
+}
+
+message ActivateInstallation {
+  // Grants must be a subset of the approved manifest's permission intent.
+  // The host checks semver, capability and scope on every dependency before
+  // activation and verifies that the resolved graph contains no cycle.
+  repeated CapabilityGrant grants = 1;
+}
+
+message DisableInstallation {
+  // Ends new admission for this installation and revokes existing grants.
+  // Continuous access is reauthorized at the host before disclosure.
+}
+
+message UninstallInstallation {
+  // Requires the disabled state and no active dependents. Audit history and
+  // idempotency tombstones remain until the control plane's retention boundary.
+}
+
+message ChangeRelease {
+  // Upgrade and rollback use the same path. The destination must be approved
+  // and have the same plugin ID. Release changes occur while disabled and
+  // clear prior release grants. The installer activates the new revision
+  // explicitly after validating the settings and requirements again.
+  ReleaseRef destination = 1;
+  ConfigurationMigration migration = 2;
+}
+
+message ReplaceDependencies {
+  // Can be applied while disabled. Binding a requirement neither starts its
+  // target nor transfers the target's grants or trust level.
+  repeated DependencyBinding bindings = 1;
+}
+
+message ConfigurationSchema {
+  uint32 version = 1;
+  // Exact approved FileDescriptorSet, containing the protobuf type cited
+  // in the release manifest. Core validates Any.type_url against that type.
+  bytes descriptor_sha256 = 2;
+  string message_type = 3;
+}
+
+message SecretBinding {
+  string slot = 1;
+  // An opaque, scope-bound identifier. Secret values never travel in these
+  // messages and are resolved only via the authorized server-side backend.
+  string binding_id = 2;
+}
+
+message ConfigurationValues {
+  ConfigurationSchema schema = 1;
+  google.protobuf.Any values = 2;
+  repeated SecretBinding secrets = 3;
+}
+
+message Configuration {
+  string installation_id = 1;
+  Scope scope = 2;
+  uint64 revision = 3;
+  ConfigurationValues settings = 4;
+}
+
+message ReadConfigurationRequest {
+  string installation_id = 1;
+  Scope scope = 2;
+}
+
+message ConfigurationReplacement {
+  Scope scope = 1;
+  // Zero requires that this scope has no stored configuration.
+  uint64 expected_revision = 2;
+  ConfigurationValues settings = 3;
+}
+
+message ReplaceConfigurationRequest {
+  string installation_id = 1;
+  ConfigurationReplacement replacement = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+}
+
+message ConfigurationMigration {
+  // Supply a validated replacement for every configuration under this
+  // installation when the destination schema changes. The host checks all
+  // revisions and applies the migration and release atomically.
+  repeated ConfigurationReplacement replacements = 1;
+}
+
+// Private invocation envelope for Core-approved actions. The UI bridge v1
+// grants no action invocation. Callers must use the authorized Core dispatcher.
+service PluginAction {
+  // Dispatch one authorized action with its pinned release and scoped input.
+  rpc InvokeAction(InvokeActionRequest) returns (ActionResult);
+}
+
+message InvokeActionRequest {
+  string installation_id = 1;
+  ReleaseRef release = 2;
+  string action = 3;
+  Scope scope = 4;
+  // Validated against the pinned unary action descriptor. Contains no Core
+  // credential. Core resolves scope, caller IAM and state before admission.
+  google.protobuf.Any input = 5;
+  spitzli.provider.common.v1.RequestContext context = 6;
+  // Required for writes. Core audits admission, effect and confirmed outcome.
+  // The consumer deduplicates by installation, release and operation ID
+  // and rejects reuse with a different action, scope or input.
+  string operation_id = 7;
+}
+
+message ActionResult {
+  // Validated by Core against the same approved descriptor.
+  google.protobuf.Any output = 1;
+}
