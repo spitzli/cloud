@@ -1069,6 +1069,7 @@ impl OfferingStore for InstallationConfig {
         reason: &str,
         staff: IdentityBinding<'_>,
         request_id: &str,
+        fresh_mfa: bool,
     ) -> anyhow::Result<OperatorViewer> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
@@ -1076,8 +1077,8 @@ impl OfferingStore for InstallationConfig {
         super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let status: Option<i64> = tx
             .query_one(
-                "SELECT public.operator_grant_instance_viewer($1,$2,$3)",
-                &[&instance, &reason, &request_id],
+                "SELECT public.operator_grant_instance_viewer($1,$2,$3,$4)",
+                &[&instance, &reason, &request_id, &fresh_mfa],
             )
             .await?
             .try_get(0)?;
@@ -1086,7 +1087,7 @@ impl OfferingStore for InstallationConfig {
             Some(grant) if grant > 0 => OperatorViewer::Granted(grant),
             Some(-1) => OperatorViewer::Disabled,
             Some(-2) => OperatorViewer::NotApproved,
-            Some(-3) => anyhow::bail!("viewer grant reason was not validated"),
+            Some(-3 | -5) => OperatorViewer::NoGrant,
             Some(-4) => OperatorViewer::Blocked,
             _ => OperatorViewer::Unknown,
         };
@@ -1135,14 +1136,15 @@ impl OfferingStore for InstallationConfig {
         ticket: &[u8; 32],
         origin: &str,
         staff: IdentityBinding<'_>,
+        request_id: &str,
     ) -> anyhow::Result<OperatorViewer> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
         super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let status: i32 = tx
             .query_one(
-                "SELECT public.operator_instance_viewer_ticket($1,$2,$3)",
-                &[&instance, &ticket.as_slice(), &origin],
+                "SELECT public.operator_instance_viewer_ticket($1,$2,$3,$4)",
+                &[&instance, &ticket.as_slice(), &origin, &request_id],
             )
             .await?
             .try_get(0)?;

@@ -105,8 +105,8 @@ export async function testInstances(ctx: Context) {
       operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text,boolean),
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
-      operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text),
-      operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text),
+      operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text,boolean),
+      operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text,text),
       operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`);
   const operatorAddress = `127.0.0.1:${await port()}`;
   const serviceAddress = `127.0.0.1:${await port()}`;

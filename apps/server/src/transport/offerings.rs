@@ -514,24 +514,36 @@ async fn grant_viewer(
         Ok(staff) => staff,
         Err(response) => return response,
     };
-    if let Err(response) = fresh_mfa(&admin, &headers, &staff).await {
-        return response;
-    }
+    let mfa = fresh_mfa(&admin, &headers, &staff).await;
     let Some(instance) = wire::id::parse(&instance) else {
         return reply(StatusCode::NOT_FOUND, "unknown instance");
     };
     let reason = body.reason.trim();
-    if !(1..=500).contains(&reason.chars().count()) || reason.chars().any(char::is_control) {
-        return reply(StatusCode::BAD_REQUEST, "a reason is required");
-    }
+    let valid =
+        (1..=500).contains(&reason.chars().count()) && !reason.chars().any(char::is_control);
     let Ok(request_id) = super::accounts::request_id() else {
         return unavailable();
     };
-    match admin
+    let outcome = admin
         .settings
-        .operator_grant_instance_viewer(instance, reason, staff, &request_id)
-        .await
-    {
+        .operator_grant_instance_viewer(
+            instance,
+            if valid { reason } else { "" },
+            staff,
+            &request_id,
+            mfa.is_ok(),
+        )
+        .await;
+    if outcome.is_err() {
+        return unavailable();
+    }
+    if let Err(response) = mfa {
+        return response;
+    }
+    if !valid {
+        return reply(StatusCode::BAD_REQUEST, "a reason is required");
+    }
+    match outcome {
         Ok(OperatorViewer::Granted(grant)) => written(
             StatusCode::OK,
             request_id,
@@ -594,9 +606,18 @@ async fn viewer_ticket(
     let Ok((ticket, hash)) = viewer::token() else {
         return unavailable();
     };
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
     match admin
         .settings
-        .operator_instance_viewer_ticket(instance, &hash, &settings.origin(instance), staff)
+        .operator_instance_viewer_ticket(
+            instance,
+            &hash,
+            &settings.origin(instance),
+            staff,
+            &request_id,
+        )
         .await
     {
         Ok(OperatorViewer::Issued) => (

@@ -27,7 +27,11 @@ const API = "/v1/account/organizations";
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
 const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
 const DATABASE_VIEWER = "database-viewer";
-const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
+const viewerActions: Record<string, string> = {
+  grant_no_mfa: "Abgelehnt – aktuelle MFA fehlt", grant_not_approved: "Abgelehnt – Freigabe fehlt",
+  grant_blocked: "Abgelehnt – gesperrt", ticket_expired: "Abgelehnt – Zugriff abgelaufen",
+  grant_invalid_reason: "Abgelehnt – ungültiger Grund", grant_disabled: "Abgelehnt – Viewer deaktiviert",
+  approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
 
 class Problem extends Error {
   constructor(readonly response: Response) {

@@ -368,6 +368,7 @@ pub trait OfferingStore: Send + Sync {
         reason: &str,
         staff: IdentityBinding<'_>,
         request_id: &str,
+        fresh_mfa: bool,
     ) -> anyhow::Result<OperatorViewer>;
     /// Revoke the staff member's own grant; whether one was open.
     async fn operator_revoke_instance_viewer(
@@ -383,5 +384,6 @@ pub trait OfferingStore: Send + Sync {
         ticket: &[u8; 32],
         origin: &str,
         staff: IdentityBinding<'_>,
+        request_id: &str,
     ) -> anyhow::Result<OperatorViewer>;
 }

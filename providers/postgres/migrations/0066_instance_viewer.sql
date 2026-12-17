@@ -215,7 +215,8 @@ CREATE INDEX instance_viewer_sessions_expiry ON instance_viewer_sessions (expire
 CREATE TABLE instance_viewer_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     instance bigint NOT NULL REFERENCES instances,
-    action text NOT NULL CHECK (action IN ('approve','withdraw','grant','revoke','unblock','open')),
+    action text NOT NULL CHECK (action IN ('approve','withdraw','grant','revoke','unblock','open',
+        'grant_no_mfa','grant_disabled','grant_not_approved','grant_blocked','grant_invalid_reason','ticket_expired')),
     grant_id bigint REFERENCES instance_viewer_grants,
     actor bigint REFERENCES principals,
     staff_issuer text CHECK (char_length(staff_issuer) BETWEEN 1 AND 2048),
@@ -509,25 +510,35 @@ $$;
 -- request is logged with its reason; an open grant is kept with its expiry.
 -- Returns the grant ID, NULL (unknown instance), -1 (no viewer), -2 (the
 -- organization has not allowed operator access), -3 (reason missing), -4 (the
--- organization revoked this staff member's access and has not lifted it).
-CREATE FUNCTION operator_grant_instance_viewer(instance_id bigint, grant_reason text, correlation text)
+-- organization revoked this staff member's access and has not lifted it),
+-- -5 (fresh MFA missing).
+CREATE FUNCTION operator_grant_instance_viewer(instance_id bigint, grant_reason text, correlation text, fresh_mfa boolean)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     issuer text := nullif(current_setting('cloud.config_staff_issuer',true),'');
     subject text := nullif(current_setting('cloud.config_staff_subject',true),'');
     access boolean;
     chosen bigint;
+    denial text;
+    valid_reason boolean := char_length(btrim(coalesce($2,''))) BETWEEN 1 AND 500 AND $2 !~ '[[:cntrl:]]';
 BEGIN
     PERFORM public.operator_require_staff();
-    IF char_length(btrim(coalesce($2,''))) NOT BETWEEN 1 AND 500 THEN RETURN -3; END IF;
-    -- FOR SHARE: a concurrent withdrawal, revocation or lift (FOR UPDATE) either precedes or waits.
     SELECT i.viewer_operator_access INTO access FROM public.instances i WHERE i.id=$1 FOR SHARE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF NOT public.instance_viewer_enabled($1) THEN RETURN -1; END IF;
-    IF NOT access THEN RETURN -2; END IF;
-    IF EXISTS (SELECT 1 FROM public.instance_viewer_grants g
-        WHERE g.instance=$1 AND g.blocked AND (g.staff_issuer,g.staff_subject)=(issuer,subject)) THEN
-        RETURN -4;
+    denial := CASE
+        WHEN $4 IS NOT TRUE THEN 'grant_no_mfa'
+        WHEN NOT valid_reason THEN 'grant_invalid_reason'
+        WHEN NOT public.instance_viewer_enabled($1) THEN 'grant_disabled'
+        WHEN NOT access THEN 'grant_not_approved'
+        WHEN EXISTS (SELECT 1 FROM public.instance_viewer_grants g
+            WHERE g.instance=$1 AND g.blocked AND (g.staff_issuer,g.staff_subject)=(issuer,subject))
+            THEN 'grant_blocked'
+    END;
+    IF denial IS NOT NULL THEN
+        INSERT INTO public.instance_viewer_events(instance,action,staff_issuer,staff_subject,reason,request_id)
+            VALUES ($1,denial,issuer,subject,CASE WHEN valid_reason THEN btrim($2) END,$3);
+        RETURN CASE denial WHEN 'grant_disabled' THEN -1 WHEN 'grant_not_approved' THEN -2
+            WHEN 'grant_invalid_reason' THEN -3 WHEN 'grant_blocked' THEN -4 ELSE -5 END;
     END IF;
     -- An expired grant is closed first, so the unique index admits a new one.
     UPDATE public.instance_viewer_grants g SET revoked_at=g.expires_at
@@ -586,20 +597,25 @@ END $$;
 
 -- Ticket for the calling staff member's open grant. Returns 1, 0 (no open
 -- grant), -1 (no viewer), -2 (operator access withdrawn).
-CREATE FUNCTION operator_instance_viewer_ticket(instance_id bigint, ticket bytea, view_origin text)
+CREATE FUNCTION operator_instance_viewer_ticket(instance_id bigint, ticket bytea, view_origin text, correlation text)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
-    chosen bigint;
+    chosen public.instance_viewer_grants%ROWTYPE;
 BEGIN
     PERFORM public.operator_require_staff();
-    SELECT g.id INTO chosen FROM public.instance_viewer_grants g
-        WHERE g.instance=$1 AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+    SELECT g.* INTO chosen FROM public.instance_viewer_grants g
+        WHERE g.instance=$1 AND g.revoked_at IS NULL
           AND (g.staff_issuer,g.staff_subject)=(current_setting('cloud.config_staff_issuer'),
-              current_setting('cloud.config_staff_subject'));
-    IF chosen IS NULL THEN RETURN 0; END IF;
+              current_setting('cloud.config_staff_subject')) FOR SHARE;
+    IF NOT FOUND THEN RETURN 0; END IF;
+    IF chosen.expires_at<=clock_timestamp() THEN
+        INSERT INTO public.instance_viewer_events(instance,action,grant_id,staff_issuer,staff_subject,reason,request_id)
+            VALUES ($1,'ticket_expired',chosen.id,chosen.staff_issuer,chosen.staff_subject,chosen.reason,$4);
+        RETURN 0;
+    END IF;
     IF NOT public.instance_viewer_enabled($1) THEN RETURN -1; END IF;
-    IF NOT public.instance_viewer_admissible(chosen) THEN RETURN -2; END IF;
-    PERFORM public.issue_instance_viewer_ticket(chosen,$2,$3);
+    IF NOT public.instance_viewer_admissible(chosen.id) THEN RETURN -2; END IF;
+    PERFORM public.issue_instance_viewer_ticket(chosen.id,$2,$3);
     RETURN 1;
 END $$;
 
@@ -624,9 +640,9 @@ REVOKE ALL ON FUNCTION offering_spec_has_viewer(jsonb), instance_viewer_enabled(
     redeem_instance_viewer_ticket(bytea,text,bytea), burn_instance_viewer_ticket(bytea),
     record_instance_viewer_open(bytea,text),
     admit_instance_viewer_session(bytea,text), end_instance_viewer_session(bytea),
-    operator_grant_instance_viewer(bigint,text,text), operator_revoke_instance_viewer(bigint,text),
+    operator_grant_instance_viewer(bigint,text,text,boolean), operator_revoke_instance_viewer(bigint,text),
     operator_revoke_unlisted_viewer_grants(text,text[],text),
-    operator_instance_viewer_ticket(bigint,bytea,text), operator_read_instance_viewer(bigint) FROM PUBLIC;
+    operator_instance_viewer_ticket(bigint,bytea,text,text), operator_read_instance_viewer(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION read_instance_viewer(bigint), list_instance_viewer_events(bigint,bigint),
     customer_instance_viewer_ticket(bigint,bytea,text,text),
     set_instance_viewer_operator_access(bigint,boolean,text), revoke_instance_viewer_grant(bigint,bigint,text),

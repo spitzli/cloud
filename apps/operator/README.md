@@ -284,8 +284,8 @@ GRANT EXECUTE ON FUNCTION
   operator_add_offering_revision(bigint,jsonb,text),
   operator_activate_offering_revision(bigint,integer,text,boolean),
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),
-  operator_read_instance_viewer(bigint), operator_grant_instance_viewer(bigint,text,text),
-  operator_revoke_instance_viewer(bigint,text), operator_instance_viewer_ticket(bigint,bytea,text),
+  operator_read_instance_viewer(bigint), operator_grant_instance_viewer(bigint,text,text,boolean),
+  operator_revoke_instance_viewer(bigint,text), operator_instance_viewer_ticket(bigint,bytea,text,text),
   operator_revoke_unlisted_viewer_grants(text,text[],text)
 TO your_config_service_role;
 ```

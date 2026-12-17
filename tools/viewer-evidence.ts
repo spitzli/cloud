@@ -249,7 +249,8 @@ export async function viewerEvidence(ctx: ViewerContext) {
   assert.equal((await admit(staffSession.session)).status, 200);
   const staffEvents = (await trail()).filter(event => event.operator);
   assert.deepEqual(staffEvents.map(event => [event.action, event.staffSubject, event.reason]),
-    [['grant', staffSubject, 'support 7'], ['grant', staffSubject, 'support 7, again'], ['open', staffSubject, 'support 7']]);
+    [['grant_no_mfa', staffSubject, 'support 7'], ['grant_not_approved', staffSubject, 'support 7'],
+      ['grant_invalid_reason', staffSubject, undefined], ['grant', staffSubject, 'support 7'], ['grant', staffSubject, 'support 7, again'], ['open', staffSubject, 'support 7']]);
   assert((await trail()).some(event => event.action === 'approve' && event.actor === owner.principal));
   // Expired operator grants admit nothing and issue no tickets.
   sql(`UPDATE instance_viewer_grants SET expires_at=now()-interval '1 second' WHERE id=${staffGrant}`);
@@ -271,6 +272,13 @@ export async function viewerEvidence(ctx: ViewerContext) {
   const againGrant = String(asRecord(await again.json()).grant);
   assert.equal((await account(owner.org, owner.token, `/${vid}/viewer/grants/${againGrant}`, 'DELETE')).status, 204);
   const blockedGrant = await operator(`/instances/${vid}/viewer/grant`, 'POST', { reason: 'support 10' }, stepped);
+  const denied = (await trail()).filter(event => ['grant_no_mfa', 'grant_not_approved', 'grant_blocked', 'ticket_expired'].includes(String(event.action)));
+  assert.deepEqual(denied.map(event => event.action), ['grant_no_mfa', 'grant_not_approved', 'ticket_expired', 'grant_blocked']);
+  assert.equal(new Set(denied.map(event => event.requestId)).size, 4);
+  for (const event of denied) {
+    assert.equal(event.staffSubject, staffSubject);
+    assert.match(String(event.requestId), /^[a-f0-9]{32}$/);
+  }
   assert.equal(blockedGrant.status, 403);
   assert.match(String(asRecord(await blockedGrant.json()).error), /revoked your viewer access/);
   assert.equal((await account(owner.org, owner.token, `/${vid}/viewer/blocks/${againGrant}`, 'DELETE')).status, 204);
