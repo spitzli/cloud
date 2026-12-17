@@ -76,6 +76,54 @@ pub struct SecretEvent {
     pub at: i64,
 }
 
+/// One entry of an instance's database viewer trail (ADR 0010).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerEvent {
+    pub id: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    pub operator: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staff_subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub request_id: String,
+    pub at: i64,
+}
+
+/// An admitted database viewer session (ADR 0010).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerSession {
+    pub instance: String,
+    /// Upstream user name: `principal:<id>` or
+    /// `staff:<first 16 hex digits of SHA-256(issuer)>:<subject>`.
+    pub user: String,
+    pub operator: bool,
+    /// Unix seconds; the session never outlives it.
+    pub expires_at: i64,
+}
+
+/// Outcome of an operator viewer grant or ticket.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OperatorViewer {
+    Granted(i64),
+    Issued,
+    Unknown,
+    /// The instance offers no viewer (SaaS mode, tool missing, not running).
+    Disabled,
+    /// The customer organization has not allowed operator access.
+    NotApproved,
+    /// No open grant of the calling staff member.
+    NoGrant,
+    /// The customer organization revoked this staff member's access.
+    Blocked,
+}
+
 pub struct NewInstance<'a> {
     pub project: i64,
     pub offering: &'a str,
@@ -159,6 +207,68 @@ pub trait InstanceStore: Send + Sync {
     ) -> Result<AccountPage<SecretEvent>>;
     /// Active catalog offerings with the customer view of their specification.
     async fn catalog_offerings(&self, actor: &AccountActor, org: i64) -> Result<Value>;
+    /// Viewer status, operator access, open grants and blocks.
+    async fn instance_viewer(&self, actor: &AccountActor, org: i64, id: i64) -> Result<Value>;
+    /// The complete viewer trail, oldest first, 50 per page.
+    async fn instance_viewer_events(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        after: i64,
+    ) -> Result<AccountPage<ViewerEvent>>;
+    /// Store a 60-second ticket (its SHA-256) for the caller's own grant at
+    /// `origin`, creating the grant on first use; needs `instances.viewer.open`.
+    async fn instance_viewer_ticket(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        ticket: &[u8; 32],
+        origin: &str,
+        request_id: &str,
+    ) -> Result<()>;
+    /// Organization owners and admins allow or withdraw operator access.
+    async fn set_instance_viewer_operator_access(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        allowed: bool,
+        request_id: &str,
+    ) -> Result<()>;
+    async fn revoke_instance_viewer_grant(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        grant: i64,
+        request_id: &str,
+    ) -> Result<()>;
+    /// Owners and admins lift the block a revocation left for a member or staff identity.
+    async fn lift_instance_viewer_block(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        grant: i64,
+        request_id: &str,
+    ) -> Result<()>;
+    /// Viewer plugin: redeem a ticket once at its origin and open a session.
+    async fn redeem_viewer_ticket(
+        &self,
+        ticket: &[u8; 32],
+        origin: &str,
+        session: &[u8; 32],
+        request_id: &str,
+    ) -> Result<Option<ViewerSession>>;
+    /// Viewer plugin: re-admit a session; `None` once revoked or expired.
+    async fn admit_viewer_session(
+        &self,
+        session: &[u8; 32],
+        origin: &str,
+    ) -> Result<Option<ViewerSession>>;
+    async fn end_viewer_session(&self, session: &[u8; 32]) -> Result<()>;
 }
 
 pub struct NewOffering<'a> {
@@ -184,6 +294,8 @@ pub enum Activation {
     PlanMismatch,
     /// A SaaS-mode offering needs the instance keyring to generate values.
     KeyringMissing,
+    /// A SaaS-mode revision includes the database viewer (ADR 0010).
+    SaasViewer,
 }
 
 /// Operator break-glass reveal under the dedicated reveal database role. The
@@ -240,4 +352,38 @@ pub trait OfferingStore: Send + Sync {
     ) -> anyhow::Result<Value>;
     /// Non-secret values, secret status and events; `None` when unknown.
     async fn operator_instance(&self, instance: i64) -> anyhow::Result<Option<Value>>;
+    /// Viewer status, open grants and the event trail; `None` when unknown.
+    async fn operator_instance_viewer(&self, instance: i64) -> anyhow::Result<Option<Value>>;
+    /// Revoke open operator grants of staff outside the allowlist (offboarding).
+    async fn operator_revoke_unlisted_viewer_grants(
+        &self,
+        issuer: &str,
+        subjects: &[String],
+        request_id: &str,
+    ) -> anyhow::Result<i32>;
+    /// Grant the staff member viewer access for 8 hours with a reason (customer-visible).
+    async fn operator_grant_instance_viewer(
+        &self,
+        instance: i64,
+        reason: &str,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+        fresh_mfa: bool,
+    ) -> anyhow::Result<OperatorViewer>;
+    /// Revoke the staff member's own grant; whether one was open.
+    async fn operator_revoke_instance_viewer(
+        &self,
+        instance: i64,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<bool>;
+    /// Store a 60-second ticket (its SHA-256) for the staff member's grant.
+    async fn operator_instance_viewer_ticket(
+        &self,
+        instance: i64,
+        ticket: &[u8; 32],
+        origin: &str,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<OperatorViewer>;
 }

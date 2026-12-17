@@ -1,0 +1,26 @@
+{
+  "permissions": [
+    { "id": "apps.read", "kind": "workspace" },
+    { "id": "apps.create", "kind": "workspace" },
+    { "id": "apps.update", "kind": "workspace" },
+    { "id": "apps.delete", "kind": "workspace" },
+    { "id": "apps.deploy", "kind": "workspace" },
+    { "id": "apps.logs.read", "kind": "log" },
+    { "id": "builds.logs.read", "kind": "log" },
+    { "id": "instances.read", "kind": "workspace" },
+    { "id": "instances.create", "kind": "workspace" },
+    { "id": "instances.update", "kind": "workspace" },
+    { "id": "instances.delete", "kind": "workspace" },
+    { "id": "instances.secrets.reveal", "kind": "workspace" },
+    { "id": "instances.viewer.open", "kind": "workspace" }
+  ],
+  "roles": [
+    { "id": "viewer", "title": "Reader", "scope": "workspace", "permissions": ["apps.read", "instances.read"] },
+    { "id": "operator", "title": "Writer", "scope": "workspace", "permissions": ["apps.read", "apps.update", "apps.deploy", "instances.read", "instances.update"] },
+    { "id": "deployer", "title": "Admin", "scope": "workspace", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy", "instances.read", "instances.create", "instances.update", "instances.delete", "instances.secrets.reveal", "instances.viewer.open"] },
+    { "id": "owner", "title": "Owner", "scope": "workspace", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy", "instances.read", "instances.create", "instances.update", "instances.delete", "instances.secrets.reveal", "instances.viewer.open"] },
+    { "id": "project.reader", "title": "Reader", "scope": "project", "permissions": ["apps.read", "instances.read"] },
+    { "id": "project.deployer", "title": "Deployer", "scope": "project", "permissions": ["apps.read", "apps.deploy", "instances.read"] },
+    { "id": "project.admin", "title": "Admin", "scope": "project", "permissions": ["apps.read", "apps.create", "apps.update", "apps.delete", "apps.deploy", "instances.read", "instances.create", "instances.update", "instances.delete", "instances.secrets.reveal", "instances.viewer.open"] }
+  ]
+}

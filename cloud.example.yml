@@ -116,6 +116,17 @@ event_queue:
 # Seconds before a requested instance deletion starts; the customer can cancel
 # until then. Default 86400 (24 hours), at most 2592000.
 # instance_delete_grace_seconds: 86400
+# Database viewer plugin (ADR 0010). Never for SaaS-mode offerings. Tickets
+# open https://<instance>.<views_domain>; the plugin redeems and re-admits
+# sessions at /internal/v1/viewer/* with token_file (api only, private file).
+# These endpoints listen only on CLOUD_VIEWER_LISTEN (loopback, default
+# 127.0.0.1:8083), never on the public listener. Make views_domain its own
+# registrable domain (or list it in the Public Suffix List's private section),
+# so view origins share no cookies with Console or each other, and keep the
+# redeem path (/.spitzli/redeem?ticket=...) out of ingress access logs.
+# database_viewer:
+#   views_domain: views.example.eu
+#   token_file: /run/secrets/viewer-plugin-token
 
 # Public source archive of the exact deployed Core build. Enables GET /source.
 # source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz

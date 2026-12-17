@@ -113,7 +113,7 @@ pub fn operator_router(
         }))
 }
 
-fn service_credential(token_file: &Path) -> anyhow::Result<Arc<[u8]>> {
+pub(super) fn service_credential(token_file: &Path) -> anyhow::Result<Arc<[u8]>> {
     let file = File::open(token_file)?;
     let metadata = file.metadata()?;
     anyhow::ensure!(

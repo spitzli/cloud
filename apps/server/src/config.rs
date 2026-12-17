@@ -65,6 +65,8 @@ pub struct Config {
     pub file_storage: Option<FileStorageConfig>,
     pub file_secret_dir: Option<PathBuf>,
     pub instance_secrets: Option<server::instances::KeyringConfig>,
+    /// Database viewer plugin (ADR 0010): view origins and its Core token.
+    pub database_viewer: Option<server::transport::viewer::Settings>,
     /// Seconds before a requested instance deletion starts; default 24 hours.
     instance_delete_grace_seconds: Option<i32>,
     pub event_queue: Option<EventQueue>,
@@ -190,6 +192,10 @@ impl Config {
             settings.resolve_paths(directory);
         }
         if let Some(settings) = &mut config.instance_secrets {
+            settings.resolve_paths(directory);
+        }
+        if let Some(settings) = &mut config.database_viewer {
+            settings.validate()?;
             settings.resolve_paths(directory);
         }
 

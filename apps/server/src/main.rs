@@ -146,6 +146,7 @@ async fn run() -> anyhow::Result<()> {
             let mut config = config::Config::load(config_path.as_deref())?;
             let plugins = config.take_extensions();
             let instance_keys = config.instance_keyring()?;
+            let viewer = config.database_viewer.take().map(Arc::new);
             let operator = config
                 .operator_identity
                 .map(|profile| {
@@ -155,6 +156,23 @@ async fn run() -> anyhow::Result<()> {
                     )
                 })
                 .transpose()?;
+            if let Some(operator) = &operator {
+                // Offboarding: staff removed from the allowlist lose open viewer grants now.
+                let (issuer, subjects) = operator.allowlist();
+                let mut correlation = [0; 16];
+                getrandom::fill(&mut correlation)
+                    .map_err(|_| anyhow::anyhow!("viewer audit ID unavailable"))?;
+                let revoked = settings
+                    .operator_revoke_unlisted_viewer_grants(
+                        issuer,
+                        &subjects,
+                        &hex::encode(correlation),
+                    )
+                    .await?;
+                if revoked > 0 {
+                    tracing::warn!(revoked, "viewer grants of removed staff revoked");
+                }
+            }
             let identities = identity_plugins::Registry::open(
                 &config.identity_plugins,
                 config.identity_provider.operator_plugins(),
@@ -184,6 +202,7 @@ async fn run() -> anyhow::Result<()> {
                 organization_connector,
             )?
             .layer(axum::Extension(instance_keys))
+            .layer(axum::Extension(viewer))
             .layer(axum::Extension(operator_reveal_store().await?));
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -947,6 +966,7 @@ async fn run() -> anyhow::Result<()> {
         )
         .with_state(store.clone());
     let mut rpc_router = None;
+    let mut viewer_internal = None;
     let instance_keys = config.instance_keyring()?;
     let socket_connections = Arc::new(tokio::sync::Semaphore::new(SOCKET_CAPACITY as usize));
     if let Some(identity) = identity {
@@ -991,6 +1011,13 @@ async fn run() -> anyhow::Result<()> {
                         instance_delete_grace,
                     ));
                 }
+                if let Some(viewer) = &config.database_viewer {
+                    router = router.merge(server::transport::viewer::customer_router(
+                        store.clone(),
+                        identity.clone(),
+                        Arc::new(viewer.clone()),
+                    ));
+                }
                 #[cfg(feature = "file-storage")]
                 if let Some(secrets) = config.file_secret_dir.take() {
                     router = router.merge(server::transport::file_objects::router(
@@ -999,6 +1026,17 @@ async fn run() -> anyhow::Result<()> {
                         secrets,
                     ));
                 }
+            }
+            if let Some(token_file) = config
+                .database_viewer
+                .as_ref()
+                .and_then(|viewer| viewer.token_file.as_deref())
+            {
+                // Never on the public listener: loopback only, behind the plugin.
+                viewer_internal = Some(server::transport::viewer::internal_router(
+                    store.clone(),
+                    token_file,
+                )?);
             }
             if config.workload_exchange {
                 router = router.merge(workload_exchange::router(
@@ -1107,13 +1145,30 @@ async fn run() -> anyhow::Result<()> {
         }
         Ok::<(), anyhow::Error>(())
     };
+    // The viewer plugin's redeem and admit calls (ADR 0010) get their own
+    // loopback listener and a small concurrency limit.
+    let viewer_listen = viewer_internal
+        .as_ref()
+        .map(|_| local_address("CLOUD_VIEWER_LISTEN", "127.0.0.1:8083"))
+        .transpose()?;
+    let viewer_stop = receiver.clone();
+    let viewer = async move {
+        if let (Some(address), Some(routes)) = (viewer_listen, viewer_internal) {
+            let routes = routes.layer(middleware::from_fn_with_state(
+                Arc::new(tokio::sync::Semaphore::new(16)),
+                admit_http,
+            ));
+            serve_http(address, routes, viewer_stop).await?;
+        }
+        Ok::<(), anyhow::Error>(())
+    };
     let http = async {
         serve_http(listen, router, receiver)
             .await
             .map_err(anyhow::Error::from)
     };
     let serving = async {
-        tokio::try_join!(http, grpc)?;
+        tokio::try_join!(http, grpc, viewer)?;
         let _all_connections = socket_connections.acquire_many(SOCKET_CAPACITY).await?;
         Ok::<(), anyhow::Error>(())
     };

@@ -330,6 +330,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "instance_views",
         sql: include_str!("../migrations/0065_instance_views.sql"),
     },
+    Migration {
+        version: 66,
+        name: "instance_viewer",
+        sql: include_str!("../migrations/0066_instance_viewer.sql"),
+    },
 ];
 
 impl Migration {

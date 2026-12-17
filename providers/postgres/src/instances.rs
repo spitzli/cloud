@@ -16,6 +16,7 @@ use crate::{
 };
 
 const READ: &str = "instances.read";
+const VIEWER_OPEN: &str = "instances.viewer.open";
 /// Account tokens carry only this scope; IAM decides the instance permission.
 const ACCOUNT_ACTION: &str = "account.workspaces";
 const COLUMNS: &str = "id,project,offering,revision,slug,state,desired_generation,observed_generation,
@@ -653,6 +654,361 @@ impl InstanceStore for PostgresStore {
             .try_get(0)
             .map_err(sql_error)
     }
+
+    async fn instance_viewer(&self, actor: &AccountActor, org: i64, id: i64) -> Result<Value> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        self.instance_scope(&tx, actor, org, id, READ).await?;
+        let detail: Option<Value> = tx
+            .query_one("SELECT public.read_instance_viewer($1)", &[&id])
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        detail.ok_or_else(|| FailureCode::NotFound.into())
+    }
+
+    async fn instance_viewer_events(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        after: i64,
+    ) -> Result<AccountPage<ViewerEvent>> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        self.instance_scope(&tx, actor, org, id, READ).await?;
+        let rows = tx
+            .query(
+                "SELECT id,action,grant_id,actor,operator,staff_subject,reason,request_id,
+                    extract(epoch FROM at)::bigint FROM public.list_instance_viewer_events($1,$2)",
+                &[&id, &after],
+            )
+            .await
+            .map_err(sql_error)?;
+        let text = |row: &Row, index| {
+            row.try_get::<_, Option<i64>>(index)
+                .map(|id| id.map(|id| id.to_string()))
+                .map_err(sql_error)
+        };
+        let items = rows
+            .iter()
+            .map(|row| {
+                Ok(ViewerEvent {
+                    id: row.try_get::<_, i64>(0).map_err(sql_error)?.to_string(),
+                    action: row.try_get(1).map_err(sql_error)?,
+                    grant: text(row, 2)?,
+                    actor: text(row, 3)?,
+                    operator: row.try_get(4).map_err(sql_error)?,
+                    staff_subject: row.try_get(5).map_err(sql_error)?,
+                    reason: row.try_get(6).map_err(sql_error)?,
+                    request_id: row.try_get(7).map_err(sql_error)?,
+                    at: row.try_get(8).map_err(sql_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(AccountPage::new(items, |item| &item.id))
+    }
+
+    async fn lift_instance_viewer_block(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        grant: i64,
+        request_id: &str,
+    ) -> Result<()> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, _) = self.instance_scope(&tx, actor, org, id, READ).await?;
+        let status: Option<i32> = tx
+            .query_one(
+                "SELECT public.lift_instance_viewer_block($1,$2,$3)",
+                &[&id, &grant, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match status {
+            Some(1) => {}
+            Some(-5) => return Err(forbidden("organizationRole")),
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::warn!(
+            instance = id,
+            organization = org,
+            principal,
+            grant,
+            request_id,
+            "instance viewer block lifted"
+        );
+        Ok(())
+    }
+
+    async fn instance_viewer_ticket(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        ticket: &[u8; 32],
+        origin: &str,
+        request_id: &str,
+    ) -> Result<()> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, _) = self
+            .instance_scope(&tx, actor, org, id, VIEWER_OPEN)
+            .await?;
+        let status: Option<i32> = tx
+            .query_one(
+                "SELECT public.customer_instance_viewer_ticket($1,$2,$3,$4)",
+                &[&id, &ticket.as_slice(), &origin, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match status {
+            Some(1) => {}
+            Some(-1) => return Err(conflict("viewer")),
+            Some(-4) => return Err(forbidden("viewerBlocked")),
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            instance = id,
+            organization = org,
+            principal,
+            request_id,
+            "instance viewer ticket issued"
+        );
+        Ok(())
+    }
+
+    async fn set_instance_viewer_operator_access(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        allowed: bool,
+        request_id: &str,
+    ) -> Result<()> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, _) = self
+            .instance_scope(&tx, actor, org, id, "instances.update")
+            .await?;
+        let status: Option<i32> = tx
+            .query_one(
+                "SELECT public.set_instance_viewer_operator_access($1,$2,$3)",
+                &[&id, &allowed, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match status {
+            Some(1) => {}
+            Some(-1) => return Err(conflict("viewer")),
+            Some(-5) => return Err(forbidden("organizationRole")),
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::warn!(
+            instance = id,
+            organization = org,
+            principal,
+            allowed,
+            request_id,
+            "instance viewer operator access changed"
+        );
+        Ok(())
+    }
+
+    async fn revoke_instance_viewer_grant(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        grant: i64,
+        request_id: &str,
+    ) -> Result<()> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, _) = self.instance_scope(&tx, actor, org, id, READ).await?;
+        let status: Option<i32> = tx
+            .query_one(
+                "SELECT public.revoke_instance_viewer_grant($1,$2,$3)",
+                &[&id, &grant, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match status {
+            Some(1) => {}
+            Some(-5) => return Err(forbidden("organizationRole")),
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        tx.commit().await.map_err(sql_error)?;
+        tracing::warn!(
+            instance = id,
+            organization = org,
+            principal,
+            grant,
+            request_id,
+            "instance viewer grant revoked"
+        );
+        Ok(())
+    }
+
+    async fn redeem_viewer_ticket(
+        &self,
+        ticket: &[u8; 32],
+        origin: &str,
+        session: &[u8; 32],
+        request_id: &str,
+    ) -> Result<Option<ViewerSession>> {
+        let redeemed = self
+            .redeem_viewer_ticket_once(ticket, origin, session, request_id)
+            .await;
+        if redeemed.is_err() {
+            // Failed part-way: the transaction rolled back the consumption, so
+            // burn the ticket on its own (best effort).
+            if let Ok(connection) = self.pool.get().await {
+                let _ = connection
+                    .execute(
+                        "SELECT public.burn_instance_viewer_ticket($1)",
+                        &[&ticket.as_slice()],
+                    )
+                    .await;
+            }
+        }
+        redeemed
+    }
+
+    async fn admit_viewer_session(
+        &self,
+        session: &[u8; 32],
+        origin: &str,
+    ) -> Result<Option<ViewerSession>> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let row = tx
+            .query_opt(
+                "SELECT instance,grant_id,principal,project,staff_issuer,staff_subject,
+                    extract(epoch FROM expires_at)::bigint FROM public.admit_instance_viewer_session($1,$2)",
+                &[&session.as_slice(), &origin],
+            )
+            .await
+            .map_err(sql_error)?;
+        match row {
+            Some(row) => self.viewer_admitted(&tx, &row).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn end_viewer_session(&self, session: &[u8; 32]) -> Result<()> {
+        let connection = self.pool.get().await.map_err(pool_error)?;
+        connection
+            .execute(
+                "SELECT public.end_instance_viewer_session($1)",
+                &[&session.as_slice()],
+            )
+            .await
+            .map_err(sql_error)?;
+        Ok(())
+    }
+}
+
+impl PostgresStore {
+    async fn redeem_viewer_ticket_once(
+        &self,
+        ticket: &[u8; 32],
+        origin: &str,
+        session: &[u8; 32],
+        request_id: &str,
+    ) -> Result<Option<ViewerSession>> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let row = tx
+            .query_opt(
+                "SELECT instance,grant_id,principal,project,staff_issuer,staff_subject,
+                    extract(epoch FROM expires_at)::bigint
+                    FROM public.redeem_instance_viewer_ticket($1,$2,$3)",
+                &[&ticket.as_slice(), &origin, &session.as_slice()],
+            )
+            .await
+            .map_err(sql_error)?;
+        let admitted = match row {
+            Some(row) => self.viewer_admitted(&tx, &row).await?,
+            None => None,
+        };
+        // The ticket stays consumed either way. A session IAM refused ends now
+        // and leaves no `open` event; an admitted one records it.
+        let statement = if admitted.is_some() {
+            "SELECT public.record_instance_viewer_open($1,$2)"
+        } else {
+            "SELECT public.end_instance_viewer_session($1),$2::text"
+        };
+        tx.execute(statement, &[&session.as_slice(), &request_id])
+            .await
+            .map_err(sql_error)?;
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            instance = admitted.as_ref().map(|session| session.instance.as_str()),
+            user = admitted.as_ref().map(|session| session.user.as_str()),
+            admitted = admitted.is_some(),
+            request_id,
+            "instance viewer ticket redeemed"
+        );
+        Ok(admitted)
+    }
+
+    /// A session row (instance, grant, principal, project, staff issuer, staff
+    /// subject, expiry): operator sessions are admitted by the SQL checks
+    /// alone; customer sessions also need `instances.viewer.open` on the
+    /// project now.
+    async fn viewer_admitted(
+        &self,
+        tx: &Transaction<'_>,
+        row: &Row,
+    ) -> Result<Option<ViewerSession>> {
+        let instance: i64 = row.try_get(0).map_err(sql_error)?;
+        let principal: Option<i64> = row.try_get(2).map_err(sql_error)?;
+        let project: Option<i64> = row.try_get(3).map_err(sql_error)?;
+        let issuer: Option<String> = row.try_get(4).map_err(sql_error)?;
+        let staff: Option<String> = row.try_get(5).map_err(sql_error)?;
+        let expires_at: i64 = row.try_get(6).map_err(sql_error)?;
+        let (user, operator) = match (principal, project, issuer, staff) {
+            (Some(principal), Some(project), None, None) => {
+                let project = Project(project);
+                Self::bind_policy_subject(tx, principal, &project).await?;
+                match self.authorize(tx, principal, &project, VIEWER_OPEN).await {
+                    Ok(()) => (format!("principal:{principal}"), false),
+                    Err(error) if error.code == FailureCode::Forbidden => return Ok(None),
+                    Err(error) => return Err(error),
+                }
+            }
+            (None, None, Some(issuer), Some(subject)) => (staff_user(&issuer, &subject), true),
+            _ => return Ok(None),
+        };
+        Ok(Some(ViewerSession {
+            instance: instance.to_string(),
+            operator,
+            user,
+            expires_at,
+        }))
+    }
+}
+
+/// `staff:<issuer digest>:<subject>`: the same subject at two issuers stays two users.
+fn staff_user(issuer: &str, subject: &str) -> String {
+    use sha2::Digest as _;
+    let digest = hex::encode(sha2::Sha256::digest(issuer.as_bytes()));
+    format!("staff:{}:{subject}", &digest[..16])
 }
 
 #[async_trait::async_trait]
@@ -674,6 +1030,131 @@ impl OfferingStore for InstallationConfig {
             )
             .await?
             .try_get(0)?)
+    }
+
+    async fn operator_instance_viewer(&self, instance: i64) -> anyhow::Result<Option<Value>> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_read_instance_viewer($1)",
+                &[&instance],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn operator_revoke_unlisted_viewer_grants(
+        &self,
+        issuer: &str,
+        subjects: &[String],
+        request_id: &str,
+    ) -> anyhow::Result<i32> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_revoke_unlisted_viewer_grants($1,$2,$3)",
+                &[&issuer, &subjects, &request_id],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn operator_grant_instance_viewer(
+        &self,
+        instance: i64,
+        reason: &str,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+        fresh_mfa: bool,
+    ) -> anyhow::Result<OperatorViewer> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        let (issuer, subject) = (staff.issuer().to_owned(), staff.subject().to_owned());
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let status: Option<i64> = tx
+            .query_one(
+                "SELECT public.operator_grant_instance_viewer($1,$2,$3,$4)",
+                &[&instance, &reason, &request_id, &fresh_mfa],
+            )
+            .await?
+            .try_get(0)?;
+        tx.commit().await?;
+        let outcome = match status {
+            Some(grant) if grant > 0 => OperatorViewer::Granted(grant),
+            Some(-1) => OperatorViewer::Disabled,
+            Some(-2) => OperatorViewer::NotApproved,
+            Some(-3 | -5) => OperatorViewer::NoGrant,
+            Some(-4) => OperatorViewer::Blocked,
+            _ => OperatorViewer::Unknown,
+        };
+        tracing::warn!(
+            instance,
+            ?outcome,
+            staff_issuer = issuer,
+            staff_subject = subject,
+            request_id,
+            "operator instance viewer grant"
+        );
+        Ok(outcome)
+    }
+
+    async fn operator_revoke_instance_viewer(
+        &self,
+        instance: i64,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<bool> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        let subject = staff.subject().to_owned();
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let revoked: bool = tx
+            .query_one(
+                "SELECT public.operator_revoke_instance_viewer($1,$2)",
+                &[&instance, &request_id],
+            )
+            .await?
+            .try_get(0)?;
+        tx.commit().await?;
+        tracing::warn!(
+            instance,
+            revoked,
+            staff_subject = subject,
+            request_id,
+            "operator instance viewer grant revoked"
+        );
+        Ok(revoked)
+    }
+
+    async fn operator_instance_viewer_ticket(
+        &self,
+        instance: i64,
+        ticket: &[u8; 32],
+        origin: &str,
+        staff: IdentityBinding<'_>,
+        request_id: &str,
+    ) -> anyhow::Result<OperatorViewer> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let status: i32 = tx
+            .query_one(
+                "SELECT public.operator_instance_viewer_ticket($1,$2,$3,$4)",
+                &[&instance, &ticket.as_slice(), &origin, &request_id],
+            )
+            .await?
+            .try_get(0)?;
+        tx.commit().await?;
+        Ok(match status {
+            1 => OperatorViewer::Issued,
+            -1 => OperatorViewer::Disabled,
+            -2 => OperatorViewer::NotApproved,
+            _ => OperatorViewer::NoGrant,
+        })
     }
 
     async fn operator_instance(&self, instance: i64) -> anyhow::Result<Option<Value>> {
@@ -769,6 +1250,7 @@ impl OfferingStore for InstallationConfig {
             1 => Activation::Activated,
             -1 => Activation::PlanMismatch,
             -2 => Activation::KeyringMissing,
+            -3 => Activation::SaasViewer,
             _ => Activation::Unknown,
         };
         tracing::info!(

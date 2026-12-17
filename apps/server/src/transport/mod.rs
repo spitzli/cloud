@@ -25,6 +25,7 @@ pub mod rpc;
 pub mod saas;
 pub mod socket;
 mod transfers;
+pub mod viewer;
 pub mod workload_exchange;
 mod workload_identity;
 mod workspace_roles;
