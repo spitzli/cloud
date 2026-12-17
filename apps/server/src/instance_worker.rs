@@ -88,6 +88,22 @@ fn classify(
     }
 }
 
+/// Largest runner answer body read; the rest is never buffered.
+const RUNNER_BODY_LIMIT: usize = 4096;
+
+/// Read at most `limit` bytes of a runner answer while streaming. A larger
+/// body ends the read and yields no body, so it classifies as a retry.
+async fn capped_body(mut response: reqwest::Response, limit: usize) -> Vec<u8> {
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if body.len() + chunk.len() > limit {
+            return Vec::new();
+        }
+        body.extend_from_slice(&chunk);
+    }
+    body
+}
+
 fn token_digest(token: &[u8]) -> [u8; 32] {
     Sha256::digest(token).into()
 }
@@ -336,14 +352,14 @@ impl Worker {
                         .map(str::to_owned)
                 };
                 let (echoed, report) = (header("x-spitzli-generation"), header("x-spitzli-report"));
-                let body = response.bytes().await.unwrap_or_default();
+                let body = capped_body(response, RUNNER_BODY_LIMIT).await;
                 Ok(classify(
                     job.delete,
                     job.generation,
                     status,
                     echoed.as_deref(),
                     report.as_deref(),
-                    &body[..body.len().min(4096)],
+                    &body,
                 ))
             }
             Err(error) => {
@@ -465,6 +481,33 @@ mod tests {
     use super::*;
 
     const ABSENT: &str = r#"{"dns":"absent","server":"absent","storage":"absent"}"#;
+
+    #[tokio::test]
+    async fn runner_answers_are_read_with_a_hard_cap() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        // An endless chunked body: an uncapped reader would never finish.
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).await;
+            let head = "HTTP/1.1 202 Accepted\r\ntransfer-encoding: chunked\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            let chunk = format!("400\r\n{}\r\n", "x".repeat(1024));
+            while socket.write_all(chunk.as_bytes()).await.is_ok() {}
+        });
+        let response = reqwest::get(format!("http://{address}/")).await.unwrap();
+        let body = tokio::time::timeout(Duration::from_secs(5), capped_body(response, 4096))
+            .await
+            .expect("the capped read ends");
+        assert!(body.is_empty());
+        assert_eq!(
+            classify(false, 1, 202, None, None, &body),
+            Finish::Retry,
+            "an oversized answer is no progress"
+        );
+    }
 
     #[test]
     fn apply_needs_the_echoed_generation() {

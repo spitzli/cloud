@@ -180,11 +180,14 @@ pub fn secret_aad(instance: i64, field: &str, revision: i64) -> String {
     format!("instance:{instance}|field:{field}|rev:{revision}")
 }
 
-/// Instance slug: the address label. Mirrors the `instances.slug` CHECK; the
-/// reserved list lives in PostgreSQL.
+/// Instance slug: the address label. Mirrors the `instances.slug` CHECK and
+/// keeps `i<digits>`, the SaaS onboarding fallback, out of reach; the reserved
+/// list lives in PostgreSQL (`instance_slug_allowed`).
 pub fn instance_slug(value: &str) -> bool {
     let bytes = value.as_bytes();
-    (3..=40).contains(&bytes.len())
+    let saas_fallback = bytes.first() == Some(&b'i') && bytes[1..].iter().all(u8::is_ascii_digit);
+    !saas_fallback
+        && (3..=40).contains(&bytes.len())
         && bytes[0].is_ascii_lowercase()
         && bytes[bytes.len() - 1] != b'-'
         && bytes.get(2..4) != Some(b"--")
@@ -196,8 +199,9 @@ pub fn instance_slug(value: &str) -> bool {
 /// Upper bound of one stored value as JSON text (`instance_values` CHECK).
 const MAX_ENCODED_VALUE: usize = 8192;
 
-/// Largest password bcrypt consumes in full.
-const BCRYPT_MAX_BYTES: u8 = 72;
+/// Longest password bcrypt hashes without truncation: 72 bytes including the
+/// terminating NUL (`bcrypt::non_truncating_hash` refuses 72 and more).
+const BCRYPT_MAX_BYTES: u8 = 71;
 
 pub fn identifier(value: &str) -> bool {
     (1..=63).contains(&value.len())
@@ -468,12 +472,16 @@ impl OfferingSpec {
             if matches!(value.deliver.derive, Some(Derivation::Bcrypt(_)))
                 && length > BCRYPT_MAX_BYTES
             {
-                return fail("bcrypt uses at most 72 bytes; use password(12..72)");
+                return fail("bcrypt uses at most 71 bytes; use password(12..71)");
             }
         }
         for derived in &self.derived {
             if !targets.insert(&derived.target) || derived.value.len() > 1024 {
                 return fail("derived targets must be unique and templates short");
+            }
+            // A rendered template has no length bound below bcrypt's 72 bytes.
+            if matches!(derived.derive, Some(Derivation::Bcrypt(_))) {
+                return fail("bcrypt derives only generated passwords; use sha256 for templates");
             }
             let Some(parts) = placeholders(&derived.value) else {
                 return fail("templates allow only {host}, {slug} and {field:<id>}");
@@ -610,8 +618,9 @@ mod tests {
         assert!(with("/generated/0/kind", json!("script(1)")).is_err());
         assert!(with("/generated/0/deliver", json!("bcrypt(31) -> env.X")).is_err());
         assert!(with("/generated/0/deliver", json!("eval -> env.X")).is_err());
-        assert!(with("/generated/0/kind", json!("password(73)")).is_err());
-        assert!(with("/generated/0/kind", json!("password(72)")).is_ok());
+        assert!(with("/generated/0/kind", json!("password(72)")).is_err());
+        assert!(with("/generated/0/kind", json!("password(71)")).is_ok());
+        assert!(with("/derived/2/derive", json!("bcrypt(10)")).is_err());
         assert!(with("/generated/0/id", json!("entra_tenant_id")).is_err());
         assert!(with("/derived/0/value", json!("{env.HOME}")).is_err());
         assert!(with("/derived/0/value", json!("{field:missing}")).is_err());
@@ -686,7 +695,14 @@ mod tests {
 
     #[test]
     fn instance_slugs_match_the_database_check() {
-        for good in ["abc", "acme-prod", "a1-2", &format!("a{}", "b".repeat(39))] {
+        for good in [
+            "abc",
+            "acme-prod",
+            "a1-2",
+            "i12a",
+            "ibm",
+            &format!("a{}", "b".repeat(39)),
+        ] {
             assert!(instance_slug(good), "{good}");
         }
         for bad in [
@@ -698,6 +714,8 @@ mod tests {
             "xn--abc",
             "ab--c",
             "a_b",
+            "i123",
+            "i1234567890123456789",
             "",
             &format!("a{}", "b".repeat(40)),
         ] {

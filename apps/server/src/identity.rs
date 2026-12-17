@@ -39,39 +39,59 @@ struct StaffIdentity {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepUpConfig {
-    /// Seconds since the staff member last authenticated at the IdP.
+    /// Seconds since the staff member last authenticated at the IdP. At
+    /// most [`StepUpConfig::MAX_AGE_CEILING`]; configuration may only lower it.
     #[serde(default = "StepUpConfig::default_max_age")]
     max_age_seconds: u64,
-    /// One of these `amr` values must be present. An empty list waives the
-    /// MFA check for IdPs that do not report `amr`; `auth_time` still applies.
+    /// One of these `amr` values must be present. Never empty, and only
+    /// multi-factor methods ([`StepUpConfig::MFA_METHODS`]): MFA is mandatory.
     #[serde(default = "StepUpConfig::default_amr")]
     required_amr: Vec<String>,
 }
 
 impl StepUpConfig {
+    /// Hard ceiling for the age of the step-up login.
+    const MAX_AGE_CEILING: u64 = 600;
+    /// RFC 8176 methods that prove a factor beyond the password.
+    const MFA_METHODS: &[&str] = &[
+        "mfa", "otp", "hwk", "sms", "fpt", "face", "iris", "retina", "vbm",
+    ];
+
     fn default_max_age() -> u64 {
-        600
+        Self::MAX_AGE_CEILING
     }
 
     fn default_amr() -> Vec<String> {
         vec!["mfa".into()]
     }
-}
 
-impl StepUpConfig {
+    fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            (30..=Self::MAX_AGE_CEILING).contains(&self.max_age_seconds)
+                && (1..=8).contains(&self.required_amr.len())
+                && self
+                    .required_amr
+                    .iter()
+                    .all(|value| Self::MFA_METHODS.contains(&value.as_str())),
+            "operator step_up needs max_age_seconds between 30 and 600 and required_amr \
+             naming MFA methods ({})",
+            Self::MFA_METHODS.join(", ")
+        );
+        Ok(())
+    }
+
     fn accepts(&self, claims: &Claims, subject: &str, client: &str, now: u64) -> bool {
         let fresh = claims.auth_time.is_some_and(|at| {
             at <= now.saturating_add(5) && now.saturating_sub(at) <= self.max_age_seconds
         });
-        let mfa = self.required_amr.is_empty()
-            || claims
-                .amr
-                .as_ref()
-                .is_some_and(|amr| amr.iter().any(|value| self.required_amr.contains(value)));
-        // An ID token for the operator client, not an access token.
-        let id_token = claims.scope.is_none()
-            && claims.act.is_none()
-            && claims.azp.as_deref().is_none_or(|azp| azp == client);
+        let mfa = claims
+            .amr
+            .as_ref()
+            .is_some_and(|amr| amr.iter().any(|value| self.required_amr.contains(value)));
+        // An ID token issued to the operator client, not an access token. The
+        // audience alone may list other clients, so azp must name ours.
+        let id_token =
+            claims.scope.is_none() && claims.act.is_none() && claims.azp.as_deref() == Some(client);
         claims.sub == subject && fresh && mfa && id_token
     }
 }
@@ -557,16 +577,7 @@ impl OperatorIdentity {
             self_service_registration: false,
         };
         verifier.validate_profile(&profile)?;
-        anyhow::ensure!(
-            (30..=3600).contains(&config.step_up.max_age_seconds)
-                && config.step_up.required_amr.len() <= 8
-                && config
-                    .step_up
-                    .required_amr
-                    .iter()
-                    .all(|value| valid_profile_value(value)),
-            "operator step_up needs max_age_seconds between 30 and 3600 and valid amr values"
-        );
+        config.step_up.validate()?;
         Ok(Self(Arc::new(StaffIdentity {
             verifier,
             profile,
@@ -831,7 +842,7 @@ mod product_client_tests {
         let now = 10_000;
         let claim = |extra: serde_json::Value| {
             let mut input = json!({"sub": "staff", "exp": 20_000, "aud": "operator-client",
-                "auth_time": now - 60, "amr": ["pwd", "mfa"]});
+                "azp": "operator-client", "auth_time": now - 60, "amr": ["pwd", "mfa"]});
             input
                 .as_object_mut()
                 .unwrap()
@@ -847,26 +858,31 @@ mod product_client_tests {
             json!({"amr": ["pwd"]}),
             json!({"sub": "other"}),
             json!({"azp": "console-client"}),
+            json!({"azp": null}),
             json!({"scope": "openid"}),
         ] {
             assert!(!config.accepts(&claim(denied), "staff", "operator-client", now));
         }
-        let waived = StepUpConfig {
-            required_amr: Vec::new(),
-            ..StepUpConfig::default()
+    }
+
+    #[test]
+    fn step_up_configuration_cannot_waive_mfa_or_extend_the_ceiling() {
+        let config = |max_age_seconds: u64, amr: &[&str]| StepUpConfig {
+            max_age_seconds,
+            required_amr: amr.iter().map(|value| (*value).to_owned()).collect(),
         };
-        assert!(waived.accepts(
-            &claim(json!({"amr": null})),
-            "staff",
-            "operator-client",
-            now
-        ));
-        assert!(!waived.accepts(
-            &claim(json!({"auth_time": null})),
-            "staff",
-            "operator-client",
-            now
-        ));
+        assert!(StepUpConfig::default().validate().is_ok());
+        assert!(config(300, &["otp", "hwk"]).validate().is_ok());
+        for refused in [
+            config(601, &["mfa"]),
+            config(3600, &["mfa"]),
+            config(29, &["mfa"]),
+            config(300, &[]),
+            config(300, &["pwd"]),
+            config(300, &["mfa", "pwd"]),
+        ] {
+            assert!(refused.validate().is_err());
+        }
     }
 
     #[test]

@@ -151,10 +151,12 @@ impl SecretSealer for Keyring {
     }
 }
 
+/// bcrypt never truncates: inputs of 72 bytes or more fail instead of being
+/// hashed by their first 72 bytes (offering validation caps them at 71).
 pub fn derive(value: &str, derivation: Derivation) -> anyhow::Result<String> {
     Ok(match derivation {
         Derivation::Sha256 => hex::encode(Sha256::digest(value)),
-        Derivation::Bcrypt(cost) => bcrypt::hash(value, cost)?,
+        Derivation::Bcrypt(cost) => bcrypt::non_truncating_hash(value, cost)?,
     })
 }
 
@@ -319,5 +321,21 @@ mod tests {
         );
         assert!(!env.values().any(|value| value == "Breakglass123456ab"));
         assert!(resolve(&spec, "h", "s", &Map::new(), &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn bcrypt_refuses_inputs_it_would_truncate() {
+        // 71 bytes hash in full; 72 bytes (two-byte characters too) fail.
+        let fits = "\u{e4}".repeat(35) + "a";
+        assert_eq!(fits.len(), 71);
+        let hash = derive(&fits, Derivation::Bcrypt(4)).unwrap();
+        assert!(bcrypt::verify(&fits, &hash).unwrap());
+        for refused in ["\u{e4}".repeat(36), "a".repeat(72), "\u{1F511}".repeat(20)] {
+            assert!(
+                derive(&refused, Derivation::Bcrypt(4)).is_err(),
+                "{}",
+                refused.len()
+            );
+        }
     }
 }
