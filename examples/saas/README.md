@@ -141,3 +141,53 @@ started may still finish after a transfer or archive.
 Run `just test-organization-onboarding` for the PostgreSQL and worker tests.
 Run `bash examples/saas/smoke.sh` with Docker Compose and a debug server build
 for a local deployment and replay using a disposable Alpine container.
+
+## Instance runner protocol v2
+
+Dedicated instances (ADR 0009) use the same `saas_runners` bindings. The
+offering revision field `target.runner` selects the runner alias. Run the
+worker with `instance_secrets` configured and the restricted
+`CLOUD_WORKER_DSN`, after applying migrations through 63:
+
+```sh
+server --config cloud.yml instances-worker   # or --once for a single job
+```
+
+For an apply job the worker sends `PUT /v2/instances/<instance>`. A delete
+job uses `DELETE` with the same descriptor. Requests carry the bearer runner
+token, `x-request-id` and `idempotency-key: <instance>-<generation>`. The JSON
+contains decimal string IDs for `instance`, `organization` and `job`, plus
+`offering`, `revision`, `generation`, `slug`, `host`, `deploy` (`engine`,
+plan `pin` and artifact `sha256`), `target` (`vm_profile`, `address_domain`)
+and `tools`. Apply requests add `values_url` and a one-time `values_token`.
+The body never contains configuration values.
+
+Fetch values during the PUT with
+`GET <values_url>` and `authorization: Bearer <values_token>`. The response
+is `{"values": {"ENV_NAME": "..."}}` with `cache-control: no-store`. The
+worker serves this endpoint on a loopback listener, by default on an
+ephemeral port; set `CLOUD_INSTANCE_VALUES_LISTEN` to choose another
+loopback address. The worker resolves values for each attempt. It decrypts
+secrets, generates missing generated values and applies derivations and
+templates. Resolved values exist only in worker memory while that runner
+request is open. PostgreSQL stores only the token's SHA-256, bound to the
+job and claim attempt and valid for 5 minutes. A token works once. A
+repeated fetch returns 410. An expired, unknown or other-job token returns
+404. A later attempt sends a new token. Never persist or log the values.
+
+| Answer | Effect |
+| --- | --- |
+| `202` with `{"progress":"<code>"}` | Records the progress and asks again after 3 seconds. Codes: `accepted`, `server`, `network`, `dns`, `storage`, `deploy`, `health`, `dns_removal`, `server_removal`, `storage_removal` |
+| `200` and `x-spitzli-generation: <generation>` | Apply succeeded; the instance becomes `ready` with this observed generation |
+| `204`, `x-spitzli-generation` and `x-spitzli-report: {"dns":"absent","server":"absent","storage":"absent"}` | Deletion confirmed; the instance becomes `deleted` and its organization can be archived |
+| Other 4xx except 408, 409, 425 and 429 | Refusal: a provisioning instance pauses at once |
+| Anything else, a wrong generation or an incomplete report | Retry with backoff; after 8 failures the job stops |
+
+A failed reconcile leaves a previously ready instance `ready` with progress
+`reconcile_failed`. Applies older than the desired generation are
+superseded and never delivered. Delete jobs never close on an error. After a
+refusal or eight failures they retry hourly with progress `paused`. Each
+attempt holds a 90-second lease and a 30-second request deadline. Each
+instance has at most one leased job. Logs carry `request_id`, `instance`,
+`job`, `generation` and `attempt`. Run `just test-instance-worker` for the
+fake-runner evidence.

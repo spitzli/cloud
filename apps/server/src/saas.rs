@@ -30,8 +30,8 @@ pub struct Settings {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Runner {
-    token_file: PathBuf,
-    endpoint: url::Url,
+    pub(crate) token_file: PathBuf,
+    pub(crate) endpoint: url::Url,
 }
 
 pub struct Plan {

@@ -29,6 +29,7 @@ use wire::hosting::Capabilities;
 mod config;
 mod event_dispatch;
 mod identity_plugins;
+mod instance_worker;
 mod mail;
 mod saas;
 
@@ -401,6 +402,14 @@ async fn run() -> anyhow::Result<()> {
             _ => anyhow::bail!("usage: server --config PATH saas-worker [--once]"),
         };
         return saas::run(config, once).await;
+    }
+    if command.as_deref() == Some("instances-worker") {
+        let once = match args.next().as_deref() {
+            None => false,
+            Some("--once") if args.next().is_none() => true,
+            _ => anyhow::bail!("usage: server --config PATH instances-worker [--once]"),
+        };
+        return instance_worker::run(config, once).await;
     }
     if command.as_deref() == Some("check-config") {
         let secrets = match args.next().as_deref() {
