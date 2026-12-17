@@ -41,15 +41,18 @@ impl IdentityOrganizationStore for InstallationConfig {
     async fn finish_customer_invitation(
         &self,
         invite: &CustomerInvite<'_>,
-        external_id: &str,
-        subject: &str,
+        outcome: Result<(&str, &str), &str>,
     ) -> anyhow::Result<String> {
+        let (external_id, subject, failure) = match outcome {
+            Ok((external_id, subject)) => (Some(external_id), Some(subject), None),
+            Err(failure) => (None, None, Some(failure)),
+        };
         Ok(self
             .pool
             .get()
             .await?
             .query_one(
-                "SELECT public.operator_finish_customer_invitation($1,$2,$3,$4,$5,$6)",
+                "SELECT public.operator_finish_customer_invitation($1,$2,$3,$4,$5,$6,$7)",
                 &[
                     &invite.key,
                     &external_id,
@@ -57,7 +60,21 @@ impl IdentityOrganizationStore for InstallationConfig {
                     &invite.request_id,
                     &invite.actor.issuer(),
                     &invite.actor.subject(),
+                    &failure,
                 ],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn expire_customer_invitations(&self, request_id: &str) -> anyhow::Result<i64> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.expire_customer_invitations($1)",
+                &[&request_id],
             )
             .await?
             .try_get(0)?)
@@ -124,11 +141,12 @@ impl IdentityOrganizationStore for InstallationConfig {
         external_id: &str,
         request_id: &str,
         actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<()> {
-        self.pool
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
             .get()
             .await?
-            .execute(
+            .query_one(
                 "SELECT public.operator_customer_invitation_removed($1,$2,$3,$4,$5)",
                 &[
                     &id,
@@ -138,8 +156,8 @@ impl IdentityOrganizationStore for InstallationConfig {
                     &actor.subject(),
                 ],
             )
-            .await?;
-        Ok(())
+            .await?
+            .try_get(0)?)
     }
 
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()> {
@@ -230,6 +248,7 @@ impl IdentityOrganizationStore for InstallationConfig {
             "stale" => BindingDecision::Stale,
             "conflict" => BindingDecision::Conflict,
             "denied" => BindingDecision::Denied,
+            "managed" => BindingDecision::Managed,
             "pending" => BindingDecision::Accepted(match row.try_get::<_, &str>("operation")? {
                 "link" => PendingOrganization::Link {
                     external_id: row.try_get("target_id")?,

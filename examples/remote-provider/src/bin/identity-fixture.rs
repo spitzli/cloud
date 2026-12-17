@@ -1,7 +1,9 @@
 //! Loopback identity plugin for customer invitation evidence. Each customer
 //! provisioning key maps to one organization and account; the first call for an
-//! email starting with `flaky` fails, so evidence can retry with the same key.
-//! Removal reports `removed` once per key.
+//! email starting with `flaky` fails, so evidence can retry with the same key;
+//! an email starting with `slow` creates its organization only after three
+//! seconds, so evidence can revoke while the call runs. Removal reports
+//! `removed` only for an organization that exists.
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
@@ -21,7 +23,7 @@ const PREFIX: &str = "organization-invite-customer-";
 struct Invitations {
     issuer: String,
     failed: Arc<Mutex<HashSet<String>>>,
-    removed: Arc<Mutex<HashSet<String>>>,
+    organizations: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Provider for Invitations {
@@ -66,6 +68,13 @@ impl Provider for Invitations {
             if first && input.email.starts_with("flaky") {
                 return Err(Error::Unavailable);
             }
+            if input.email.starts_with("slow") {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+            self.organizations
+                .lock()
+                .map_err(|_| Error::Unavailable)?
+                .insert(key.clone());
             Ok(OrganizationAccountInvitation {
                 external_organization_id: format!("org-{key}"),
                 subject: format!("invited-{key}"),
@@ -84,10 +93,10 @@ impl Provider for Invitations {
                 .ok_or(Error::Invalid)?
                 .to_owned();
             let removed = self
-                .removed
+                .organizations
                 .lock()
                 .map_err(|_| Error::Unavailable)?
-                .insert(key.clone());
+                .remove(&key);
             Ok(OrganizationAccountRemoval {
                 external_organization_id: format!("org-{key}"),
                 removed,
@@ -107,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
         Invitations {
             issuer: std::env::var("PROVIDER_ISSUER")?,
             failed: Arc::default(),
-            removed: Arc::default(),
+            organizations: Arc::default(),
         },
         &std::env::var("PROVIDER_TOKEN")?,
     )?;

@@ -313,6 +313,17 @@ async fn invite_account(
     }
     let key = &input.provisioning_key;
     invitation_key(key)?;
+    if ![
+        &input.organization_name,
+        &input.given_name,
+        &input.family_name,
+    ]
+    .iter()
+    .all(|value| valid_text(value, 200))
+        || !valid_email(&input.email)
+    {
+        return Err(reply(StatusCode::BAD_REQUEST, "invalid invitation input"));
+    }
     let request_id =
         request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
     let provisioning_key = format!("{RAW_INVITE_PREFIX}{key}");
@@ -537,17 +548,40 @@ async fn invite(
                 })
                 .await;
             match result {
-                Ok(invitation) => admin
-                    .settings
-                    .finish_customer_invitation(
-                        &invite,
-                        &invitation.external_organization_id,
-                        &invitation.subject,
-                    )
-                    .await
-                    .map_err(log_database_error)
-                    .map(|state| (state, Some(invitation.external_organization_id))),
-                Err(error) => Err(provider_error(error)),
+                Ok(invitation) => {
+                    let state = admin
+                        .settings
+                        .finish_customer_invitation(
+                            &invite,
+                            Ok((&invitation.external_organization_id, &invitation.subject)),
+                        )
+                        .await
+                        .map_err(log_database_error)?;
+                    if state == "revoked" {
+                        // Revoked while the provider call ran: remove what it created.
+                        let id = record.id.ok_or_else(database_error)?;
+                        remove_customer_organization(
+                            admin,
+                            connector,
+                            id,
+                            &input.operation_key,
+                            &request_id,
+                            actor,
+                        )
+                        .await?;
+                        Err(invitation_closed())
+                    } else {
+                        Ok((state, Some(invitation.external_organization_id)))
+                    }
+                }
+                Err(error) => {
+                    admin
+                        .settings
+                        .finish_customer_invitation(&invite, Err(&format!("{error:?}")))
+                        .await
+                        .map_err(log_database_error)?;
+                    Err(provider_error(error))
+                }
             }
         }
         "slug" => Err(reply(
@@ -611,45 +645,11 @@ async fn revoke_customer(
         .map_err(log_database_error)?;
     let response = match (status.as_str(), key) {
         ("revoked", Some(key)) => {
-            let result = connector
-                .provider
-                .remove_organization_account(RemoveOrganizationAccountRequest {
-                    provisioning_key: format!("{CUSTOMER_INVITE_PREFIX}{key}"),
-                    context: Some(RequestContext {
-                        request_id: request_id.clone(),
-                    }),
-                })
-                .await;
-            tracing::info!(
-                request_id,
-                invitation = id,
-                staff_subject = actor.subject(),
-                provider_instance = connector.instance,
-                removed = result.as_ref().ok().map(|r| r.removed),
-                accepted = result.is_ok(),
-                "customer invitation revoked"
-            );
-            match result {
-                Ok(removal) => {
-                    admin
-                        .settings
-                        .customer_invitation_removed(
-                            id,
-                            &removal.external_organization_id,
-                            &request_id,
-                            &actor,
-                        )
-                        .await
-                        .map_err(log_database_error)?;
-                    directory_response(json!({
-                        "id": id.to_string(),
-                        "state": "revoked",
-                        "organizationId": removal.external_organization_id,
-                        "removed": removal.removed,
-                    }))
-                }
-                // The invitation stays revoked; repeat the request to remove it.
-                Err(error) => provider_error(error),
+            match remove_customer_organization(&admin, connector, id, &key, &request_id, &actor)
+                .await
+            {
+                Ok(body) => directory_response(body),
+                Err(response) => response,
             }
         }
         ("joined", _) => reply(
@@ -659,6 +659,51 @@ async fn revoke_customer(
         _ => invitation_missing(),
     };
     Ok(with_correlation(response, &request_id))
+}
+
+/// Removes the provider organization of a revoked invitation through the
+/// identity plugin. Idempotent; the invitation records whether a cleanup is
+/// still pending (an invitation call may still be in flight).
+async fn remove_customer_organization(
+    admin: &Admin,
+    connector: &ExternalOrganizationConnector,
+    id: i64,
+    key: &str,
+    request_id: &str,
+    actor: &IdentityBinding<'_>,
+) -> Result<serde_json::Value, Response> {
+    let result = connector
+        .provider
+        .remove_organization_account(RemoveOrganizationAccountRequest {
+            provisioning_key: format!("{CUSTOMER_INVITE_PREFIX}{key}"),
+            context: Some(RequestContext {
+                request_id: request_id.to_owned(),
+            }),
+        })
+        .await;
+    tracing::info!(
+        request_id,
+        invitation = id,
+        staff_subject = actor.subject(),
+        provider_instance = connector.instance,
+        removed = result.as_ref().ok().map(|r| r.removed),
+        accepted = result.is_ok(),
+        "customer invitation provider organization removal"
+    );
+    // On failure the invitation stays revoked with a pending cleanup; repeat the revoke.
+    let removal = result.map_err(provider_error)?;
+    let pending = admin
+        .settings
+        .customer_invitation_removed(id, &removal.external_organization_id, request_id, actor)
+        .await
+        .map_err(log_database_error)?;
+    Ok(json!({
+        "id": id.to_string(),
+        "state": "revoked",
+        "organizationId": removal.external_organization_id,
+        "removed": removal.removed,
+        "cleanupPending": pending,
+    }))
 }
 
 fn invitation_missing() -> Response {
@@ -673,8 +718,9 @@ fn invitation_closed() -> Response {
 }
 
 /// One address, no spaces; the identity plugin validates it further.
+/// The identity plugin refuses emails and organization names over 200 characters.
 fn valid_email(email: &str) -> bool {
-    valid_text(email, 254)
+    valid_text(email, 200)
         && email.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty()
                 && domain.contains('.')
@@ -820,7 +866,7 @@ async fn archive_onboarded(
     let outcome = match &result {
         Ok(BindingDecision::Accepted(_)) => "archived",
         Ok(BindingDecision::Missing) => "missing",
-        Ok(BindingDecision::Conflict) => "conflict",
+        Ok(BindingDecision::Conflict | BindingDecision::Managed) => "conflict",
         Ok(BindingDecision::Stale) => "mismatch",
         Ok(BindingDecision::Denied) => "denied",
         Err(_) => "error",
@@ -839,7 +885,7 @@ async fn archive_onboarded(
             "archived": true,
             "externalOrganizationId": external,
         })),
-        Ok(BindingDecision::Conflict) => reply(
+        Ok(BindingDecision::Conflict | BindingDecision::Managed) => reply(
             StatusCode::CONFLICT,
             "identity organization link is unfinished or belongs to another connector",
         ),
@@ -1315,6 +1361,10 @@ fn accepted<T>(decision: BindingDecision<T>) -> Result<T, Response> {
             StatusCode::CONFLICT,
             "organization binding conflicts with an existing binding, unfinished operation, or connector",
         )),
+        BindingDecision::Managed => Err(reply(
+            StatusCode::CONFLICT,
+            "this organization came from a customer invitation; the identity plugin manages its provider organization. Link it by external ID instead of provisioning it",
+        )),
     }
 }
 
@@ -1422,7 +1472,7 @@ mod tests {
             "a@@kappa.example",
             "a@kappa.example.",
             "x y@kappa.example",
-            &format!("{}@k.example", "a".repeat(250)),
+            &format!("{}@k.example", "a".repeat(191)),
         ] {
             assert!(!super::valid_email(email), "{email}");
         }

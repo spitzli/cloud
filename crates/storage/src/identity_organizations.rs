@@ -54,6 +54,9 @@ pub enum BindingDecision<T> {
     Stale,
     Conflict,
     Denied,
+    /// The link came from a customer invitation; the identity plugin manages
+    /// its provider organization and refuses to provision it again.
+    Managed,
 }
 
 pub enum BindingResult<'a> {
@@ -114,13 +117,16 @@ pub trait IdentityOrganizationStore: Send + Sync {
         &self,
         invite: &CustomerInvite<'_>,
     ) -> anyhow::Result<CustomerInviteRecord>;
-    /// Returns the recorded state, `conflict` or `missing`.
+    /// Records the provider outcome: `Ok((organization, subject))` or the
+    /// failure. Returns the recorded state, `failed`, `conflict`, `missing` or
+    /// `revoked` (revoked meanwhile: remove the provider organization).
     async fn finish_customer_invitation(
         &self,
         invite: &CustomerInvite<'_>,
-        external_id: &str,
-        subject: &str,
+        outcome: Result<(&str, &str), &str>,
     ) -> anyhow::Result<String>;
+    /// Expires unjoined invitations past their date; returns how many.
+    async fn expire_customer_invitations(&self, request_id: &str) -> anyhow::Result<i64>;
     /// `{items, next}`: 50 invitations, newest first, older than `before`.
     async fn customer_invitations(&self, before: Option<i64>) -> anyhow::Result<serde_json::Value>;
     async fn customer_invitation(&self, id: i64) -> anyhow::Result<Option<StoredInvitation>>;
@@ -131,13 +137,14 @@ pub trait IdentityOrganizationStore: Send + Sync {
         request_id: &str,
         actor: &IdentityBinding<'_>,
     ) -> anyhow::Result<(String, Option<String>)>;
+    /// Returns whether the provider cleanup is still pending (a call may be in flight).
     async fn customer_invitation_removed(
         &self,
         id: i64,
         external_id: &str,
         request_id: &str,
         actor: &IdentityBinding<'_>,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<bool>;
     /// Audit of the raw account invitation and removal routes.
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
     async fn identity_organization_binding(
