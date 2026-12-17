@@ -15,6 +15,7 @@ pub use file_objects::PostgresFileCleanup;
 mod iam_policies;
 pub mod instance_jobs;
 pub(crate) mod instances;
+pub use instances::InstanceReveal;
 pub(crate) mod mcp_delegations;
 pub(crate) mod organizations;
 pub(crate) mod project_iam;
@@ -69,6 +70,11 @@ fn sql_error(error: tokio_postgres::Error) -> Error {
     w::FailureCode::Unavailable.into()
 }
 
+/// Live instances block an ownership change or archive (migration 0062).
+fn in_use(error: &tokio_postgres::Error) -> bool {
+    error.code() == Some(&tokio_postgres::error::SqlState::OBJECT_IN_USE)
+}
+
 fn pool_error(_: deadpool_postgres::PoolError) -> Error {
     w::FailureCode::Unavailable.into()
 }
@@ -82,6 +88,7 @@ pub struct PostgresStore {
     private_http_provider: Option<String>,
     build_sources: Option<Arc<BuildSources>>,
     organization_only: bool,
+    reveal: Option<Arc<instances::InstanceReveal>>,
 }
 
 fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
@@ -116,7 +123,7 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
           AND pg_has_role(current_user, $1::name, 'USAGE')
           AND NOT EXISTS (
               SELECT 1 FROM pg_roles runtime
-              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher', 'spitzli_mail')
+              WHERE runtime.rolname IN ('spitzli_api', 'spitzli_worker', 'spitzli_builder', 'spitzli_reporter', 'spitzli_event_relay', 'spitzli_queue_consumer', 'spitzli_event_dispatcher', 'spitzli_mail', 'spitzli_reveal')
                 AND runtime.rolname <> $1::name
                 AND pg_has_role(current_user, runtime.oid, 'MEMBER')
           )
@@ -134,6 +141,8 @@ async fn runtime_pool(dsn: &str, required: &str) -> anyhow::Result<Pool> {
               AND row_security_active(to_regclass('public.plugin_event_subscriptions'))
             WHEN $1::name = 'spitzli_mail'
             THEN row_security_active(to_regclass('public.mail_delivery'))
+            WHEN $1::name = 'spitzli_reveal'
+            THEN row_security_active(to_regclass('public.instance_secrets'))
             WHEN $1::name = 'spitzli_event_relay'
             THEN row_security_active(to_regclass('public.plugin_event_outbox'))
             ELSE row_security_active(to_regclass('public.apps'))
@@ -174,7 +183,14 @@ impl PostgresStore {
             private_http_provider: None,
             build_sources: None,
             organization_only: false,
+            reveal: None,
         })
+    }
+
+    /// Route customer secret reveals through the dedicated reveal login.
+    pub fn with_instance_reveal(mut self, reveal: Option<Arc<instances::InstanceReveal>>) -> Self {
+        self.reveal = reveal;
+        self
     }
 
     pub fn with_replica_limit(mut self, max_replicas: u32) -> Self {

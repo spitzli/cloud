@@ -341,7 +341,16 @@ impl OrganizationStore for PostgresStore {
                 &[&id, &request_id],
             )
             .await
-            .map_err(sql_error)?
+            .map_err(|error| {
+                if crate::in_use(&error) {
+                    Error {
+                        code: FailureCode::Busy,
+                        field: Some("instances"),
+                    }
+                } else {
+                    sql_error(error)
+                }
+            })?
             .try_get(0)
             .map_err(sql_error)?;
         if status == Some(2) {

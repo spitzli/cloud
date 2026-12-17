@@ -1,4 +1,4 @@
-use deadpool_postgres::Transaction;
+use deadpool_postgres::{Pool, Transaction};
 use serde_json::{Map, Value};
 pub(super) use spitzli_storage::instances::*;
 use tokio_postgres::Row;
@@ -8,9 +8,9 @@ use super::{PostgresStore, installation_config::InstallationConfig, snowflake};
 use crate::{
     domain::{
         Error, Project, Result,
-        offering::{OfferingSpec, secret_aad},
+        offering::{OfferingSpec, instance_slug, secret_aad},
     },
-    identity::{AccountActor, IdentityBinding},
+    identity::{AccountActor, Actor, IdentityBinding},
     pool_error, sql_error,
     workspaces::AccountPage,
 };
@@ -50,6 +50,32 @@ fn conflict(field: &'static str) -> Error {
 fn sealing(_: anyhow::Error) -> Error {
     tracing::error!("instance secret keyring failed");
     FailureCode::Unavailable.into()
+}
+
+fn forbidden(field: &'static str) -> Error {
+    Error {
+        code: FailureCode::Forbidden,
+        field: Some(field),
+    }
+}
+
+/// Open the ciphertext a reveal function returned (status, key, nonce,
+/// ciphertext, revision). The AAD is recomputed, so a row moved to another
+/// instance, field or revision fails to open.
+fn open_revealed(
+    sealer: &dyn SecretSealer,
+    instance: i64,
+    field: &str,
+    row: &Row,
+) -> anyhow::Result<String> {
+    let revision: i64 = row.try_get(4)?;
+    let sealed = Sealed {
+        key_id: row.try_get(1)?,
+        nonce: row.try_get(2)?,
+        ciphertext: row.try_get(3)?,
+    };
+    let plaintext = sealer.open(&secret_aad(instance, field, revision), &sealed)?;
+    Ok(String::from_utf8(plaintext)?)
 }
 
 /// Typed, sealed entries for one write. Plaintext never leaves this function.
@@ -152,7 +178,8 @@ impl PostgresStore {
         Ok(principal)
     }
 
-    /// Resolve the instance inside the caller's organization, then authorize its project.
+    /// Resolve the instance inside the caller's organization, then authorize
+    /// its project. Returns the principal and the project.
     async fn instance_scope(
         &self,
         tx: &Transaction<'_>,
@@ -160,7 +187,7 @@ impl PostgresStore {
         org: i64,
         id: i64,
         action: &str,
-    ) -> Result<i64> {
+    ) -> Result<(i64, i64)> {
         Self::bind_actor(tx, actor.actor(), ACCOUNT_ACTION, None)
             .await?
             .ok_or(FailureCode::Forbidden)?;
@@ -171,8 +198,26 @@ impl PostgresStore {
             .try_get(0)
             .map_err(sql_error)?;
         let project = project.ok_or(FailureCode::NotFound)?;
-        self.authorize_instance_project(tx, actor, project, action)
+        let principal = self
+            .authorize_instance_project(tx, actor, project, action)
+            .await?;
+        Ok((principal, project))
+    }
+
+    async fn receipt(tx: &Transaction<'_>, id: i64) -> Result<InstanceReceipt> {
+        let row = tx
+            .query_opt(
+                "SELECT state,generation FROM public.lock_instance($1)",
+                &[&id],
+            )
             .await
+            .map_err(sql_error)?
+            .ok_or(FailureCode::NotFound)?;
+        Ok(InstanceReceipt {
+            id: id.to_string(),
+            state: row.try_get(0).map_err(sql_error)?,
+            desired_generation: row.try_get(1).map_err(sql_error)?,
+        })
     }
 
     async fn read_instance(tx: &Transaction<'_>, org: i64, id: i64) -> Result<InstanceDetail> {
@@ -267,7 +312,10 @@ impl InstanceStore for PostgresStore {
         input: NewInstance<'_>,
         sealer: &dyn SecretSealer,
         request_id: &str,
-    ) -> Result<InstanceDetail> {
+    ) -> Result<InstanceReceipt> {
+        if !instance_slug(input.slug) {
+            return Err(Error::invalid("slug"));
+        }
         let id = snowflake::next_detached(&self.pool).await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -284,6 +332,12 @@ impl InstanceStore for PostgresStore {
             .ok_or_else(|| Error::invalid("offering"))?;
         let offering_id: i64 = offering.try_get(0).map_err(sql_error)?;
         let revision: i32 = offering.try_get(1).map_err(sql_error)?;
+        if revision != input.revision {
+            return Err(Error {
+                code: FailureCode::StaleGeneration,
+                field: Some("revision"),
+            });
+        }
         let spec = stored_spec(offering.try_get(2).map_err(sql_error)?)?;
         let mut entries = Entries::submitted(&spec, input.values, sealer, id, 1)?;
         entries.generate(&spec, sealer, id, 1, None, "generate")?;
@@ -312,15 +366,17 @@ impl InstanceStore for PostgresStore {
         match status {
             Some(1) => {}
             Some(0) => return Err(conflict("slug")),
-            Some(-2) => {
+            Some(-2) => return Err(forbidden("values")),
+            Some(-4) => {
                 return Err(Error {
-                    code: FailureCode::Forbidden,
-                    field: Some("values"),
+                    code: FailureCode::StaleGeneration,
+                    field: Some("revision"),
                 });
             }
+            Some(-5) => return Err(forbidden("organizationRole")),
             _ => return Err(FailureCode::NotFound.into()),
         }
-        let created = Self::read_instance(&tx, org, id).await?;
+        let created = Self::receipt(&tx, id).await?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(
             instance = id,
@@ -343,25 +399,29 @@ impl InstanceStore for PostgresStore {
         change: InstanceChange<'_>,
         sealer: &dyn SecretSealer,
         request_id: &str,
-    ) -> Result<InstanceDetail> {
+    ) -> Result<InstanceReceipt> {
+        let (InstanceChange::Values { expected, .. } | InstanceChange::Regenerate { expected, .. }) =
+            change;
+        let next = expected
+            .checked_add(1)
+            .ok_or_else(|| Error::invalid("expectedGeneration"))?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
-        let principal = self
+        let (principal, _) = self
             .instance_scope(&tx, actor, org, id, "instances.update")
             .await?;
         let spec = Self::locked_spec(&tx, id).await?;
-        let (expected, entries, action) = match change {
-            InstanceChange::Values { expected, values } => (
-                expected,
-                Entries::submitted(&spec, values, sealer, id, expected + 1)?,
+        let (entries, action) = match change {
+            InstanceChange::Values { values, .. } => (
+                Entries::submitted(&spec, values, sealer, id, next)?,
                 "values",
             ),
-            InstanceChange::Regenerate { expected, field } => {
+            InstanceChange::Regenerate { field, .. } => {
                 spec.generated(field)
                     .ok_or_else(|| Error::invalid("field"))?;
                 let mut entries = Entries::default();
-                entries.generate(&spec, sealer, id, expected + 1, Some(field), "regenerate")?;
-                (expected, entries, "regenerate")
+                entries.generate(&spec, sealer, id, next, Some(field), "regenerate")?;
+                (entries, "regenerate")
             }
         };
         let status: Option<i64> = tx
@@ -385,17 +445,12 @@ impl InstanceStore for PostgresStore {
             .map_err(sql_error)?;
         let generation = match status {
             Some(-1) => return Err(FailureCode::StaleGeneration.into()),
-            Some(-2) => {
-                return Err(Error {
-                    code: FailureCode::Forbidden,
-                    field: Some("values"),
-                });
-            }
+            Some(-2) => return Err(forbidden("values")),
             Some(-3) => return Err(conflict("state")),
             Some(generation) if generation > 0 => generation,
             _ => return Err(FailureCode::NotFound.into()),
         };
-        let changed = Self::read_instance(&tx, org, id).await?;
+        let changed = Self::receipt(&tx, id).await?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(
             instance = id,
@@ -418,35 +473,30 @@ impl InstanceStore for PostgresStore {
         sealer: &dyn SecretSealer,
         request_id: &str,
     ) -> Result<String> {
-        let mut connection = self.pool.get().await.map_err(pool_error)?;
-        let tx = connection.transaction().await.map_err(sql_error)?;
-        let principal = self
-            .instance_scope(&tx, actor, org, id, "instances.secrets.reveal")
-            .await?;
-        let row = tx
-            .query_one(
-                "SELECT * FROM public.reveal_instance_secret($1,$2,$3)",
-                &[&id, &field, &request_id],
-            )
-            .await
-            .map_err(sql_error)?;
-        match row.try_get::<_, &str>(0).map_err(sql_error)? {
-            "ok" => {}
-            "denied" => return Err(FailureCode::Forbidden.into()),
-            "revealed" => return Err(conflict("revealed")),
-            _ => return Err(FailureCode::NotFound.into()),
-        }
-        let revision: i64 = row.try_get(4).map_err(sql_error)?;
-        let sealed = Sealed {
-            key_id: row.try_get(1).map_err(sql_error)?,
-            nonce: row.try_get(2).map_err(sql_error)?,
-            ciphertext: row.try_get(3).map_err(sql_error)?,
+        let reveal = self.reveal.as_ref().ok_or_else(|| {
+            tracing::warn!("instance secret reveal needs CLOUD_REVEAL_DSN");
+            Error {
+                code: FailureCode::Unavailable,
+                field: Some("revealDatabase"),
+            }
+        })?;
+        let (principal, project) = {
+            let mut connection = self.pool.get().await.map_err(pool_error)?;
+            let tx = connection.transaction().await.map_err(sql_error)?;
+            self.instance_scope(&tx, actor, org, id, "instances.secrets.reveal")
+                .await?
         };
-        let plaintext = sealer
-            .open(&secret_aad(id, field, revision), &sealed)
-            .map_err(sealing)?;
-        let plaintext = String::from_utf8(plaintext).map_err(|_| FailureCode::Unavailable)?;
-        tx.commit().await.map_err(sql_error)?;
+        let plaintext = reveal
+            .customer(
+                actor.actor(),
+                principal,
+                project,
+                id,
+                field,
+                sealer,
+                request_id,
+            )
+            .await?;
         tracing::info!(
             instance = id,
             organization = org,
@@ -464,17 +514,18 @@ impl InstanceStore for PostgresStore {
         org: i64,
         id: i64,
         confirm_slug: &str,
+        grace_seconds: i32,
         request_id: &str,
-    ) -> Result<InstanceDetail> {
+    ) -> Result<InstanceReceipt> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
-        let principal = self
+        let (principal, _) = self
             .instance_scope(&tx, actor, org, id, "instances.delete")
             .await?;
         let status: Option<i32> = tx
             .query_one(
-                "SELECT public.delete_instance($1,$2,$3)",
-                &[&id, &confirm_slug, &request_id],
+                "SELECT public.delete_instance($1,$2,$3,$4)",
+                &[&id, &confirm_slug, &request_id, &grace_seconds],
             )
             .await
             .map_err(sql_error)?
@@ -484,18 +535,59 @@ impl InstanceStore for PostgresStore {
             Some(1) => {}
             Some(0) => return Err(Error::invalid("confirm")),
             Some(-3) => return Err(conflict("state")),
+            Some(-5) => return Err(forbidden("organizationRole")),
             _ => return Err(FailureCode::NotFound.into()),
         }
-        let deleting = Self::read_instance(&tx, org, id).await?;
+        let deleting = Self::receipt(&tx, id).await?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(
             instance = id,
             organization = org,
             principal,
             request_id,
+            grace_seconds,
             "instance deletion requested"
         );
         Ok(deleting)
+    }
+
+    async fn cancel_instance_delete(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        request_id: &str,
+    ) -> Result<InstanceReceipt> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        let (principal, _) = self
+            .instance_scope(&tx, actor, org, id, "instances.delete")
+            .await?;
+        let status: Option<i64> = tx
+            .query_one(
+                "SELECT public.cancel_instance_delete($1,$2)",
+                &[&id, &request_id],
+            )
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)?;
+        match status {
+            Some(-3) => return Err(conflict("state")),
+            Some(-5) => return Err(forbidden("organizationRole")),
+            Some(generation) if generation > 0 => {}
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        let restored = Self::receipt(&tx, id).await?;
+        tx.commit().await.map_err(sql_error)?;
+        tracing::info!(
+            instance = id,
+            organization = org,
+            principal,
+            request_id,
+            "instance deletion cancelled"
+        );
+        Ok(restored)
     }
 
     async fn instance_secret_events(
@@ -603,12 +695,12 @@ impl OfferingStore for InstallationConfig {
     async fn create_offering(
         &self,
         offering: &NewOffering<'_>,
-        staff: Option<IdentityBinding<'_>>,
+        staff: IdentityBinding<'_>,
         request_id: &str,
     ) -> anyhow::Result<Option<i64>> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        super::installation_config::bind_staff(&*tx, staff).await?;
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let id: Option<i64> = tx
             .query_one(
                 "SELECT public.operator_create_offering($1,$2,$3,$4,$5)",
@@ -631,12 +723,12 @@ impl OfferingStore for InstallationConfig {
         &self,
         offering: i64,
         spec: &Value,
-        staff: Option<IdentityBinding<'_>>,
+        staff: IdentityBinding<'_>,
         request_id: &str,
     ) -> anyhow::Result<Option<i32>> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        super::installation_config::bind_staff(&*tx, staff).await?;
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let revision: Option<i32> = tx
             .query_one(
                 "SELECT public.operator_add_offering_revision($1,$2,$3)",
@@ -653,42 +745,114 @@ impl OfferingStore for InstallationConfig {
         &self,
         offering: i64,
         revision: i32,
-        staff: Option<IdentityBinding<'_>>,
+        staff: IdentityBinding<'_>,
+        keyring: bool,
         request_id: &str,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Activation> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        super::installation_config::bind_staff(&*tx, staff).await?;
-        let activated: bool = tx
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let status: i32 = tx
             .query_one(
-                "SELECT public.operator_activate_offering_revision($1,$2,$3)",
-                &[&offering, &revision, &request_id],
+                "SELECT public.operator_activate_offering_revision($1,$2,$3,$4)",
+                &[&offering, &revision, &request_id, &keyring],
             )
             .await?
             .try_get(0)?;
         tx.commit().await?;
+        let activation = match status {
+            1 => Activation::Activated,
+            -1 => Activation::PlanMismatch,
+            -2 => Activation::KeyringMissing,
+            _ => Activation::Unknown,
+        };
         tracing::info!(
             offering,
             revision,
-            activated,
+            ?activation,
             request_id,
             "offering revision activation"
         );
-        Ok(activated)
+        Ok(activation)
+    }
+}
+
+/// Secret reveal under the dedicated `spitzli_reveal` login. Only this role may
+/// execute the reveal functions; the API and configuration roles cannot.
+pub struct InstanceReveal {
+    pool: Pool,
+}
+
+impl InstanceReveal {
+    pub async fn open(dsn: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            pool: super::runtime_pool(dsn, "spitzli_reveal").await?,
+        })
     }
 
+    /// Customer reveal for a principal and project the API role already
+    /// authorized. Commits the reveal (and consumes a reveal-once secret)
+    /// only after the ciphertext opened.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn customer(
+        &self,
+        actor: &Actor,
+        principal: i64,
+        project: i64,
+        id: i64,
+        field: &str,
+        sealer: &dyn SecretSealer,
+        request_id: &str,
+    ) -> Result<String> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        tx.query_one(
+            "SELECT set_config('cloud.issuer',$1,true),set_config('cloud.subject',$2,true),
+                set_config('cloud.principal',$3,true),set_config('cloud.project',$4,true)",
+            &[
+                &actor.issuer,
+                &actor.subject,
+                &principal.to_string(),
+                &project.to_string(),
+            ],
+        )
+        .await
+        .map_err(sql_error)?;
+        let row = tx
+            .query_one(
+                "SELECT * FROM public.reveal_instance_secret($1,$2,$3)",
+                &[&id, &field, &request_id],
+            )
+            .await
+            .map_err(sql_error)?;
+        match row.try_get::<_, &str>(0).map_err(sql_error)? {
+            "ok" => {}
+            "denied" => return Err(forbidden("organizationRole")),
+            "revealed" => return Err(conflict("revealed")),
+            "deleting" => return Err(conflict("state")),
+            _ => return Err(FailureCode::NotFound.into()),
+        }
+        let plaintext = open_revealed(sealer, id, field, &row).map_err(sealing)?;
+        tx.commit().await.map_err(sql_error)?;
+        Ok(plaintext)
+    }
+}
+
+#[async_trait::async_trait]
+impl OperatorSecretReveal for InstanceReveal {
     async fn reveal_instance_secret(
         &self,
         instance: i64,
         field: &str,
         reason: &str,
         staff: IdentityBinding<'_>,
+        sealer: &dyn SecretSealer,
         request_id: &str,
     ) -> anyhow::Result<OperatorReveal> {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
-        let issuer = staff.issuer();
-        let subject = staff.subject();
+        let issuer = staff.issuer().to_owned();
+        let subject = staff.subject().to_owned();
         super::installation_config::bind_staff(&*tx, Some(staff)).await?;
         let row = tx
             .query_one(
@@ -697,17 +861,13 @@ impl OfferingStore for InstallationConfig {
             )
             .await?;
         let result = match row.try_get::<_, &str>(0)? {
-            "ok" => OperatorReveal::Sealed {
-                sealed: Sealed {
-                    key_id: row.try_get(1)?,
-                    nonce: row.try_get(2)?,
-                    ciphertext: row.try_get(3)?,
-                },
-                revision: row.try_get(4)?,
-            },
+            "ok" => OperatorReveal::Value(open_revealed(sealer, instance, field, &row)?),
             "denied" => OperatorReveal::Denied,
+            "deleting" => OperatorReveal::Deleting,
             _ => OperatorReveal::Missing,
         };
+        // A failed open returned above: the transaction rolls back and no
+        // audit event or granted log line exists for it.
         tx.commit().await?;
         tracing::warn!(
             instance,
@@ -715,7 +875,7 @@ impl OfferingStore for InstallationConfig {
             staff_issuer = issuer,
             staff_subject = subject,
             request_id,
-            granted = matches!(result, OperatorReveal::Sealed { .. }),
+            granted = matches!(result, OperatorReveal::Value(_)),
             "operator instance secret reveal"
         );
         Ok(result)

@@ -26,14 +26,24 @@ use crate::{
     },
 };
 
-type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>);
+/// The last element is the deletion grace period in seconds.
+type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>, i32);
 
-pub fn router(store: Arc<dyn AccountStore>, identity: Identity, keyring: Arc<Keyring>) -> Router {
+pub fn router(
+    store: Arc<dyn AccountStore>,
+    identity: Identity,
+    keyring: Arc<Keyring>,
+    delete_grace_seconds: i32,
+) -> Router {
     let base = "/v1/account/organizations/{org}/instances";
     Router::new()
         .route(base, get(list).post(create))
         .route(&format!("{base}/{{instance}}"), get(read).delete(remove))
         .route(&format!("{base}/{{instance}}/values"), patch(change_values))
+        .route(
+            &format!("{base}/{{instance}}/cancel-delete"),
+            post(cancel_delete),
+        )
         .route(
             &format!("{base}/{{instance}}/secrets/{{field}}/reveal"),
             post(reveal),
@@ -45,7 +55,7 @@ pub fn router(store: Arc<dyn AccountStore>, identity: Identity, keyring: Arc<Key
         .route(&format!("{base}/{{instance}}/secret-events"), get(events))
         .route("/v1/account/organizations/{org}/offerings", get(catalog))
         .layer(DefaultBodyLimit::max(384 * 1024))
-        .with_state((store, identity, keyring))
+        .with_state((store, identity, keyring, delete_grace_seconds))
 }
 
 #[derive(Deserialize)]
@@ -54,6 +64,8 @@ struct Create {
     project: String,
     offering: String,
     slug: String,
+    /// The active offering revision the form was built from.
+    revision: i32,
     #[serde(default)]
     values: Map<String, Value>,
 }
@@ -78,7 +90,7 @@ struct Delete {
 }
 
 async fn list(
-    State((store, identity, _)): State<Instances>,
+    State((store, identity, ..)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
@@ -92,7 +104,7 @@ async fn list(
 }
 
 async fn read(
-    State((store, identity, _)): State<Instances>,
+    State((store, identity, ..)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
 ) -> HttpResult<Response> {
@@ -109,7 +121,7 @@ async fn read(
 }
 
 async fn create(
-    State((store, identity, keyring)): State<Instances>,
+    State((store, identity, keyring, _)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Json(body): Json<Create>,
@@ -124,6 +136,7 @@ async fn create(
                 project: id(&body.project, "project")?,
                 offering: &body.offering,
                 slug: &body.slug,
+                revision: body.revision,
                 values: &body.values,
             },
             &*keyring,
@@ -138,7 +151,7 @@ async fn create(
 }
 
 async fn change_values(
-    State((store, identity, keyring)): State<Instances>,
+    State((store, identity, keyring, _)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
     Json(body): Json<Values>,
@@ -162,7 +175,7 @@ async fn change_values(
 }
 
 async fn regenerate(
-    State((store, identity, keyring)): State<Instances>,
+    State((store, identity, keyring, _)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance, field)): Path<(String, String, String)>,
     Json(body): Json<Regenerate>,
@@ -186,7 +199,7 @@ async fn regenerate(
 }
 
 async fn reveal(
-    State((store, identity, keyring)): State<Instances>,
+    State((store, identity, keyring, _)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance, field)): Path<(String, String, String)>,
 ) -> HttpResult<Response> {
@@ -210,7 +223,7 @@ async fn reveal(
 }
 
 async fn remove(
-    State((store, identity, _)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
     Json(body): Json<Delete>,
@@ -223,6 +236,7 @@ async fn remove(
             id(&org, "organization")?,
             id(&instance, "instance")?,
             &body.confirm,
+            grace,
             &correlation,
         )
         .await?;
@@ -233,8 +247,26 @@ async fn remove(
     ))
 }
 
+async fn cancel_delete(
+    State((store, identity, ..)): State<Instances>,
+    headers: HeaderMap,
+    Path((org, instance)): Path<(String, String)>,
+) -> HttpResult<Response> {
+    let actor = identity.account(&headers).await?;
+    let correlation = request_id()?;
+    let restored = store
+        .cancel_instance_delete(
+            &actor,
+            id(&org, "organization")?,
+            id(&instance, "instance")?,
+            &correlation,
+        )
+        .await?;
+    Ok(write_response(StatusCode::OK, correlation, Json(restored)))
+}
+
 async fn events(
-    State((store, identity, _)): State<Instances>,
+    State((store, identity, ..)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
     Query(cursor): Query<Cursor>,
@@ -253,7 +285,7 @@ async fn events(
 }
 
 async fn catalog(
-    State((store, identity, _)): State<Instances>,
+    State((store, identity, ..)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> HttpResult<Response> {

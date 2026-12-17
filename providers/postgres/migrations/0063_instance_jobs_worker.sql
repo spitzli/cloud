@@ -21,16 +21,20 @@ CREATE INDEX instance_job_tokens_expiry ON instance_job_tokens (expires_at);
 ALTER TABLE instance_job_tokens ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON instance_job_tokens FROM PUBLIC;
 
--- The claim of `job_id` at `job_attempt` is still held.
+-- The claim of `job_id` at `job_attempt` is still held. The attempt, bumped
+-- under the row lock on every claim, is the lease's fencing token. The
+-- instance must still be bound to its organization (0062 instance_bound).
 CREATE FUNCTION instance_job_leased(job_id bigint, job_attempt integer) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT EXISTS (SELECT 1 FROM public.instance_jobs j WHERE j.id=$1 AND j.attempt=$2
-        AND j.outcome IS NULL AND j.lease_until>clock_timestamp());
+    SELECT EXISTS (SELECT 1 FROM public.instance_jobs j JOIN public.instances i ON i.id=j.instance
+        WHERE j.id=$1 AND j.attempt=$2 AND j.outcome IS NULL AND j.lease_until>clock_timestamp()
+          AND public.instance_bound(i.project,i.organization));
 $$;
 
 -- Claim the next due job for the given runner aliases. Applies older than the
 -- desired generation or of deleting instances are superseded, never delivered.
--- Deleting instances only get their delete job; one lease per instance.
+-- Deleting instances only get their delete job, after the grace period
+-- (delete_after) and never next to a live apply lease: one lease per instance.
 CREATE FUNCTION claim_instance_job(runners text[])
 RETURNS TABLE (job bigint, kind text, instance bigint, organization bigint, offering text,
     revision integer, generation bigint, slug text, address text, spec jsonb, artifact_sha256 text,
@@ -54,7 +58,9 @@ BEGIN
     WHERE j.outcome IS NULL AND j.due_at<=clock_timestamp()
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND j.generation=i.desired_generation
-      AND CASE WHEN j.kind='delete' THEN i.state='deleting' ELSE i.state NOT IN ('deleting','deleted') END
+      AND CASE WHEN j.kind='delete' THEN i.state='deleting' AND i.delete_after<=clock_timestamp()
+          ELSE i.state NOT IN ('deleting','deleted') END
+      AND public.instance_bound(i.project,i.organization)
       AND r.spec->'target'->>'runner'=ANY($1)
       AND NOT EXISTS (SELECT 1 FROM public.instance_jobs other WHERE other.instance=j.instance
           AND other.id<>j.id AND other.outcome IS NULL AND other.lease_until>=clock_timestamp())
@@ -77,7 +83,9 @@ END $$;
 -- report of absent parts), retry or paused. Returns false for a stale attempt
 -- or an expired lease. Applies give up after 8 failures or a refusal: a
 -- provisioning instance pauses, a previously ready instance stays ready.
--- Delete jobs never close on failure; they slow down to hourly retries.
+-- Delete jobs never close on failure; they slow down to hourly retries. A
+-- confirmed deletion wipes the instance's values and ciphertexts; the secret
+-- event trail stays.
 CREATE FUNCTION finish_instance_job(job_id bigint, job_attempt integer, result text,
     progress_code text, echoed bigint, delete_report jsonb) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -111,6 +119,8 @@ BEGIN
             WHERE s.id=j.id;
         UPDATE public.instances x SET state='deleted',observed_generation=j.generation,progress='deleted'
             WHERE x.id=i.id;
+        DELETE FROM public.instance_secrets s WHERE s.instance=i.id;
+        DELETE FROM public.instance_values v WHERE v.instance=i.id;
     ELSIF $3 IN ('progress','retry','paused') AND NOT live THEN
         UPDATE public.instance_jobs s SET outcome='superseded',finished_at=clock_timestamp(),lease_until=NULL
             WHERE s.id=j.id;

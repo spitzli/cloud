@@ -66,7 +66,9 @@ CREATE TABLE offering_revisions (
     approval_request_id text CHECK (approval_request_id ~ '^[0-9a-f]{32}$'),
     PRIMARY KEY (offering,revision),
     CHECK (spec->'deploy'->>'plan'=plan AND (spec->>'schema')::integer=schema_version),
-    CHECK ((approved_at IS NULL)=(approval_request_id IS NULL))
+    CHECK ((approved_at IS NULL)=(approval_request_id IS NULL)),
+    -- Approval always names a staff identity, never the shared service token.
+    CHECK (approved_at IS NULL OR (approved_by_issuer IS NOT NULL AND approved_by_subject IS NOT NULL))
 );
 ALTER TABLE offerings ADD FOREIGN KEY (id,active_revision) REFERENCES offering_revisions (offering,revision);
 
@@ -86,9 +88,10 @@ CREATE TRIGGER offering_revision_immutable BEFORE UPDATE OR DELETE ON offering_r
     FOR EACH ROW EXECUTE FUNCTION offering_revision_immutable();
 
 CREATE TABLE instance_reserved_slugs (slug text PRIMARY KEY);
-INSERT INTO instance_reserved_slugs VALUES ('admin'),('api'),('app'),('auth'),('billing'),('cdn'),
-    ('console'),('docs'),('help'),('internal'),('login'),('mail'),('operator'),('root'),('static'),
-    ('status'),('support'),('system'),('views'),('www');
+INSERT INTO instance_reserved_slugs VALUES ('admin'),('api'),('app'),('auth'),('autoconfig'),('autodiscover'),
+    ('billing'),('cdn'),('console'),('docs'),('help'),('imap'),('internal'),('login'),('mail'),('mta-sts'),
+    ('ns'),('ns1'),('ns2'),('ns3'),('ns4'),('operator'),('pop'),('root'),('smtp'),('static'),('status'),
+    ('support'),('system'),('views'),('wpad'),('www');
 
 CREATE TABLE instances (
     id bigint PRIMARY KEY CHECK (id>0),
@@ -96,8 +99,9 @@ CREATE TABLE instances (
     project bigint NOT NULL REFERENCES projects,
     offering bigint NOT NULL,
     revision integer NOT NULL,
-    -- Slugs stay taken after deletion so addresses are never reused.
-    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$'),
+    -- Slugs stay taken after deletion so addresses are never reused. Hyphens in
+    -- positions 3-4 (xn-- and other reserved IDNA labels) are refused.
+    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$' AND substr(slug,3,2)<>'--'),
     state text NOT NULL CHECK (state IN ('pending','provisioning','ready','reconciling','deleting','deleted','paused')),
     desired_generation bigint NOT NULL DEFAULT 1 CHECK (desired_generation>0),
     observed_generation bigint NOT NULL DEFAULT 0 CHECK (observed_generation BETWEEN 0 AND desired_generation),
@@ -194,6 +198,56 @@ CREATE TRIGGER block_archive_with_instances BEFORE UPDATE OF archived_at ON clou
     FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
     EXECUTE FUNCTION block_archive_with_instances();
 
+-- Live tenant chain: the instance's project still sits in a workspace owned by
+-- the instance's organization. Every instance access checks it and fails closed.
+CREATE FUNCTION instance_bound(project_id bigint, org bigint) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT EXISTS (SELECT 1 FROM public.projects p
+        JOIN public.workspace_ownership w ON w.workspace=p.organization
+        WHERE p.id=$1 AND w.organization=$2);
+$$;
+
+-- A project or workspace holding a live instance keeps its owner. Every
+-- ownership change (resource transfers) fails with object_in_use.
+CREATE FUNCTION block_transfer_with_instances() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE live boolean;
+BEGIN
+    IF TG_TABLE_NAME='projects' THEN
+        live := EXISTS (SELECT 1 FROM public.instances i WHERE i.project=OLD.id AND i.state<>'deleted');
+    ELSE
+        live := EXISTS (SELECT 1 FROM public.instances i JOIN public.projects p ON p.id=i.project
+            WHERE p.organization=OLD.workspace AND i.state<>'deleted');
+    END IF;
+    IF live THEN
+        RAISE EXCEPTION 'Instances keep their project and workspace' USING ERRCODE='object_in_use';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION block_transfer_with_instances() FROM PUBLIC;
+CREATE TRIGGER block_transfer_with_instances BEFORE UPDATE OF organization ON projects
+    FOR EACH ROW WHEN (OLD.organization IS DISTINCT FROM NEW.organization)
+    EXECUTE FUNCTION block_transfer_with_instances();
+CREATE TRIGGER block_transfer_with_instances BEFORE UPDATE OF account,organization ON workspace_ownership
+    FOR EACH ROW WHEN ((OLD.account,OLD.organization) IS DISTINCT FROM (NEW.account,NEW.organization))
+    EXECUTE FUNCTION block_transfer_with_instances();
+
+-- Proposals report the dependency up front (0038 plus live instances).
+CREATE OR REPLACE FUNCTION project_is_transferable(project_id bigint) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    -- A project with workloads or grants needs a separate migration flow to retire source authority.
+    SELECT EXISTS (SELECT 1 FROM public.projects p WHERE p.id=$1 AND p.account_managed AND p.reserved=0)
+       AND NOT EXISTS (SELECT 1 FROM public.apps a WHERE a.project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.project_roles r WHERE r.project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.project_action_grants g WHERE g.project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.workload_identity_grants g WHERE g.project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.mcp_delegation_permissions m WHERE m.project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.personal_workspaces w WHERE w.default_project=$1)
+       AND NOT EXISTS (SELECT 1 FROM public.socket_sessions s
+           WHERE (s.watch_project=$1 OR s.follow_project=$1) AND s.expires_at>clock_timestamp())
+       AND NOT EXISTS (SELECT 1 FROM public.instances i WHERE i.project=$1 AND i.state<>'deleted');
+$$;
+
 -- The verified caller's role in an active organization, or NULL.
 CREATE FUNCTION instance_caller_role(org bigint) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -202,11 +256,41 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     WHERE m.organization=$1 AND m.principal=public.workspace_account_principal();
 $$;
 
+-- The same for writes and reveals, read once: the membership row stays locked
+-- FOR SHARE until commit, so a concurrent role change waits for the write.
+CREATE FUNCTION instance_locked_role(org bigint) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE caller_role text;
+BEGIN
+    SELECT m.role INTO caller_role FROM public.organization_memberships m
+        JOIN public.cloud_organizations o ON o.id=m.organization AND o.archived_at IS NULL
+        WHERE m.organization=$1 AND m.principal=public.workspace_account_principal()
+        FOR SHARE OF m;
+    RETURN caller_role;
+END $$;
+
+-- What the Console needs of a specification: field types, edit and customer
+-- reveal policies, generated IDs, tool names and branding. Runner, VM
+-- profile, deploy pin, delivery targets, templates and operator policies stay
+-- operator-side.
+CREATE FUNCTION customer_offering_spec(spec jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+    SELECT jsonb_build_object('schema',$1->'schema',
+        'fields',coalesce((SELECT jsonb_agg(jsonb_build_object('id',f->'id','type',f->'type','secret',f->'secret',
+            'edit',f->'edit','reveal',f->'reveal') ORDER BY n) FROM jsonb_array_elements($1->'fields') WITH ORDINALITY x(f,n)),'[]'),
+        'generated',coalesce((SELECT jsonb_agg(jsonb_build_object('id',g->'id','reveal',g->'reveal') ORDER BY n)
+            FROM jsonb_array_elements($1->'generated') WITH ORDINALITY x(g,n)),'[]'),
+        'tools',coalesce((SELECT jsonb_agg(jsonb_build_object('id',t->'id') ORDER BY n)
+            FROM jsonb_array_elements($1->'tools') WITH ORDINALITY x(t,n)),'[]'),
+        'branding',coalesce($1->'branding','{}'));
+$$;
+
 -- User-set entries need the org_admin edit role on a matching field;
 -- generated entries must name a generated value of the specification.
+-- Any NULL input yields false.
 CREATE FUNCTION instance_edit_allowed(spec jsonb, caller_role text, new_values jsonb, fields text[], origins text[])
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
-    SELECT cardinality($4)=cardinality($5) AND jsonb_typeof($3)='object' AND NOT EXISTS (
+    SELECT coalesce(cardinality($4)=cardinality($5) AND jsonb_typeof($3)='object' AND NOT EXISTS (
         SELECT 1 FROM (
             SELECT k AS field,'value' AS kind FROM jsonb_object_keys($3) k
             UNION ALL SELECT f,o FROM unnest($4,$5) AS s(f,o)
@@ -216,9 +300,16 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
                 SELECT 1 FROM jsonb_array_elements($1->'fields') d
                 WHERE d->>'id'=w.field AND d->'edit' ? 'org_admin'
                   AND (d->>'secret')::boolean=(w.kind='set'))
-        END
+        END IS NOT FALSE
     ) AND (SELECT count(DISTINCT f) FROM unnest($4) f)=cardinality($4)
-      AND NOT EXISTS (SELECT 1 FROM unnest($4) f WHERE $3 ? f);
+      AND NOT EXISTS (SELECT 1 FROM unnest($4) f WHERE $3 ? f),false);
+$$;
+
+-- Slug syntax and the reserved list; uniqueness is the table's constraint.
+CREATE FUNCTION instance_slug_allowed(candidate text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT coalesce($1 ~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$' AND substr($1,3,2)<>'--'
+        AND NOT EXISTS (SELECT 1 FROM public.instance_reserved_slugs s WHERE s.slug=$1),false);
 $$;
 
 -- Supersede queued applies no worker holds; a held lease finishes and is fenced by generation.
@@ -262,13 +353,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     -- ponytail: 1000 projects per organization; page when organizations grow beyond.
     SELECT DISTINCT i.project FROM public.instances i
     WHERE i.organization=$1 AND public.instance_caller_role($1) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization)
     ORDER BY 1 LIMIT 1000;
 $$;
 
 CREATE FUNCTION instance_project(instance_id bigint, org bigint) RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT i.project FROM public.instances i
-    WHERE i.id=$1 AND i.organization=$2 AND public.instance_caller_role($2) IS NOT NULL;
+    WHERE i.id=$1 AND i.organization=$2 AND public.instance_caller_role($2) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization);
 $$;
 
 CREATE FUNCTION list_instances(org bigint, visible bigint[], after_id bigint)
@@ -280,6 +373,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
         i.progress,i.address,i.delete_after,i.created_at
     FROM public.instances i JOIN public.offerings o ON o.id=i.offering
     WHERE i.organization=$1 AND i.project=ANY($2) AND i.id>$3 AND public.instance_caller_role($1) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization)
     ORDER BY i.id LIMIT 51;
 $$;
 
@@ -290,14 +384,15 @@ RETURNS TABLE (id bigint, project bigint, offering text, revision integer, slug 
     delete_after timestamptz, created_at timestamptz, spec jsonb, entries jsonb, secrets jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT i.id,i.project,o.slug,i.revision,i.slug,i.state,i.desired_generation,i.observed_generation,
-        i.progress,i.address,i.delete_after,i.created_at,r.spec,
+        i.progress,i.address,i.delete_after,i.created_at,public.customer_offering_spec(r.spec),
         coalesce((SELECT jsonb_object_agg(v.field,v.value) FROM public.instance_values v WHERE v.instance=i.id),'{}'),
         coalesce((SELECT jsonb_agg(jsonb_build_object('field',s.field,'origin',s.origin,'revision',s.revision,
             'revealed',s.revealed_at IS NOT NULL) ORDER BY s.field) FROM public.instance_secrets s WHERE s.instance=i.id),'[]')
     FROM public.instances i JOIN public.offerings o ON o.id=i.offering
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
     WHERE i.id=$1 AND i.project::text=current_setting('cloud.project',true)
-      AND public.instance_caller_role(i.organization) IS NOT NULL;
+      AND public.instance_caller_role(i.organization) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization);
 $$;
 
 CREATE FUNCTION lock_instance(instance_id bigint)
@@ -307,36 +402,41 @@ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
     WHERE i.id=$1 AND i.project::text=current_setting('cloud.project',true)
       AND public.instance_caller_role(i.organization) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization)
     FOR UPDATE OF i;
 $$;
 
--- Returns 1, NULL (not visible), 0 (slug taken or reserved), -2 (edit not allowed).
+-- Organization owners and admins create instances, in addition to project IAM.
+-- Returns 1, NULL (not visible), 0 (slug taken or reserved), -2 (edit not
+-- allowed), -4 (the active offering revision changed), -5 (not owner or admin).
 CREATE FUNCTION create_instance(instance_id bigint, org bigint, offering_id bigint, offering_revision integer,
     instance_slug text, new_values jsonb, fields text[], key_ids text[], nonces bytea[], ciphertexts bytea[],
     origins text[], correlation text) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     caller bigint := public.workspace_account_principal();
+    caller_role text;
+    project_id bigint := nullif(current_setting('cloud.project',true),'')::bigint;
     spec jsonb;
+    active integer;
 BEGIN
     PERFORM 1 FROM public.cloud_organizations o WHERE o.id=$2 AND o.archived_at IS NULL FOR SHARE;
-    IF NOT FOUND OR public.instance_caller_role($2) IS NULL OR NOT EXISTS (
-        SELECT 1 FROM public.projects p JOIN public.workspace_ownership w ON w.workspace=p.organization
-        WHERE p.id::text=current_setting('cloud.project',true) AND w.organization=$2) THEN
-        RETURN NULL;
-    END IF;
-    SELECT r.spec INTO spec FROM public.offerings o
+    IF NOT FOUND OR caller IS NULL OR NOT public.instance_bound(project_id,$2) THEN RETURN NULL; END IF;
+    caller_role := public.instance_locked_role($2);
+    IF caller_role IS NULL THEN RETURN NULL; END IF;
+    IF caller_role NOT IN ('owner','admin') THEN RETURN -5; END IF;
+    SELECT r.spec,o.active_revision INTO spec,active FROM public.offerings o
         JOIN public.offering_revisions r ON (r.offering,r.revision)=(o.id,o.active_revision)
-        WHERE o.id=$3 AND r.revision=$4 AND o.visibility='catalog' AND r.approved_at IS NOT NULL;
+        WHERE o.id=$3 AND o.visibility='catalog' AND r.approved_at IS NOT NULL FOR SHARE OF o;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF NOT public.instance_edit_allowed(spec,public.instance_caller_role($2),$6,$7,$11)
-        OR EXISTS (SELECT 1 FROM unnest($11) o WHERE o NOT IN ('set','generate')) THEN
+    IF active IS DISTINCT FROM $4 THEN RETURN -4; END IF;
+    IF public.instance_edit_allowed(spec,caller_role,$6,$7,$11) IS NOT TRUE
+        OR EXISTS (SELECT 1 FROM unnest($11) o WHERE coalesce(o NOT IN ('set','generate'),true)) THEN
         RETURN -2;
     END IF;
-    IF EXISTS (SELECT 1 FROM public.instance_reserved_slugs s WHERE s.slug=$5) THEN RETURN 0; END IF;
+    IF NOT public.instance_slug_allowed($5) THEN RETURN 0; END IF;
     INSERT INTO public.instances(id,organization,project,offering,revision,slug,state,address)
-        VALUES ($1,$2,current_setting('cloud.project')::bigint,$3,$4,$5,'provisioning',
-            $5||'.'||(spec->'target'->>'address_domain'))
+        VALUES ($1,$2,project_id,$3,$4,$5,'provisioning',$5||'.'||(spec->'target'->>'address_domain'))
         ON CONFLICT (slug) DO NOTHING;
     IF NOT FOUND THEN RETURN 0; END IF;
     PERFORM public.write_instance_entries($1,1,$6,$7,$8,$9,$10,$11,caller,$12);
@@ -344,28 +444,32 @@ BEGIN
     RETURN 1;
 END $$;
 
--- Values and secret writes or a regeneration. Returns the new generation,
--- NULL (not visible), -1 (stale), -2 (edit not allowed), -3 (deleting).
+-- Values and secret writes or a regeneration by an organization owner or
+-- admin. Returns the new generation, NULL (not visible), -1 (stale), -2 (edit
+-- not allowed), -3 (deleting).
 CREATE FUNCTION change_instance(instance_id bigint, expected bigint, new_values jsonb, fields text[],
     key_ids text[], nonces bytea[], ciphertexts bytea[], origins text[], correlation text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     caller bigint := public.workspace_account_principal();
+    caller_role text;
     current public.instances%ROWTYPE;
     spec jsonb;
 BEGIN
     SELECT i.* INTO current FROM public.instances i
         WHERE i.id=$1 AND i.project::text=current_setting('cloud.project',true)
-          AND public.instance_caller_role(i.organization) IS NOT NULL FOR UPDATE;
+          AND public.instance_bound(i.project,i.organization) FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF current.desired_generation<>$2 THEN RETURN -1; END IF;
+    caller_role := public.instance_locked_role(current.organization);
+    IF caller_role IS NULL THEN RETURN NULL; END IF;
+    IF caller_role NOT IN ('owner','admin') THEN RETURN -2; END IF;
+    IF current.desired_generation IS DISTINCT FROM $2 THEN RETURN -1; END IF;
     IF current.state IN ('deleting','deleted') THEN RETURN -3; END IF;
     SELECT r.spec INTO STRICT spec FROM public.offering_revisions r
         WHERE (r.offering,r.revision)=(current.offering,current.revision);
-    IF public.instance_caller_role(current.organization) NOT IN ('owner','admin')
-        OR NOT public.instance_edit_allowed(spec,public.instance_caller_role(current.organization),$3,$4,$8)
-        OR EXISTS (SELECT 1 FROM unnest($8) o WHERE o NOT IN ('set','regenerate'))
-        OR (jsonb_typeof($3)='object' AND $3='{}'::jsonb AND cardinality($4)=0) THEN
+    IF public.instance_edit_allowed(spec,caller_role,$3,$4,$8) IS NOT TRUE
+        OR EXISTS (SELECT 1 FROM unnest($8) o WHERE coalesce(o NOT IN ('set','regenerate'),true))
+        OR coalesce($3='{}'::jsonb AND cardinality($4)=0,true) THEN
         RETURN -2;
     END IF;
     UPDATE public.instances SET desired_generation=desired_generation+1,
@@ -376,26 +480,39 @@ BEGIN
     RETURN current.desired_generation;
 END $$;
 
--- Customer reveal per field policy. Status: ok, denied, revealed, missing.
+-- Customer reveal per field policy for organization owners and admins. Status:
+-- ok, denied, revealed, deleting, missing. The event and reveal-once mark are
+-- written here; the caller opens the ciphertext in the same transaction and
+-- commits only after that succeeded, so a failed open records and consumes
+-- nothing. Executable only by spitzli_reveal.
 CREATE FUNCTION reveal_instance_secret(instance_id bigint, field_id text, correlation text)
 RETURNS TABLE (status text, key_id text, nonce bytea, ciphertext bytea, revision bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     org bigint;
+    instance_state text;
     policy text;
+    caller_role text;
     secret public.instance_secrets%ROWTYPE;
 BEGIN
-    SELECT i.organization,coalesce(
+    SELECT i.organization,i.state,coalesce(
         (SELECT d->>'reveal' FROM jsonb_array_elements(r.spec->'fields') d WHERE d->>'id'=$2 AND (d->>'secret')::boolean),
         (SELECT g->>'reveal' FROM jsonb_array_elements(r.spec->'generated') g WHERE g->>'id'=$2),'none')
-    INTO org,policy FROM public.instances i
+    INTO org,instance_state,policy FROM public.instances i
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
     WHERE i.id=$1 AND i.state<>'deleted' AND i.project::text=current_setting('cloud.project',true)
-      AND public.instance_caller_role(i.organization) IS NOT NULL;
+      AND public.instance_bound(i.project,i.organization)
+    FOR SHARE OF i;
     IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN; END IF;
-    IF policy NOT IN ('org_admin','org_admin_once') OR public.instance_caller_role(org) NOT IN ('owner','admin') THEN
+    caller_role := public.instance_locked_role(org);
+    IF caller_role IS NULL THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN; END IF;
+    IF caller_role NOT IN ('owner','admin') OR policy NOT IN ('org_admin','org_admin_once') THEN
         RETURN QUERY SELECT 'denied'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN;
     END IF;
+    IF instance_state='deleting' THEN
+        RETURN QUERY SELECT 'deleting'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN;
+    END IF;
+    -- The row lock serializes concurrent reveals: the second sees revealed_at.
     SELECT s.* INTO secret FROM public.instance_secrets s WHERE (s.instance,s.field)=($1,$2) FOR UPDATE;
     IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN; END IF;
     IF policy='org_admin_once' AND secret.revealed_at IS NOT NULL THEN
@@ -408,25 +525,66 @@ BEGIN
     RETURN QUERY SELECT 'ok'::text,secret.key_id,secret.nonce,secret.ciphertext,secret.revision;
 END $$;
 
--- Returns 1, NULL (not visible), 0 (confirmation mismatch), -3 (already deleting).
-CREATE FUNCTION delete_instance(instance_id bigint, confirm_slug text, correlation text) RETURNS integer
+-- Deletion by an organization owner or admin starts after the grace period;
+-- until then cancel_instance_delete restores the instance. Returns 1, NULL (not
+-- visible), 0 (confirmation mismatch), -3 (already deleting), -5 (not owner or admin).
+CREATE FUNCTION delete_instance(instance_id bigint, confirm_slug text, correlation text, grace_seconds integer)
+RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE current public.instances%ROWTYPE;
+DECLARE
+    current public.instances%ROWTYPE;
+    caller_role text;
 BEGIN
+    IF $4 IS NULL OR $4 NOT BETWEEN 0 AND 2592000 THEN
+        RAISE EXCEPTION 'Invalid deletion grace period' USING ERRCODE='check_violation';
+    END IF;
     SELECT i.* INTO current FROM public.instances i
         WHERE i.id=$1 AND i.project::text=current_setting('cloud.project',true)
-          AND public.instance_caller_role(i.organization) IS NOT NULL FOR UPDATE;
+          AND public.instance_bound(i.project,i.organization) FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    caller_role := public.instance_locked_role(current.organization);
+    IF caller_role IS NULL THEN RETURN NULL; END IF;
+    IF caller_role NOT IN ('owner','admin') THEN RETURN -5; END IF;
     IF current.state IN ('deleting','deleted') THEN RETURN -3; END IF;
     IF current.slug IS DISTINCT FROM $2 THEN RETURN 0; END IF;
-    -- ponytail: no grace period yet; delete_after is the runner's earliest start.
     UPDATE public.instances SET state='deleting',desired_generation=desired_generation+1,
-        delete_after=clock_timestamp() WHERE id=$1 RETURNING * INTO current;
+        delete_after=clock_timestamp()+make_interval(secs=>$4) WHERE id=$1 RETURNING * INTO current;
     UPDATE public.instance_jobs j SET outcome='superseded',finished_at=clock_timestamp()
         WHERE j.instance=$1 AND j.outcome IS NULL AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp());
     INSERT INTO public.instance_jobs(instance,kind,generation,requested_by,request_id,due_at)
         VALUES ($1,'delete',current.desired_generation,public.workspace_account_principal(),$3,current.delete_after);
     RETURN 1;
+END $$;
+
+-- Undo a deletion inside its grace period, before the runner started: the
+-- delete job is superseded and a fresh apply restores the instance. Returns the
+-- new generation, NULL (not visible), -3 (not deleting or grace over), -5 (not
+-- owner or admin).
+CREATE FUNCTION cancel_instance_delete(instance_id bigint, correlation text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    current public.instances%ROWTYPE;
+    caller_role text;
+BEGIN
+    SELECT i.* INTO current FROM public.instances i
+        WHERE i.id=$1 AND i.project::text=current_setting('cloud.project',true)
+          AND public.instance_bound(i.project,i.organization) FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    caller_role := public.instance_locked_role(current.organization);
+    IF caller_role IS NULL THEN RETURN NULL; END IF;
+    IF caller_role NOT IN ('owner','admin') THEN RETURN -5; END IF;
+    IF current.state<>'deleting' OR current.delete_after IS NULL OR current.delete_after<=clock_timestamp()
+        OR EXISTS (SELECT 1 FROM public.instance_jobs j WHERE j.instance=$1 AND j.kind='delete'
+            AND j.outcome IS NULL AND j.attempt>0) THEN
+        RETURN -3;
+    END IF;
+    UPDATE public.instance_jobs j SET outcome='superseded',finished_at=clock_timestamp()
+        WHERE j.instance=$1 AND j.kind='delete' AND j.outcome IS NULL;
+    UPDATE public.instances SET desired_generation=desired_generation+1,delete_after=NULL,progress=NULL,
+        state=CASE WHEN observed_generation>0 THEN 'reconciling' ELSE 'provisioning' END
+        WHERE id=$1 RETURNING * INTO current;
+    PERFORM public.enqueue_instance_job($1,'apply',current.desired_generation,public.workspace_account_principal(),$2);
+    RETURN current.desired_generation;
 END $$;
 
 CREATE FUNCTION list_instance_secret_events(instance_id bigint, after_id bigint)
@@ -437,29 +595,59 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     FROM public.instance_secret_events e JOIN public.instances i ON i.id=e.instance
     WHERE e.instance=$1 AND e.id>$2 AND i.project::text=current_setting('cloud.project',true)
       AND public.instance_caller_role(i.organization) IS NOT NULL
+      AND public.instance_bound(i.project,i.organization)
     ORDER BY e.id LIMIT 51;
 $$;
 
-REVOKE ALL ON FUNCTION instance_caller_role(bigint),
-    instance_edit_allowed(jsonb,text,jsonb,text[],text[]),
+-- Ciphertext readers run under their own role: the API login cannot reach them.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='spitzli_reveal') THEN
+        CREATE ROLE spitzli_reveal NOLOGIN;
+    END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO spitzli_reveal;
+GRANT SELECT ON cloud_schema TO spitzli_reveal;
+
+REVOKE ALL ON FUNCTION instance_bound(bigint,bigint), instance_caller_role(bigint), instance_locked_role(bigint),
+    customer_offering_spec(jsonb), instance_edit_allowed(jsonb,text,jsonb,text[],text[]), instance_slug_allowed(text),
     enqueue_instance_job(bigint,text,bigint,bigint,text),
     write_instance_entries(bigint,bigint,jsonb,text[],text[],bytea[],bytea[],text[],bigint,text),
     instance_offering(text), instance_projects(bigint), instance_project(bigint,bigint),
     list_instances(bigint,bigint[],bigint), read_instance(bigint), lock_instance(bigint),
     create_instance(bigint,bigint,bigint,integer,text,jsonb,text[],text[],bytea[],bytea[],text[],text),
     change_instance(bigint,bigint,jsonb,text[],text[],bytea[],bytea[],text[],text),
-    reveal_instance_secret(bigint,text,text), delete_instance(bigint,text,text),
-    list_instance_secret_events(bigint,bigint) FROM PUBLIC;
+    reveal_instance_secret(bigint,text,text), delete_instance(bigint,text,text,integer),
+    cancel_instance_delete(bigint,text), list_instance_secret_events(bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION instance_offering(text), instance_projects(bigint), instance_project(bigint,bigint),
     list_instances(bigint,bigint[],bigint), read_instance(bigint), lock_instance(bigint),
     create_instance(bigint,bigint,bigint,integer,text,jsonb,text[],text[],bytea[],bytea[],text[],text),
     change_instance(bigint,bigint,jsonb,text[],text[],bytea[],bytea[],text[],text),
-    reveal_instance_secret(bigint,text,text), delete_instance(bigint,text,text),
+    delete_instance(bigint,text,text,integer), cancel_instance_delete(bigint,text),
     list_instance_secret_events(bigint,bigint) TO spitzli_api;
+GRANT EXECUTE ON FUNCTION reveal_instance_secret(bigint,text,text) TO spitzli_reveal;
 
 -- Operator functions run under the installation configuration role and are
 -- granted by installation provisioning, like operator_archive_onboarded_organization.
--- Staff identity comes from cloud.config_staff_issuer/subject.
+-- Staff identity comes from cloud.config_staff_issuer/subject; every write
+-- needs one (the shared service token has none).
+CREATE FUNCTION operator_require_staff() RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    IF nullif(current_setting('cloud.config_staff_issuer',true),'') IS NULL
+        OR nullif(current_setting('cloud.config_staff_subject',true),'') IS NULL THEN
+        RAISE EXCEPTION 'A named staff identity is required' USING ERRCODE='insufficient_privilege';
+    END IF;
+END $$;
+
+-- Each ID of a specification with its kind, secrecy and type.
+CREATE FUNCTION offering_spec_entries(spec jsonb) RETURNS TABLE (id text, kind text, secret boolean, type text)
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+    SELECT f->>'id','field',coalesce((f->>'secret')::boolean,false),f->>'type'
+        FROM jsonb_array_elements(coalesce($1->'fields','[]')) f
+    UNION ALL
+    SELECT g->>'id','generated',true,'generated' FROM jsonb_array_elements(coalesce($1->'generated','[]')) g;
+$$;
+
 CREATE FUNCTION operator_list_offerings() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT coalesce(jsonb_agg(jsonb_build_object('id',o.id::text,'slug',o.slug,'name',o.name,
@@ -475,68 +663,98 @@ CREATE FUNCTION operator_create_offering(offering_slug text, offering_name text,
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE new_id bigint;
 BEGIN
+    PERFORM public.operator_require_staff();
     IF $4 AND EXISTS (SELECT 1 FROM public.offerings WHERE saas_mode) THEN RETURN NULL; END IF;
     new_id := public.next_cloud_id();
     INSERT INTO public.offerings(id,slug,name,visibility,saas_mode,request_id,created_by_issuer,created_by_subject)
-        VALUES (new_id,$1,btrim($2),$3,$4,$5,nullif(current_setting('cloud.config_staff_issuer',true),''),
-            nullif(current_setting('cloud.config_staff_subject',true),''))
+        VALUES (new_id,$1,btrim($2),$3,$4,$5,current_setting('cloud.config_staff_issuer'),
+            current_setting('cloud.config_staff_subject'))
         ON CONFLICT DO NOTHING;
     RETURN CASE WHEN FOUND THEN new_id END;
 END $$;
 
--- Returns the new revision, NULL (unknown offering) or -1 (unknown plan or engine mismatch).
+-- Returns the new revision, NULL (unknown offering), -1 (unknown plan or engine
+-- mismatch) or -2 (an ID changes kind, secrecy or type against an earlier
+-- revision: a secret never becomes a plain value).
 CREATE FUNCTION operator_add_offering_revision(offering_id bigint, revision_spec jsonb, correlation text)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE next_revision integer;
 BEGIN
+    PERFORM public.operator_require_staff();
     PERFORM 1 FROM public.offerings o WHERE o.id=$1 FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF NOT EXISTS (SELECT 1 FROM public.saas_plan_versions v WHERE v.pin=$2->'deploy'->>'plan'
         AND v.specification->>'engine'=$2->'deploy'->>'engine') THEN RETURN -1; END IF;
+    IF EXISTS (SELECT 1 FROM public.offering_revisions r
+        CROSS JOIN LATERAL public.offering_spec_entries(r.spec) p
+        JOIN public.offering_spec_entries($2) n ON n.id=p.id
+        WHERE r.offering=$1 AND (p.kind,p.secret,p.type) IS DISTINCT FROM (n.kind,n.secret,n.type)) THEN
+        RETURN -2;
+    END IF;
     SELECT coalesce(max(r.revision),0)+1 INTO next_revision FROM public.offering_revisions r WHERE r.offering=$1;
     INSERT INTO public.offering_revisions(offering,revision,schema_version,spec,plan,request_id,
         created_by_issuer,created_by_subject)
         VALUES ($1,next_revision,($2->>'schema')::integer,$2,$2->'deploy'->>'plan',$3,
-            nullif(current_setting('cloud.config_staff_issuer',true),''),
-            nullif(current_setting('cloud.config_staff_subject',true),''));
+            current_setting('cloud.config_staff_issuer'),current_setting('cloud.config_staff_subject'));
     RETURN next_revision;
 END $$;
 
--- Approve once and make the revision active. Existing instances keep their revision.
-CREATE FUNCTION operator_activate_offering_revision(offering_id bigint, offering_revision integer, correlation text)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+-- Approve once and make the revision active. Existing instances keep their
+-- revision. A SaaS-mode offering must pin the active SaaS plan and needs the
+-- instance keyring. Returns 1, 0 (unknown revision), -1 (pins another plan than
+-- the active SaaS plan), -2 (no instance keyring configured).
+CREATE FUNCTION operator_activate_offering_revision(offering_id bigint, offering_revision integer,
+    correlation text, keyring boolean) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    saas boolean;
+    pin text;
 BEGIN
-    PERFORM 1 FROM public.offerings o WHERE o.id=$1 FOR UPDATE;
+    PERFORM public.operator_require_staff();
+    SELECT o.saas_mode INTO saas FROM public.offerings o WHERE o.id=$1 FOR UPDATE;
+    SELECT r.plan INTO pin FROM public.offering_revisions r WHERE (r.offering,r.revision)=($1,$2);
+    IF saas IS NULL OR pin IS NULL THEN RETURN 0; END IF;
+    IF saas THEN
+        IF $4 IS NOT TRUE THEN RETURN -2; END IF;
+        PERFORM 1 FROM public.saas_control c WHERE c.singleton AND c.managed AND c.active=pin FOR SHARE;
+        IF NOT FOUND THEN RETURN -1; END IF;
+    END IF;
     UPDATE public.offering_revisions r SET approved_at=clock_timestamp(),approval_request_id=$3,
-        approved_by_issuer=nullif(current_setting('cloud.config_staff_issuer',true),''),
-        approved_by_subject=nullif(current_setting('cloud.config_staff_subject',true),'')
+        approved_by_issuer=current_setting('cloud.config_staff_issuer'),
+        approved_by_subject=current_setting('cloud.config_staff_subject')
         WHERE (r.offering,r.revision)=($1,$2) AND r.approved_at IS NULL;
-    UPDATE public.offerings o SET active_revision=$2 WHERE o.id=$1
-        AND EXISTS (SELECT 1 FROM public.offering_revisions r WHERE (r.offering,r.revision)=($1,$2));
-    RETURN FOUND;
+    UPDATE public.offerings o SET active_revision=$2 WHERE o.id=$1;
+    RETURN 1;
 END $$;
 
 -- Operator break-glass read: needs staff identity, a reason and the field's
--- reveal_with_reason policy. The event is visible to the customer.
+-- reveal_with_reason policy. Status: ok, denied, deleting, missing. The event
+-- is visible to the customer; the caller commits it only after the
+-- ciphertext opened. Executable only by spitzli_reveal.
 CREATE FUNCTION operator_reveal_instance_secret(instance_id bigint, field_id text, reveal_reason text, correlation text)
 RETURNS TABLE (status text, key_id text, nonce bytea, ciphertext bytea, revision bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     issuer text := nullif(current_setting('cloud.config_staff_issuer',true),'');
     subject text := nullif(current_setting('cloud.config_staff_subject',true),'');
+    instance_state text;
     policy text;
     secret public.instance_secrets%ROWTYPE;
 BEGIN
-    SELECT coalesce(
+    SELECT i.state,coalesce(
         (SELECT d->>'operator' FROM jsonb_array_elements(r.spec->'fields') d WHERE d->>'id'=$2 AND (d->>'secret')::boolean),
         (SELECT g->>'operator' FROM jsonb_array_elements(r.spec->'generated') g WHERE g->>'id'=$2),'none')
-    INTO policy FROM public.instances i
+    INTO instance_state,policy FROM public.instances i
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
-    WHERE i.id=$1 AND i.state<>'deleted';
+    WHERE i.id=$1 AND i.state<>'deleted' AND public.instance_bound(i.project,i.organization)
+    FOR SHARE OF i;
     IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN; END IF;
-    IF policy<>'reveal_with_reason' OR issuer IS NULL OR subject IS NULL
+    IF policy IS DISTINCT FROM 'reveal_with_reason' OR issuer IS NULL OR subject IS NULL
         OR char_length(btrim(coalesce($3,''))) NOT BETWEEN 1 AND 500 THEN
         RETURN QUERY SELECT 'denied'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN;
+    END IF;
+    IF instance_state='deleting' THEN
+        RETURN QUERY SELECT 'deleting'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN;
     END IF;
     SELECT s.* INTO secret FROM public.instance_secrets s WHERE (s.instance,s.field)=($1,$2);
     IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::bytea,NULL::bytea,NULL::bigint; RETURN; END IF;
@@ -545,19 +763,24 @@ BEGIN
     RETURN QUERY SELECT 'ok'::text,secret.key_id,secret.nonce,secret.ciphertext,secret.revision;
 END $$;
 
-REVOKE ALL ON FUNCTION operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
-    operator_add_offering_revision(bigint,jsonb,text), operator_activate_offering_revision(bigint,integer,text),
+REVOKE ALL ON FUNCTION operator_require_staff(), offering_spec_entries(jsonb), operator_list_offerings(),
+    operator_create_offering(text,text,text,boolean,text), operator_add_offering_revision(bigint,jsonb,text),
+    operator_activate_offering_revision(bigint,integer,text,boolean),
     operator_reveal_instance_secret(bigint,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION operator_reveal_instance_secret(bigint,text,text,text) TO spitzli_reveal;
 
 -- Optional SaaS mode: with SaaS provisioning active and an active offering
--- marked for it, an accepted onboarding also creates a provisioning instance.
--- Generated values are materialized by the instance worker's resolve step.
+-- marked for it, an accepted onboarding creates a provisioning instance and no
+-- legacy saas_installations job (enqueue_saas below): one owner per onboarding.
+-- The offering revision must pin the active SaaS plan. Generated values are
+-- materialized by the instance worker's resolve step.
 CREATE FUNCTION enqueue_saas_instance() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
     pin text;
     chosen public.offerings%ROWTYPE;
     spec jsonb;
+    revision_plan text;
     new_id bigint;
     candidate text;
 BEGIN
@@ -566,21 +789,76 @@ BEGIN
     IF pin IS NULL THEN RETURN NEW; END IF;
     SELECT o.* INTO chosen FROM public.offerings o WHERE o.saas_mode AND o.active_revision IS NOT NULL;
     IF NOT FOUND THEN RETURN NEW; END IF;
-    SELECT r.spec INTO STRICT spec FROM public.offering_revisions r
+    SELECT r.spec,r.plan INTO STRICT spec,revision_plan FROM public.offering_revisions r
         WHERE (r.offering,r.revision)=(chosen.id,chosen.active_revision) AND r.approved_at IS NOT NULL;
+    IF revision_plan IS DISTINCT FROM pin THEN
+        RAISE EXCEPTION 'The SaaS offering pins another plan than the active SaaS plan' USING ERRCODE='object_in_use';
+    END IF;
     new_id := public.next_cloud_id();
     SELECT o.slug INTO STRICT candidate FROM public.cloud_organizations o WHERE o.id=NEW.organization;
-    IF candidate !~ '^[a-z][a-z0-9-]{1,38}[a-z0-9]$'
-        OR EXISTS (SELECT 1 FROM public.instance_reserved_slugs s WHERE s.slug=candidate)
-        OR EXISTS (SELECT 1 FROM public.instances i WHERE i.slug=candidate) THEN
-        candidate := 'i'||new_id;
-    END IF;
+    IF NOT public.instance_slug_allowed(candidate) THEN candidate := 'i'||new_id; END IF;
     INSERT INTO public.instances(id,organization,project,offering,revision,slug,state,address)
         VALUES (new_id,NEW.organization,NEW.project,chosen.id,chosen.active_revision,candidate,'provisioning',
-            candidate||'.'||(spec->'target'->>'address_domain'));
+            candidate||'.'||(spec->'target'->>'address_domain'))
+        ON CONFLICT (slug) DO NOTHING;
+    IF NOT FOUND THEN
+        -- Taken meanwhile, also by a concurrent onboarding: the ID-derived slug is unique.
+        candidate := 'i'||new_id;
+        INSERT INTO public.instances(id,organization,project,offering,revision,slug,state,address)
+            VALUES (new_id,NEW.organization,NEW.project,chosen.id,chosen.active_revision,candidate,'provisioning',
+                candidate||'.'||(spec->'target'->>'address_domain'));
+    END IF;
     PERFORM public.enqueue_instance_job(new_id,'apply',1,NEW.principal,current_setting('cloud.saas_request'));
     RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION enqueue_saas_instance() FROM PUBLIC;
 CREATE TRIGGER saas_onboard_instance AFTER INSERT ON organization_onboardings
     FOR EACH ROW EXECUTE FUNCTION enqueue_saas_instance();
+
+-- 0061 legacy job, now only without an active SaaS-mode offering.
+CREATE OR REPLACE FUNCTION enqueue_saas() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE pin text;
+BEGIN
+    SELECT CASE WHEN managed THEN active ELSE nullif(current_setting('cloud.saas_plan',true),'') END
+      INTO STRICT pin FROM public.saas_control WHERE singleton FOR SHARE;
+    IF pin IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM public.offerings o WHERE o.saas_mode AND o.active_revision IS NOT NULL) THEN
+        INSERT INTO public.saas_installations(organization,plan,request_id)
+        VALUES (NEW.organization,pin,current_setting('cloud.saas_request'));
+        INSERT INTO public.saas_audit(organization,attempt,state,request_id)
+        VALUES (NEW.organization,0,'queued',current_setting('cloud.saas_request'));
+    END IF;
+    RETURN NEW;
+END $$;
+
+-- The onboarding receipt reports whichever owner provisions the organization.
+CREATE OR REPLACE FUNCTION onboarding_saas_state(org bigint) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT coalesce(s.state,(SELECT x.state FROM public.instances x
+        WHERE x.organization=r.organization AND x.project=r.project ORDER BY x.id LIMIT 1))
+    FROM public.organization_onboardings r
+    JOIN public.identities i ON i.principal=r.principal
+    JOIN public.cloud_organizations o ON o.id=r.organization
+    LEFT JOIN public.saas_installations s ON s.organization=r.organization
+    WHERE r.organization=org AND o.archived_at IS NULL
+      AND i.issuer=current_setting('cloud.issuer',true)
+      AND i.subject=current_setting('cloud.subject',true)
+$$;
+
+-- Switching the active SaaS plan away from the pin of the active SaaS-mode
+-- offering is refused, like activating such an offering against another plan.
+CREATE FUNCTION saas_plan_matches_offering() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    IF NEW.active IS NOT NULL AND EXISTS (SELECT 1 FROM public.offerings o
+        JOIN public.offering_revisions r ON (r.offering,r.revision)=(o.id,o.active_revision)
+        WHERE o.saas_mode AND r.plan<>NEW.active) THEN
+        RAISE EXCEPTION 'The SaaS offering pins another plan' USING ERRCODE='object_in_use';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION saas_plan_matches_offering() FROM PUBLIC;
+CREATE TRIGGER saas_plan_matches_offering BEFORE UPDATE OF active ON saas_control
+    FOR EACH ROW WHEN (NEW.active IS DISTINCT FROM OLD.active)
+    EXECUTE FUNCTION saas_plan_matches_offering();

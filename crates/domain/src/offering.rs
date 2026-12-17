@@ -180,6 +180,25 @@ pub fn secret_aad(instance: i64, field: &str, revision: i64) -> String {
     format!("instance:{instance}|field:{field}|rev:{revision}")
 }
 
+/// Instance slug: the address label. Mirrors the `instances.slug` CHECK; the
+/// reserved list lives in PostgreSQL.
+pub fn instance_slug(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (3..=40).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[bytes.len() - 1] != b'-'
+        && bytes.get(2..4) != Some(b"--")
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// Upper bound of one stored value as JSON text (`instance_values` CHECK).
+const MAX_ENCODED_VALUE: usize = 8192;
+
+/// Largest password bcrypt consumes in full.
+const BCRYPT_MAX_BYTES: u8 = 72;
+
 pub fn identifier(value: &str) -> bool {
     (1..=63).contains(&value.len())
         && value.as_bytes()[0].is_ascii_lowercase()
@@ -351,7 +370,17 @@ pub fn render(
 
 impl Field {
     /// Type check for a submitted value. Secret fields accept strings only.
+    /// Strings never contain control characters (no multi-line type exists)
+    /// and every value fits the stored size as JSON.
     pub fn accepts(&self, value: &Value) -> bool {
+        if let Value::String(s) = value
+            && s.chars().any(char::is_control)
+        {
+            return false;
+        }
+        if serde_json::to_string(value).map_or(true, |encoded| encoded.len() > MAX_ENCODED_VALUE) {
+            return false;
+        }
         match (self.kind, value) {
             (FieldType::Bool, Value::Bool(_)) => !self.secret,
             (FieldType::Int, Value::Number(n)) => !self.secret && n.is_i64(),
@@ -362,9 +391,7 @@ impl Field {
                         _ => b.is_ascii_hexdigit(),
                     })
             }
-            (FieldType::Text, Value::String(s)) => {
-                (1..=4096).contains(&s.len()) && !s.contains('\0')
-            }
+            (FieldType::Text, Value::String(s)) => (1..=4096).contains(&s.len()),
             (FieldType::Url, Value::String(s)) => {
                 s.len() <= 2048
                     && url::Url::parse(s).is_ok_and(|url| {
@@ -436,6 +463,12 @@ impl OfferingSpec {
             }
             if !targets.insert(&value.deliver.target) {
                 return fail("delivery targets must be unique");
+            }
+            let GeneratedKind::Password(length) = value.kind;
+            if matches!(value.deliver.derive, Some(Derivation::Bcrypt(_)))
+                && length > BCRYPT_MAX_BYTES
+            {
+                return fail("bcrypt uses at most 72 bytes; use password(12..72)");
             }
         }
         for derived in &self.derived {
@@ -577,6 +610,8 @@ mod tests {
         assert!(with("/generated/0/kind", json!("script(1)")).is_err());
         assert!(with("/generated/0/deliver", json!("bcrypt(31) -> env.X")).is_err());
         assert!(with("/generated/0/deliver", json!("eval -> env.X")).is_err());
+        assert!(with("/generated/0/kind", json!("password(73)")).is_err());
+        assert!(with("/generated/0/kind", json!("password(72)")).is_ok());
         assert!(with("/generated/0/id", json!("entra_tenant_id")).is_err());
         assert!(with("/derived/0/value", json!("{env.HOME}")).is_err());
         assert!(with("/derived/0/value", json!("{field:missing}")).is_err());
@@ -630,6 +665,44 @@ mod tests {
         assert!(!url.accepts(&json!("admin@localhost")));
         url.kind = FieldType::Int;
         assert!(url.accepts(&json!(5)) && !url.accepts(&json!(1.5)));
+    }
+
+    #[test]
+    fn strings_refuse_control_characters_and_oversized_encodings() {
+        let spec = OfferingSpec::parse(sample()).unwrap();
+        let secret = spec.field("entra_client_secret").unwrap();
+        for bad in ["a\nb", "a\rb", "a\u{0}b", "tab\there", "\u{1b}[31m"] {
+            assert!(!secret.accepts(&json!(bad)), "{bad:?}");
+        }
+        let mut url = secret.clone();
+        url.secret = false;
+        url.kind = FieldType::Url;
+        assert!(!url.accepts(&json!("https://login.example.eu/\nx")));
+        // 4096 quotes stay within the byte limit but not the encoded one.
+        assert!(!secret.accepts(&json!("\"".repeat(4096))));
+        assert!(secret.accepts(&json!("x".repeat(4096))));
+        assert!(!secret.accepts(&json!("x".repeat(4097))));
+    }
+
+    #[test]
+    fn instance_slugs_match_the_database_check() {
+        for good in ["abc", "acme-prod", "a1-2", &format!("a{}", "b".repeat(39))] {
+            assert!(instance_slug(good), "{good}");
+        }
+        for bad in [
+            "ab",
+            "1abc",
+            "-abc",
+            "abc-",
+            "Acme",
+            "xn--abc",
+            "ab--c",
+            "a_b",
+            "",
+            &format!("a{}", "b".repeat(40)),
+        ] {
+            assert!(!instance_slug(bad), "{bad}");
+        }
     }
 
     #[test]

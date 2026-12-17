@@ -296,7 +296,14 @@ impl SettingsStore for InstallationConfig {
                 &[&expected, &operation, &pin, &spec, &bundle, &request],
             )
             .await
-            .map_err(anyhow::Error::from)?
+            .map_err(|error| {
+                // The SaaS offering pins another plan (migration 0062).
+                if crate::in_use(&error) {
+                    SaveError::Conflict("plan".into())
+                } else {
+                    anyhow::Error::from(error).into()
+                }
+            })?
             .try_get(0)
             .map_err(anyhow::Error::from)?;
         let document = result.ok_or(SaveError::Stale)?;

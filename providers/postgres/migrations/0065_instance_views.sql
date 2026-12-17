@@ -1,11 +1,11 @@
 -- Read views for the Console and operator panel (ADR 0009).
 
--- Catalog offerings a member of the organization can create. Runner, plan
--- and derived templates stay operator-side.
+-- Catalog offerings a member of the organization can create, reduced to the
+-- customer view of the specification (0062 customer_offering_spec).
 CREATE FUNCTION list_catalog_offerings(org bigint) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT coalesce(jsonb_agg(jsonb_build_object('slug',o.slug,'name',o.name,'revision',r.revision,
-        'spec',r.spec-'deploy'-'derived') ORDER BY o.name,o.id),'[]')
+        'spec',public.customer_offering_spec(r.spec)) ORDER BY o.name,o.id),'[]')
     FROM public.offerings o
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(o.id,o.active_revision)
     WHERE o.visibility='catalog' AND r.approved_at IS NOT NULL
@@ -34,7 +34,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
         JOIN public.offerings o ON o.id=i.offering
         JOIN public.cloud_organizations c ON c.id=i.organization
         WHERE i.id>$4 AND ($1 IS NULL OR i.state=$1) AND ($2 IS NULL OR o.slug=$2)
-          AND ($3 IS NULL OR i.organization=$3)
+          AND ($3 IS NULL OR i.organization=$3) AND public.instance_bound(i.project,i.organization)
         ORDER BY i.id LIMIT 51
     ) p;
 $$;
@@ -62,7 +62,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     JOIN public.offerings o ON o.id=i.offering
     JOIN public.offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
     JOIN public.cloud_organizations c ON c.id=i.organization
-    WHERE i.id=$1;
+    WHERE i.id=$1 AND public.instance_bound(i.project,i.organization);
 $$;
 
 REVOKE ALL ON FUNCTION operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint) FROM PUBLIC;

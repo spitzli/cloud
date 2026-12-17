@@ -211,6 +211,10 @@ async fn change(
             response
         }
         Err(SaveError::Stale) => reply(StatusCode::PRECONDITION_FAILED, "SaaS revision changed"),
+        Err(SaveError::Conflict(_)) => reply(
+            StatusCode::CONFLICT,
+            "the active SaaS offering pins another plan; add an offering revision first",
+        ),
         Err(_) => reply(StatusCode::SERVICE_UNAVAILABLE, "SaaS change failed"),
     }
 }

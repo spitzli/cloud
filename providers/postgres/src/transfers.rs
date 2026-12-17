@@ -188,12 +188,11 @@ impl TransferStore for PostgresStore {
         } else {
             "SELECT public.cancel_resource_transfer($1,$2)"
         };
-        let status = tx
-            .query_one(command, &[&id, &request_id])
-            .await
-            .map_err(sql_error)?
-            .try_get(0)
-            .map_err(sql_error)?;
+        let status = match tx.query_one(command, &[&id, &request_id]).await {
+            // A project or workspace with live instances keeps its owner.
+            Err(error) if crate::in_use(&error) => Some(-2),
+            row => row.map_err(sql_error)?.try_get(0).map_err(sql_error)?,
+        };
         outcome(status)?;
         tx.commit().await.map_err(sql_error)?;
         tracing::info!(

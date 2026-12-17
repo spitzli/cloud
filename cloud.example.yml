@@ -108,6 +108,12 @@ event_queue:
 #   active: k1
 #   keys:
 #     k1: /run/secrets/instance-secret-key-k1
+# Secret reveals (customer and operator) run under a separate database login
+# in the spitzli_reveal role, set as CLOUD_REVEAL_DSN for the API and
+# config-serve. Without it, reveal routes answer 503.
+# Seconds before a requested instance deletion starts; the customer can cancel
+# until then. Default 86400 (24 hours), at most 2592000.
+# instance_delete_grace_seconds: 86400
 
 # Public source archive of the exact deployed Core build. Enables GET /source.
 # source_offer_url: https://downloads.example.com/spitzli-cloud-source-COMMIT.tar.gz

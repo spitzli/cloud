@@ -446,6 +446,29 @@ pub(super) fn versioned(revision: i64, document: impl serde::Serialize) -> Respo
         .into_response()
 }
 
+/// Require a fresh MFA login of `staff` (see `OperatorIdentity::step_up`).
+pub(super) async fn step_up(
+    admin: &Admin,
+    headers: &HeaderMap,
+    staff: &IdentityBinding<'_>,
+) -> Result<(), StatusCode> {
+    let operator = admin.operator.as_ref().ok_or(StatusCode::FORBIDDEN)?;
+    match operator.step_up(headers, staff.subject()).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.code == FailureCode::Unavailable => {
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Err(_) => {
+            tracing::warn!(
+                staff_issuer = staff.issuer(),
+                staff_subject = staff.subject(),
+                "operator step-up rejected"
+            );
+            Err(StatusCode::FORBIDDEN)
+        }
+    }
+}
+
 pub(super) fn reply(status: StatusCode, message: &'static str) -> Response {
     (
         status,

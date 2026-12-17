@@ -30,7 +30,63 @@ struct StaffIdentity {
     verifier: Verifier,
     profile: AccountIdentityConfig,
     subjects: BTreeSet<String>,
+    step_up: StepUpConfig,
 }
+
+/// Break-glass step-up: the operator panel forwards the ID token of a fresh
+/// login (`prompt=login`, `max_age=0`). Access tokens carry neither
+/// `auth_time` nor `amr` at ZITADEL, so the ID token is the evidence.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepUpConfig {
+    /// Seconds since the staff member last authenticated at the IdP.
+    #[serde(default = "StepUpConfig::default_max_age")]
+    max_age_seconds: u64,
+    /// One of these `amr` values must be present. An empty list waives the
+    /// MFA check for IdPs that do not report `amr`; `auth_time` still applies.
+    #[serde(default = "StepUpConfig::default_amr")]
+    required_amr: Vec<String>,
+}
+
+impl StepUpConfig {
+    fn default_max_age() -> u64 {
+        600
+    }
+
+    fn default_amr() -> Vec<String> {
+        vec!["mfa".into()]
+    }
+}
+
+impl StepUpConfig {
+    fn accepts(&self, claims: &Claims, subject: &str, client: &str, now: u64) -> bool {
+        let fresh = claims.auth_time.is_some_and(|at| {
+            at <= now.saturating_add(5) && now.saturating_sub(at) <= self.max_age_seconds
+        });
+        let mfa = self.required_amr.is_empty()
+            || claims
+                .amr
+                .as_ref()
+                .is_some_and(|amr| amr.iter().any(|value| self.required_amr.contains(value)));
+        // An ID token for the operator client, not an access token.
+        let id_token = claims.scope.is_none()
+            && claims.act.is_none()
+            && claims.azp.as_deref().is_none_or(|azp| azp == client);
+        claims.sub == subject && fresh && mfa && id_token
+    }
+}
+
+impl Default for StepUpConfig {
+    fn default() -> Self {
+        Self {
+            max_age_seconds: Self::default_max_age(),
+            required_amr: Self::default_amr(),
+        }
+    }
+}
+
+/// Header carrying the step-up ID token from the operator panel.
+pub const STEP_UP_HEADER: &str = "x-spitzli-step-up";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +97,8 @@ pub struct OperatorIdentityConfig {
     userinfo_url: String,
     subjects: Vec<String>,
     required_userinfo_claim: Option<UserInfoClaim>,
+    #[serde(default)]
+    step_up: StepUpConfig,
 }
 
 #[derive(Clone, Deserialize)]
@@ -143,6 +201,10 @@ struct Claims {
     azp: Option<String>,
     client_id: Option<String>,
     act: Option<serde_json::Value>,
+    #[serde(default)]
+    auth_time: Option<u64>,
+    #[serde(default)]
+    amr: Option<Vec<String>>,
 }
 
 impl Claims {
@@ -495,11 +557,53 @@ impl OperatorIdentity {
             self_service_registration: false,
         };
         verifier.validate_profile(&profile)?;
+        anyhow::ensure!(
+            (30..=3600).contains(&config.step_up.max_age_seconds)
+                && config.step_up.required_amr.len() <= 8
+                && config
+                    .step_up
+                    .required_amr
+                    .iter()
+                    .all(|value| valid_profile_value(value)),
+            "operator step_up needs max_age_seconds between 30 and 3600 and valid amr values"
+        );
         Ok(Self(Arc::new(StaffIdentity {
             verifier,
             profile,
             subjects: staff_subjects(&config.subjects)?,
+            step_up: config.step_up,
         })))
+    }
+
+    /// Verify the step-up ID token for an already authorized staff member:
+    /// issued by the same IdP to the operator client, for the same subject,
+    /// with a recent `auth_time` and a required `amr`. Absent claims fail.
+    pub(crate) async fn step_up(&self, headers: &HeaderMap, staff_subject: &str) -> Result<()> {
+        let staff = &self.0;
+        let token = headers
+            .get(STEP_UP_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| (1..=12_288).contains(&value.len()))
+            .ok_or(FailureCode::Forbidden)?;
+        let claims = staff
+            .verifier
+            .verify_token(token, &staff.profile.client_id)
+            .await
+            .map_err(|error| match error.code {
+                FailureCode::Unavailable => error,
+                _ => FailureCode::Forbidden.into(),
+            })?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| FailureCode::Unavailable)?
+            .as_secs();
+        if !staff
+            .step_up
+            .accepts(&claims, staff_subject, &staff.profile.client_id, now)
+        {
+            return Err(FailureCode::Forbidden.into());
+        }
+        Ok(())
     }
 
     pub(crate) async fn authorize(&self, headers: &HeaderMap) -> Result<IdentityBinding<'_>> {
@@ -720,6 +824,50 @@ async fn read_json<T: serde::de::DeserializeOwned>(mut response: reqwest::Respon
 mod product_client_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn step_up_requires_a_recent_mfa_login_of_the_same_subject() {
+        let config = StepUpConfig::default();
+        let now = 10_000;
+        let claim = |extra: serde_json::Value| {
+            let mut input = json!({"sub": "staff", "exp": 20_000, "aud": "operator-client",
+                "auth_time": now - 60, "amr": ["pwd", "mfa"]});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Claims>(input).unwrap()
+        };
+        assert!(config.accepts(&claim(json!({})), "staff", "operator-client", now));
+        for denied in [
+            json!({"auth_time": null}),
+            json!({"auth_time": now - 601}),
+            json!({"auth_time": now + 60}),
+            json!({"amr": null}),
+            json!({"amr": ["pwd"]}),
+            json!({"sub": "other"}),
+            json!({"azp": "console-client"}),
+            json!({"scope": "openid"}),
+        ] {
+            assert!(!config.accepts(&claim(denied), "staff", "operator-client", now));
+        }
+        let waived = StepUpConfig {
+            required_amr: Vec::new(),
+            ..StepUpConfig::default()
+        };
+        assert!(waived.accepts(
+            &claim(json!({"amr": null})),
+            "staff",
+            "operator-client",
+            now
+        ));
+        assert!(!waived.accepts(
+            &claim(json!({"auth_time": null})),
+            "staff",
+            "operator-client",
+            now
+        ));
+    }
 
     #[test]
     fn product_access_requires_the_allowed_client_and_intended_audience() {

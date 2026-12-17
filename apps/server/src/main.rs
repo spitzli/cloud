@@ -183,7 +183,10 @@ async fn run() -> anyhow::Result<()> {
                 administration,
                 organization_connector,
             )?
-            .layer(axum::Extension(instance_keys));
+            .layer(axum::Extension(instance_keys))
+            .layer(axum::Extension(reveal_store().await?.map(|reveal| {
+                reveal as Arc<dyn server::storage::instances::OperatorSecretReveal>
+            })));
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
@@ -869,7 +872,8 @@ async fn run() -> anyhow::Result<()> {
             .await?
             .with_replica_limit(max_replicas)
             .with_private_http(private_http.then(|| instance.clone()))
-            .with_build_sources(build_sources),
+            .with_build_sources(build_sources)
+            .with_instance_reveal(reveal_store().await?),
     );
     if stdio {
         let identity = identity
@@ -887,6 +891,7 @@ async fn run() -> anyhow::Result<()> {
     let rest_enabled = env::var("CLOUD_REST_DISABLED").as_deref() != Ok("1");
     let grpc_enabled = env::var("CLOUD_GRPC_DISABLED").as_deref() != Ok("1");
     let onboarding_secret = config.onboarding_secret()?;
+    let instance_delete_grace = config.instance_delete_grace_seconds()?;
     anyhow::ensure!(
         onboarding_secret.is_none() || (rest_enabled && identity.is_some()),
         "organization onboarding requires a REST listener and identity issuer"
@@ -985,6 +990,7 @@ async fn run() -> anyhow::Result<()> {
                         store.clone(),
                         identity.clone(),
                         keyring,
+                        instance_delete_grace,
                     ));
                 }
                 #[cfg(feature = "file-storage")]
@@ -1328,4 +1334,15 @@ fn process_shutdown() -> std::io::Result<impl Future<Output = std::io::Result<()
         #[cfg(not(unix))]
         tokio::signal::ctrl_c().await
     })
+}
+
+/// Secret reveal runs under its own `spitzli_reveal` login (CLOUD_REVEAL_DSN).
+/// Without it, reveal routes answer 503.
+async fn reveal_store() -> anyhow::Result<Option<Arc<spitzli_postgres::InstanceReveal>>> {
+    match env::var("CLOUD_REVEAL_DSN") {
+        Ok(dsn) => Ok(Some(Arc::new(
+            spitzli_postgres::InstanceReveal::open(&dsn).await?,
+        ))),
+        Err(_) => Ok(None),
+    }
 }

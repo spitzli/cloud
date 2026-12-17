@@ -65,6 +65,8 @@ pub struct Config {
     pub file_storage: Option<FileStorageConfig>,
     pub file_secret_dir: Option<PathBuf>,
     pub instance_secrets: Option<server::instances::KeyringConfig>,
+    /// Seconds before a requested instance deletion starts; default 24 hours.
+    instance_delete_grace_seconds: Option<i32>,
     pub event_queue: Option<EventQueue>,
     pub event_consumers: BTreeMap<String, crate::event_dispatch::Settings>,
     #[serde(rename = "plugin_events")]
@@ -138,6 +140,15 @@ impl Config {
             .as_ref()
             .map(|settings| server::instances::Keyring::load(settings).map(Arc::new))
             .transpose()
+    }
+
+    pub fn instance_delete_grace_seconds(&self) -> anyhow::Result<i32> {
+        let grace = self.instance_delete_grace_seconds.unwrap_or(86_400);
+        anyhow::ensure!(
+            (0..=2_592_000).contains(&grace),
+            "instance_delete_grace_seconds must be 0–2592000"
+        );
+        Ok(grace)
     }
 
     pub fn worker_concurrency(&self) -> anyhow::Result<usize> {
