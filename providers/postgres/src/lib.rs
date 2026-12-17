@@ -13,6 +13,7 @@ pub mod file_areas;
 mod file_objects;
 pub use file_objects::PostgresFileCleanup;
 mod iam_policies;
+pub mod instance_jobs;
 pub(crate) mod instances;
 pub(crate) mod mcp_delegations;
 pub(crate) mod organizations;
