@@ -537,10 +537,59 @@ impl InstanceStore for PostgresStore {
             .collect::<Result<Vec<_>>>()?;
         Ok(AccountPage::new(items, |item| &item.id))
     }
+
+    async fn catalog_offerings(&self, actor: &AccountActor, org: i64) -> Result<Value> {
+        let mut connection = self.pool.get().await.map_err(pool_error)?;
+        let tx = connection.transaction().await.map_err(sql_error)?;
+        Self::bind_actor(&tx, actor.actor(), ACCOUNT_ACTION, None)
+            .await?
+            .ok_or(FailureCode::Forbidden)?;
+        tx.query_opt(
+            "SELECT 1 FROM public.list_cloud_organizations($1,0)",
+            &[&org],
+        )
+        .await
+        .map_err(sql_error)?
+        .ok_or(FailureCode::NotFound)?;
+        tx.query_one("SELECT public.list_catalog_offerings($1)", &[&org])
+            .await
+            .map_err(sql_error)?
+            .try_get(0)
+            .map_err(sql_error)
+    }
 }
 
 #[async_trait::async_trait]
 impl OfferingStore for InstallationConfig {
+    async fn operator_instances(
+        &self,
+        state: Option<&str>,
+        offering: Option<&str>,
+        organization: Option<i64>,
+        after: i64,
+    ) -> anyhow::Result<Value> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_list_instances($1,$2,$3,$4)",
+                &[&state, &offering, &organization, &after],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn operator_instance(&self, instance: i64) -> anyhow::Result<Option<Value>> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.operator_read_instance($1)", &[&instance])
+            .await?
+            .try_get(0)?)
+    }
+
     async fn offerings(&self) -> anyhow::Result<Value> {
         Ok(self
             .pool

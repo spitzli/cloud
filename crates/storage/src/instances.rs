@@ -135,6 +135,8 @@ pub trait InstanceStore: Send + Sync {
         id: i64,
         after: i64,
     ) -> Result<AccountPage<SecretEvent>>;
+    /// Active catalog offerings without deploy plan and derived templates.
+    async fn catalog_offerings(&self, actor: &AccountActor, org: i64) -> Result<Value>;
 }
 
 pub struct NewOffering<'a> {
@@ -176,6 +178,16 @@ pub trait OfferingStore: Send + Sync {
         staff: Option<IdentityBinding<'_>>,
         request_id: &str,
     ) -> anyhow::Result<bool>;
+    /// Up to 51 instances across organizations after `after`, by ID.
+    async fn operator_instances(
+        &self,
+        state: Option<&str>,
+        offering: Option<&str>,
+        organization: Option<i64>,
+        after: i64,
+    ) -> anyhow::Result<Value>;
+    /// Non-secret values, secret status and events; `None` when unknown.
+    async fn operator_instance(&self, instance: i64) -> anyhow::Result<Option<Value>>;
     async fn reveal_instance_secret(
         &self,
         instance: i64,

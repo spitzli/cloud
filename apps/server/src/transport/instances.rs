@@ -43,6 +43,7 @@ pub fn router(store: Arc<dyn AccountStore>, identity: Identity, keyring: Arc<Key
             post(regenerate),
         )
         .route(&format!("{base}/{{instance}}/secret-events"), get(events))
+        .route("/v1/account/organizations/{org}/offerings", get(catalog))
         .layer(DefaultBodyLimit::max(384 * 1024))
         .with_state((store, identity, keyring))
 }
@@ -249,4 +250,16 @@ async fn events(
             )
             .await?,
     ))
+}
+
+async fn catalog(
+    State((store, identity, _)): State<Instances>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> HttpResult<Response> {
+    let actor = identity.account(&headers).await?;
+    let offerings = store
+        .catalog_offerings(&actor, id(&org, "organization")?)
+        .await?;
+    Ok(read_response(json!({ "offerings": offerings })))
 }

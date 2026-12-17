@@ -1,7 +1,7 @@
 //! Installation operator: offerings, revisions and break-glass secret reveal.
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -29,10 +29,21 @@ pub(super) fn router() -> Router<Admin> {
             "/v1/operator/offerings/{offering}/revisions/{revision}/activate",
             post(activate),
         )
+        .route("/v1/operator/instances", get(instances))
+        .route("/v1/operator/instances/{instance}", get(instance))
         .route(
             "/v1/operator/instances/{instance}/secrets/{field}/reveal",
             post(reveal),
         )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Filter {
+    state: Option<String>,
+    offering: Option<String>,
+    organization: Option<String>,
+    after: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +94,72 @@ async fn list(State(admin): State<Admin>, headers: HeaderMap) -> Response {
             Json(json!({ "offerings": offerings })),
         )
             .into_response(),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn instances(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Query(filter): Query<Filter>,
+) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let parse = |value: Option<String>| match value.filter(|value| !value.is_empty()) {
+        None => Some(None),
+        Some(value) => wire::id::parse(&value).map(Some),
+    };
+    let (Some(organization), Some(after)) = (parse(filter.organization), parse(filter.after))
+    else {
+        return reply(StatusCode::BAD_REQUEST, "invalid filter");
+    };
+    let state = filter.state.filter(|value| !value.is_empty());
+    let offering = filter.offering.filter(|value| !value.is_empty());
+    if state.as_ref().is_some_and(|value| value.len() > 16)
+        || offering.as_ref().is_some_and(|value| value.len() > 48)
+    {
+        return reply(StatusCode::BAD_REQUEST, "invalid filter");
+    }
+    match admin
+        .settings
+        .operator_instances(
+            state.as_deref(),
+            offering.as_deref(),
+            organization,
+            after.unwrap_or(0),
+        )
+        .await
+    {
+        Ok(Value::Array(mut items)) => {
+            let next_cursor = (items.len() > 50).then(|| {
+                items.truncate(50);
+                items[49]["id"].clone()
+            });
+            (
+                [("cache-control", "no-store")],
+                Json(json!({ "items": items, "nextCursor": next_cursor })),
+            )
+                .into_response()
+        }
+        _ => unavailable(),
+    }
+}
+
+async fn instance(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+) -> Response {
+    if let Err(status) = authorize(&admin, &headers).await {
+        return reply(status, "operator authentication rejected");
+    }
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    match admin.settings.operator_instance(instance).await {
+        Ok(Some(detail)) => ([("cache-control", "no-store")], Json(detail)).into_response(),
+        Ok(None) => reply(StatusCode::NOT_FOUND, "unknown instance"),
         Err(_) => unavailable(),
     }
 }

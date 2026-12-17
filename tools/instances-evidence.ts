@@ -70,7 +70,8 @@ export async function testInstances(ctx: Context) {
       save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations(),
       operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text),
-      operator_reveal_instance_secret(bigint,text,text,text) TO sandbox_instances_config;`);
+      operator_reveal_instance_secret(bigint,text,text,text),operator_list_instances(text,text,bigint,bigint),
+      operator_read_instance(bigint) TO sandbox_instances_config;`);
   const operatorAddress = `127.0.0.1:${await port()}`;
   const operatorEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: operatorAddress };
   run([server, '--config', apiConfig, 'config-import'], operatorEnv);
@@ -144,6 +145,14 @@ export async function testInstances(ctx: Context) {
   assert.equal((await post(a.org, a.token, '', input)).status, 400, 'unapproved revision is invisible');
   assert.equal((await operator(`/offerings/${offering}/revisions/1/activate`, {})).status, 200);
   assert(sqlFails(`UPDATE offering_revisions SET spec=spec||'{"x":1}' WHERE offering=${offering}`).exitCode !== 0);
+
+  // Customer catalog: active approved catalog revisions for members, without plan or derived templates.
+  const catalog = (org: string, token: string) => fetch(`${publicOrigin}/v1/account/organizations/${org}/offerings`,
+    { tls: { ca }, headers: { authorization: `Bearer ${token}` } });
+  const offered = asRecord(await (await catalog(a.org, a.token)).json()).offerings as Record<string, unknown>[];
+  assert.deepEqual(offered.map(item => [item.slug, item.name, item.revision]), [['pachtify', 'Pachtify', 1]]);
+  assert.deepEqual(Object.keys(asRecord(offered[0]?.spec)).sort(), ['branding', 'fields', 'generated', 'schema', 'target', 'tools']);
+  assert.equal((await catalog(a.org, b.token)).status, 404);
 
   // Tenant isolation on create: the organization comes from the session and project, never the body.
   assert.equal((await post(a.org, a.token, '', { ...input, organization: b.org })).status, 422);
@@ -226,6 +235,25 @@ export async function testInstances(ctx: Context) {
   ]);
   assert.equal(events.at(-1)?.reason, 'support ticket 42');
 
+  // Operator views across organizations: filters, non-secret values, secret status and the event trail.
+  const listed = async (query: string) => asRecord(await (await operator(`/instances${query}`)).json()).items as Record<string, unknown>[];
+  assert.deepEqual((await listed('')).map(item => [item.id, item.organization, item.organizationName, item.state]),
+    [[id, a.org, 'acme', 'provisioning']]);
+  assert.deepEqual(await listed('?state=ready'), []);
+  assert.deepEqual(await listed('?offering=other'), []);
+  assert.deepEqual(await listed(`?organization=${b.org}`), []);
+  assert.equal((await listed(`?organization=${a.org}&offering=pachtify&state=provisioning`)).length, 1);
+  assert.equal((await operator('/instances?organization=x')).status, 400);
+  assert.equal((await operator('/instances', undefined, issuer.accountToken('instances-owner-a'))).status, 401);
+  const detail = asRecord(await (await operator(`/instances/${id}`)).json());
+  assert.deepEqual(detail.values, { tenant });
+  assert.deepEqual((detail.secrets as Record<string, unknown>[]).map(item => item.field), ['breakglass', 'client_secret']);
+  const trail = detail.events as Record<string, unknown>[];
+  assert.equal(trail.length, events.length);
+  assert.equal(trail.at(-1)?.staffSubject, staffSubject);
+  for (const secret of [clientSecret, rotatedSecret, breakglass, second]) assert(!JSON.stringify(detail).includes(secret));
+  assert.equal((await operator('/instances/999999')).status, 404);
+
   // Secret material never reaches jobs, events, audit or other durable rows.
   const durable = sql(`SELECT concat(
     (SELECT json_agg(j) FROM instance_jobs j), (SELECT json_agg(e) FROM instance_secret_events e),
@@ -241,7 +269,10 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(`SELECT string_agg(has_table_privilege('spitzli_api',t,'SELECT')::text,',') FROM unnest(ARRAY[
     'instances','instance_values','instance_secrets','instance_secret_events','instance_jobs','offerings']) t`),
     'false,false,false,false,false,false');
-  assert.equal(sql(`SELECT has_function_privilege('spitzli_api','operator_reveal_instance_secret(bigint,text,text,text)','EXECUTE')`), 'f');
+  for (const fn of ['operator_reveal_instance_secret(bigint,text,text,text)', 'operator_list_instances(text,text,bigint,bigint)',
+    'operator_read_instance(bigint)']) {
+    assert.equal(sql(`SELECT has_function_privilege('spitzli_api','${fn}','EXECUTE')`), 'f', fn);
+  }
 
   // SaaS mode: a new onboarding with an active SaaS offering creates a provisioning instance
   // next to the unchanged saas_installations record.
