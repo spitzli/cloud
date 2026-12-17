@@ -31,9 +31,14 @@ type Context = {
 // transfer and archive guards, deletion grace and grants.
 export async function testInstances(ctx: Context) {
   const { dir, server, env, base, adminDsn, revealDsn, operatorRevealDsn, publicOrigin, ca, issuer, run, launch, port, until } = ctx;
-  const sql = (statement: string) => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement]);
-  const sqlFails = (statement: string) => Bun.spawnSync(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', statement],
-    { stderr: 'pipe' });
+  // Passwords reach psql through PGPASSWORD or stdin, never its arguments (visible in ps).
+  const adminUrl = new URL(adminDsn);
+  const pgEnv = { PGPASSWORD: decodeURIComponent(adminUrl.password) };
+  adminUrl.password = '';
+  const psql = ['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminUrl.href];
+  const sql = (statement: string) => run([...psql, '-c', statement], pgEnv);
+  const sqlFails = (statement: string) => Bun.spawnSync([...psql, '-c', statement],
+    { env: { ...env, ...pgEnv }, stderr: 'pipe' });
   const sqlError = (statement: string) => {
     const result = sqlFails(statement);
     assert.notEqual(result.exitCode, 0, statement);
@@ -42,8 +47,9 @@ export async function testInstances(ctx: Context) {
   // A transaction on its own connection that holds its locks while it sleeps; `held` resolves once it sleeps.
   const holding = (statements: string[], seconds = 3) => {
     const pause = `SELECT pg_sleep(${seconds})`;
-    const child = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN',
-      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'], { stdout: 'ignore', stderr: 'pipe' });
+    const child = Bun.spawn([...psql, '-c', 'BEGIN',
+      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'],
+      { env: { ...env, ...pgEnv }, stdout: 'ignore', stderr: 'pipe' });
     const held = until(`held transaction`, () => sql(`SELECT count(*) FROM pg_stat_activity WHERE query='${pause}' AND state='active'`) === '1');
     return { held, exited: child.exited };
   };
@@ -97,7 +103,8 @@ export async function testInstances(ctx: Context) {
   const configDsn = new URL(adminDsn);
   configDsn.username = 'sandbox_instances_config';
   configDsn.password = randomBytes(24).toString('hex');
-  sql(`CREATE ROLE sandbox_instances_config LOGIN PASSWORD '${configDsn.password}';
+  const configRole = Bun.spawnSync([...psql, '-1'], { env: { ...env, ...pgEnv }, stdout: 'ignore', stdin: Buffer.from(
+    `CREATE ROLE sandbox_instances_config LOGIN PASSWORD '${configDsn.password}';
     GRANT USAGE ON SCHEMA public TO sandbox_instances_config;
     GRANT SELECT ON cloud_schema,installation_config TO sandbox_instances_config;
     GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
@@ -107,7 +114,8 @@ export async function testInstances(ctx: Context) {
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
       operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text,boolean),
       operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text,text),
-      operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`);
+      operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`) });
+  assert.equal(configRole.exitCode, 0, 'create the configuration role');
   const operatorAddress = `127.0.0.1:${await port()}`;
   const serviceAddress = `127.0.0.1:${await port()}`;
   const operatorEnv = { CLOUD_CONFIG_DSN: configDsn.href, CLOUD_CONFIG_LISTEN: operatorAddress };
@@ -409,8 +417,9 @@ export async function testInstances(ctx: Context) {
   await secretHold.held;
   const lockedReveal = post(a.org, a.token, `/${id}/secrets/breakglass/reveal`, {});
   await waitingOnLock('sandbox_reveal', 'reveal waits for the secret row');
-  const revoke = Bun.spawn(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', 'BEGIN', '-c',
-    `SELECT pg_advisory_xact_lock(iam_policy_lock_key('projects',${a.project}))`, '-c', 'COMMIT'], { stdout: 'ignore' });
+  const revoke = Bun.spawn([...psql, '-c', 'BEGIN', '-c',
+    `SELECT pg_advisory_xact_lock(iam_policy_lock_key('projects',${a.project}))`, '-c', 'COMMIT'],
+    { env: { ...env, ...pgEnv }, stdout: 'ignore' });
   await until('policy change waits for the reveal', () => sql(`SELECT count(*) FROM pg_stat_activity
     WHERE query LIKE 'SELECT pg_advisory_xact_lock(%' AND wait_event_type='Lock'`) === '1');
   assert.equal(await secretHold.exited, 0);
@@ -543,7 +552,7 @@ export async function testInstances(ctx: Context) {
     values: { tenant, client_secret: clientSecret }, owner: a, other: b, stepUp: () => stepUp(),
     members: { admin: memberToken('admin'), deployer: memberToken('deployer'), reader: memberToken('reader'), adminPrincipal: memberIds.admin },
     sql, sqlError, holding, waitingOnLock,
-    sqlSteps: statements => run(['psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', adminDsn, ...statements.flatMap(statement => ['-c', statement])]) });
+    sqlSteps: statements => run([...psql, ...statements.flatMap(statement => ['-c', statement])], pgEnv) });
 
   // SaaS mode: the offering revision and the active SaaS plan must agree.
   const otherPin = createHash('sha256').update('another plan').digest('hex');
