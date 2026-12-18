@@ -44,22 +44,3 @@
 		height: 32px;
 	}
 </style>
-<script>
-	// A failed module import leaves the manager empty. Only a fresh document
-	// can retry its module graph. Never loop or reload a mounted workbench.
-	window.addEventListener(
-		'error',
-		({ target }) => {
-			if (
-				target instanceof HTMLScriptElement &&
-				target.type === 'module' &&
-				target.textContent.includes('sb-manager/runtime.js') &&
-				document.querySelector('#root:empty') &&
-				performance.getEntriesByType('navigation')[0]?.type === 'navigate'
-			) {
-				window.addEventListener('load', () => location.reload(), { once: true });
-			}
-		},
-		true
-	);
-</script>
