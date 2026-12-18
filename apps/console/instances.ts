@@ -148,7 +148,7 @@ function listView(org: Organization, instances: Page<Instance>, base: string, cu
 
 function createView(org: Organization, base: string, offerings: Offering[], projects: { workspace: Workspace; projects: Project[] }[], chosen?: Offering): Response {
   const parent = { href: base, label: "Zu den Instanzen" };
-  const picker = `<form method="get" action="${base}/new" class="actions"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
+  const picker = `<form method="get" action="${base}/new" class="actions offer-picker"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
     offerings.map(item => `<option value="${e(item.slug)}"${item.slug === chosen?.slug ? " selected" : ""}>${e(item.spec.branding?.display_name || item.name)}</option>`).join("")
   }</select></label><button type="submit" class="secondary">Felder anzeigen</button></form>`;
   if (!offerings.length) {

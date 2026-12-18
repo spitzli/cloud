@@ -81,3 +81,17 @@ test("customer navigation distinguishes account actions, organization and instan
   expect(list).toMatch(/class="page-actions">.*data-refresh="5".*Instanz erstellen/);
   expect(await open(base + "/new")).toContain(`href="${base}" aria-current="location"`);
 });
+
+test("navigation colors and light-only mode are independent of content colors", async () => {
+  const palette = { sidebarBackground: "#153040", sidebarText: "#ffffff" };
+  const app = createConsole({ ...config, branding: { ...branding, colorScheme: "light", light: palette } });
+  const html = await (await app(new Request(config.origin + "/missing"))).text();
+  expect(html).toContain('data-spitzli-theme="light"');
+  expect(html).toMatch(/class="rail">[^]*class="brand"[^]*class="sidebar"[^]*<header>/);
+  const css = await (await app(new Request(config.origin + "/console.css"))).text();
+  expect(css).toContain("--sz-sidebar-bg:#153040;");
+  expect(css).toContain("--sz-sidebar-fg:#ffffff;");
+  expect(css).not.toContain("--sz-canvas:#153040");
+  expect(() => parseBranding({ ...branding, colorScheme: "invalid" })).toThrow();
+  expect(() => parseBranding({ ...branding, light: { sidebarText: "#fff; color:red" } })).toThrow();
+});

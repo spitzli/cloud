@@ -293,8 +293,13 @@ the same image. Omit branding to use the bundled Cloud logo.
 
 The browser's color preference selects the palette. Each palette accepts
 six-digit hex colors for `canvas`, `background`, `surface`, `border`, `text`,
-`muted`, `primary`, `onPrimary`, `accent` and `selection`. Omitted tokens keep
-their design system defaults. Verify at least 4.5:1 for text against each
+`muted`, `primary`, `onPrimary`, `accent`, `selection`, `sidebarBackground`
+and `sidebarText`. The sidebar uses the inverse logo in both modes. Keep
+the sidebar colors identical in both palettes for a consistent navigation
+area. Leave the content colors unset for a white canvas and cards in light
+mode and neutral gray surfaces in dark mode. Set `branding.colorScheme` to
+`"light"` to keep these panels light even on a dark desktop. Omit it or use
+`"system"` to follow the browser. Verify at least 4.5:1 for text against each
 surface, including primary buttons and selected navigation items.
 The deployment theme does not change offering names (`spec.branding.display_name`)
 or the separately managed hosted login.

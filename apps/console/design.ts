@@ -14,10 +14,19 @@ export function designStyles(): string {
   const hub = readFileSync(join(import.meta.dir, "../login/brand/public/spitzli/hub.svg")).toString("base64");
   const logo = readFileSync(join(import.meta.dir, "../login/brand/public/spitzli/logo.svg"), "utf8");
   const asset = (svg: string) => `url('data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}')`;
+  // The compact resource glyph is muted in lists. The sidebar needs a
+  // fully opaque mask for both white and active brand-colored strokes.
+  const app = readFileSync(join(dirname(file), "assets/console/app.svg"), "utf8").replace('opacity="0.6"', 'opacity="1"');
   return `${css}
-:root { --brand-logo: ${asset(logo.replace('fill="white"', 'fill="#1a1a20"'))} }
-@media (prefers-color-scheme: dark) { :root { --brand-logo: ${asset(logo)} } }
-@media (prefers-color-scheme: dark) { :root ${dark} }
+.rail .sz-icon[data-icon="app"] { --sz-glyph: ${asset(app)} }
+:root {
+  --brand-logo: ${asset(logo.replace('fill="white"', 'fill="#1a1a20"'))};
+  --sidebar-logo: ${asset(logo)};
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-spitzli-theme="light"])) ${dark}
+  :root:where(:not([data-spitzli-theme="light"])) { --brand-logo:var(--sidebar-logo) }
+}
 .hub { background: url('data:image/svg+xml;base64,${hub}') center / contain no-repeat }
 ${readFileSync(join(import.meta.dir, "console.css"), "utf8")}`;
 }

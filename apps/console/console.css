@@ -10,13 +10,27 @@
 @media(max-width:960px){.identity-layout{grid-template-columns:minmax(0,1fr);gap:0}.identity-nav{margin-bottom:0}}
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --sz-canvas: #fff;
+  --sz-sidebar-bg: #0f766e;
+  --sz-sidebar-fg: #fff;
+  --control-size: 13px;
   --bg: var(--sz-surface);
   --panel: var(--sz-bg);
   --text: var(--sz-text);
   --muted: var(--sz-text-muted);
   --border: var(--sz-border);
   --accent: var(--sz-teal-700);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-spitzli-theme="light"])) {
+    color-scheme: dark;
+    --sz-canvas: #111113;
+    --sz-bg: #19191d;
+    --sz-surface: #222226;
+    --sz-border: #343439;
+    --sz-text-muted: #aaaab4;
+  }
 }
 * { box-sizing: border-box }
 body { margin: 0; color: var(--text); background: var(--sz-canvas); font: var(--sz-body); overflow-wrap: anywhere }
@@ -25,19 +39,30 @@ a:hover { text-decoration: underline }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 .skip:not(:focus) { position: absolute; clip-path: inset(50%) }
 .skip:focus { position: fixed; top: 8px; left: 8px; padding: 8px; background: var(--panel); z-index: 1 }
-.shell { display: grid; grid-template-columns: 216px minmax(0,1fr); grid-template-rows: auto 1fr; column-gap: 12px; padding: 0 12px 12px; min-height: 100dvh }
-.shell header { grid-column: 1/-1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 64px }
+.shell { display: grid; grid-template-columns: 240px minmax(0,1fr); grid-template-rows: auto 1fr; min-height: 100dvh }
+.shell header { display: flex; align-items: center; min-height: 64px; padding: 0 34px; background: var(--sz-canvas); border-bottom: 1px solid var(--border) }
+.rail { grid-row: 1 / -1; background: var(--sz-sidebar-bg); color: var(--sz-sidebar-fg) }
+.rail-content { position: sticky; top: 0; padding: 0 12px 12px; max-height: 100dvh; overflow-y: auto }
+.rail .brand { min-height: 64px; color: inherit; margin-bottom: 12px }
+.rail .brand span { color: inherit }
+.rail .brand-logo { background-image: var(--sidebar-logo); filter: var(--sidebar-logo-filter, brightness(0) invert(1)) }
+.rail .sz-nav-item { color: inherit; height: auto; min-height: 36px; border-radius: 9px }
+.rail .sz-nav-item .sz-icon { color: currentColor }
+.rail .sz-nav-item:hover { background: rgb(0 0 0 / 15%); text-decoration: none }
+.rail .sz-nav-item[aria-current] { color: var(--sz-sidebar-bg); background: var(--sz-sidebar-fg) }
+.rail a:focus-visible { outline: 2px solid var(--sz-sidebar-fg); outline-offset: 2px }
 .brand { display: flex; align-items: center; padding: 10px; font: 600 16px/20px 'Stack Sans Headline', sans-serif; letter-spacing: -.05em; text-decoration: none; color: var(--text) }
 .brand span, .entry header p span { color: var(--accent) }
 .area { display: flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; padding: 6px; justify-self: start }
-.sidebar { display: grid; gap: 4px; align-content: start; position: sticky; top: 12px; align-self: start }
-main { min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 40px }
+.sidebar { display: grid; gap: 4px; align-content: start }
+main { min-width: 0; background: var(--sz-canvas); padding: 36px 40px }
+.entry main { background: var(--panel); border: 1px solid var(--border); border-radius: 12px }
 h1 { margin: 0 0 24px; font: var(--sz-title); letter-spacing: -.035em }
 h2 { margin: 0 0 16px; font: var(--sz-section); letter-spacing: -.02em }
 h3 { margin: 20px 0 12px; font: var(--sz-body-strong) }
 p,dl,ul { margin: 0 0 16px }
 ul { padding-left: 18px }
-section { margin-top: 24px; padding: 18px; border: 1px solid var(--border); border-radius: 12px }
+section { background: var(--panel); box-shadow: 0 1px 3px rgb(0 0 0 / 4%); margin-top: 24px; padding: 18px; border: 1px solid var(--border); border-radius: 12px }
 section > :last-child:not(dialog) { margin-bottom: 0 }
 main nav,.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px }
 main nav a:not(.sz-button,.sz-tab) { color: var(--muted); text-decoration: none; font: var(--sz-body-strong); padding-block: 6px }
@@ -56,7 +81,7 @@ code,pre,textarea { font: var(--sz-mono); white-space: pre-wrap }
 input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea {
   display: block; min-width: 0; max-width: 100%; width: 100%; min-height: 36px; margin: 6px 0 16px;
   padding: 7px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
-  border-radius: var(--sz-radius-md); font: var(--sz-body)
+  border-radius: var(--sz-radius-md); font: var(--sz-body); font-size: var(--control-size)
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1 }
 input:read-only:not([type=checkbox],[type=radio],[type=file]) { background: var(--bg) }
@@ -69,6 +94,8 @@ summary { font: var(--sz-body-strong); color: var(--accent); cursor: pointer; pa
 button { min-height: 32px; border: 0; padding: 6px 12px; border-radius: var(--sz-radius-md); font: var(--sz-body-strong); cursor: pointer; background: var(--sz-ink); color: var(--sz-on-ink) }
 button.secondary { border: 1px solid var(--border); background: var(--panel); color: var(--text) }
 button:hover,.sz-button:hover { box-shadow: inset 0 0 0 2px var(--accent) }
+button.secondary:hover { box-shadow: none; background: var(--bg); border-color: var(--muted) }
+.offer-picker button.secondary:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px }
 button:disabled { opacity: .6; cursor: not-allowed }
 a.sz-button { text-decoration: none }
 form:is([action$="/delete"],[action$="/remove"],[action$="/archive"]) button[type=submit] { background: var(--sz-danger-50); color: var(--sz-danger); border: 1px solid currentColor }
@@ -104,12 +131,15 @@ tr:hover td { background: var(--bg) }
 .entry header p { font: 600 44px/1.12 'Stack Sans Headline',sans-serif; letter-spacing: -.05em }
 .entry main { display: grid; place-items: center; grid-template-columns: minmax(0,1fr) }
 .entry main > div { width: min(380px,100%) }
-.entry section { padding: 0; border: none }
+.entry section { padding: 0; border: none; box-shadow: none }
 .entry button,.entry .sz-button { width: 100%; min-height: 40px }
 @media (max-width: 960px) {
-  .shell { display: block; padding: 0 8px 8px }
-  .shell header { display: flex; justify-content: space-between; min-height: 52px }
-  .sidebar { display: flex; flex-wrap: wrap; position: static; margin-bottom: 12px }
+  :root { --control-size: 16px }
+  .shell { display: block }
+  .shell header { min-height: 46px; padding-inline: 8px }
+  .rail-content { position: static; max-height: none; padding: 0 8px 10px }
+  .rail .brand { min-height: 52px; margin-bottom: 0 }
+  .sidebar { display: flex; flex-wrap: wrap }
   main { padding: 20px 14px; min-height: 75dvh }
   section { padding: 14px; margin-top: 16px }
   .entry { display: block }
@@ -119,7 +149,6 @@ tr:hover td { background: var(--bg) }
   main nav { gap: 8px 14px }
   button,.sz-nav-item,summary { min-height: 36px }
   .actions > label { flex-basis: 100% }
-  input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea { font-size: 16px }
   .sz-empty { padding: 20px 4px }
 }
 .invite-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 0 16px }
@@ -188,7 +217,7 @@ td code .single-line { max-width: 7rem }
 .sz-dialog-trigger + dialog + details + .sz-dialog-trigger { margin-top: 8px }
 .sz-dialog-body .actions { display: block }
 .sz-dialog-body .actions label + label { margin-top: 14px }
-.sz-dialog-body :where(section,.account-page) { background: transparent; padding: 0; border: 0; margin: 0 }
+.sz-dialog-body :where(section,.account-page) { background: transparent; box-shadow: none; padding: 0; border: 0; margin: 0 }
 .sz-dialog-body .account-page section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border) }
 .sz-dialog-body .actions > button { margin-top: 12px }
 .sz-dialog-body .sz-dialog-actions { margin-bottom: -20px }

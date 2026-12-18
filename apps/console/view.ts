@@ -133,8 +133,9 @@ function shell(content: string, error: boolean, parent?: Parent) {
   const area = parent
     ? `<a class="area back" href="${escaping(parent.href)}">${icon("chevron-row")}${escaping(parent.label)}</a>`
     : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? "Betrieb" : "Konsole"}</a>`;
-  return `${skip}<div class="shell"><header>${brand}${area}</header>
-    <nav class="sidebar" aria-label="Hauptnavigation">${nav}</nav>
+  return `${skip}<div class="shell"><div class="rail">
+    <div class="rail-content">${brand}<nav class="sidebar" aria-label="Hauptnavigation">${nav}</nav></div>
+    </div><header>${area}</header>
     <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
 }
 
@@ -204,7 +205,8 @@ export function page(title: string, html: string, status = 200,
     ? `<div class="page-heading">${heading}<div class="page-actions">${refresh}${action}</div></div>` : heading;
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
-  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${faviconLinks(context.getStore()?.branding)}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options.parent)}</body></html>`, {
+  const theme = context.getStore()?.branding?.colorScheme === "light" ? ' data-spitzli-theme="light"' : "";
+  return new Response(`<!doctype html><html lang="de"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${faviconLinks(context.getStore()?.branding)}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options.parent)}</body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",

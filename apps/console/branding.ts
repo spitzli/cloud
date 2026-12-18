@@ -2,6 +2,7 @@ const tokens = {
   canvas: "canvas", background: "bg", surface: "surface", border: "border",
   text: "text", muted: "text-muted", primary: "ink", onPrimary: "on-ink",
   accent: "teal-700", selection: "teal-50",
+  sidebarBackground: "sidebar-bg", sidebarText: "sidebar-fg",
 };
 type Palette = Partial<Record<keyof typeof tokens, string>>;
 export type Branding = {
@@ -9,6 +10,7 @@ export type Branding = {
   logo?: string; darkLogo?: string;
   favicon?: string; darkFavicon?: string;
   docsLogo?: string; darkDocsLogo?: string;
+  colorScheme?: "system" | "light";
   light?: Palette; dark?: Palette;
 };
 
@@ -18,6 +20,9 @@ export function parseBranding(value: unknown): Branding | undefined {
   if (!brand || typeof brand.productName !== "string" || !brand.productName.trim() || brand.productName.length > 64 ||
     (brand.accentSuffix !== undefined && (typeof brand.accentSuffix !== "string" || !brand.productName.endsWith(brand.accentSuffix)))) {
     throw new Error("Invalid branding product name or suffix");
+  }
+  if (brand.colorScheme !== undefined && brand.colorScheme !== "system" && brand.colorScheme !== "light") {
+    throw new Error("Invalid branding color scheme");
   }
   if ((brand.darkLogo !== undefined && !brand.logo) || (brand.darkDocsLogo !== undefined && !brand.docsLogo)
     || (brand.darkFavicon !== undefined && !brand.favicon)) throw new Error("Missing default branding image");
@@ -45,9 +50,10 @@ export function brandStyles(brand?: Branding): string {
     }).join("");
   }
   if (!brand) return "";
-  const image = (logo?: string) => logo ? `--brand-logo:url('${logo}');` : "";
-  return `:root{${rules(brand.light)}${image(brand.logo)}}
-    @media(prefers-color-scheme:dark){:root{${rules(brand.dark)}${image(brand.darkLogo)}}}`;
+  const logo = brand.logo ? `--sidebar-logo-filter:none;--brand-logo:url('${brand.logo}');` : "";
+  const inverse = brand.darkLogo ? `--sidebar-logo:url('${brand.darkLogo}');` : brand.logo ? "--sidebar-logo:var(--brand-logo);" : "";
+  return `:root{${rules(brand.light)}${logo}${inverse}}
+    @media(prefers-color-scheme:dark){:root:not([data-spitzli-theme="light"]){${rules(brand.dark)}${brand.darkLogo ? "--brand-logo:var(--sidebar-logo);" : ""}}}`;
 }
 
 
