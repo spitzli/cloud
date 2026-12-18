@@ -250,9 +250,11 @@ records the invitation. Nothing exists in Core yet besides that record.
    active SaaS-mode offering this creates the one instance of the
    organization under the invited slug; without one, the legacy installation
    job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
-   nothing and the invitation stays joined. A usable instance of the SaaS
-   offering counts as the setup, also on a repeated start; a deleted one does
-   not, and one that is still deleting answers 409 (`instanceDeleting`). The
+   nothing and the invitation stays joined. A replay uses the recorded instance ID
+   even after a SaaS switch. Only an instance of the current SaaS offering
+   in this organization with the invited slug can replace a deleted owner
+   or satisfy a first start. Core records its ID and reports its state.
+   Deletion in progress answers 409 (`instanceDeleting`). The
    instance always uses the invited slug: if that slug became unavailable,
    Core answers 409 (`slug`) and never falls back to an `i<id>` slug. An
    active plan whose offering does not fit answers 409 (`saasPlanMismatch`).
@@ -507,17 +509,27 @@ SaaS mode. Send `PATCH /v1/operator/offerings/{offering}` with the listing's
 `saasMode`. The slug stays fixed. Each edit and activation advances the version.
 An edit records old and new values for changed fields in `offering_events.changes`
 alongside the staff issuer, subject and request ID. Existing instances keep
-their revisions and values. A repeated customer setup still recognizes its
-previous offering after SaaS mode is switched off.
+their revisions and values. To switch SaaS offerings, activate a compatible
+revision on the destination and PATCH that offering with `saasMode: true`.
+Core validates the destination, turns off the previous offering and enables
+the new one in one transaction. Both versions advance and both audit rows
+share the response's `X-Request-Id`. Concurrent switches serialize with
+onboarding. Reload the list after a switch.
+
+To stop without a replacement, first GET `/v1/operator/saas`, then PUT
+`{"action":"disable"}` to that endpoint with its ETag in `If-Match`. This
+also disables file fallback on unmanaged installations. Then PATCH the
+offering with `saasMode: false`. Reactivating a plan without an active SaaS
+offering deliberately resumes legacy installations for new onboardings.
 
 | HTTP 409 code | Resolution |
 | --- | --- |
 | `offeringVersion` | Reload and review concurrent changes. |
-| `saasOfferingExists` | Disable SaaS mode on the other offering first. |
+| `saasPlanActive` | Deactivate the plan first or enable a replacement directly. |
 | `saasPlan` | Activate a managed SaaS plan. |
 | `saasPlanMismatch` | Activate a revision pinned to that plan. |
 | `instanceSecrets` | Configure `instance_secrets` in config-serve. |
-| `saasViewer` | Activate a revision without the database viewer. |
+| `saasViewer` | Choose an offering with no database viewer in any revision, including drafts and older revisions. |
 
 Creating or editing an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
@@ -634,7 +646,13 @@ GRANT EXECUTE ON FUNCTION public.operator_edit_offering(bigint,integer,text,text
   TO your_config_service_role;
 ```
 
-The internal revision check needs no runtime grant.
+Existing grants survive the same-signature replacements of
+`operator_list_offerings`, `operator_create_offering`,
+`operator_activate_offering_revision`, `start_customer_setup`,
+`provision_saas_onboarding` and `onboarding_saas_state`. Keep
+`check_saas_revision(bigint,integer,boolean)` private. Verify the backfilled
+`organization_onboardings.setup_instance` for started invitations before
+switching offerings. Legacy installations have no instance owner.
 
 ### Database grants
 

@@ -57,7 +57,7 @@
       "patch": {
         "operationId": "editOffering",
         "summary": "Edit an offering as a named staff member",
-        "description": "Supply the version from listOfferings and at least one editable field. Edits and activations advance the version. The slug is immutable. Existing instances keep their revisions.",
+        "description": "Supply the version from listOfferings and at least one editable field. Edits and activations advance the version. The slug is immutable. Existing instances keep their revisions. Setting saasMode to true atomically replaces the current SaaS offering, advancing both versions and auditing both edits under one request ID. Any revision with database-viewer blocks enablement (saasViewer). To disable without replacement, deactivate the plan first (saasPlanActive).",
         "parameters": [
           { "name": "offering", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" } }
         ],
@@ -82,7 +82,7 @@
         },
         "responses": {
           "200": {
-            "description": "Saved. The X-Request-Id header identifies the audit event.",
+            "description": "Saved. The X-Request-Id header identifies the audit events.",
             "content": {
               "application/json": {
                 "schema": {
@@ -105,7 +105,7 @@
                   "required": ["code", "error"],
                   "properties": {
                     "error": { "type": "string" },
-                    "code": { "enum": ["offeringVersion", "saasOfferingExists", "saasPlan", "saasPlanMismatch", "instanceSecrets", "saasViewer"] }
+                    "code": { "enum": ["offeringVersion", "saasPlanActive", "saasPlan", "saasPlanMismatch", "instanceSecrets", "saasViewer"] }
                   }
                 }
               }

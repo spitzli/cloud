@@ -350,9 +350,9 @@ async fn edit(
         }
         Ok(EditOutcome::Unknown) => return reply(StatusCode::NOT_FOUND, "unknown offering"),
         Ok(EditOutcome::Stale) => ("offeringVersion", "reload the offering before editing"),
-        Ok(EditOutcome::SaasTaken) => (
-            "saasOfferingExists",
-            "another offering already uses SaaS mode",
+        Ok(EditOutcome::PlanActive) => (
+            "saasPlanActive",
+            "deactivate the SaaS plan first or enable a replacement offering",
         ),
         Ok(EditOutcome::PlanMissing) => ("saasPlan", "activate a SaaS plan first"),
         Ok(EditOutcome::PlanMismatch) => (
@@ -363,10 +363,9 @@ async fn edit(
             "instanceSecrets",
             "configure instance_secrets in the config service",
         ),
-        Ok(EditOutcome::SaasViewer) => (
-            "saasViewer",
-            "the active revision includes the database-viewer tool",
-        ),
+        Ok(EditOutcome::SaasViewer) => {
+            ("saasViewer", "a revision includes the database-viewer tool")
+        }
         Err(error) => {
             tracing::error!(offering, request_id, %error, "offering edit failed");
             return unavailable();

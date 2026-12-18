@@ -329,7 +329,7 @@ pub enum EditOutcome {
     Updated(i32),
     Unknown,
     Stale,
-    SaasTaken,
+    PlanActive,
     PlanMissing,
     PlanMismatch,
     KeyringMissing,

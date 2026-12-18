@@ -89,11 +89,11 @@ function csrfField(session: Session): string {
 type EditDraft = Pick<Offering, "id" | "version" | "name" | "visibility" | "saasMode"> & { code: string };
 const editErrors: Record<string, string> = {
   offeringVersion: "Das Angebot wurde inzwischen geändert. Prüfe die aktuellen Werte und speichere erneut.",
-  saasOfferingExists: "Ein anderes Angebot verwendet bereits den SaaS-Modus. Deaktiviere ihn dort zuerst.",
+  saasPlanActive: "Deaktiviere zuerst den SaaS-Plan oder aktiviere den SaaS-Modus beim neuen Angebot.",
   saasPlan: "Aktiviere zuerst einen SaaS-Plan.",
   saasPlanMismatch: "Aktiviere zuerst eine Revision, die den aktiven SaaS-Plan verwendet.",
   instanceSecrets: "Im Konfigurationsdienst fehlt der Schlüsselbund für Instanzgeheimnisse (instance_secrets).",
-  saasViewer: "Die aktive Revision enthält den Datenbank-Viewer. Aktiviere zuerst eine Revision ohne Viewer.",
+  saasViewer: "Eine Revision enthält den Datenbank-Viewer. Wähle ein Angebot ohne Viewer in allen Revisionen.",
 };
 
 function editDrawer(offering: Offering, session: Session, draft?: EditDraft): string {
@@ -108,6 +108,7 @@ function editDrawer(offering: Offering, session: Session, draft?: EditDraft): st
       <label>Sichtbarkeit<select name="visibility">${Object.entries(visibilities).map(([value, text]) =>
         `<option value="${value}"${values.visibility === value ? " selected" : ""}>${e(text)}</option>`).join("")}</select></label>
       <label class="check"><input type="checkbox" name="saasMode" value="true"${values.saasMode ? " checked" : ""}> SaaS-Modus für neue Organisationen</label>
+      <p class="notice">Beim Aktivieren ersetzt dieses Angebot das bisherige SaaS-Angebot. Keine Revision darf den Datenbank-Viewer enthalten. Deaktiviere vor dem Abschalten ohne Ersatz zuerst den SaaS-Plan.</p>
       <button type="submit">Änderungen speichern</button>
     </form></details>`;
 }

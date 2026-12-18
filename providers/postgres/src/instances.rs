@@ -1312,7 +1312,7 @@ impl OfferingStore for InstallationConfig {
             -2 => EditOutcome::KeyringMissing,
             -3 => EditOutcome::SaasViewer,
             -4 => EditOutcome::Stale,
-            -5 => EditOutcome::SaasTaken,
+            -5 => EditOutcome::PlanActive,
             -6 => EditOutcome::PlanMissing,
             _ => anyhow::bail!("unexpected offering edit status {status}"),
         };

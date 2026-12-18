@@ -293,14 +293,19 @@ export async function testInstances(ctx: Context) {
 
   const editPath = `/offerings/${offering}`;
   assert.equal((await service(editPath, { expectedVersion: 2, saasMode: false }, 'PATCH')).status, 403);
-  const editMode = (expectedVersion: number, saasMode: boolean) =>
-    fetch(`http://${operatorAddress}/v1/operator${editPath}`, {
+  const editMode = (expectedVersion: number, saasMode: boolean, path = editPath) =>
+    fetch(`http://${operatorAddress}/v1/operator${path}`, {
       method: 'PATCH', headers: { authorization: `Bearer ${staff}`, 'content-type': 'application/json' },
       body: JSON.stringify({ expectedVersion, saasMode }),
     });
+  const refusedDisable = await editMode(2, false);
+  assert.equal(refusedDisable.status, 409);
+  assert.equal(asRecord(await refusedDisable.json()).code, 'saasPlanActive');
+  sql('UPDATE saas_control SET active=NULL');
   const edits = await Promise.all([editMode(2, false), editMode(2, false)]);
   assert.deepEqual(edits.map(r => r.status).sort(), [200, 409]);
   assert.equal(asRecord(await edits.find(r => r.status === 409)!.json()).code, 'offeringVersion');
+  sql(`UPDATE saas_control SET active='${pin}'`);
   const enabled = await editMode(3, true);
   assert.equal(enabled.status, 200);
   assert.equal(asRecord(await enabled.json()).version, 4);
@@ -781,19 +786,46 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${e.org}`), '0');
 
-  // The inverse transition holds the same fence. The waiting onboarding
-  // gets just the legacy job, and the previous instance survives unchanged.
-  const disable = holding([`SELECT set_config('cloud.config_staff_issuer','${issuer.origin}',true),
-      set_config('cloud.config_staff_subject','${staffSubject}',true)`,
-    `SELECT operator_edit_offering(id,version,NULL,NULL,false,true,md5('disable')) FROM offerings WHERE id=${offering}`]);
-  await disable.held;
-  const waiting = onboard('instances-owner-f', 'zeta');
-  await waitingOnLock('sandbox_api', 'onboarding waits for SaaS disable');
-  assert.equal(await disable.exited, 0);
-  const f = await waiting;
-  assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${f.org}`), '1');
-  assert.equal(sql(`SELECT count(*) FROM instances WHERE organization=${f.org}`), '0');
-  assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
+  async function testAtomicSaasSwitch() {
+    const candidate = async (slug: string) => {
+      const response = await operator('/offerings', { slug, name: slug, visibility: 'catalog' });
+      assert.equal(response.status, 201);
+      const target = String(asRecord(await response.json()).id);
+      assert.equal((await operator(`/offerings/${target}/revisions`, { spec })).status, 201);
+      assert.equal((await operator(`/offerings/${target}/revisions/1/activate`, {})).status, 200);
+      return target;
+    };
+    const next = await candidate('next');
+    const before = Number(sql(`SELECT version FROM offerings WHERE id=${offering}`));
+    const switching = holding([`SELECT set_config('cloud.config_staff_issuer','${issuer.origin}',true),
+        set_config('cloud.config_staff_subject','${staffSubject}',true)`,
+      `SELECT operator_edit_offering(${next},2,NULL,NULL,true,true,md5('switch'))`]);
+    await switching.held;
+    const waiting = onboard('instances-owner-f', 'zeta');
+    await waitingOnLock('sandbox_api', 'onboarding waits for atomic replacement');
+    assert.equal(await switching.exited, 0);
+    const f = await waiting;
+    assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${f.org}`), '0');
+    assert.equal(sql(`SELECT x.offering FROM instances x JOIN organization_onboardings r ON r.setup_instance=x.id
+      WHERE r.organization=${f.org}`), next);
+    assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
+    assert.equal(sql(`SELECT version FROM offerings WHERE id=${offering}`), String(before + 1));
+    assert.equal(sql(`SELECT string_agg(offering||':'||(changes->'saasMode'->>'new'),',' ORDER BY offering)
+      FROM offering_events WHERE action='edit' AND request_id=md5('switch') AND staff_subject='${staffSubject}'`),
+    `${offering}:false,${next}:true`);
+
+    // Each distinct target still has its expected version. Both serialized switches commit.
+    const targets = [await candidate('second'), await candidate('third')];
+    const competing = await Promise.all(targets.map(id => editMode(2, true, `/offerings/${id}`)));
+    for (const response of competing) {
+      assert.equal(response.status, 200);
+      assert.equal(sql(`SELECT count(*) FROM offering_events WHERE action='edit'
+        AND request_id='${response.headers.get('x-request-id')}'`), '2');
+    }
+    assert(targets.includes(sql('SELECT id FROM offerings WHERE saas_mode')));
+    assert.equal(sql(`SELECT string_agg(version::text,',' ORDER BY version) FROM offerings WHERE id IN (${targets.join(',')})`), '3,4');
+  }
+  await testAtomicSaasSwitch();
 
   // No plaintext secret in API or Operator API output.
   const output = readFileSync(apiLog, 'utf8') + readFileSync(operatorLog, 'utf8');

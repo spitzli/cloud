@@ -241,7 +241,7 @@ test("offering drawer posts a versioned edit and reopens with Core conflicts und
   expect(saved.status).toBe(303);
   expect(saved.headers.get("location")).toBe("/operator/offerings");
   for (const [code, reason] of Object.entries({
-    saasOfferingExists: "Ein anderes Angebot", saasPlan: "Aktiviere zuerst einen SaaS-Plan",
+    saasPlanActive: "Deaktiviere zuerst den SaaS-Plan", saasPlan: "Aktiviere zuerst einen SaaS-Plan",
     saasPlanMismatch: "den aktiven SaaS-Plan", instanceSecrets: "Schlüsselbund", saasViewer: "Datenbank-Viewer",
     offeringVersion: "inzwischen geändert",
   })) {
