@@ -121,6 +121,22 @@ organization ID is configured. Enable the account profile and the trusted
 registration policy in Core before exposing sign-up. Verify mail delivery and
 the return to Console with the selected provider.
 
+On an organization-only Core, an account the operator invited from the
+operator panel joins its new organization as owner on its first sign-in
+(only while `GET /v1/account/customer-setup` reports `invited`). A refused
+join, or a timeout or transport error on that read or the join, is logged and
+the sign-in continues with the workspace list.
+`/account` then offers **Einrichtung starten** to the organization's owners
+and admins (the setup status reports the caller's `role`; other members see
+why instead of the button), which orders the setup once
+and opens the organization's instances; when Core refuses it (no active SaaS
+plan, an active plan that does not fit, the account no longer owns the
+organization, the invited slug is no longer free, the previous instance is
+still being deleted) the page says why. When the setup status cannot be read,
+the account page still opens without the setup section.
+Accounts without an invitation and without an organization are refused with
+403.
+
 ## Organization instances
 
 `/account/organizations/{org}/instances` lists the organization's instances.

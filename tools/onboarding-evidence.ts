@@ -98,7 +98,8 @@ export async function testOnboarding(ctx: Context) {
   const privateSpec = await spec.text();
   assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), [
     '/v1/operator/config', '/v1/operator/identity', '/v1/operator/identity/{scope}/{group}', '/v1/operator/plugin/{instance}',
-    '/v1/operator/plugins/{namespace}/{instance}', '/v1/operator/plugins',
+    '/v1/operator/plugins/{namespace}/{instance}', '/v1/operator/plugins', '/v1/operator/customer-invitations',
+    '/v1/operator/customer-invitations/{id}/retry', '/v1/operator/customer-invitations/{id}/reconcile', '/v1/operator/customer-invitations/{id}',
   ]);
   assert(!privateSpec.includes(ctx.operatorToken) && !privateSpec.includes(ctx.operatorOrigin));
   const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));

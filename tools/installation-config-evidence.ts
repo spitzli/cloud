@@ -85,7 +85,7 @@ export async function testInstallationConfig(ctx: Context) {
        GRANT USAGE ON SCHEMA public TO sandbox_config;
        GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
        GRANT EXECUTE ON FUNCTION save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
-         bound_file_destinations(),read_extension_configuration(text,text,text),
+         expire_customer_invitations(text),bound_file_destinations(),read_extension_configuration(text,text,text),
          save_extension_configuration(text,text,text,bigint,jsonb,text),
          begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
          finish_identity_settings_change(text,text,text),
@@ -93,7 +93,8 @@ export async function testInstallationConfig(ctx: Context) {
          begin_scoped_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text,text[],boolean),
          finish_identity_organization_binding(bigint,text,text,text,text),
          detach_identity_organization_binding(bigint,bigint,text,text,text,text,text),
-         operator_archive_onboarded_organization(bigint,text,text,text,text,text,text) TO sandbox_config`);
+         operator_archive_onboarded_organization(bigint,text,text,text,text,text,text),
+         operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_config`);
   const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
   const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
   const file = resolve(dir, 'configuration-seed.yml');

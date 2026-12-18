@@ -1,10 +1,10 @@
 import {
   iamGroupsView, iamProjectTagsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
-  type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
+  type CustomerSetup, type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
   type RoleCatalog, type Transfer, type Workspace,
 } from "./account-view.js";
 import { instancesPage } from "./instances.js";
-import { fail, go, id } from "./view.js";
+import { fail, go, id, page } from "./view.js";
 import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, IamResource, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
@@ -48,6 +48,15 @@ function roleDefinition(form: FormData): { name: string; permissions: string[] }
   if (!permissions.every((permission): permission is string => typeof permission === "string")) return invalid();
   return { name: field(form, "name", 160), permissions };
 }
+
+// Why Core refused "Einrichtung starten"; nothing was ordered in either case.
+const failureCopy: Record<string, string> = {
+  saasPlan: "Für diese Installation ist noch kein SaaS-Angebot aktiv. Der Betreiber muss es zuerst freischalten; versuche es danach erneut.",
+  onboardingRecovery: "Dein Konto ist nicht mehr Inhaber oder Admin dieser Organisation. Wende dich an den Betreiber.",
+  slug: "Die reservierte Adresse dieser Einladung ist nicht mehr frei. Wende dich an den Betreiber.",
+  instanceDeleting: "Die bisherige Instanz wird gerade gelöscht. Versuche es nach Abschluss der Löschung erneut.",
+  saasPlanMismatch: "Das SaaS-Angebot passt gerade nicht zum aktiven SaaS-Plan dieser Installation. Der Betreiber muss das korrigieren; versuche es danach erneut.",
+};
 
 function routeId(value: string | undefined): string {
   if (!id(value)) throw new AccountFailure(fail(404, true));
@@ -111,13 +120,27 @@ export async function accountManagement(
   }
 
   async function overviewPage(): Promise<Response> {
-    const [workspaces, organizations] = await Promise.all([
+    const [workspaces, organizations, invited] = await Promise.all([
       get<Page<Workspace>>(API + "/workspaces" + cursor(url, "workspaceAfter")),
       core(API + "/organizations" + cursor(url, "orgAfter")),
+      customerSetup(),
     ]);
     // Keep the account overview usable while older Core deployments upgrade.
     const available = organizations.status === 404 ? undefined : await check(organizations).json() as Page<Organization>;
-    return overview(workspaces, available, url.searchParams);
+    return overview(workspaces, available, url.searchParams, invited);
+  }
+
+  // The invitation panel is optional: 404 (no invitation, or a Core without customer
+  // setup), a refusal or a transport failure only hide it, never the account overview.
+  async function customerSetup(): Promise<CustomerSetup | undefined> {
+    try {
+      const setup = await core(API + "/customer-setup");
+      if (setup.ok) return await setup.json() as CustomerSetup;
+      if (setup.status !== 404) console.warn(JSON.stringify({ event: "customer_setup_unavailable", status: setup.status }));
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "customer_setup_unavailable", error: error instanceof Error ? error.name : "unknown" }));
+    }
+    return undefined;
   }
 
   async function organizationPage(organization: string): Promise<Response> {
@@ -363,6 +386,18 @@ export async function accountManagement(
     const form = await request.formData().catch(invalid);
     if (instances) return await instances(form);
     if (invitation) return await accept(invitation, form);
+    if (scope === "customer-setup" && resource === "start" && parts.length === 2) {
+      const attempt = await core(API + "/customer-setup/start", "POST");
+      if (!attempt.ok && attempt.status !== 401) {
+        const failure = (await attempt.json().catch(() => ({})) as { failure?: { field?: string } }).failure;
+        const reason = failureCopy[failure?.field ?? ""];
+        if (reason) return page("Einrichtung nicht gestartet", `<section><p>${reason}</p><a href="/account">Zum Konto</a></section>`, attempt.status);
+      }
+      const response = check(attempt);
+      const started = await response.json() as CustomerSetup;
+      if (!id(started.organization)) throw new AccountFailure(fail(503, true));
+      return result(response, go(`/account/organizations/${started.organization}/instances`));
+    }
     if (action === "iam-policies") {
       return actor === "custom-roles" ? await customRoleAction(form) : await policyAction(form);
     }

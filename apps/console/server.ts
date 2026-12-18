@@ -276,7 +276,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     if (login.register && !registration) return fail(404);
     const token = await accountFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
-    const assured = await core(token, login.register ? "/v1/account/register" : "/v1/account/personal-workspace", "POST");
+    const assured = login.register ? await core(token, "/v1/account/register", "POST") : await signInAccount(token);
     if (!assured.ok) {
       const response = assured.status === 403
         ? page("Konto noch nicht freigegeben", '<section><p>Bestätige deine E-Mail-Adresse und melde dich erneut an.</p><a href="/account/sign-in">Anmelden</a></section>', 403)
@@ -285,6 +285,30 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
       return response;
     }
     return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
+  }
+
+  // Organization-only Core routes no personal workspace (404). There an account invited by the operator
+  // joins its organization as owner on its first sign-in (state "invited" only); every sign-in then reads
+  // the workspaces. A refused join never blocks the sign-in: the account page shows what it can reach.
+  async function signInAccount(token: AccountSession): Promise<Response> {
+    const personal = await core(token, "/v1/account/personal-workspace", "POST");
+    if (personal.status !== 404) return personal;
+    // A customer join is best effort: no Core answer, refusal or timeout may block sign-in.
+    try {
+      const setup = await core(token, "/v1/account/customer-setup");
+      const state = setup.ok ? (await setup.json().catch(() => ({})) as { state?: string }).state : undefined;
+      if (state === "invited") {
+        const joined = await core(token, "/v1/account/customer-setup/join", "POST");
+        if (!joined.ok) {
+          console.warn(JSON.stringify({ event: "customer_invitation_join_refused", status: joined.status,
+            request_id: joined.headers.get("x-request-id") }));
+        }
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "customer_invitation_join_unavailable",
+        error: error instanceof Error ? error.name : "unknown" }));
+    }
+    return core(token, "/v1/account/workspaces");
   }
 
   async function beginGithub(session: Session, target: Target): Promise<Response> {

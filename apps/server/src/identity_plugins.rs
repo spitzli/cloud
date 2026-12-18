@@ -94,19 +94,23 @@ pub fn configured_issuer(
                 .with_context(|| format!("identity plugin {id:?} is unavailable"))
         })
         .transpose()?;
-    match (selected, std::env::var("CLOUD_ISSUER")) {
+    let issuer = match (selected, std::env::var("CLOUD_ISSUER")) {
         (Some(plugin), Ok(issuer)) => {
             ensure!(
                 plugin.issuer == issuer,
                 "identity plugin issuer differs from CLOUD_ISSUER"
             );
-            Ok(Some(issuer))
+            Some(issuer)
         }
-        (Some(plugin), Err(std::env::VarError::NotPresent)) => Ok(Some(plugin.issuer.clone())),
-        (None, Ok(issuer)) => Ok(Some(issuer)),
-        (None, Err(std::env::VarError::NotPresent)) => Ok(None),
-        (_, Err(error)) => Err(error.into()),
+        (Some(plugin), Err(std::env::VarError::NotPresent)) => Some(plugin.issuer.clone()),
+        (None, Ok(issuer)) => Some(issuer),
+        (None, Err(std::env::VarError::NotPresent)) => None,
+        (_, Err(error)) => return Err(error.into()),
+    };
+    if let Some(value) = &issuer {
+        spitzli_domain::identity::validate_issuer(value)?;
     }
+    Ok(issuer)
 }
 
 struct Live {
@@ -238,7 +242,7 @@ impl Registry {
             provider.remote.clone(),
             provider.capabilities,
             binding.plugin.clone(),
-            Url::parse(&provider.issuer)?,
+            &provider.issuer,
             binding.subjects.clone(),
             binding.organization_ids.clone(),
             binding.allow_provisioning,

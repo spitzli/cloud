@@ -29,7 +29,7 @@
     },
     "zitadel": {
       "repository": "https://github.com/cloud-plugin/zitadel.git",
-      "commit": "469f6efd385cb73f240501b1ce9bbda849f438a0",
+      "commit": "a197f7bf323b25d8834dcaf185600ea54c9a8945",
       "crate": "provider"
     }
   }

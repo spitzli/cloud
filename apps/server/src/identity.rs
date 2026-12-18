@@ -15,7 +15,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use wire::cloud::FailureCode;
 
-use crate::domain::{Error, Result};
+use crate::{
+    domain::{Error, Result},
+    storage::organizations::OrganizationStore,
+};
 
 pub use spitzli_domain::identity::{AccountActor, Actor, IdentityBinding};
 use spitzli_domain::identity::{allowed_url, validate_issuer};
@@ -184,6 +187,10 @@ pub struct AccountIdentityConfig {
     required_userinfo_claim: Option<UserInfoClaim>,
     #[serde(default)]
     self_service_registration: bool,
+    /// Also admit accounts whose `required_userinfo_claim` names a provider
+    /// organization the Core links or invited (`account_organization_admitted`).
+    #[serde(default)]
+    admit_linked_organizations: bool,
 }
 
 struct ProductIdentity {
@@ -196,6 +203,7 @@ struct ProductIdentity {
     delegated_mcp_client: Option<String>,
     operator_audience: Option<String>,
     staff_accounts: Option<StaffAccountAdmission>,
+    admission: Option<Arc<dyn OrganizationStore>>,
 }
 
 struct Verifier {
@@ -333,6 +341,7 @@ impl Identity {
             delegated_mcp_client,
             operator_audience,
             staff_accounts,
+            admission: None,
         })))
     }
 
@@ -363,6 +372,15 @@ impl Identity {
         Arc::get_mut(&mut self.0)
             .ok_or_else(|| anyhow::anyhow!("configure onboarding before sharing identity"))?
             .onboarding = profile;
+        Ok(self)
+    }
+
+    /// The store that decides `admit_linked_organizations`; without it only the
+    /// home organization and staff are admitted.
+    pub fn with_admission(mut self, store: Arc<dyn OrganizationStore>) -> anyhow::Result<Self> {
+        Arc::get_mut(&mut self.0)
+            .ok_or_else(|| anyhow::anyhow!("configure admission before sharing identity"))?
+            .admission = Some(store);
         Ok(self)
     }
 
@@ -517,6 +535,13 @@ impl Identity {
             .verifier
             .verify_userinfo(profile, token, &claims)
             .await?;
+        let organization = profile
+            .required_userinfo_claim
+            .as_ref()
+            .and_then(|home| info.additional.get(&home.name))
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| valid_profile_value(id))
+            .map(str::to_owned);
         if profile
             .required_userinfo_claim
             .as_ref()
@@ -526,7 +551,19 @@ impl Identity {
                 && verifier.staff_accounts.as_ref().is_some_and(|staff| {
                     staff.subjects.contains(&claims.sub) && staff.home.matches(&info)
                 });
-            if !admitted_staff {
+            // Customers of linked or invited provider organizations; never for
+            // self-service registration or onboarding (allow_staff is false there).
+            let admitted_customer = match (&verifier.admission, &organization) {
+                (Some(store), Some(id))
+                    if allow_staff && profile.admit_linked_organizations && !admitted_staff =>
+                {
+                    store
+                        .account_organization_admitted(&verifier.verifier.issuer, id)
+                        .await?
+                }
+                _ => false,
+            };
+            if !admitted_staff && !admitted_customer {
                 return Err(FailureCode::Forbidden.into());
             }
         }
@@ -538,7 +575,7 @@ impl Identity {
             mcp_token_hash: None,
         };
         actor.require_active()?;
-        Ok(AccountActor::new(actor, info.email))
+        Ok(AccountActor::new(actor, info.email).with_organization(organization))
     }
 
     async fn verify_token(&self, token: &str, audience: &str) -> Result<Claims> {
@@ -575,6 +612,7 @@ impl OperatorIdentity {
             userinfo_url: config.userinfo_url,
             required_userinfo_claim: config.required_userinfo_claim,
             self_service_registration: false,
+            admit_linked_organizations: false,
         };
         verifier.validate_profile(&profile)?;
         config.step_up.validate()?;
@@ -713,7 +751,7 @@ impl Verifier {
             valid_profile_value(&profile.audience)
                 && valid_profile_value(&profile.client_id)
                 && profile.audience != profile.client_id
-                && (!profile.self_service_registration
+                && (!(profile.self_service_registration || profile.admit_linked_organizations)
                     || profile.required_userinfo_claim.is_some())
                 && allowed_url(&userinfo)
                 && userinfo.query().is_none()

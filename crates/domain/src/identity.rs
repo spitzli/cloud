@@ -55,6 +55,7 @@ impl<'a> IdentityBinding<'a> {
 pub struct AccountActor {
     actor: Actor,
     email: Option<String>,
+    organization: Option<String>,
 }
 
 impl AccountActor {
@@ -62,7 +63,18 @@ impl AccountActor {
         Self {
             actor,
             email: verified_email,
+            organization: None,
         }
+    }
+
+    /// The provider organization named by the profile's admission claim.
+    pub fn with_organization(mut self, organization: Option<String>) -> Self {
+        self.organization = organization;
+        self
+    }
+
+    pub fn organization(&self) -> Option<&str> {
+        self.organization.as_deref()
     }
     pub fn actor(&self) -> &Actor {
         &self.actor
@@ -76,10 +88,37 @@ impl AccountActor {
 pub fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
     let url = Url::parse(issuer)?;
     anyhow::ensure!(
-        allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
+        allowed_url(&url) && url.query().is_none(),
         "issuer requires HTTPS or loopback HTTP"
     );
+    // PostgreSQL renders mapped and compatible IPv4 addresses with dotted octets.
+    let canonical_host = match url.host() {
+        Some(url::Host::Ipv6(ip)) => !matches!(
+            ip.segments(),
+            [0, 0, 0, 0, 0, 0xffff, _, _] | [0, 0, 0, 0, 0, 0, 1..=0xffff, _]
+        ),
+        Some(url::Host::Domain(host)) => host.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        }),
+        Some(url::Host::Ipv4(_)) => true,
+        None => false,
+    };
+    // Reject aliases at ingestion. Token verification still compares iss exactly.
+    anyhow::ensure!(
+        canonical_host && issuer.len() <= 2048 && issuer == url.as_str().trim_end_matches('/'),
+        "use the canonical issuer URL without a trailing slash or default port"
+    );
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn canonical_issuers() {
+    let cases: Vec<(String, bool)> =
+        serde_json::from_str(include_str!("../../../tests/customer-issuers.json")).unwrap();
+    for (issuer, accepted) in cases {
+        assert_eq!(validate_issuer(&issuer).is_ok(), accepted, "{issuer}");
+    }
 }
 
 pub fn allowed_url(url: &Url) -> bool {

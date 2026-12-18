@@ -37,7 +37,7 @@ const issuer = Bun.serve({
   port: 0,
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === '/.well-known/openid-configuration') {
+    if (url.pathname === '/.well-known/openid-configuration' || url.pathname === '/tenant/.well-known/openid-configuration') {
       return Response.json({ issuer: url.origin, authorization_endpoint: url.origin + '/authorize', token_endpoint: url.origin + '/token', userinfo_endpoint: url.origin + '/userinfo' });
     }
     if (url.pathname === '/authorize') {
@@ -146,6 +146,12 @@ const list = async () => {
 try {
   assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
   assert.match((await run(['completions', 'bash'])).out, /spitzli/);
+  const alias = await run([...saved, 'login', 'alice@example.test', '--no-browser',
+    '--issuer', issuer.url.origin + '/', '--client-id', 'spitzli-native-test'], 1);
+  assert.match(alias.error, /canonical OIDC issuer/);
+  const mismatch = await run([...saved, 'login', 'alice@example.test', '--no-browser',
+    '--issuer', issuer.url.origin + '/tenant', '--client-id', 'spitzli-native-test'], 1);
+  assert.match(mismatch.error, /identity issuer mismatch/);
   await signIn('alice@example.test');
   const accountOutput = (await run([...human, 'auth', 'list'])).out;
   assert.match(accountOutput, /ACTIVE\s+ACCOUNT\s+SESSION/);

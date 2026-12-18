@@ -64,8 +64,43 @@ pub struct OnboardedOrganization {
     pub project: String,
 }
 
+/// The verified account's operator invitation: `invited`, `joined` or `started`.
+#[derive(Serialize)]
+pub struct CustomerSetup {
+    pub name: String,
+    pub slug: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provisioning: Option<String>,
+    /// The caller's current role in the organization (only owners and admins start).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
 #[async_trait::async_trait]
 pub trait OrganizationStore: Send + Sync {
+    /// Whether accounts of this provider organization may use the account API:
+    /// the Core links it, or it holds an open or joined customer invitation.
+    async fn account_organization_admitted(&self, issuer: &str, external_id: &str) -> Result<bool>;
+    async fn customer_setup(&self, actor: &AccountActor) -> Result<CustomerSetup>;
+    /// Makes the invited account owner of its new organization once; later
+    /// calls only report the state.
+    async fn join_customer_invitation(
+        &self,
+        actor: &AccountActor,
+        request_id: &str,
+    ) -> Result<CustomerSetup>;
+    /// Orders the SaaS setup of the joined organization once; idempotent.
+    async fn start_customer_setup(
+        &self,
+        actor: &AccountActor,
+        saas_plan: Option<&str>,
+        request_id: &str,
+    ) -> Result<CustomerSetup>;
     async fn onboard_organization(
         &self,
         actor: &AccountActor,

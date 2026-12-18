@@ -2,9 +2,85 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import issuers from "../../tests/customer-issuers.json";
 import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js";
 import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
+
+test("Console accepts only canonical customer issuers", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spitzli-console-issuer-"));
+  try {
+    const file = join(directory, "console.json");
+    writeFileSync(join(directory, "key"), "1".repeat(64), { mode: 0o600 });
+    for (const [issuer, accepted] of issuers) {
+      writeFileSync(file, JSON.stringify({
+        origin: "https://console.example", coreOrigin: "https://core.example", issuer,
+        clientId: "console-product", scopes: "openid", sessionKeyFile: "key",
+      }));
+      if (accepted) expect(loadConfig(file).issuer).toBe(String(issuer));
+      else expect(() => loadConfig(file), String(issuer)).toThrow();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// setup: the account's customer-setup state (404 none); join: the join answer. A refused join
+// (409, 500) or a transport failure ("reject": the fetch promise rejects, as on a timeout) never
+// blocks the sign-in, and only an "invited" account calls join at all.
+test.each([
+  { setup: "reject", join: 200, joins: false },
+  { setup: "invited", join: "reject", joins: true },
+  { setup: 404, join: 404, joins: false },
+  { setup: "invited", join: 200, joins: true },
+  { setup: "invited", join: 409, joins: true },
+  { setup: "invited", join: 500, joins: true },
+  { setup: "joined", join: 200, joins: false },
+  { setup: "started", join: 200, joins: false },
+])("Account sign-in on organization-only Core (%p)", async ({ setup, join: joinStatus, joins }) => {
+  const directory = mkdtempSync(join(tmpdir(), "spitzli-console-orgonly-"));
+  try {
+    const file = join(directory, "console.json");
+    writeFileSync(join(directory, "key"), "1".repeat(64), { mode: 0o600 });
+    const issuer = "https://login.example";
+    writeFileSync(file, JSON.stringify({
+      origin: "https://console.example", coreOrigin: "https://core.example", issuer, clientId: "console-product",
+      scopes: "openid", sessionKeyFile: "key", accounts: { clientId: "console-account", scopes: "openid email" },
+    }));
+    const config = loadConfig(file);
+    const calls: string[] = [];
+    const fetcher: Fetch = (url, init) => {
+      if (url === `${issuer}/.well-known/openid-configuration`) {
+        return Promise.resolve(Response.json({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token` }));
+      }
+      if (url === `${issuer}/token`) return Promise.resolve(Response.json({ access_token: "t", token_type: "Bearer", expires_in: 300 }));
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.endsWith("/personal-workspace")) return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.endsWith("/customer-setup")) {
+        if (setup === "reject") return Promise.reject(new DOMException("deadline", "TimeoutError"));
+        return Promise.resolve(setup === 404 ? new Response(null, { status: 404 }) : Response.json({ name: "N", slug: "n", state: setup }));
+      }
+      if (url.endsWith("/customer-setup/join")) {
+        if (joinStatus === "reject") return Promise.reject(new TypeError("connection refused"));
+        return Promise.resolve(Response.json({}, { status: joinStatus }));
+      }
+      return Promise.resolve(Response.json({ items: [] }));
+    };
+    const console = createConsole(config, fetcher);
+    const kickoff = await console(new Request(`${config.origin}/account/sign-in`));
+    const state = new URL(kickoff.headers.get("location")!).searchParams.get("state");
+    const callback = await console(new Request(`${config.origin}/api/account/callback?code=c&state=${state}`, {
+      headers: { cookie: kickoff.headers.getSetCookie()[0]!.split(";")[0]! },
+    }));
+    expect(callback.headers.get("location")).toBe("/account");
+    expect(calls).toEqual([`POST ${config.coreOrigin}/v1/account/personal-workspace`,
+      `GET ${config.coreOrigin}/v1/account/customer-setup`,
+      ...joins ? [`POST ${config.coreOrigin}/v1/account/customer-setup/join`] : [],
+      `GET ${config.coreOrigin}/v1/account/workspaces`]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("Account sign-in supports an OIDC issuer path with signup disabled by default", async () => {
   const directory = mkdtempSync(join(tmpdir(), "spitzli-console-oidc-"));
@@ -462,4 +538,21 @@ test("policy editor sends its ETag and rejects stale or cross-origin form submis
   expect(writes).toEqual([{ path: "/v1/account/projects/123/iam-policy", data: {
     etag: allow.etag, bindings: [{ principal: "124", grant: "project.deployer", expiresAt: undefined }],
   } }]);
+});
+
+test.each(["reject", 500, 503])("account overview survives an unavailable customer setup (%p)", async failure => {
+  const { accountManagement } = await import("./account-management.js");
+  const origin = "https://console.example";
+  const home = new URL("/account", origin);
+  const core = (path: string) => {
+    if (path.endsWith("/customer-setup")) {
+      return failure === "reject" ? Promise.reject(new TypeError("connection refused"))
+        : Promise.resolve(new Response(null, { status: failure as number }));
+    }
+    if (path.includes("/organizations")) return Promise.resolve(new Response(null, { status: 404 }));
+    return Promise.resolve(Response.json({ items: [] }));
+  };
+  const page = await accountManagement(new Request(home), home, origin, core, () => new Response(null, { status: 401 }));
+  expect(page.status).toBe(200);
+  expect(await page.text()).not.toContain("Einrichtung starten");
 });

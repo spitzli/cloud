@@ -253,7 +253,7 @@ async fn change(
         scope = &setting.scope,
         setting = setting_key,
         staff_issuer = staff.issuer(),
-        staff_subject = staff.subject(),
+        staff = super::identity_organizations::masked(staff.subject()),
         outcome,
         audit_completed = matches!(saved, Ok(true)),
         "identity settings change"

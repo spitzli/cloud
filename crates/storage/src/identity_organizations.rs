@@ -54,6 +54,9 @@ pub enum BindingDecision<T> {
     Stale,
     Conflict,
     Denied,
+    /// The link came from a customer invitation; the identity plugin manages
+    /// its provider organization and refuses to provision it again.
+    Managed,
 }
 
 pub enum BindingResult<'a> {
@@ -62,8 +65,124 @@ pub enum BindingResult<'a> {
     Unknown,
 }
 
+/// An operator invitation of a customer company through the identity plugin.
+pub struct CustomerInvite<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub slug: &'a str,
+    pub email: &'a str,
+    pub given_name: &'a str,
+    pub family_name: &'a str,
+    pub instance: &'a str,
+    pub issuer: &'a str,
+    pub request_id: &'a str,
+    pub actor: &'a IdentityBinding<'a>,
+}
+
+/// `status` is `pending` (call the provider), a recorded state (replay), `slug` or `conflict`.
+pub struct CustomerInviteRecord {
+    pub status: String,
+    pub id: Option<i64>,
+    pub external_id: Option<String>,
+    pub subject: Option<String>,
+}
+
+/// The stored inputs of a customer invitation (contact data erased once revoked or expired).
+pub struct StoredInvitation {
+    pub key: String,
+    pub name: String,
+    pub slug: String,
+    pub email: Option<String>,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+    pub state: String,
+}
+
+/// A revoke or cleanup request: missing, joined (refused) or the invitation state.
+pub struct RevokedInvitation {
+    pub status: String,
+    pub cleanup: bool,
+    pub blocker: Option<String>,
+}
+
+/// Provider inputs from a committed removal claim.
+pub struct CleanupLease {
+    pub expires_at: std::time::Instant,
+    pub expected_external: String,
+    pub key: String,
+    pub confirmed: bool,
+}
+
 #[async_trait::async_trait]
 pub trait IdentityOrganizationStore: Send + Sync {
+    async fn begin_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+    ) -> anyhow::Result<CustomerInviteRecord>;
+    /// Records the provider outcome: `Ok((organization, subject))` or a fixed
+    /// failure code. Returns the recorded state, `failed`, `uncertain`,
+    /// `conflict`, `missing`, `revoked` (closed meanwhile: remove the
+    /// invited account) or `closed` (closed meanwhile, removal blocked
+    /// by a link of another live organization).
+    async fn finish_customer_invitation(
+        &self,
+        invite: &CustomerInvite<'_>,
+        outcome: Result<(&str, &str), &str>,
+    ) -> anyhow::Result<String>;
+    /// Expires unjoined invitations past their date; returns how many.
+    async fn expire_customer_invitations(&self, request_id: &str) -> anyhow::Result<i64>;
+    /// `{items, next}`: 50 invitations, newest first, older than `before`.
+    async fn customer_invitations(
+        &self,
+        before: Option<i64>,
+        request_id: &str,
+    ) -> anyhow::Result<serde_json::Value>;
+    async fn customer_invitation(&self, id: i64) -> anyhow::Result<Option<StoredInvitation>>;
+    async fn revoke_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+        instance: &str,
+        issuer: &str,
+        deliberate: bool,
+    ) -> anyhow::Result<RevokedInvitation>;
+    async fn reconcile_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<bool>;
+    /// Revalidate and commit a lease fenced by (id, random request_id).
+    /// None means no provider call is authorized.
+    async fn claim_customer_cleanup(
+        &self,
+        id: i64,
+        request_id: &str,
+        instance: &str,
+        issuer: &str,
+        actor: Option<&IdentityBinding<'_>>,
+    ) -> anyhow::Result<Option<CleanupLease>>;
+    /// Records the key-derived organization ID and whether the plugin deleted
+    /// the invitee, or a failure code. `actor` is `None` for the cleanup sweep.
+    /// Returns whether the cleanup is still pending.
+    async fn customer_invitation_removed(
+        &self,
+        id: i64,
+        outcome: Result<(&str, bool), &str>,
+        request_id: &str,
+        actor: Option<&IdentityBinding<'_>>,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<bool>;
+    /// Candidates only, longest waiting first. Claim each before removal.
+    async fn customer_invitation_cleanups(
+        &self,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<Vec<i64>>;
     async fn identity_organization_binding(
         &self,
         organization: i64,

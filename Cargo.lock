@@ -7350,21 +7350,27 @@ name = "zitadel-identity-provider"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.22.1",
  "hex",
+ "hmac 0.12.1",
  "provider",
  "reqwest",
  "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
  "wire",
  "yaml_serde",
+ "zeroize",
 ]
 
 [[package]]

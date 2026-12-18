@@ -3,8 +3,9 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
-    http::HeaderMap,
-    routing::post,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -73,6 +74,69 @@ pub fn router(
             secret,
             saas_plan,
         }))
+}
+
+/// Customer side of an operator invitation, in organization-only mode. The
+/// invitation is selected by the verified token's issuer and subject only.
+pub fn customer_router(
+    store: Arc<dyn AccountStore>,
+    identity: Identity,
+    saas_plan: Option<String>,
+) -> Router {
+    Router::new()
+        .route("/v1/account/customer-setup", get(customer_setup))
+        .route("/v1/account/customer-setup/join", post(join))
+        .route("/v1/account/customer-setup/start", post(start))
+        .layer(DefaultBodyLimit::max(4096))
+        .with_state(Arc::new(Customer {
+            store,
+            identity,
+            saas_plan,
+        }))
+}
+
+struct Customer {
+    store: Arc<dyn AccountStore>,
+    identity: Identity,
+    saas_plan: Option<String>,
+}
+
+async fn customer_setup(
+    State(state): State<Arc<Customer>>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
+    let actor = state.identity.account(&headers).await?;
+    Ok(super::organizations::read_response(
+        state.store.customer_setup(&actor).await?,
+    ))
+}
+
+async fn join(State(state): State<Arc<Customer>>, headers: HeaderMap) -> HttpResult<Response> {
+    let actor = state.identity.account(&headers).await?;
+    let request_id = request_id()?;
+    let setup = state
+        .store
+        .join_customer_invitation(&actor, &request_id)
+        .await?;
+    Ok(super::organizations::write_response(
+        StatusCode::OK,
+        request_id,
+        Json(setup),
+    ))
+}
+
+async fn start(State(state): State<Arc<Customer>>, headers: HeaderMap) -> HttpResult<Response> {
+    let actor = state.identity.account(&headers).await?;
+    let request_id = request_id()?;
+    let setup = state
+        .store
+        .start_customer_setup(&actor, state.saas_plan.as_deref(), &request_id)
+        .await?;
+    Ok(super::organizations::write_response(
+        StatusCode::OK,
+        request_id,
+        Json(setup),
+    ))
 }
 
 #[derive(Deserialize)]

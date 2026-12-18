@@ -192,6 +192,17 @@ async fn run() -> anyhow::Result<()> {
                 .map(identity_plugins::embedded_management)
                 .transpose()?
                 .or(administration);
+            // Also without an identity connector: expiry erases contact data.
+            let invitations = tokio::spawn(
+                server::transport::identity_organizations::sweep_customer_invitations(
+                    settings.clone(),
+                    organization_connector.clone(),
+                    env::var("CLOUD_INVITATION_EXPIRY_SECONDS")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(600),
+                ),
+            );
             let api = server::transport::installation_config::operator_router(
                 settings.clone(),
                 token.as_deref(),
@@ -215,6 +226,7 @@ async fn run() -> anyhow::Result<()> {
             if let Some(sync) = sync {
                 sync.abort();
             }
+            invitations.abort();
             outcome?;
         }
         return Ok(());
@@ -892,6 +904,9 @@ async fn run() -> anyhow::Result<()> {
             .with_build_sources(build_sources)
             .with_instance_reveal(reveal_store().await?),
     );
+    let identity = identity
+        .map(|identity| identity.with_admission(store.clone()))
+        .transpose()?;
     if stdio {
         let identity = identity
             .ok_or_else(|| anyhow::anyhow!("mcp-stdio requires a configured identity issuer"))?;
@@ -991,6 +1006,13 @@ async fn run() -> anyhow::Result<()> {
                     store.clone(),
                     identity.clone(),
                     secret,
+                    config.saas_plan.as_ref().map(|plan| plan.spec.pin()),
+                ));
+            }
+            if identity.accounts_enabled() && config.organization_only {
+                router = router.merge(server::transport::organization_onboarding::customer_router(
+                    store.clone(),
+                    identity.clone(),
                     config.saas_plan.as_ref().map(|plan| plan.spec.pin()),
                 ));
             }

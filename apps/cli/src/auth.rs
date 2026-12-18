@@ -390,6 +390,31 @@ fn checked_url(value: &str) -> anyhow::Result<Url> {
     Ok(url)
 }
 
+// Keep issuer rules in sync with the internal domain crate. Discovery endpoints
+// are ordinary URLs and need not have the canonical spelling of an issuer.
+fn checked_issuer(value: &str) -> anyhow::Result<Url> {
+    let url = checked_url(value)?;
+    let canonical_host = match url.host() {
+        Some(url::Host::Ipv6(ip)) => !matches!(
+            ip.segments(),
+            [0, 0, 0, 0, 0, 0xffff, _, _] | [0, 0, 0, 0, 0, 0, 1..=0xffff, _]
+        ),
+        Some(url::Host::Domain(host)) => host.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        }),
+        Some(url::Host::Ipv4(_)) => true,
+        None => false,
+    };
+    ensure!(
+        canonical_host
+            && (url.scheme() == "https" || matches!(url.host_str(), Some("127.0.0.1" | "[::1]")))
+            && value.len() <= 2048
+            && value == url.as_str().trim_end_matches('/'),
+        "expected a canonical OIDC issuer URL"
+    );
+    Ok(url)
+}
+
 async fn fetch<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> anyhow::Result<T> {
     let mut response = request
         .send()
@@ -422,7 +447,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
         .map(origin)
         .transpose()?
         .map(|url| url.to_string());
-    let issuer = checked_url(&settings.issuer)?;
+    let issuer = checked_issuer(&settings.issuer)?;
     let mut builder = reqwest::Client::builder()
         .user_agent(concat!("spitzli-cli/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(8))
@@ -437,7 +462,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
     )))
     .await?;
     ensure!(
-        checked_url(&metadata.issuer)? == issuer,
+        metadata.issuer == settings.issuer,
         "identity issuer mismatch"
     );
     let mut authorization = checked_url(&metadata.authorization_endpoint)?;
@@ -540,7 +565,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             endpoint,
             access_token: token.access_token,
             expires_at: now()?.saturating_add(token.expires_in),
-            issuer: issuer.to_string(),
+            issuer: settings.issuer,
             subject: info.sub,
             client_id: settings.client_id,
             email,
@@ -581,6 +606,15 @@ fn valid_identity_value(value: &str) -> bool {
 #[cfg(test)]
 mod endpoint_tests {
     use super::*;
+
+    #[test]
+    fn canonical_issuers() {
+        let cases: Vec<(String, bool)> =
+            serde_json::from_str(include_str!("../../../tests/customer-issuers.json")).unwrap();
+        for (issuer, accepted) in cases {
+            assert_eq!(checked_issuer(&issuer).is_ok(), accepted, "{issuer}");
+        }
+    }
 
     #[test]
     fn endpointless_hosted_profiles_get_the_default_and_custom_bindings_stay_explicit() {

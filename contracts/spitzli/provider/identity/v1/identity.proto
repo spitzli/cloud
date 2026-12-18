@@ -28,9 +28,11 @@ service IdentityProvider {
   // Prepare an organization and its first ordinary account. When requested,
   // issue an invitation to that account without verifying its email in advance.
   rpc InviteOrganizationAccount(InviteOrganizationAccountRequest) returns (OrganizationAccountInvitation);
-  // Permanently remove the organization, including its accounts, that the
-  // provider created for this provisioning key. Never removes another
-  // organization. Succeeds when it is already gone.
+  // Remove only the invitee derived from this provisioning key. Leave the
+  // organization and other accounts intact. Succeeds when the invitee
+  // is already absent. Require removal_guard
+  // before each call. UNAVAILABLE is only valid before any write. If a
+  // write may have happened, return ABORTED (uncertain outcome) on failure.
   rpc RemoveOrganizationAccount(RemoveOrganizationAccountRequest) returns (OrganizationAccountRemoval);
   // Read a directory account by its immutable provider-issued subject.
   rpc GetAccount(AccountRef) returns (DirectoryMember);
@@ -118,7 +120,12 @@ message OrganizationPage {
   string next_cursor = 2;
 }
 
-message OrganizationAccountInvitationSupport {}
+message OrganizationAccountInvitationSupport {
+  // Callers MUST require true from this provider before every removal.
+  // Older providers ignore RemoveOrganizationAccountRequest field 3 and
+  // may delete the whole organization without checking its accounts.
+  bool removal_guard = 1;
+}
 
 message InviteOrganizationAccountRequest {
   // Stable key for the organization and account. A retry must reuse the inputs.
@@ -141,11 +148,24 @@ message RemoveOrganizationAccountRequest {
   // Same key as the InviteOrganizationAccount call that created the organization.
   string provisioning_key = 1;
   spitzli.provider.common.v1.RequestContext context = 2;
+  // If any account other than the derived invitee exists (including a
+  // machine), always refuse with FAILED_PRECONDITION and gRPC metadata
+  // spitzli-reason=foreign_account. This requires manual resolution.
+  // For the derived invitee, a verified email or completed sign-up requires
+  // FAILED_PRECONDITION with spitzli-reason=verified_account unless true.
+  // True asserts an explicit, audited staff decision for that invitee only.
+  // Refusals MUST change nothing. Even with approval, incomplete reads
+  // must fail before any write with UNAVAILABLE and metadata
+  // spitzli-reason=removal_read_unavailable.
+  bool allow_verified_accounts = 3;
 }
 
 message OrganizationAccountRemoval {
+  // Derived from the provisioning key even when the invitee is absent.
   string external_organization_id = 1;
-  // False when the organization had already been removed.
+  // True if the invitee was deleted, false if absent. Under eventual
+  // consistency this is a snapshot. While an invite for this key may still
+  // commit, callers must not treat false as final and must retry later.
   bool removed = 2;
 }
 

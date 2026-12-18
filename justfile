@@ -41,7 +41,7 @@ test-organization-onboarding: plugin-sources
     bun tools/sandbox.ts organization-onboarding
 
 test-instances: plugin-sources
-    cargo build --locked -p server
+    cargo build --locked -p server -p remote-provider
     bun tools/sandbox.ts instances
 
 test-instance-worker: plugin-sources

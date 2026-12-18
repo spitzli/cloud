@@ -190,6 +190,233 @@ simulated Fleet reporting. `just test-demo-ui` verifies signature rejection,
 operator authentication at the bridge, explicit confirmation and a stale
 update conflict. It runs without a production Fleet credential.
 
+## Customer invitations
+
+`/customers` invites a customer company: company name, slug, contact email and
+the contact's name. Core asks the identity plugin for a provider organization
+and its first account (`InviteOrganizationAccount` with the provisioning key
+`organization-invite-customer-<operationKey>`, invitation mail sent) and
+records the invitation. Nothing exists in Core yet besides that record.
+
+1. On the contact's first Console sign-in, Core onboards a new organization
+   with the invited account as owner and links it to the provider
+   organization (`POST /v1/account/customer-setup/join`). The Console calls it
+   only while the invitation is `invited`; afterwards a join only reports the
+   state. A refused join (409) is logged and recorded, commits nothing (no
+   principal, no identity) and never blocks the sign-in. The token's admission
+   claim must name the invited provider organization and its email must match
+   the invitation. The join erases the contact's given and family name; the
+   email stays until the organization is archived.
+2. **Einrichtung starten** on the Console account page
+   (`POST /v1/account/customer-setup/start`) orders the setup once. It locks
+   the organization first and then checks that the caller is still its owner
+   or admin (409 `onboardingRecovery` otherwise). With an
+   active SaaS-mode offering this creates the one instance of the
+   organization under the invited slug; without one, the legacy installation
+   job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
+   nothing and the invitation stays joined. A usable instance of the SaaS
+   offering counts as the setup, also on a repeated start; a deleted one does
+   not, and one that is still deleting answers 409 (`instanceDeleting`). The
+   instance always uses the invited slug: if that slug became unavailable,
+   Core answers 409 (`slug`) and never falls back to an `i<id>` slug. An
+   active plan whose offering does not fit answers 409 (`saasPlanMismatch`).
+   The setup status (`GET /v1/account/customer-setup`) shows organization
+   and instance data only while the caller is still a member.
+
+The verified token's issuer and subject select the invitation; request
+bodies never name an organization. Slugs must pass the instance slug rules
+and reserved list and may not be used by an organization, instance or other
+invitation. While an invitation is pending, invited or joined, its slug is
+reserved for organization creation and renames and for instance creation. One
+advisory lock per slug serializes all of them: each path takes the lock first
+and checks organizations, instances and invitations afterwards, which needs
+READ COMMITTED (a fresh snapshot per statement; other isolation levels are
+refused). A joined organization
+keeps its slug until the setup has started. The form carries an operation key;
+a key reused with other inputs answers 409. A failed or lost submission stays
+in the list as **Identitätsanbieter unbestätigt**: **Erneut versuchen**
+(`POST /v1/operator/customer-invitations/{id}/retry`) repeats it with the
+stored key and inputs. The list pages with `?before={id}` (50 per page).
+
+Provider calls for one invitation are serialized. Each attempt claims the
+invitation (`inviting_since`, `inviting_request`); a second attempt within two
+minutes answers 409 (busy). Only a definite result ends the claim: success or
+a refusal (`invalid`, `conflict`, `forbidden`, `rejected`, `unsupported`). An
+unknown outcome (`uncertain`, `unavailable`, a Core timeout of 30 s) answers
+502 and keeps the claim; retry after two minutes. A claim that lapses without
+a result counts as ambiguous: the call may have created the organization.
+
+Core, the panel and SQL trim surrounding Unicode White_Space from names and
+emails before validation. Core and the plugin validate the same way: names (company, given, family) of
+at most 100 bytes, an ASCII email of at most 200 bytes with a local part of at
+most 64 characters and a dotted domain, normalized to lower case, and no
+control characters in names. The provider organization name `<name> · <slug>`
+must also pass the plugin's 200-character rule. The table checks repeat these
+rules and the operator panel checks them before calling Core. The shared
+boundary cases live in `tests/customer-invitation-limits.json` and are used by
+the Core unit test, the panel test and the sandbox evidence.
+
+**Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
+pending or invited invitation in Core first, also while the identity provider
+is unavailable: the slug is free, the contact data is erased, the account is
+no longer admitted, and the provider removal is marked. Core calls
+`RemoveOrganizationAccount` to remove the invited account. The ZITADEL plugin
+deletes only the user whose ID it derives by HMAC from the provisioning key.
+It never deletes the organization or other users. It tries to deactivate an
+empty organization, which remains in ZITADEL even if deactivation succeeds.
+Deactivation failure does not change the account result.
+
+On a successful plugin call, `organizationId` is the key-derived organization
+ID. `removed: true` means the invitee was deleted and `removed: false` means
+the invitee was absent at that observation. Core also returns false when no
+deletion was reported (for example, on a hold or repeat request). Use
+`cleanupPending` to determine whether cleanup is complete.
+
+Before every removal (revoke, sweep, late invitation result) Core
+calls `CheckOrganizationAccountInvitations` and requires
+`removal_guard: true`; older plugins ignore `allow_verified_accounts` and may
+delete every account of the organization. Core also compares the
+invitation's provider instance and issuer with the configured plugin
+(`provider_changed`) and refuses while another Core organization that is not
+archived is linked to the provider organization (`linked_elsewhere`). If the
+provider returned an organization or account already bound elsewhere, Core
+retains the conflicting external ID separately. Revocation and expiry then
+block removal with `linked_elsewhere`, even with staff confirmation.
+The plugin decides about accounts, and Core sends
+`allow_verified_accounts: false` unless staff confirmed:
+
+| Plugin answer | Core |
+| --- | --- |
+| `FAILED_PRECONDITION`, `spitzli-reason: verified_account` | Held (`verified_account`, code `accountVerified`). The account shows verification or sign-in setup activity. Only **Bewusst entfernen** (`DELETE …/{id}?confirm=verified-account`) sends `true`. |
+| `FAILED_PRECONDITION`, `spitzli-reason: foreign_account` | Held (`foreign_account`); code `foreignAccount`. No override, also not with a confirmation: resolve it manually in ZITADEL, then **Erneut prüfen**. |
+| no `removal_guard` | Held (`removal_unguarded`); code `removalUnguarded`, nothing called. Upgrade the plugin, then **Erneut prüfen**. |
+| `UNAVAILABLE`, `spitzli-reason: removal_read_unavailable` | Nothing written; retried after a backoff. |
+| `ABORTED`, or `UNAVAILABLE` without a reason | Uncertain; retried after a backoff, and the next "nothing there" waits for its recheck. |
+
+A held cleanup is never retried by the sweep; a staff retry (the same
+`DELETE`) lifts it once the plugin no longer refuses. The confirmation is
+audited (`verified_account_confirmed`) and stays until the removal succeeds,
+also across a blocked or failed attempt; the sweep then removes with it. A
+repeated identical hold counts on the previous event within ten minutes.
+
+The answer is 200 once the removal is confirmed and 202 while it is pending
+(`cleanupPending`, `failure`, and `code` for a hold). While an invitation call
+is active (`provider_call_running`) or the provider ID is unknown
+(`provider_id_unknown`), cleanup stays pending without a removal call. If no
+result arrives, the list shows **Anbieter-ID unbekannt**. Check ZITADEL for
+the invited account under the invitation's provisioning key. Confirm that
+the invitee is absent. Leave the organization and any other accounts intact.
+Only then select **Manuellen Abgleich bestätigen**
+(`POST /v1/operator/customer-invitations/{id}/reconcile`). This requires the
+same staff allowlist and invitation permission as revoke. It records
+`reconciled` with the staff identity and request ID and closes the pending
+cleanup without calling the provider or asserting removal. It rejects active
+calls, known IDs and conflicting bindings. A late result reopens cleanup.
+
+Before each removal Core rechecks the binding and commits a two-minute lease.
+The claim records `cleanup_requested` under the request ID. Core requires
+more than 35 seconds remaining for the 30-second RPC. An uncertain outcome
+keeps the lease until expiry, blocking other links and removals. Core records
+stale or expired responses as `cleanup_discarded`. An absent invitee needs another
+observation started at least five minutes after the first observation started
+(`cleanup_recheck_at`). A refusal or unknown result restarts that requirement.
+A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
+at most one hour). A pending row shows **Bereinigung wiederholen** (the same
+request). A revoke while the invitation call still runs leaves the cleanup
+pending; when that call returns, Core keeps its provider reference, removes
+the invitee if safe and answers 409. A joined invitation is not revoked (409);
+once its organization is archived, **Konto beim Anbieter entfernen** removes the
+invited account the same way. A confirmed removal (`providerRemoved` in
+the list) is not repeated: a later request answers 200 without a provider call.
+Core blocks links while cleanup of a revoked or expired invitation is pending,
+even after a removal lease expires. The issuer and external organization ID
+remain reserved permanently after confirmed cleanup, including after late results. A new link to that retained ZITADEL organization will conflict.
+
+Invitations that are not joined within 30 days expire: the slug is free, the
+contact data erased and the provider removal pending. `config-serve` sweeps
+every 10 minutes (`CLOUD_INVITATION_EXPIRY_SECONDS` overrides that for tests),
+also without an identity connector: it expires lapsed invitations, logging
+`customer_invitations_expired` with the count and request ID, and repeats up
+to 20 due removals through the inviting plugin, the longest-waiting first.
+Database errors of the sweep are logged (`customer_invitation_expiry_failed`,
+`customer_invitation_cleanup_failed`).
+
+`customer_invitation_events` records invite, provider confirmation, join,
+start, revoke, cleanup, provider removal (`removed`, `remove_failed`), expiry
+and every refusal with a fixed code (for example `provider_uncertain`,
+`slug_unavailable`, `operation_key_closed`, `token_email_differs`,
+`start_no_saas_plan`), the actor (`staff` with issuer and subject, `account`
+with its principal, or `system` for the sweep) and the request ID. Refusals of
+a key that has no invitation (a taken slug) are recorded under the operation
+key. Identical consecutive refusals within ten minutes (same staff issuer and
+subject) count on one row
+(`repeats`, `last_at`, `last_request_id`). Logs carry a pseudonym of the staff
+subject, never the subject itself. The join's `identity_organization_link_audit` row names the invited
+account, not the inviting staff member.
+
+Use canonical issuer URLs without trailing slashes, credentials, query strings,
+fragments or default ports. Use lowercase ASCII hosts (Punycode for IDNs) and
+compressed IPv6. Migration 0067 stops on legacy aliases. Verify ownership and
+resolve affected identities and organization links before retrying. Token
+issuers must still match exactly. Providers whose issuer ends in `/` (including
+some Auth0 configurations) are unsupported. Removing the slash changes the issuer.
+
+The link of a joined organization records the invitation's provisioning key
+as provenance. The identity plugin manages that provider organization and
+refuses `EnsureOrganization` for invitation keys, so Core never provisions
+such a link again: **provision** (and its reconcile) answers 409. After a
+detach, link the organization by its external ID instead.
+
+Enable it on the organization binding of the identity plugin, which must
+implement invitations and removal, with provisioning and instance-wide scope
+(no `organization_ids` list; Core refuses that combination at startup):
+
+```yaml
+identity_provider:
+  organizations:
+    plugin: zitadel
+    subjects: [STAFF_SUBJECT]
+    allow_provisioning: true
+    allow_account_invitations: true
+```
+
+The Console account profile keeps admission control. Its
+`required_userinfo_claim` names the resource-owner claim and the home
+organization; `admit_linked_organizations` additionally admits accounts whose
+claim names a provider organization with an open (invited, not expired)
+invitation, or that the Core links to an organization that is not archived.
+After the join only the link counts, so a detach or an archive ends the
+admission. A join requires that claim to equal the invitation's
+provider organization, so invitations need it:
+
+```yaml
+accounts:
+  audience: ACCOUNT_AUDIENCE
+  client_id: ACCOUNT_CLIENT
+  userinfo_url: https://login.example/oidc/v1/userinfo
+  required_userinfo_claim:
+    name: urn:zitadel:iam:user:resourceowner:id
+    value: HOME_ORGANIZATION_ID
+  admit_linked_organizations: true
+```
+
+Grant the config database role:
+
+```sql
+GRANT EXECUTE ON FUNCTION
+  operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
+  operator_finish_customer_invitation(text,text,text,text,text,text,text),
+  operator_list_customer_invitations(bigint,text),
+  operator_read_customer_invitation(bigint),
+  operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
+  operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
+  operator_claim_customer_cleanup(bigint,text,text,text,text,text),
+  operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
+  operator_customer_invitation_cleanups(text,text),
+  expire_customer_invitations(text)
+TO your_config_service_role;
+```
+
 ## Offerings and instances
 
 `/offerings` lists offerings with visibility, SaaS mode and revisions. Staff
