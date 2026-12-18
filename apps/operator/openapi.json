@@ -28,9 +28,15 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["id", "revisions"],
+                        "required": ["id", "version", "slug", "name", "visibility", "saasMode", "activeRevision", "revisions"],
                         "properties": {
                           "id": { "type": "string" },
+                          "version": { "type": "integer", "minimum": 1 },
+                          "slug": { "type": "string" },
+                          "name": { "type": "string" },
+                          "visibility": { "enum": ["operator_invite", "catalog"] },
+                          "saasMode": { "type": "boolean" },
+                          "activeRevision": { "type": ["integer", "null"] },
                           "revisions": {
                             "type": "array",
                             "items": { "$ref": "#/components/schemas/OfferingRevision" }
@@ -43,6 +49,69 @@
               }
             }
           },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      }
+    },
+    "/v1/operator/offerings/{offering}": {
+      "patch": {
+        "operationId": "editOffering",
+        "summary": "Edit an offering as a named staff member",
+        "description": "Supply the version from listOfferings and at least one editable field. Edits and activations advance the version. The slug is immutable. Existing instances keep their revisions. Setting saasMode to true atomically replaces the current SaaS offering, advancing both versions and auditing both edits under one request ID. Any revision with database-viewer blocks enablement (saasViewer). To disable without replacement, deactivate the plan first (saasPlanActive).",
+        "parameters": [
+          { "name": "offering", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 2,
+                "required": ["expectedVersion"],
+                "properties": {
+                  "expectedVersion": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                  "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+                  "visibility": { "enum": ["operator_invite", "catalog"] },
+                  "saasMode": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved. The X-Request-Id header identifies the audit events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "version"],
+                  "properties": { "id": { "type": "string" }, "version": { "type": "integer" } }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid name, visibility or version, or no fields supplied." },
+          "403": { "description": "A named staff identity is required." },
+          "404": { "description": "Unknown offering." },
+          "409": {
+            "description": "Stale version or incompatible SaaS configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["code", "error"],
+                  "properties": {
+                    "error": { "type": "string" },
+                    "code": { "enum": ["offeringVersion", "saasPlanActive", "saasPlan", "saasPlanMismatch", "instanceSecrets", "saasViewer"] }
+                  }
+                }
+              }
+            }
+          },
+          "422": { "description": "Malformed edit object, including unknown fields or a missing expectedVersion." },
           "default": { "$ref": "#/components/responses/Failure" }
         }
       }

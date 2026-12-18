@@ -73,9 +73,9 @@ export async function viewerEvidence(ctx: ViewerContext) {
   const selfhosted = String(asRecord(await created.json()).id);
   assert.equal((await operator(`/offerings/${selfhosted}/revisions`, 'POST', { spec: viewerSpec })).status, 201);
   assert.equal((await operator(`/offerings/${selfhosted}/revisions/1/activate`, 'POST', {})).status, 200);
-  // The mode of an offering never changes, in either direction.
-  assert.match(sqlError(`UPDATE offerings SET saas_mode=true WHERE id=${selfhosted}`), /SaaS mode of an offering cannot change/);
-  assert.match(sqlError(`UPDATE offerings SET saas_mode=false WHERE id=${ctx.saasOffering}`), /SaaS mode of an offering cannot change/);
+  const switchMode = await operator(`/offerings/${selfhosted}`, 'PATCH', { expectedVersion: 2, saasMode: true });
+  assert.equal(switchMode.status, 409);
+  assert.equal(asRecord(await switchMode.json()).code, 'saasViewer');
   // A SaaS-mode revision with the viewer from before the ban is never activated.
   sql(`SET session_replication_role=replica;
     INSERT INTO offering_revisions(offering,revision,schema_version,spec,plan,request_id)
@@ -95,6 +95,14 @@ export async function viewerEvidence(ctx: ViewerContext) {
   assert.equal((await account(owner.org, owner.token, `/${vid}/viewer/ticket`, 'POST', {})).status, 409);
   sql(`UPDATE instances SET state='ready',observed_generation=desired_generation WHERE id=${vid}`);
   assert.deepEqual(await viewer(), { enabled: true, operatorAccess: false, grants: [], blocks: [] });
+  // A clean active revision cannot take viewer access from an older live pin.
+  assert.equal((await operator(`/offerings/${selfhosted}/revisions`, 'POST', { spec: ctx.spec })).status, 201);
+  assert.equal((await operator(`/offerings/${selfhosted}/revisions/2/activate`, 'POST', {})).status, 200);
+  const pinnedViewer = await operator(`/offerings/${selfhosted}`, 'PATCH', { expectedVersion: 3, saasMode: true });
+  assert.equal(pinnedViewer.status, 409);
+  assert.equal(asRecord(await pinnedViewer.json()).code, 'saasViewer');
+  assert.equal((await viewer()).enabled, true);
+  assert.equal(sql('SELECT id FROM offerings WHERE saas_mode'), ctx.saasOffering);
   const trailPage = async (after?: string) => asRecord(await (await account(owner.org, owner.token,
     `/${vid}/viewer/events${after ? `?after=${after}` : ''}`)).json());
   const trail = async () => {

@@ -317,6 +317,25 @@ pub enum OperatorReveal {
     Missing,
 }
 
+pub struct OfferingEdit<'a> {
+    pub expected_version: i32,
+    pub name: Option<&'a str>,
+    pub visibility: Option<&'a str>,
+    pub saas_mode: Option<bool>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditOutcome {
+    Updated(i32),
+    Unknown,
+    Stale,
+    PlanActive,
+    PlanMissing,
+    PlanMismatch,
+    KeyringMissing,
+    SaasViewer,
+}
+
 /// Outcome of activating an offering revision.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Activation {
@@ -356,6 +375,14 @@ pub trait OfferingStore: Send + Sync {
         staff: IdentityBinding<'_>,
         request_id: &str,
     ) -> anyhow::Result<Option<i64>>;
+    async fn edit_offering(
+        &self,
+        offering: i64,
+        edit: &OfferingEdit<'_>,
+        staff: IdentityBinding<'_>,
+        keyring: bool,
+        request_id: &str,
+    ) -> anyhow::Result<EditOutcome>;
     /// `Ok(None)` for an unknown offering, `Ok(Some(-1))` for an unknown plan,
     /// `Ok(Some(-2))` when an ID changes kind, secrecy or type.
     async fn add_offering_revision(

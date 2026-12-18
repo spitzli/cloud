@@ -365,6 +365,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "instance_offering_name",
         sql: include_str!("../migrations/0072_instance_offering_name.sql"),
     },
+    Migration {
+        version: 73,
+        name: "edit_offering",
+        sql: include_str!("../migrations/0073_edit_offering.sql"),
+    },
 ];
 
 impl Migration {
@@ -575,11 +580,132 @@ mod tests {
         assert!(visible["generated"][0].get("deliver").is_none());
         assert_eq!(projection.try_get::<_, i32>(1)?, 71);
         assert!(projection.try_get::<_, bool>(2)?);
+        // A pre-0073 receipt with an unrelated lower-ID instance. Only the
+        // initial job sharing the organization creation request owns setup.
+        run_plan(&pool, through(72)).await?;
+        db.batch_execute(
+            r#"INSERT INTO principals(id,kind) VALUES (17,'user');
+               INSERT INTO organization_onboardings VALUES
+                   (17,'upgrade-receipt-01',sha256('input'::bytea),11,10,12);
+               INSERT INTO organization_audit(organization,actor,action,request_id)
+                   VALUES (11,17,'organization.created',md5('onboard'));
+               INSERT INTO offerings(id,slug,name,visibility,saas_mode,request_id)
+                   VALUES (18,'original','Original','catalog',true,md5('original'));
+               INSERT INTO offering_revisions(offering,revision,schema_version,spec,plan,request_id)
+                   SELECT 18,1,1,spec,plan,md5('initial') FROM offering_revisions WHERE offering=13;
+               INSERT INTO instances(id,organization,project,offering,revision,slug,state,address)
+                   VALUES (19,11,12,18,1,'extra','ready','extra.apps.example.test'),
+                          (20,11,12,18,1,'team','provisioning','team.apps.example.test');
+               INSERT INTO instance_jobs(instance,kind,generation,requested_by,request_id)
+                   VALUES (19,'apply',1,17,md5('extra')),(20,'apply',1,17,md5('onboard'));"#,
+        )
+        .await?;
         run(&pool).await?;
         assert_eq!(
             db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
             before
         );
+        let owner = db
+            .query_one(
+                "SELECT setup_instance FROM organization_onboardings WHERE organization=11",
+                &[],
+            )
+            .await?;
+        assert_eq!(owner.try_get::<_, i64>(0)?, 20);
+        check_offering_edits(&pool).await?;
+        assert_eq!(
+            db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
+            before
+        );
+        Ok(())
+    }
+
+    // Exercise 0073 on the populated upgrade fixture, including an existing
+    // instance whose revision, values and lifecycle must remain unchanged.
+    async fn check_offering_edits(pool: &Pool) -> anyhow::Result<()> {
+        let db = pool.get().await?;
+        db.batch_execute(
+            r#"SET cloud.config_staff_issuer='https://staff.example';
+               SET cloud.config_staff_subject='alice';
+               INSERT INTO saas_plan_versions (pin,specification,artifact)
+                   SELECT repeat('b',64),specification,artifact FROM saas_plan_versions;
+               INSERT INTO offerings (id,slug,name,visibility,request_id)
+                   VALUES (15,'other','Other','catalog',md5('other'));
+               INSERT INTO offering_revisions (offering,revision,schema_version,spec,plan,request_id)
+                   SELECT 15,1,1,spec||'{"tools":[{"id":"database-viewer"}]}'::jsonb,plan,md5('viewer')
+                   FROM offering_revisions WHERE offering=13 AND revision=1;
+               SELECT operator_activate_offering_revision(15,1,md5('viewer'),true);
+               INSERT INTO instances (id,organization,project,offering,revision,slug,state,address)
+                   VALUES (16,11,12,15,1,'pinned','ready','pinned.apps.example.test');
+               INSERT INTO offering_revisions (offering,revision,schema_version,spec,plan,request_id)
+                   SELECT 15,2,1,spec,plan,md5('clean') FROM offering_revisions WHERE offering=13 AND revision=1;
+               SELECT operator_activate_offering_revision(15,2,md5('clean'),true);
+               SELECT operator_activate_offering_revision(13,1,md5('activate'),true);"#,
+        ).await?;
+        let enable =
+            "SELECT operator_edit_offering(13,$1,'New','operator_invite',true,$2,md5('edit'))";
+        let attempt = async |version: i32, keyring: bool| -> anyhow::Result<i32> {
+            Ok(db
+                .query_one(enable, &[&version, &keyring])
+                .await?
+                .try_get(0)?)
+        };
+        assert_eq!(attempt(1, true).await?, -4); // activation invalidated the form
+        assert_eq!(attempt(2, false).await?, -2);
+        assert_eq!(attempt(2, true).await?, -6);
+        db.batch_execute("UPDATE saas_control SET managed=true,active=repeat('b',64)")
+            .await?;
+        assert_eq!(attempt(2, true).await?, -1);
+        db.batch_execute("UPDATE saas_control SET active=repeat('a',64)")
+            .await?;
+        let pinned = db
+            .query_one(
+                "SELECT operator_edit_offering(15,3,NULL,NULL,true,true,md5('blocked'))",
+                &[],
+            )
+            .await?;
+        assert_eq!(pinned.try_get::<_, i32>(0)?, -3);
+        assert_eq!(attempt(2, true).await?, 3);
+        assert_eq!(attempt(2, true).await?, -4);
+        let audit: serde_json::Value = db.query_one(
+            "SELECT changes FROM offering_events WHERE action='edit' AND offering=13 AND revision=1
+             AND staff_issuer='https://staff.example' AND staff_subject='alice' AND request_id=md5('edit')",
+            &[]).await?.try_get(0)?;
+        assert_eq!(
+            audit,
+            serde_json::json!({
+                "name":{"old":"Portal","new":"New"},
+                "visibility":{"old":"catalog","new":"operator_invite"},
+                "saasMode":{"old":false,"new":true}
+            })
+        );
+        let refused = db
+            .query_one(
+                "SELECT operator_edit_offering(13,3,NULL,NULL,false,false,md5('blocked'))",
+                &[],
+            )
+            .await?;
+        assert_eq!(refused.try_get::<_, i32>(0)?, -5);
+        db.batch_execute("UPDATE saas_control SET active=NULL")
+            .await?;
+        let disabled: i32 = db
+            .query_one(
+                "SELECT operator_edit_offering(13,3,NULL,NULL,false,false,md5('disable'))",
+                &[],
+            )
+            .await?
+            .try_get(0)?;
+        assert_eq!(disabled, 4);
+        let row = db
+            .query_one(
+                "SELECT name,visibility,slug,saas_mode FROM offerings WHERE id=13",
+                &[],
+            )
+            .await?;
+        assert_eq!(row.get::<_, String>(0), "New");
+        assert_eq!(row.get::<_, String>(1), "operator_invite");
+        assert_eq!(row.get::<_, String>(2), "portal");
+        assert!(!row.get::<_, bool>(3));
         Ok(())
     }
 

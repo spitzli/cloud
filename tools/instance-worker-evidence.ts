@@ -151,8 +151,11 @@ export async function testInstanceWorker(ctx: Context) {
     { project: a.project, offering: 'pachtify', slug: 'acme-prod', revision: 1, values: { tenant, client_secret: clientSecret } });
   assert.equal(created.status, 201);
   const x = String(asRecord(await created.json()).id);
-  // The mode of an offering never changes (ADR 0010); the evidence switches it past the trigger.
-  sql(`SET session_replication_role=replica; UPDATE offerings SET saas_mode=true WHERE id=${offering}`);
+  // Switch the existing offering through the same gate as the operator API.
+  assert.equal(sql(`UPDATE saas_control SET managed=true,active='${pin}';
+    SET cloud.config_staff_issuer='https://staff.example.invalid';
+    SET cloud.config_staff_subject='staff-subject';
+    SELECT operator_edit_offering(${offering},1,NULL,NULL,true,true,'${rid(2)}')`), '2');
   const b = await onboard('worker-owner-b', 'beta');
   const saas = sql(`SELECT id FROM instances WHERE organization=${b.org}`);
   const saasJob = sql(`SELECT id FROM instance_jobs WHERE instance=${saas}`);

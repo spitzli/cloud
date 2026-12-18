@@ -250,9 +250,11 @@ records the invitation. Nothing exists in Core yet besides that record.
    active SaaS-mode offering this creates the one instance of the
    organization under the invited slug; without one, the legacy installation
    job. Without an active SaaS plan Core answers 503 (`saasPlan`), orders
-   nothing and the invitation stays joined. A usable instance of the SaaS
-   offering counts as the setup, also on a repeated start; a deleted one does
-   not, and one that is still deleting answers 409 (`instanceDeleting`). The
+   nothing and the invitation stays joined. A replay uses the recorded instance ID
+   even after a SaaS switch. Only an instance of the current SaaS offering
+   in this organization with the invited slug can replace a deleted owner
+   or satisfy a first start. Core records its ID and reports its state.
+   Deletion in progress answers 409 (`instanceDeleting`). The
    instance always uses the invited slug: if that slug became unavailable,
    Core answers 409 (`slug`) and never falls back to an `i<id>` slug. An
    active plan whose offering does not fit answers 409 (`saasPlanMismatch`).
@@ -501,7 +503,35 @@ Instance reads include the effective seconds and, once scheduled, the
 request ID even after cancellation. Older jobs retain their existing deadline
 and omit `deleteGraceSeconds` when no duration was recorded.
 
-Creating an offering, adding a revision and activating one need a named staff
+Use **Angebot bearbeiten** in the list to change the name, visibility or
+SaaS mode. Send `PATCH /v1/operator/offerings/{offering}` with the listing's
+`version` as `expectedVersion` and at least one of `name`, `visibility` and
+`saasMode`. The slug stays fixed. Each edit and activation advances the version.
+An edit records old and new values for changed fields in `offering_events.changes`
+alongside the staff issuer, subject and request ID. Existing instances keep
+their revisions and values. To switch SaaS offerings, activate a compatible
+revision on the destination and PATCH that offering with `saasMode: true`.
+Core validates the destination, turns off the previous offering and enables
+the new one in one transaction. Both versions advance and both audit rows
+share the response's `X-Request-Id`. Concurrent switches serialize with
+onboarding. Reload the list after a switch.
+
+To stop without a replacement, first GET `/v1/operator/saas`, then PUT
+`{"action":"disable"}` to that endpoint with its ETag in `If-Match`. This
+also disables file fallback on unmanaged installations. Then PATCH the
+offering with `saasMode: false`. Reactivating a plan without an active SaaS
+offering deliberately resumes legacy installations for new onboardings.
+
+| HTTP 409 code | Resolution |
+| --- | --- |
+| `offeringVersion` | Reload and review concurrent changes. |
+| `saasPlanActive` | Deactivate the plan first or enable a replacement directly. |
+| `saasPlan` | Activate a managed SaaS plan. |
+| `saasPlanMismatch` | Activate a revision pinned to that plan. |
+| `instanceSecrets` | Configure `instance_secrets` in config-serve. |
+| `saasViewer` | Choose an offering with no database viewer in any revision, including drafts and older revisions. |
+
+Creating or editing an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
 but gets 403 for these changes and for reveals, so every approval records the
 staff issuer and subject; every activation also writes an `offering_events`
@@ -606,6 +636,24 @@ to the job, attempt, staff issuer and subject.
 Both direct instance creation and new SaaS instance onboarding return 400
 with field `reservedSlugPrefix` for a matching slug.
 
+### Deployment checklist for migration 0073
+
+Apply migration 0073 and grant the config-service role access before enabling
+editing in the panel. A missing grant returns 503 to named staff.
+
+```sql
+GRANT EXECUTE ON FUNCTION public.operator_edit_offering(bigint,integer,text,text,boolean,boolean,text)
+  TO your_config_service_role;
+```
+
+Existing grants survive the same-signature replacements of
+`operator_list_offerings`, `operator_create_offering`,
+`operator_activate_offering_revision`, `start_customer_setup`,
+`provision_saas_onboarding` and `onboarding_saas_state`. Keep
+`check_saas_revision(bigint,integer,boolean)` private. Verify the backfilled
+`organization_onboardings.setup_instance` for started invitations before
+switching offerings. Legacy installations have no instance owner.
+
 ### Database grants
 
 Grant the config database role the operator catalog and views:
@@ -613,6 +661,7 @@ Grant the config database role the operator catalog and views:
 ```sql
 GRANT EXECUTE ON FUNCTION
   operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
+  operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
   operator_add_offering_revision(bigint,jsonb,text),
   operator_activate_offering_revision(bigint,integer,text,boolean),
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),

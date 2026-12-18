@@ -453,6 +453,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const started = await page('/account/customer-setup/start', 'POST');
   assert.equal(started.status, 303);
   assert.equal(started.headers.get('location'), `/account/organizations/${org}/instances`);
+  const setupOffering = sql(`SELECT offering FROM instances WHERE organization=${org}`);
   const replayed = await api('/v1/account/customer-setup/start', customer, 'POST');
   assert.equal(replayed.status, 200);
   assert.deepEqual(asRecord(await replayed.json()), { name: 'Kappa GmbH', slug: 'kappa', state: 'started', role: 'owner',
@@ -482,6 +483,44 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT operation||':'||outcome||':'||staff_subject FROM identity_organization_link_audit WHERE organization=${org}`),
     `link:applied:invited-${key}`);
   assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${pendingKey}'`), 'pending');
+
+  async function testSetupOwnerReplacement() {
+    const switchMode = (id: string, saasMode: boolean) => operator(`/offerings/${id}`, 'PATCH', {
+      expectedVersion: Number(sql(`SELECT version FROM offerings WHERE id=${id}`)), saasMode,
+    });
+    const created = await operator('/offerings', 'POST', { slug: 'replacement', name: 'Replacement', visibility: 'catalog' });
+    assert.equal(created.status, 201);
+    const replacement = String(asRecord(await created.json()).id);
+    const spec = JSON.parse(sql(`SELECT spec FROM offering_revisions WHERE offering=${setupOffering} AND revision=1`)) as object;
+    assert.equal((await operator(`/offerings/${replacement}/revisions`, 'POST', { spec })).status, 201);
+    assert.equal((await operator(`/offerings/${replacement}/revisions/1/activate`, 'POST', {})).status, 200);
+    const owner = () => sql(`SELECT setup_instance FROM organization_onboardings WHERE organization=${org}`);
+    const original = owner();
+    assert.equal(original, sql(`SELECT id FROM instances WHERE slug='kappa'`));
+    // Simulate a historical tombstone with the invited slug available. Normal
+    // deletion retains it and is tested separately below.
+    sql(`UPDATE instances SET state='deleted',slug='kappa-retired' WHERE id=${original};
+      INSERT INTO instances(id,organization,project,offering,revision,slug,state,address)
+      SELECT next_cloud_id(),organization,project,${replacement},1,'kappa','ready',address
+      FROM instances WHERE id=${original}`);
+    const live = sql("SELECT id FROM instances WHERE slug='kappa'");
+    assert.equal((await switchMode(replacement, true)).status, 200);
+    const replay = async () => {
+      const response = await api('/v1/account/customer-setup/start', customer, 'POST');
+      assert.equal(response.status, 200);
+      assert.equal(asRecord(await response.json()).provisioning, 'ready');
+      assert.equal(owner(), live);
+      assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${org}`), '0');
+    };
+    await replay();
+    sql('UPDATE saas_control SET active=NULL');
+    assert.equal((await switchMode(replacement, false)).status, 200);
+    sql(`UPDATE saas_control SET active='${control[1]}'`);
+    await replay();
+    assert.equal((await switchMode(setupOffering, true)).status, 200);
+    await replay();
+  }
+  await testSetupOwnerReplacement();
 
   // Concurrent joins and starts: one organization, link, instance, job and event each.
   const piKey = hex();
@@ -595,8 +634,18 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(phiPage.status, 409);
   assert.match(await phiPage.text(), /reservierte Adresse dieser Einladung ist nicht mehr frei/);
   sql(`DELETE FROM instance_reserved_slugs WHERE slug='phi-ag'`);
-  assert.equal((await api('/v1/account/customer-setup/start', phi, 'POST')).status, 200);
-  assert.equal(sql(`SELECT string_agg(slug,',') FROM instances WHERE organization=${phiOrg}`), 'phi-ag');
+  async function testUnrelatedInstanceDoesNotSatisfySetup() {
+    const project = sql(`SELECT project FROM organization_onboardings WHERE organization=${phiOrg}`);
+    assert.equal((await ctx.createInstance(phiOrg, phi, project, 'phi-private')).status, 201);
+    sql(`UPDATE instances SET state='ready' WHERE organization=${phiOrg}`);
+    const response = await api('/v1/account/customer-setup/start', phi, 'POST');
+    assert.equal(response.status, 200);
+    assert.equal(asRecord(await response.json()).provisioning, 'provisioning');
+    assert.equal(sql(`SELECT x.slug FROM instances x JOIN organization_onboardings r ON r.setup_instance=x.id
+      WHERE r.organization=${phiOrg}`), 'phi-ag');
+    assert.equal(sql(`SELECT count(*) FROM instances WHERE organization=${phiOrg}`), '2');
+  }
+  await testUnrelatedInstanceDoesNotSatisfySetup();
   // A started replay checks the instance: deleting blocks, a deleted one is no setup.
   sql(`UPDATE instances SET state='deleting', delete_after=clock_timestamp() WHERE organization=${phiOrg}`);
   assert.equal(await startField(409), 'instanceDeleting');

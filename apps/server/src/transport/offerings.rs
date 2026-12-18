@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,7 +17,8 @@ use crate::{
     identity::IdentityBinding,
     instances::{DeleteGrace, Keyring},
     storage::instances::{
-        Activation, NewOffering, OperatorReveal, OperatorSecretReveal, OperatorViewer, ResumeDelete,
+        Activation, EditOutcome, NewOffering, OfferingEdit, OperatorReveal, OperatorSecretReveal,
+        OperatorViewer, ResumeDelete,
     },
     transport::viewer,
 };
@@ -28,6 +29,7 @@ type ViewerSettings = Option<Arc<viewer::Settings>>;
 pub(super) fn router() -> Router<Admin> {
     Router::new()
         .route("/v1/operator/offerings", get(list).post(create))
+        .route("/v1/operator/offerings/{offering}", patch(edit))
         .route(
             "/v1/operator/offerings/{offering}/revisions",
             post(add_revision),
@@ -107,7 +109,13 @@ async fn named_staff<'a>(
     admin: &'a Admin,
     headers: &HeaderMap,
 ) -> Result<IdentityBinding<'a>, Response> {
-    match authorize(admin, headers).await {
+    require_staff(authorize(admin, headers).await)
+}
+
+fn require_staff(
+    auth: Result<Option<IdentityBinding<'_>>, StatusCode>,
+) -> Result<IdentityBinding<'_>, Response> {
+    match auth {
         Ok(Some(staff)) => Ok(staff),
         Ok(None) => Err(reply(StatusCode::FORBIDDEN, "staff identity required")),
         Err(status) => Err(reply(status, "operator authentication rejected")),
@@ -269,6 +277,107 @@ async fn resume(
     }
 }
 
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 100 && !name.chars().any(char::is_control)
+}
+
+fn valid_visibility(value: &str) -> bool {
+    matches!(value, "operator_invite" | "catalog")
+}
+
+// Omission leaves a field unchanged. Explicit null is not a valid new value.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Edit {
+    expected_version: i32,
+    #[serde(default, deserialize_with = "present")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    visibility: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    saas_mode: Option<bool>,
+}
+
+async fn edit(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Extension(keyring): Extension<Option<Arc<Keyring>>>,
+    Path(offering): Path<String>,
+    Json(body): Json<Edit>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(offering) = wire::id::parse(&offering) else {
+        return reply(StatusCode::NOT_FOUND, "unknown offering");
+    };
+    let edit = OfferingEdit {
+        expected_version: body.expected_version,
+        name: body.name.as_deref().map(str::trim),
+        visibility: body.visibility.as_deref(),
+        saas_mode: body.saas_mode,
+    };
+    if edit.expected_version < 1
+        || (edit.name.is_none() && edit.visibility.is_none() && edit.saas_mode.is_none())
+        || edit.name.is_some_and(|name| !valid_name(name))
+        || edit
+            .visibility
+            .is_some_and(|value| !valid_visibility(value))
+    {
+        return reply(StatusCode::BAD_REQUEST, "invalid offering edit");
+    }
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    let (code, error) = match admin
+        .settings
+        .edit_offering(offering, &edit, staff, keyring.is_some(), &request_id)
+        .await
+    {
+        Ok(EditOutcome::Updated(version)) => {
+            return written(
+                StatusCode::OK,
+                request_id,
+                json!({"id":offering.to_string(), "version":version}),
+            );
+        }
+        Ok(EditOutcome::Unknown) => return reply(StatusCode::NOT_FOUND, "unknown offering"),
+        Ok(EditOutcome::Stale) => ("offeringVersion", "reload the offering before editing"),
+        Ok(EditOutcome::PlanActive) => (
+            "saasPlanActive",
+            "deactivate the SaaS plan first or enable a replacement offering",
+        ),
+        Ok(EditOutcome::PlanMissing) => ("saasPlan", "activate a SaaS plan first"),
+        Ok(EditOutcome::PlanMismatch) => (
+            "saasPlanMismatch",
+            "activate a revision that pins the active SaaS plan",
+        ),
+        Ok(EditOutcome::KeyringMissing) => (
+            "instanceSecrets",
+            "configure instance_secrets in the config service",
+        ),
+        Ok(EditOutcome::SaasViewer) => {
+            ("saasViewer", "a revision includes the database-viewer tool")
+        }
+        Err(error) => {
+            tracing::error!(offering, request_id, %error, "offering edit failed");
+            return unavailable();
+        }
+    };
+    written(
+        StatusCode::CONFLICT,
+        request_id,
+        json!({"code":code,"error":error}),
+    )
+}
+
 async fn create(
     State(admin): State<Admin>,
     headers: HeaderMap,
@@ -286,12 +395,7 @@ async fn create(
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     let name = body.name.trim();
-    if !slug_ok
-        || name.is_empty()
-        || name.chars().count() > 100
-        || name.chars().any(char::is_control)
-        || !matches!(body.visibility.as_str(), "operator_invite" | "catalog")
-    {
+    if !slug_ok || !valid_name(name) || !valid_visibility(&body.visibility) {
         return reply(StatusCode::BAD_REQUEST, "invalid offering");
     }
     let Ok(request_id) = super::accounts::request_id() else {
@@ -738,6 +842,28 @@ async fn viewer_ticket(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_credential_cannot_edit() {
+        assert!(
+            matches!(require_staff(Ok(None)), Err(response) if response.status()==StatusCode::FORBIDDEN)
+        );
+    }
+
+    #[test]
+    fn edit_requires_version_and_rejects_slug_and_nulls() {
+        for invalid in [
+            json!({"name":"New"}),
+            json!({"expectedVersion":1,"slug":"new"}),
+            json!({"expectedVersion":1,"saasMode":null}),
+        ] {
+            assert!(serde_json::from_value::<Edit>(invalid).is_err());
+        }
+        let edit: Edit =
+            serde_json::from_value(json!({"expectedVersion":1,"saasMode":false})).unwrap();
+        assert_eq!(edit.saas_mode, Some(false));
+        assert!(edit.name.is_none() && edit.visibility.is_none());
+    }
 
     #[test]
     fn only_a_definitive_403_records_missing_mfa() {
