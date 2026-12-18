@@ -24,8 +24,9 @@ DECLARE
     port_number integer := parts[3]::integer;
 BEGIN
     IF parts IS NULL OR octet_length($1)>2048 OR right($1,1)='/'
-       OR $1 COLLATE "C" ~ '[^!-~]|[?#"<>\\`{}]'
-       OR hostname ~ '(^|\.)xn--(\.|$)'
+       OR $1 COLLATE "C" ~ '[^!-~]|[?#"<>^\\`{}]'
+       -- A single Punycode digit is incomplete or decodes to a control.
+       OR hostname ~ '(^|\.)xn--[^.]?(\.|$)'
        OR parts[4] ~* '/(\.|%2e){1,2}(/|$)'
        OR port_number>65535 OR port_number=(CASE parts[1] WHEN 'https' THEN 443 ELSE 80 END)
        OR (parts[1]='http' AND hostname NOT IN ('127.0.0.1','[::1]')) THEN
@@ -785,7 +786,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
     PERFORM public.lock_customer_organization(NEW.issuer,NEW.external_id);
     IF EXISTS (SELECT 1 FROM public.customer_invitations c
-        WHERE c.issuer=NEW.issuer AND c.external_id=NEW.external_id
+        WHERE c.issuer=NEW.issuer AND NEW.external_id IN (c.external_id,c.conflict_external_id)
           -- A provider lookup may have paused across the entire removal.
           -- The committed audit survives lease expiry and late invite results.
           AND ((c.state IN ('revoked','expired') AND c.provider_cleanup)

@@ -1027,12 +1027,13 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // A committed lease excludes both another remover and a link writer.
   // Expiry permits takeover but a delayed first result cannot release it.
-  const linkOrg = () => {
+  const linkSql = (external: string) => {
     const request = hex();
-    return sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','https://id.example',
-      'link','org','${hex()}','${request}','staff','tester');
-      SELECT finish_identity_organization_binding(${other.org},'${request}','applied','org','Test')`);
+    return `SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','https://id.example',
+      'link','${external}','${hex()}','${request}','staff','tester');
+      SELECT finish_identity_organization_binding(${other.org},'${request}','applied','${external}','Test')`;
   };
+  const linkOrg = () => sql(linkSql('org'));
   const unlinkOrg = () => sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const old = hex(), fresh = hex();
   // The original invitation outlives its lease. A retry resolves the same invitee.
@@ -1045,14 +1046,33 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`${begin(original)};
     UPDATE customer_invitations SET inviting_since=now()-interval '3 minutes' ${target};
     ${begin(retry)}; ${finish(retry)}`), 'pending\npending\ninvited');
+  // A reused subject leaves only the conflicting organization ID for cleanup.
+  const duplicate = hex();
+  assert.equal(beginRace(duplicate, 'duplicate-owner', 'https://id.example'), 'pending');
+  assert.equal(sql(finishRace(duplicate, 'other-org', 'owner')), 'conflict');
+  const duplicateId = idOf(duplicate);
+  for (const state of ['revoked', 'expired']) {
+    const close = state === 'revoked'
+      ? `SELECT status FROM operator_revoke_customer_invitation(${duplicateId},'${hex()}','staff','tester',
+        'fixture-identity','https://id.example',false)`
+      : `UPDATE customer_invitations SET expires_at=now() WHERE id=${duplicateId};
+        SELECT expire_customer_invitations('${hex()}',${duplicateId})`;
+    assert.equal(sql(`BEGIN; ${close};
+      SELECT state,provider_cleanup,external_id,conflict_external_id FROM customer_invitations WHERE id=${duplicateId};
+      ${linkSql('other-org')};
+      DELETE FROM identity_organization_links WHERE organization=${other.org};
+      UPDATE customer_invitations SET provider_cleanup=false,next_cleanup_at=NULL,provider_removed_at=now() WHERE id=${duplicateId};
+      ${linkSql('other-org')}; ROLLBACK`),
+    `${state === 'revoked' ? 'revoked' : '1'}\n${state}|t||other-org\npending\nconflict\npending\nconflict`);
+  }
   assert.equal(linkOrg(), 'pending\napplied');
   const mixedKey = hex();
   assert.equal(beginRace(mixedKey, 'mixed-link', 'https://id.example'), 'pending');
-  assert.equal(sql(`${finishRace(mixedKey, 'org', mixedKey)};
+  assert.equal(sql(`BEGIN; ${finishRace(mixedKey, 'org', mixedKey)};
     SELECT blocker FROM operator_revoke_customer_invitation(${idOf(mixedKey)},'${hex()}','staff','tester',
       'fixture-identity','https://id.example',true);
     SELECT count(*) FROM operator_claim_customer_cleanup(${idOf(mixedKey)},'${hex()}','fixture-identity',
-      'https://id.example','staff','tester')`), 'conflict\nlinked_elsewhere\n0');
+      'https://id.example','staff','tester'); ROLLBACK`), 'conflict\nlinked_elsewhere\n0');
   assert.equal(sql(`SELECT issuer FROM identity_organization_links WHERE organization=${other.org}`), 'https://id.example');
   assert.equal(sql(`SELECT status FROM operator_revoke_customer_invitation(${idOf(testKey)},'${hex()}',
     'staff','tester','test','https://id.example',false)`), 'revoked');
