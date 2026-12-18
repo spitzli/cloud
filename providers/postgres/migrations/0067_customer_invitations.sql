@@ -7,8 +7,7 @@
 -- binds the Core organization to the provider organization. The SaaS instance is
 -- ordered only when the customer starts the setup. The verified token's issuer
 -- and subject (cloud.issuer, cloud.subject) select the invitation, never a body.
--- Invitations and organization links store the issuer without trailing
--- slashes. Normalize token issuers only for binding comparisons.
+-- Invitations and organization links store the canonical binding key. Normalize token issuers only for binding comparisons.
 -- Unicode White_Space, matching Rust str::trim and the panel's Unicode property.
 CREATE FUNCTION customer_trim(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -19,9 +18,31 @@ $$;
 -- Existing aliases that collide must fail migration rather than pick an owner.
 CREATE FUNCTION customer_issuer(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT rtrim($1,'/');
+    -- Fold ASCII scheme and authority only. Preserve path bytes and case.
+    WITH parts AS (
+        SELECT regexp_match(rtrim($1,'/'), '^([^/]+://[^/]+)(/.*)?$') AS m
+    ), authority AS (
+        SELECT regexp_replace(lower(m[1] COLLATE "C"), ':0+([0-9]+)$', ':\1') AS origin, m[2] AS path FROM parts
+    )
+    SELECT CASE WHEN origin LIKE 'https://%' THEN regexp_replace(origin, ':443$', '')
+                WHEN origin LIKE 'http://%' THEN regexp_replace(origin, ':80$', '')
+                ELSE coalesce(origin,rtrim($1,'/')) END || coalesce(path,'') FROM authority;
 $$;
 
+LOCK TABLE identity_organization_links IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.identity_organization_links WHERE external_id IS NOT NULL
+               GROUP BY public.customer_issuer(issuer),external_id HAVING count(*)>1) THEN
+        RAISE EXCEPTION 'Canonical issuer collision in identity_organization_links'
+            USING HINT='Verify ownership and detach duplicate links for the same issuer and external_id before retrying migration 0067.';
+    END IF;
+END $$;
+
+-- Keep exact token issuers in identities. Only the binding lookup uses this index.
+CREATE INDEX identities_customer_binding ON identities (public.customer_issuer(issuer),subject);
+UPDATE identity_organization_link_audit SET issuer=public.customer_issuer(issuer)
+    WHERE issuer<>public.customer_issuer(issuer);
 UPDATE identity_organization_links SET issuer=public.customer_issuer(issuer)
     WHERE issuer<>public.customer_issuer(issuer);
 
@@ -31,6 +52,8 @@ BEGIN
     NEW.issuer := public.customer_issuer(NEW.issuer);
     RETURN NEW;
 END $$;
+CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON identity_organization_link_audit
+    FOR EACH ROW EXECUTE FUNCTION normalize_organization_issuer();
 CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON identity_organization_links
     FOR EACH ROW EXECUTE FUNCTION normalize_organization_issuer();
 
@@ -168,8 +191,13 @@ CREATE TABLE identity_account_audit (
     outcome text NOT NULL CHECK (outcome IN ('requested','applied','failed')),
     external_id text,
     started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    finished_at timestamptz
+    finished_at timestamptz,
+    removal_until timestamptz
 );
+CREATE INDEX raw_invitation_target ON identity_account_audit (issuer,provider_instance,provisioning_key)
+    WHERE operation='invite' AND outcome='applied';
+CREATE INDEX raw_removal_leases ON identity_account_audit (issuer,external_id,removal_until)
+    WHERE removal_until IS NOT NULL;
 ALTER TABLE customer_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_invitation_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE identity_account_audit ENABLE ROW LEVEL SECURITY;
@@ -186,6 +214,228 @@ ALTER TABLE identity_organization_links
     DROP CONSTRAINT identity_organization_links_provisioning_name_check,
     ADD CONSTRAINT identity_organization_links_provisioning_name_check
         CHECK (char_length(provisioning_name) BETWEEN 1 AND 200);
+
+-- Reinstall the 0040 and 0059 entry points with normalized arguments.
+-- CREATE OR REPLACE keeps installation-specific operator grants on the
+-- original functions. Staff issuer and subject remain exact audit evidence.
+CREATE OR REPLACE FUNCTION begin_identity_organization_binding(
+    org_id bigint, expected bigint, instance_name text, canonical_issuer text, requested_operation text,
+    desired_id text, new_key text, correlation text, actor_issuer text, actor_subject text
+) RETURNS TABLE (status text, provisioning_key text, proposed_name text, operation text, target_id text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    org_name text;
+    link public.identity_organization_links%ROWTYPE;
+    next_operation text := $5;
+    next_target text := $6;
+    stable_name text;
+BEGIN
+    canonical_issuer := public.customer_issuer($4);
+    SELECT o.name INTO org_name FROM public.cloud_organizations o
+        WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'missing'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    SELECT l.* INTO link FROM public.identity_organization_links l WHERE l.organization=$1;
+    IF coalesce(link.revision,0)<>$2 THEN
+        RETURN QUERY SELECT 'stale'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    IF link.state IN ('pending','unknown','linked')
+       AND (link.provider_instance<>$3 OR link.issuer<>$4) THEN
+        RETURN QUERY SELECT 'conflict'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    IF link.state='linked' OR (link.state='pending' AND link.started_at>clock_timestamp()-interval '2 minutes') THEN
+        RETURN QUERY SELECT 'conflict'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    IF $5='reconcile' THEN
+        IF link.state IS NULL OR link.state NOT IN ('pending','unknown') THEN
+            RETURN QUERY SELECT 'conflict'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+            RETURN;
+        END IF;
+        next_operation := link.operation;
+        next_target := link.target_id;
+        UPDATE public.identity_organization_link_audit a SET outcome='unknown',finished_at=clock_timestamp()
+            WHERE a.request_id=link.request_id AND a.outcome='pending';
+    ELSIF $5 NOT IN ('link','provision') OR link.state IN ('pending','unknown') THEN
+        RETURN QUERY SELECT 'conflict'::text,NULL::text,NULL::text,NULL::text,NULL::text;
+        RETURN;
+    END IF;
+    stable_name := link.provisioning_name;
+    IF next_operation='provision' THEN
+        stable_name := coalesce(stable_name,org_name);
+    END IF;
+    INSERT INTO public.identity_organization_links
+        (organization,provider_instance,issuer,revision,provisioning_key,provisioning_name,state,operation,target_id,request_id)
+        VALUES ($1,$3,$4,1,$7,stable_name,'pending',next_operation,next_target,$8)
+        ON CONFLICT(organization) DO UPDATE SET
+          provider_instance=$3,issuer=$4,revision=link.revision+1,provisioning_name=stable_name,
+          state='pending',operation=next_operation,target_id=next_target,request_id=$8,started_at=clock_timestamp();
+    INSERT INTO public.identity_organization_link_audit
+        (request_id,organization,provider_instance,issuer,staff_issuer,staff_subject,operation,outcome,target_id)
+        VALUES ($8,$1,$3,$4,$9,$10,$5,'pending',next_target);
+    RETURN QUERY SELECT 'pending'::text,coalesce(link.provisioning_key,$7),stable_name,next_operation,next_target;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION detach_identity_organization_binding(
+    org_id bigint, expected bigint, instance_name text, canonical_issuer text,
+    correlation text, actor_issuer text, actor_subject text
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE link public.identity_organization_links%ROWTYPE;
+BEGIN
+    canonical_issuer := public.customer_issuer($4);
+    PERFORM 1 FROM public.cloud_organizations o WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE;
+    IF NOT FOUND THEN RETURN 'missing'; END IF;
+    SELECT l.* INTO link FROM public.identity_organization_links l WHERE l.organization=$1;
+    IF coalesce(link.revision,0)<>$2 THEN RETURN 'stale'; END IF;
+    IF link.state IS NULL OR link.state='detached' THEN RETURN 'detached'; END IF;
+    IF link.state<>'linked' OR link.provider_instance<>$3 OR link.issuer<>$4 THEN RETURN 'conflict'; END IF;
+    UPDATE public.identity_organization_links l
+        SET state='detached',external_id=NULL,external_name=NULL,revision=l.revision+1,request_id=$5
+        WHERE l.organization=$1;
+    INSERT INTO public.identity_organization_link_audit
+        (request_id,organization,provider_instance,issuer,staff_issuer,staff_subject,operation,outcome,external_id,finished_at)
+        VALUES ($5,$1,$3,$4,$6,$7,'detach','applied',link.external_id,clock_timestamp());
+    RETURN 'detached';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION operator_archive_onboarded_organization(
+    org_id bigint, correlation text, actor_issuer text, actor_subject text,
+    instance_name text, canonical_issuer text, expected_external text
+) RETURNS TABLE (status text, external_id text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    archived timestamptz;
+    link public.identity_organization_links%ROWTYPE;
+    workspaces bigint[];
+    owned_projects bigint[];
+    previous text;
+    memberships integer := 0;
+    invitations integer := 0;
+    bindings integer := 0;
+    credentials integer := 0;
+    n integer;
+    now_at timestamptz;
+BEGIN
+    canonical_issuer := public.customer_issuer($6);
+    IF current_setting('transaction_isolation')<>'read committed' THEN
+        RAISE EXCEPTION 'Organization archive requires read committed isolation';
+    END IF;
+    SELECT o.archived_at INTO archived FROM public.cloud_organizations o
+        WHERE o.id=$1 AND EXISTS (SELECT 1 FROM public.organization_onboardings r WHERE r.organization=o.id)
+        FOR UPDATE OF o;
+    IF NOT FOUND THEN RETURN QUERY SELECT 'missing'::text,NULL::text; RETURN; END IF;
+    SELECT array_agg(w.workspace ORDER BY w.workspace) INTO workspaces
+        FROM public.workspace_ownership w WHERE w.organization=$1;
+    workspaces := coalesce(workspaces,'{}');
+    PERFORM 1 FROM public.organizations w WHERE w.id=ANY(workspaces) ORDER BY w.id FOR UPDATE;
+    SELECT array_agg(p.id ORDER BY p.id) INTO owned_projects FROM public.projects p WHERE p.organization=ANY(workspaces);
+    owned_projects := coalesce(owned_projects,'{}');
+    now_at := clock_timestamp();
+
+    SELECT l.* INTO link FROM public.identity_organization_links l WHERE l.organization=$1 FOR UPDATE;
+    IF link.state IN ('pending','unknown') THEN RETURN QUERY SELECT 'busy'::text,NULL::text; RETURN; END IF;
+    IF link.state='linked' THEN
+        IF link.provider_instance<>$5 OR link.issuer<>$6 THEN
+            RETURN QUERY SELECT 'conflict'::text,NULL::text; RETURN;
+        END IF;
+        IF $7 IS DISTINCT FROM link.external_id THEN RETURN QUERY SELECT 'mismatch'::text,NULL::text; RETURN; END IF;
+    ELSIF archived IS NOT NULL THEN
+        SELECT a.external_organization INTO previous FROM public.operator_organization_audit a
+            WHERE a.organization=$1 ORDER BY a.id LIMIT 1;
+        IF $7 IS DISTINCT FROM previous THEN RETURN QUERY SELECT 'mismatch'::text,NULL::text; RETURN; END IF;
+    ELSIF $7 IS NOT NULL THEN
+        RETURN QUERY SELECT 'mismatch'::text,NULL::text; RETURN;
+    END IF;
+
+    -- Same lock order as policy edits: organization, workspaces, projects.
+    PERFORM pg_advisory_xact_lock(public.iam_policy_lock_key('organizations',$1));
+    PERFORM pg_advisory_xact_lock(public.iam_policy_lock_key('workspaces',w)) FROM unnest(workspaces) w ORDER BY w;
+    PERFORM pg_advisory_xact_lock(public.iam_policy_lock_key('projects',p)) FROM unnest(owned_projects) p ORDER BY p;
+
+    IF link.state='linked' THEN
+        UPDATE public.identity_organization_links l
+            SET state='detached',external_id=NULL,external_name=NULL,revision=l.revision+1,request_id=$2
+            WHERE l.organization=$1;
+        INSERT INTO public.identity_organization_link_audit
+            (request_id,organization,provider_instance,issuer,staff_issuer,staff_subject,operation,outcome,external_id,finished_at)
+            VALUES ($2,$1,link.provider_instance,link.issuer,$3,$4,'detach','applied',link.external_id,now_at);
+        previous := link.external_id;
+    END IF;
+
+    -- Membership removal triggers clear member IAM bindings, groups,
+    -- delegations, impersonation and customer-managed project roles.
+    DELETE FROM public.organization_memberships m WHERE m.organization=$1;
+    GET DIAGNOSTICS n = ROW_COUNT; memberships := memberships+n;
+    UPDATE public.workspace_memberships m SET revoked_at=now_at
+        WHERE m.workspace=ANY(workspaces) AND m.revoked_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; memberships := memberships+n;
+    DELETE FROM public.members m USING public.teams t WHERE m.team=t.id AND t.organization=ANY(workspaces);
+    GET DIAGNOSTICS n = ROW_COUNT; memberships := memberships+n;
+
+    UPDATE public.workspace_invitations i SET revoked_at=now_at
+        WHERE i.workspace=ANY(workspaces) AND i.revoked_at IS NULL AND i.accepted_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; invitations := invitations+n;
+    UPDATE public.organization_invitations i SET closed_at=now_at WHERE i.organization=$1 AND i.closed_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; invitations := invitations+n;
+
+    WITH removed AS (
+        DELETE FROM public.iam_bindings b WHERE b.effect='allow' AND (
+            (b.scope='organizations' AND b.resource=$1)
+            OR (b.scope='workspaces' AND b.resource=ANY(workspaces))
+            OR (b.scope='projects' AND b.resource=ANY(owned_projects)))
+        RETURNING b.scope,b.resource
+    ), bumped AS (
+        UPDATE public.iam_policies q SET revision=q.revision+1
+        WHERE q.effect='allow' AND (q.scope,q.resource) IN (SELECT r.scope,r.resource FROM removed r)
+    )
+    SELECT count(*) INTO n FROM removed;
+    bindings := bindings+n;
+    DELETE FROM public.project_roles r WHERE r.project=ANY(owned_projects);
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+    DELETE FROM public.build_webhook_actors a WHERE a.project=ANY(owned_projects);
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+    DELETE FROM public.workload_log_grants g WHERE g.project=ANY(owned_projects);
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+    DELETE FROM public.build_log_grants g WHERE g.project=ANY(owned_projects);
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+    DELETE FROM public.project_action_grants g WHERE g.project=ANY(owned_projects);
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+    UPDATE public.mcp_delegation_permissions d SET revoked_at=now_at
+        WHERE d.project=ANY(owned_projects) AND d.revoked_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; bindings := bindings+n;
+
+    DELETE FROM public.workload_identity_tokens t WHERE t.workspace=ANY(workspaces);
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    DELETE FROM public.iam_service_account_tokens t WHERE t.workspace=ANY(workspaces);
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    UPDATE public.iam_service_account_impersonators i SET enabled=false,revision=i.revision+1
+        WHERE i.workspace=ANY(workspaces) AND i.enabled;
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    UPDATE public.workload_identity_grants g SET disabled_at=now_at WHERE g.workspace=ANY(workspaces) AND g.disabled_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    UPDATE public.workload_identity_bindings b SET disabled_at=now_at WHERE b.workspace=ANY(workspaces) AND b.disabled_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    UPDATE public.workload_identity_providers p SET disabled_at=now_at WHERE p.workspace=ANY(workspaces) AND p.disabled_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+    UPDATE public.workload_service_accounts s SET disabled_at=now_at WHERE s.workspace=ANY(workspaces) AND s.disabled_at IS NULL;
+    GET DIAGNOSTICS n = ROW_COUNT; credentials := credentials+n;
+
+    IF archived IS NULL OR memberships+invitations+bindings+credentials>0 OR link.state='linked' THEN
+        UPDATE public.cloud_organizations SET archived_at=coalesce(archived_at,now_at) WHERE id=$1;
+        INSERT INTO public.operator_organization_audit
+            (organization,staff_issuer,staff_subject,action,request_id,external_organization,
+             revoked_memberships,closed_invitations,removed_bindings,revoked_credentials,at)
+            VALUES ($1,$3,$4,'organization.archived',$2,previous,memberships,invitations,bindings,credentials,now_at);
+    END IF;
+    RETURN QUERY SELECT 'archived'::text,previous;
+END;
+$$;
 
 -- 0046 plus `managed`: provision (and its reconcile) of an invitation link.
 CREATE OR REPLACE FUNCTION begin_scoped_identity_organization_binding(
@@ -547,7 +797,9 @@ BEGIN
     PERFORM public.lock_customer_organization(NEW.issuer,NEW.external_id);
     IF EXISTS (SELECT 1 FROM public.customer_invitations c
         WHERE c.issuer=NEW.issuer AND c.external_id=NEW.external_id
-          AND c.removing_since>clock_timestamp()-interval '2 minutes') THEN
+          AND c.removing_since>clock_timestamp()-interval '2 minutes')
+       OR EXISTS (SELECT 1 FROM public.identity_account_audit a
+          WHERE a.issuer=NEW.issuer AND a.external_id=NEW.external_id AND a.removal_until>clock_timestamp()) THEN
         RAISE unique_violation USING MESSAGE='customer organization removal in progress';
     END IF;
     RETURN NEW;
@@ -590,6 +842,8 @@ BEGIN
        (inv.external_id IS NOT NULL AND (inv.external_id,inv.subject) IS DISTINCT FROM ($2,$3))
        OR EXISTS (SELECT 1 FROM public.identity_organization_links l
            WHERE l.issuer=inv.issuer AND l.external_id=$2)
+       OR EXISTS (SELECT 1 FROM public.identity_account_audit a
+           WHERE a.issuer=inv.issuer AND a.external_id=$2 AND a.removal_until>clock_timestamp())
        OR EXISTS (SELECT 1 FROM public.customer_invitations c
            WHERE c.id<>inv.id AND c.issuer=inv.issuer AND (c.external_id=$2 OR c.subject=$3))
        OR EXISTS (SELECT 1 FROM public.identities i JOIN public.organization_onboardings r ON r.principal=i.principal
@@ -783,6 +1037,16 @@ BEGIN
     RETURN QUERY SELECT inv.operation_key,inv.cleanup_confirmed,inv.removing_since+interval '2 minutes',inv.external_id;
 END $$;
 
+-- Unmarked UNAVAILABLE and ABORTED on a mutation decode as uncertain.
+-- provider_unavailable is the explicit no-write read failure. Unknown codes
+-- (including a mismatched response) conservatively retain the fence.
+CREATE FUNCTION removal_no_write(code text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT $1 IN ('verified_account','foreign_account','removal_unguarded','linked_elsewhere',
+        'lease_too_short','guard_unavailable','provider_unavailable','provider_invalid','provider_rejected',
+        'provider_not_found','provider_forbidden','provider_stale','provider_conflict','provider_unsupported');
+$$;
+
 -- Outcome of one provider removal: the organization and whether the plugin
 -- removed it (false: it saw none), or a failure code. `verified_account`,
 -- `foreign_account` (plugin refusals, nothing written) and `removal_unguarded`
@@ -819,7 +1083,7 @@ BEGIN
     END IF;
     -- A timeout can leave the provider executing the delete. Fence links
     -- and subsequent attempts until expiry unless the outcome is definite.
-    IF NOT failed OR $4 IN ('verified_account','foreign_account','removal_unguarded','linked_elsewhere') THEN
+    IF NOT failed OR public.removal_no_write($4) THEN
         UPDATE public.customer_invitations SET removing_request=NULL,removing_since=NULL WHERE id=inv.id;
     END IF;
     -- A refusal or unknown result invalidates the first absence, even if a
@@ -892,14 +1156,51 @@ $$;
 CREATE FUNCTION operator_audit_identity_account(correlation text, instance_name text, canonical_issuer text,
     actor_issuer text, actor_subject text, account_operation text, key text, result text, external text,
     confirmed boolean, code text)
-RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    INSERT INTO public.identity_account_audit(request_id,provider_instance,issuer,staff_issuer,staff_subject,
-        operation,provisioning_key,outcome,external_id,allow_verified_accounts,result_code)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-    ON CONFLICT (request_id) DO UPDATE SET outcome=EXCLUDED.outcome,external_id=EXCLUDED.external_id,
-        result_code=EXCLUDED.result_code,finished_at=clock_timestamp()
-        WHERE identity_account_audit.outcome='requested' AND EXCLUDED.outcome<>'requested';
-$$;
+RETURNS TABLE (blocker text, expected_external text, lease_expires_at timestamptz)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    canonical_issuer := public.customer_issuer($3);
+    IF $6='remove' AND $8='requested' THEN
+        -- Only the plugin knows its derivation secret. Require one unambiguous
+        -- successful invitation through this connector before deleting by key.
+        SELECT min(a.external_id) INTO expected_external FROM public.identity_account_audit a
+            WHERE a.issuer=$3 AND a.provider_instance=$2 AND a.provisioning_key=$7
+              AND a.operation='invite' AND a.outcome='applied'
+            HAVING count(DISTINCT a.external_id)=1;
+        IF expected_external IS NULL THEN
+            blocker := 'provider_id_unknown';
+        ELSE
+            PERFORM public.lock_customer_organization($3,expected_external);
+            IF EXISTS (SELECT 1 FROM public.identity_organization_links l
+                       WHERE l.issuer=$3 AND l.external_id=expected_external)
+               OR EXISTS (SELECT 1 FROM public.customer_invitations c
+                       WHERE c.issuer=$3 AND c.external_id=expected_external) THEN
+                blocker := 'linked_elsewhere';
+            ELSIF EXISTS (SELECT 1 FROM public.identity_account_audit a
+                       WHERE a.issuer=$3 AND a.external_id=expected_external AND a.removal_until>clock_timestamp()) THEN
+                blocker := 'removal_in_progress';
+            ELSE
+                lease_expires_at := clock_timestamp()+interval '2 minutes';
+            END IF;
+        END IF;
+        INSERT INTO public.identity_account_audit(request_id,provider_instance,issuer,staff_issuer,staff_subject,
+            operation,provisioning_key,outcome,external_id,allow_verified_accounts,result_code,removal_until,finished_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN blocker IS NULL THEN 'requested' ELSE 'failed' END,
+                expected_external,$10,blocker,lease_expires_at,CASE WHEN blocker IS NOT NULL THEN clock_timestamp() END);
+    ELSE
+        INSERT INTO public.identity_account_audit AS a(request_id,provider_instance,issuer,staff_issuer,staff_subject,
+            operation,provisioning_key,outcome,external_id,allow_verified_accounts,result_code,finished_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $8<>'requested' THEN clock_timestamp() END)
+        ON CONFLICT (request_id) DO UPDATE SET outcome=EXCLUDED.outcome,
+            external_id=coalesce(a.external_id,EXCLUDED.external_id),
+            removal_until=CASE WHEN $8<>'applied' AND NOT coalesce(public.removal_no_write($11),false)
+                               THEN a.removal_until END,
+            result_code=EXCLUDED.result_code,finished_at=clock_timestamp()
+            WHERE a.outcome='requested' AND EXCLUDED.outcome<>'requested' AND a.operation=$6
+              AND a.provisioning_key=$7 AND a.provider_instance=$2 AND a.issuer=$3;
+    END IF;
+    RETURN NEXT;
+END $$;
 
 -- Account admission beyond the home organization: a provider organization the
 -- Core binds (linked, organization not archived) or that holds an open
@@ -971,6 +1272,10 @@ BEGIN
         RETURN QUERY SELECT 2,inv.organization;
         RETURN;
     END IF;
+    -- Serialize with operator link completion before checking ownership. A
+    -- separate statement at READ COMMITTED sees the winner after a lock wait.
+    PERFORM public.lock_customer_organization(inv.issuer,inv.external_id);
+    PERFORM pg_advisory_xact_lock(1131639627,hashtext(inv.issuer||':'||inv.subject));
     IF inv.expires_at<=clock_timestamp() THEN
         PERFORM public.expire_customer_invitations($7,inv.id);
         RETURN;
@@ -1094,7 +1399,7 @@ REVOKE ALL ON FUNCTION customer_trim(text), customer_invitation_in_progress(bigi
     operator_finish_customer_invitation(text,text,text,text,text,text,text),
     operator_list_customer_invitations(bigint,text), operator_read_customer_invitation(bigint),
     operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
-    lock_customer_organization(text,text), guard_customer_removal(),
+    lock_customer_organization(text,text), guard_customer_removal(), removal_no_write(text),
     operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
     operator_claim_customer_cleanup(bigint,text,text,text,text,text),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),

@@ -695,6 +695,8 @@ mod tests {
                 Error::Unavailable,
             ),
             (Status::unavailable("connection lost"), Error::Uncertain),
+            (Status::aborted("aborted"), Error::Uncertain),
+            (Status::deadline_exceeded("timeout"), Error::Uncertain),
         ] {
             assert_eq!(
                 decode::<OrganizationAccountRemoval>(Err(failure), true, None),

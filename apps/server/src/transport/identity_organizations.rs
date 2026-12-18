@@ -33,8 +33,9 @@ use crate::{
     identity::IdentityBinding,
     storage::InstallationStore,
     storage::identity_organizations::{
-        AccountAudit, BindingDecision, BindingIntent, BindingResult, BindingWrite, CustomerInvite,
-        OrganizationArchive, OrganizationBinding, PendingOrganization,
+        AccountAudit, AccountAuditResult, BindingDecision, BindingIntent, BindingResult,
+        BindingWrite, CustomerInvite, OrganizationArchive, OrganizationBinding,
+        PendingOrganization,
     },
 };
 
@@ -51,12 +52,32 @@ pub struct ExternalOrganizationConnector {
     allow_organization_archive: bool,
 }
 
+/// Binding comparisons only. Keep the configured path byte-for-byte, even
+/// where URL serialization would rewrite it. See SQL customer_issuer.
+fn binding_issuer(value: &str) -> String {
+    let value = value.trim_end_matches('/');
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return value.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let mut origin = format!("{scheme}://{authority}").to_ascii_lowercase();
+    if let Some((host, port)) = origin.rsplit_once(':')
+        && let Ok(port) = port.parse::<u16>()
+    {
+        origin = match (scheme.to_ascii_lowercase().as_str(), port) {
+            ("http", 80) | ("https", 443) => host.to_owned(),
+            _ => format!("{host}:{port}"),
+        };
+    }
+    origin + path
+}
+
 impl ExternalOrganizationConnector {
     pub fn new(
         provider: Arc<dyn Provider>,
         capabilities: Capabilities,
         provider_instance: String,
-        issuer: url::Url,
+        configured_issuer: &str,
         subjects: BTreeSet<String>,
         organization_ids: Option<BTreeSet<String>>,
         allow_provisioning: bool,
@@ -73,6 +94,7 @@ impl ExternalOrganizationConnector {
                     .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-')),
             "invalid identity organization provider instance"
         );
+        let issuer = url::Url::parse(configured_issuer)?;
         let loopback = match issuer.host() {
             Some(url::Host::Ipv4(address)) => address.is_loopback(),
             Some(url::Host::Ipv6(address)) => address.is_loopback(),
@@ -111,7 +133,7 @@ impl ExternalOrganizationConnector {
             provider,
             capabilities,
             instance: provider_instance,
-            issuer: issuer.as_str().trim_end_matches('/').to_owned(),
+            issuer: binding_issuer(configured_issuer),
             subjects,
             organization_ids,
             allow_provisioning,
@@ -398,7 +420,10 @@ async fn invite_account(
 const RAW_INVITE_PREFIX: &str = "organization-invite-";
 const CUSTOMER_INVITE_PREFIX: &str = "organization-invite-customer-";
 
-async fn record_account_audit(admin: &Admin, audit: &AccountAudit<'_>) -> Result<(), Response> {
+async fn record_account_audit(
+    admin: &Admin,
+    audit: &AccountAudit<'_>,
+) -> Result<AccountAuditResult, Response> {
     admin
         .settings
         .audit_identity_account(audit)
@@ -833,7 +858,10 @@ async fn cleanup_attempt(
             "cleanupPending": true, "failure": null,
         }));
     };
-    let result = if removal_fits(cleanup.expires_at, Instant::now()) {
+    let result = if guard.is_err_and(|error| error.is_some()) {
+        // Even a transport error probing capabilities precedes dispatch.
+        Err("guard_unavailable".to_owned())
+    } else if removal_fits(cleanup.expires_at, Instant::now()) {
         tokio::time::timeout(
             identity::CALL_TIMEOUT,
             guarded_removal(
@@ -1110,15 +1138,46 @@ async fn remove_account(
         outcome,
         external_id,
     };
-    record_account_audit(&admin, &audit("requested", None, None)).await?;
-    let result = guarded_removal(
-        connector,
-        removal_guard(connector).await,
-        provisioning_key.clone(),
-        &request_id,
-        confirmed,
-    )
-    .await;
+    let guard = removal_guard(connector).await;
+    let result = if let Err(error) = guard {
+        Err(error)
+    } else {
+        let claim = record_account_audit(&admin, &audit("requested", None, None)).await?;
+        let lease = match claim {
+            AccountAuditResult::Claimed(lease) => lease,
+            AccountAuditResult::Blocked(reason) => {
+                let status = if reason == "provider_id_unknown" {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    StatusCode::CONFLICT
+                };
+                return Ok(with_correlation((status, Json(json!({
+                    "error": "cannot safely remove this invitation organization", "code": reason
+                }))).into_response(), &request_id));
+            }
+            AccountAuditResult::Recorded => return Err(unavailable_capability()),
+        };
+        if !removal_fits(lease.expires_at, Instant::now()) {
+            record_account_audit(&admin, &audit("failed", None, Some("lease_too_short"))).await?;
+            return Ok(with_correlation(
+                provider_error(identity::Error::Unavailable),
+                &request_id,
+            ));
+        }
+        tokio::time::timeout(
+            identity::CALL_TIMEOUT,
+            guarded_removal(connector, guard, lease.key, &request_id, lease.confirmed),
+        )
+        .await
+        .unwrap_or(Err(Some(identity::Error::Uncertain)))
+        .and_then(|removal| {
+            if removal.external_organization_id == lease.expected_external {
+                Ok(removal)
+            } else {
+                Err(Some(identity::Error::Uncertain))
+            }
+        })
+    };
     let code = match &result {
         Ok(removal) if removal.removed => "removed".to_owned(),
         Ok(_) => "absent".to_owned(),
@@ -1828,6 +1887,16 @@ fn with_correlation(mut response: Response, request_id: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn binding_issuer_matches_postgres() {
+        let cases: Vec<(String, String)> =
+            serde_json::from_str(include_str!("../../../../tests/customer-issuers.json")).unwrap();
+        for (raw, expected) in cases {
+            assert_eq!(super::binding_issuer(&raw), expected);
+            assert_eq!(super::binding_issuer(&expected), expected);
+        }
+    }
+
     #[test]
     fn delayed_removal_requires_the_full_rpc_deadline_and_margin() {
         let now = super::Instant::now();

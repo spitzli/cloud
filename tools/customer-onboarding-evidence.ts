@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { challenge, type ConsoleConfig, type Fetch } from '../apps/console/auth';
 import { createConsole } from '../apps/console/server';
 import { asRecord } from '../tests/client';
+import issuers from '../tests/customer-issuers.json';
 import limits from '../tests/customer-invitation-limits.json';
 import { accountAudience, accountClient, type startIssuer } from '../tests/issuer';
 
@@ -56,6 +57,11 @@ export async function testCustomerOnboarding(ctx: Context) {
     begin_scoped_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text,text[],boolean),
     detach_identity_organization_binding(bigint,bigint,text,text,text,text,text)
     TO sandbox_instances_config`);
+
+  for (const [raw, canonical] of issuers) {
+    assert.equal(sql(`SELECT customer_issuer('${raw}')`), canonical);
+    assert.equal(sql(`SELECT customer_issuer('${canonical}')`), canonical);
+  }
 
   // Identity plugin with organization account invitations.
   const grpc = `127.0.0.1:${await port()}`;
@@ -117,13 +123,13 @@ export async function testCustomerOnboarding(ctx: Context) {
   const testKey = hex();
   const seed = `BEGIN; INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
     staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
-    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test//','revoked','staff','tester','${hex()}',true,'org','owner');`;
+    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','https://id.example//','revoked','staff','tester','${hex()}',true,'org','owner');`;
   const target = `WHERE operation_key='${testKey}'`;
   const lease = (token: string) => `SELECT operation_key,confirmed FROM operator_claim_customer_cleanup(
-    (SELECT id FROM customer_invitations ${target}),'${token}','test','test/','staff','tester')`;
+    (SELECT id FROM customer_invitations ${target}),'${token}','test','https://id.example/','staff','tester')`;
   const resultSql = (token: string, failure?: string) => `SELECT operator_customer_invitation_removed(
     (SELECT id FROM customer_invitations ${target}),${failure ? `NULL,NULL,'${failure}'` : "'org',false,NULL"},
-    '${token}','staff','tester','test','test/');`;
+    '${token}','staff','tester','test','https://id.example/');`;
   const observe = (failure?: string) => {
     const token = hex();
     return `DO $$ BEGIN PERFORM 1 FROM (${lease(token)}) claimed; ASSERT FOUND; END $$; ${resultSql(token, failure)}`;
@@ -138,6 +144,11 @@ export async function testCustomerOnboarding(ctx: Context) {
       SELECT cleanup_recheck_at>clock_timestamp()+interval '4 minutes' FROM customer_invitations ${target};
       ${elapsed} ${observe()} ROLLBACK`), 't\nt\nt\nt\nf', failure);
   }
+  assert.equal(sql(`${seed} ${observe('provider_unavailable')}
+    SELECT removing_since IS NULL,removing_request IS NULL,next_cleanup_at>now() FROM customer_invitations ${target};
+    UPDATE customer_invitations SET next_cleanup_at=now() ${target};
+    SELECT count(*) FROM operator_customer_invitation_cleanups('test','https://ID.example') WHERE operation_key='${testKey}';
+    ROLLBACK`), 't\nt|t|t\n1');
   const wrong = hex();
   assert.equal(sql(`${seed} ${lease(wrong)};
     ${resultSql(wrong).replace("'org',false", "'wrong',true")}
@@ -154,10 +165,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`${seed} UPDATE customer_invitations SET cleanup_attempts=1,next_cleanup_at=now()-interval '1 hour' ${target};
     INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
       staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
-    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','test/','revoked','staff','tester','${hex()}',true,'org-'||i,'subject-'||i
+    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','https://id.example/','revoked','staff','tester','${hex()}',true,'org-'||i,'subject-'||i
       FROM generate_series(1,21) i;
     SELECT count(*),min(ordinality) FILTER (WHERE operation_key='${testKey}')
-      FROM operator_customer_invitation_cleanups('test','test/') WITH ORDINALITY; ROLLBACK`), '20|1');
+      FROM operator_customer_invitation_cleanups('test','https://id.example/') WITH ORDINALITY; ROLLBACK`), '20|1');
 
   // Operator: staff only, reserved and taken slugs refused, invalid emails are 400,
   // a provider failure leaves a pending invitation that "retry" finishes with its stored key.
@@ -273,16 +284,38 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await operator(`/customer-invitations/${idOf(paddedKey)}`, 'DELETE')).status, 200);
 
   // Observe the committed override while the provider is still processing it.
+  // The fixture only creates customer invitations. Seed the committed result
+  // of a successful raw invitation, then exercise the actual DELETE route.
   const overrideKey = hex();
+  const rawTarget = 'raw-' + overrideKey;
+  sql(`SELECT * FROM operator_audit_identity_account('${hex()}','fixture-identity','${issuer.origin}/','staff',
+    'tester','invite','organization-invite-${overrideKey}','applied','${rawTarget}',false,NULL)`);
+  const rawLink = () => {
+    const request = hex();
+    return sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'fixture-identity','${issuer.origin}//',
+      'link','${rawTarget}','${hex()}','${request}','staff','tester');
+      SELECT finish_identity_organization_binding(${other.org},'${request}','applied','${rawTarget}','Raw')`);
+  };
+  assert.equal(rawLink(), 'pending\napplied');
+  const rawBlocked = await operator(`/identity-organizations/invitations/${overrideKey}?confirm=verified-account`, 'DELETE');
+  assert.equal(rawBlocked.status, 409);
+  assert.equal(asRecord(await rawBlocked.json()).code, 'linked_elsewhere');
+  assert.equal(sql(`SELECT result_code FROM identity_account_audit WHERE request_id='${rawBlocked.headers.get('x-request-id')}'`),
+    'linked_elsewhere');
+  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const delay = resolve(fixtureControl, 'delay-raw-failure');
   writeFileSync(delay, '');
   const failedOverride = operator(`/identity-organizations/invitations/${overrideKey}?confirm=verified-account`, 'DELETE');
-  const auditWhere = `FROM identity_account_audit WHERE provisioning_key='organization-invite-${overrideKey}'`;
+  const auditWhere = `FROM identity_account_audit WHERE provisioning_key='organization-invite-${overrideKey}'
+    AND operation='remove' AND result_code IS DISTINCT FROM 'linked_elsewhere'`;
   await until('raw override recorded before failure', () => sql(`SELECT outcome,allow_verified_accounts,finished_at IS NULL
     ${auditWhere}`) === 'requested|t|t');
+  assert.equal(rawLink(), 'pending\nconflict', 'raw removal lease excludes a concurrent link');
+  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const overrideResponse = await failedOverride;
   rmSync(delay);
   assert.equal(overrideResponse.status, 502);
+  assert.equal(sql(`SELECT removal_until IS NULL ${auditWhere}`), 't');
   assert.equal(sql(`SELECT request_id,outcome,allow_verified_accounts,result_code,finished_at IS NOT NULL ${auditWhere}`),
     `${overrideResponse.headers.get('x-request-id')}|failed|t|provider_unavailable|t`);
 
@@ -644,11 +677,19 @@ export async function testCustomerOnboarding(ctx: Context) {
   const xiKey = hex();
   assert.equal((await invite({ operationKey: xiKey, name: 'Xi SE', slug: 'xi-se', email: 'owner@xi.example',
     givenName: 'Xi', familyName: 'Se' })).status, 200);
-  sql(`INSERT INTO identity_organization_links(organization,provider_instance,issuer,revision,provisioning_key,provisioning_name,
-    external_id,external_name,state,request_id) SELECT ${other.org},provider_instance,issuer,1,'${hex()}','Xi',external_id,'Xi','linked','${hex()}'
-    FROM customer_invitations WHERE operation_key='${xiKey}'`);
+  const xiRequest = hex();
+  const linking = holding([
+    `SELECT * FROM begin_identity_organization_binding(${other.org},0,'fixture-identity','${issuer.origin}//',
+      'link','org-${xiKey}','${hex()}','${xiRequest}','staff','tester')`,
+    `SELECT finish_identity_organization_binding(${other.org},'${xiRequest}','applied','org-${xiKey}','Xi')`,
+  ]);
+  await linking.held;
   const xi = issuer.accountToken(`invited-${xiKey}`, true, {}, 'owner@xi.example', claim(`org-${xiKey}`));
-  assert.equal((await api('/v1/account/customer-setup/join', xi, 'POST')).status, 409);
+  const joiningXi = api('/v1/account/customer-setup/join', xi, 'POST');
+  await waitingOnLock('sandbox_api', 'join waits for operator link');
+  assert.equal((await joiningXi).status, 409);
+  assert.equal(await linking.exited, 0);
+  assert.match(events(xiKey), /rejected:account:provider_organization_linked_elsewhere/);
   assert.equal(sql(`SELECT count(*) FROM identities WHERE subject='invited-${xiKey}'`), '0', 'the refused join rolled back');
   // Without any organization the account gets the regular "not yet released" page, never a 409.
   const unreleased = await callback(xi);
@@ -822,6 +863,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     await until('second removal attempt', () => backoff().startsWith('2:'));
   }
   assert.equal(backoff(), '2:true');
+  assert.equal(sql(`SELECT removing_since IS NULL FROM customer_invitations WHERE operation_key='${stuckKey}'`), 't');
   const backedOff = events(stuckKey);
   await pause();
   assert.equal(events(stuckKey), backedOff, 'no retry before it is due');
@@ -954,8 +996,8 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // Two real psql sessions: leave the first finish uncommitted while the
   // second reaches the same organization or account. Neither may roll back.
-  const beginRace = (key: string, slug: string, slash = '/') => sql(`SELECT status FROM operator_begin_customer_invitation(
-    '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${issuer.origin}${slash}','${key}','staff','tester')`);
+  const beginRace = (key: string, slug: string, slash = '/', origin = issuer.origin) => sql(`SELECT status FROM operator_begin_customer_invitation(
+    '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${origin}${slash}','${key}','staff','tester')`);
   const finishRace = (key: string, org: string, subject: string) => `SELECT operator_finish_customer_invitation(
     '${key}','${org}','${subject}','${key}','staff','tester',NULL)`;
   for (const duplicate of ['org', 'subject', 'double-slash']) {
@@ -980,6 +1022,14 @@ export async function testCustomerOnboarding(ctx: Context) {
       assert.equal(sql(`SELECT conflict_external_id IS NULL FROM customer_invitations WHERE operation_key='${loser}'`), 't');
     }
   }
+
+  const mixedWinner = hex(), mixedLoser = hex();
+  assert.equal(beginRace(mixedWinner, 'mixed-winner', '/', 'https://ID.example'), 'pending');
+  assert.equal(beginRace(mixedLoser, 'mixed-loser', '//', 'https://id.example'), 'pending');
+  const mixedFinish = holding([finishRace(mixedWinner, mixedWinner, mixedWinner)], 2);
+  await mixedFinish.held;
+  assert.equal(sql(finishRace(mixedLoser, mixedWinner, mixedLoser)), 'conflict');
+  assert.equal(await mixedFinish.exited, 0);
 
   // Revoke between begin and a conflicting finish. Even confirmation cannot
   // remove by provisioning key before we know which organization it denotes.
@@ -1049,17 +1099,26 @@ export async function testCustomerOnboarding(ctx: Context) {
   // Expiry permits takeover but a delayed first result cannot release it.
   const linkOrg = () => {
     const request = hex();
-    return sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','test//',
+    return sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','https://Id.Example:443//',
       'link','org','${hex()}','${request}','staff','tester');
       SELECT finish_identity_organization_binding(${other.org},'${request}','applied','org','Test')`);
   };
   const unlinkOrg = () => sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const old = hex(), fresh = hex();
-  sql(`${seed} COMMIT`);
   assert.equal(linkOrg(), 'pending\napplied');
-  assert.equal(sql(lease(old)), '', 'committed double-slash link blocks claim');
-  assert.equal(sql(`SELECT issuer FROM identity_organization_links WHERE organization=${other.org}`), 'test');
-  const bindingLock = holding(["SELECT lock_customer_organization('test','org')"], 2);
+  const mixedKey = hex();
+  assert.equal(beginRace(mixedKey, 'mixed-link', '/', 'https://id.example'), 'pending');
+  assert.equal(sql(`${finishRace(mixedKey, 'org', mixedKey)};
+    SELECT blocker FROM operator_revoke_customer_invitation(${idOf(mixedKey)},'${hex()}','staff','tester',
+      'fixture-identity','https://id.example',true);
+    SELECT count(*) FROM operator_claim_customer_cleanup(${idOf(mixedKey)},'${hex()}','fixture-identity',
+      'https://id.example','staff','tester')`), 'conflict\nlinked_elsewhere\n0');
+  assert.equal(sql(`SELECT issuer FROM identity_organization_links WHERE organization=${other.org}`), 'https://id.example');
+  sql(`${seed} COMMIT`);
+  assert.equal(sql(lease(old)), '', 'committed mixed-case link blocks claim');
+  assert.equal(sql(`BEGIN; SELECT detach_identity_organization_binding(${other.org},2,'test','HTTPS://ID.EXAMPLE/',
+    '${hex()}','staff','tester'); ROLLBACK`), 'detached');
+  const bindingLock = holding(["SELECT lock_customer_organization('https://ID.example','org')"], 2);
   await bindingLock.held;
   sql(`BEGIN; SET LOCAL lock_timeout='500ms'; UPDATE identity_organization_links
     SET external_name='Renamed' WHERE organization=${other.org}; COMMIT`);
@@ -1081,7 +1140,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(lease(fresh)), '');
   const contender = hex();
   assert.equal(sql(`SELECT status FROM operator_begin_customer_invitation('${contender}','Lease','lease-race',
-    'owner@lease.example','Lease','Ag','test','test/','${contender}','staff','tester');
+    'owner@lease.example','Lease','Ag','test','https://id.example/','${contender}','staff','tester');
     ${finishRace(contender, 'org', 'contender')};
     SELECT conflict_external_id FROM customer_invitations WHERE operation_key='${contender}'`), 'pending\nconflict\norg');
   assert.equal(linkOrg(), 'pending\nconflict', 'lease blocks double-slash link');

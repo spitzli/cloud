@@ -802,7 +802,41 @@ mod tests {
         db.batch_execute("ALTER TABLE operations DROP COLUMN provider_started")
             .await?;
 
+        let before_invitations = MIGRATIONS.partition_point(|migration| migration.version < 67);
+        run_plan(&pool, &MIGRATIONS[..before_invitations]).await?;
+        db.batch_execute(
+            "INSERT INTO cloud_organizations(id,slug,name) VALUES (101,'one','One'),(102,'two','Two');
+             INSERT INTO identity_organization_links(organization,provider_instance,issuer,revision,
+                 provisioning_key,external_id,external_name,state,request_id)
+             SELECT id,'example',CASE id WHEN 101 THEN 'https://ID.example' ELSE 'https://id.example' END,
+                 1,md5(slug),'shared',name,'linked',md5(slug) FROM cloud_organizations WHERE id IN (101,102);",
+        ).await?;
+        let failed = run(&pool).await.unwrap_err();
+        let collision = failed
+            .downcast_ref::<tokio_postgres::Error>()
+            .unwrap()
+            .as_db_error()
+            .unwrap();
+        assert!(collision.message().contains("Canonical issuer collision"));
+        assert!(collision.hint().unwrap().contains("detach duplicate links"));
+        assert!(db.query_one(
+            "SELECT (SELECT max(version) FROM cloud_schema)=66
+                AND to_regprocedure('public.customer_issuer(text)') IS NULL
+                AND (SELECT issuer FROM identity_organization_links WHERE organization=101)='https://ID.example'",
+            &[],
+        ).await?.get::<_,bool>(0));
+        db.batch_execute("DELETE FROM identity_organization_links WHERE organization=102")
+            .await?;
         tokio::try_join!(run(&pool), run(&pool))?;
+        assert_eq!(
+            db.query_one(
+                "SELECT issuer FROM identity_organization_links WHERE organization=101",
+                &[]
+            )
+            .await?
+            .get::<_, &str>(0),
+            "https://id.example"
+        );
         let history = db.query(
             "SELECT version,name,checksum,applied_at IS NOT NULL FROM cloud_schema ORDER BY version", &[],
         ).await?;

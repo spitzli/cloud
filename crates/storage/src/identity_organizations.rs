@@ -113,6 +113,12 @@ pub struct CleanupLease {
     pub confirmed: bool,
 }
 
+pub enum AccountAuditResult {
+    Recorded,
+    Blocked(String),
+    Claimed(CleanupLease),
+}
+
 pub struct AccountAudit<'a> {
     pub request_id: &'a str,
     pub instance: &'a str,
@@ -199,7 +205,10 @@ pub trait IdentityOrganizationStore: Send + Sync {
         issuer: &str,
     ) -> anyhow::Result<Vec<i64>>;
     /// Audit of the raw account invitation and removal routes.
-    async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
+    async fn audit_identity_account(
+        &self,
+        audit: &AccountAudit<'_>,
+    ) -> anyhow::Result<AccountAuditResult>;
     async fn identity_organization_binding(
         &self,
         organization: i64,

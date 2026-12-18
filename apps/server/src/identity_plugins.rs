@@ -238,7 +238,7 @@ impl Registry {
             provider.remote.clone(),
             provider.capabilities,
             binding.plugin.clone(),
-            Url::parse(&provider.issuer)?,
+            &provider.issuer,
             binding.subjects.clone(),
             binding.organization_ids.clone(),
             binding.allow_provisioning,
