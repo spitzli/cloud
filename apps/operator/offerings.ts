@@ -2,7 +2,7 @@
 // identity on every call; reveals need a reason the customer can read.
 import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
-import { confirmation, empty, resourceTable, singleLine, escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
+import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
@@ -16,7 +16,7 @@ type Instance = {
   /** false when the project no longer sits in a workspace of the organization. */
   bound: boolean;
 };
-type Spec = { fields?: { id: string; secret?: boolean; operator?: string }[]; generated?: { id: string; operator?: string }[]; tools?: { id: string }[] };
+type Spec = { fields?: (OfferingField & { secret?: boolean; operator?: string })[]; generated?: (OfferingField & { operator?: string })[]; tools?: { id: string }[] };
 type ViewerEntry = { id: string; action?: string; principal?: string | null; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId?: string; at?: number; createdAt?: number; expiresAt?: number | null };
 /** Database viewer (ADR 0010): customer-approved, reasoned and audited operator access. */
 type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerEntry[]; events: ViewerEntry[] };
@@ -134,18 +134,19 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
 }
 
 function detailView(detail: Detail, session: Session, viewer?: Viewer): Response {
+  const nameOf = fieldLabels(detail.spec);
   const operatorPolicy = (field: string) => detail.spec.fields?.find(item => item.id === field && item.secret)?.operator
     ?? detail.spec.generated?.find(item => item.id === field)?.operator;
   const values = Object.entries(detail.values);
   const secrets = detail.secrets.map(secret => {
     const allowed = operatorPolicy(secret.field) === "reveal_with_reason" && detail.state !== "deleted" && detail.bound;
-    return `<div class="iam-row"><strong><code>${e(secret.field)}</code></strong> <span class="notice">${secret.origin === "generated" ? "Erzeugt" : "Vom Kunden gesetzt"} · Revision ${e(secret.revision)}${secret.revealed ? " · vom Kunden angezeigt" : ""}</span>${
+    return `<div class="iam-row"><strong>${nameOf(secret.field)}</strong> <span class="notice">${secret.origin === "generated" ? "Erzeugt" : "Vom Kunden gesetzt"} · Revision ${e(secret.revision)}${secret.revealed ? " · vom Kunden angezeigt" : ""}</span>${
       allowed ? `<details><summary>Mit Begründung anzeigen</summary><form method="post" action="/instances/${e(detail.id)}/secrets/${e(secret.field)}/reveal">${csrfField(session)}
         <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Geheimnis-Protokoll der Instanz.</p>
         <label for="reason-${e(secret.field)}">Begründung</label><textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
         <button type="submit">Wert anzeigen</button></form></details>` : `<p class="notice">${detail.bound ? "Die Feldrichtlinie erlaubt dem Betreiber keine Anzeige." : "Anzeigen sind gesperrt, solange die Zuordnung unterbrochen ist."}</p>`}</div>`;
   }).join("");
-  const events = detail.events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td><code>${e(event.field)}</code></td><td>${e(actions[event.action] ?? event.action)}</td><td>${
+  const events = detail.events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${
     event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
   return page(detail.slug, `<div class="wide-page">
     ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>Zuordnung unterbrochen.</strong> Das Projekt liegt nicht mehr in einem Arbeitsbereich dieser Organisation. Kunde, Runner und Anzeigen erreichen die Instanz nicht, bis die Zuordnung wiederhergestellt ist.</p></section>`}
@@ -157,7 +158,7 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
       ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
       ${transitional(detail.state) ? '<p class="notice" role="status">Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
-    <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt><code>${e(key)}</code></dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
+    <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
     <section><h2>Geheimnisse</h2>${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
     <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
     ${viewerSection(detail, viewer, session)}</div>`,

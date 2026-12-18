@@ -355,6 +355,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "instance_slug_prefixes_and_resume",
         sql: include_str!("../migrations/0070_instance_slug_prefixes_and_resume.sql"),
     },
+    Migration {
+        version: 71,
+        name: "offering_field_labels",
+        sql: include_str!("../migrations/0071_offering_field_labels.sql"),
+    },
 ];
 
 impl Migration {

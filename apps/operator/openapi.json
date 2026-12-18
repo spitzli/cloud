@@ -873,12 +873,24 @@
           }
         }
       },
+      "OfferingField": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": {
+            "type": "string", "minLength": 1, "maxLength": 100,
+            "description": "Optional customer-visible label. Use nonblank text without control characters. Values are still keyed by ID."
+          }
+        }
+      },
       "OfferingSpec": {
         "type": "object",
         "required": ["schema", "fields", "deploy", "target"],
         "properties": {
           "schema": { "type": "integer", "const": 1 },
-          "fields": { "type": "array", "items": { "type": "object" } },
+          "fields": { "type": "array", "items": { "$ref": "#/components/schemas/OfferingField" } },
+          "generated": { "type": "array", "items": { "$ref": "#/components/schemas/OfferingField" } },
           "deploy": { "type": "object" },
           "target": { "type": "object" },
           "lifecycle": {

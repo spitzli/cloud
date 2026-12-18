@@ -224,11 +224,11 @@ export async function testInstances(ctx: Context) {
   const spec = {
     schema: 1,
     fields: [
-      { id: 'tenant', type: 'uuid', edit: ['org_admin', 'operator'], target: 'env.ENTRA_TENANT_ID' },
+      { id: 'tenant', label: 'Mandanten-ID', type: 'uuid', edit: ['org_admin', 'operator'], target: 'env.ENTRA_TENANT_ID' },
       { id: 'client_secret', type: 'text', secret: true, edit: ['org_admin', 'operator_with_reason'],
         reveal: 'none', target: 'env.ENTRA_CLIENT_SECRET' },
     ],
-    generated: [{ id: 'breakglass', kind: 'password(18)', reveal: 'org_admin_once', operator: 'reveal_with_reason',
+    generated: [{ id: 'breakglass', label: 'Notfallpasswort', kind: 'password(18)', reveal: 'org_admin_once', operator: 'reveal_with_reason',
       deliver: 'bcrypt(12) -> env.BREAKGLASS_PASSWORD_HASH' }],
     derived: [{ target: 'env.ENTRA_REDIRECT_URI', value: 'https://{host}/api/auth/callback' }],
     deploy: { engine: 'compose', plan: pin },
@@ -297,10 +297,11 @@ export async function testInstances(ctx: Context) {
   assert.deepEqual(offered.map(item => [item.slug, item.name, item.revision]), [['pachtify', 'Pachtify', 1]]);
   const customerSpec = asRecord(offered[0]?.spec);
   assert.deepEqual(Object.keys(customerSpec).sort(), ['branding', 'fields', 'generated', 'schema', 'tools']);
-  assert.deepEqual(customerSpec.generated, [{ id: 'breakglass', reveal: 'org_admin_once' }]);
+  assert.deepEqual(customerSpec.generated, [{ id: 'breakglass', label: 'Notfallpasswort', reveal: 'org_admin_once' }]);
   assert.deepEqual(customerSpec.tools, [{ id: 'status-page' }]);
   for (const field of customerSpec.fields as Record<string, unknown>[]) {
-    assert(Object.keys(field).every(key => ['id', 'type', 'secret', 'edit', 'reveal'].includes(key)), JSON.stringify(field));
+    assert.equal(field.label, field.id === 'tenant' ? 'Mandanten-ID' : undefined);
+    assert(Object.keys(field).every(key => ['id', 'label', 'type', 'secret', 'edit', 'reveal'].includes(key)), JSON.stringify(field));
   }
   for (const hidden of [pin, 'cx22', 'ENTRA_', 'bcrypt', 'reveal_with_reason', 'compose', '{host}', 'password(18)']) {
     assert.equal(JSON.stringify(offered).includes(hidden), false, `catalog exposes ${hidden}`);

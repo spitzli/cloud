@@ -75,7 +75,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.getByRole('button', { name: 'Felder anzeigen' }).click();
     await owner.getByLabel('Projekt').selectOption({ index: 1 });
     await owner.getByLabel('Kurzname').fill('acme-browser');
-    await owner.getByLabel('tenant').fill('3f2504e0-4f89-11d3-9a0c-0305e82c3301');
+    await owner.getByLabel('Mandanten-ID').fill('3f2504e0-4f89-11d3-9a0c-0305e82c3301');
     const secretInput = owner.getByLabel('client_secret (geheim)');
     assert.equal(await secretInput.getAttribute('type'), 'password');
     await secretInput.fill('browser-client-secret');
@@ -94,12 +94,12 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.reload();
     assert.equal(await owner.locator('[data-refresh]').count(), 0, 'ready pages do not poll');
     await owner.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
-    await owner.getByLabel('tenant').fill('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
+    await owner.getByLabel('Mandanten-ID').fill('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
     await owner.getByRole('button', { name: 'Änderungen anwenden' }).click();
     await owner.getByText('1 von 2 angewendet').waitFor();
     settle('acme-browser');
     await owner.reload();
-    assert.equal(await owner.getByLabel('tenant').inputValue(), 'aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
+    assert.equal(await owner.getByLabel('Mandanten-ID').inputValue(), 'aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
     await owner.getByRole('button', { name: 'Wert anzeigen', exact: true }).click();
     await owner.getByRole('button', { name: 'Jetzt anzeigen' }).click();
     await heading(owner, 'Geheimnis anzeigen');
@@ -144,6 +144,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByRole('button', { name: 'Filtern' }).click();
     await staff.getByRole('link', { name: 'acme-browser' }).click();
     await heading(staff, 'acme-browser');
+    await staff.getByText('Mandanten-ID', { exact: true }).waitFor();
     await staff.getByText('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301').waitFor();
     assert(!(await staff.content()).includes('browser-client-secret'));
     await staff.getByRole('button', { name: 'Mit Begründung anzeigen', exact: true }).click();

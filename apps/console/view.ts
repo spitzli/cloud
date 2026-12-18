@@ -87,6 +87,17 @@ export function confirmation(label: string, message: string, form: string) {
   return `<details data-confirm><summary>${escaping(label)}</summary><p class="sz-dialog-warning">${escaping(message)}</p>${form}</details>`;
 }
 
+export type OfferingField = { id: string; label?: string };
+
+export function fieldLabel(id: string, label?: string) {
+  return label?.trim() ? escaping(label) : `<code>${escaping(id)}</code>`;
+}
+
+export function fieldLabels(spec: { fields?: OfferingField[]; generated?: OfferingField[] }) {
+  const names = new Map([...(spec.fields ?? []), ...(spec.generated ?? [])].map(field => [field.id, field.label]));
+  return (id: string) => fieldLabel(id, names.get(id));
+}
+
 export function singleLine(value: string) {
   return `<span class="single-line" title="${escaping(value)}">${escaping(value)}</span>`;
 }

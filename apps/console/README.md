@@ -154,8 +154,8 @@ regeneration, including operator reveals with their reason. Deletion requires
 the instance's short name. The dialog shows the grace period from the
 instance's offering revision or the installation default (normally 24 hours).
 Owners and admins can cancel until the displayed UTC deadline. Immediate
-deletion has no cancellation window. Specification version 1 has no field labels, so the
-Console shows field IDs. Other tools are listed as not yet available.
+deletion has no cancellation window. The Console displays the offering's optional field labels and
+uses the field ID when the revision has no label. Submissions always use IDs. Other tools are listed as not yet available.
 
 Instances of a customer-run offering with the `database-viewer` tool show
 **Datenbank-Viewer** (ADR 0010; never for SaaS-mode offerings). Members with

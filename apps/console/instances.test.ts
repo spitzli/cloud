@@ -115,3 +115,28 @@ test("Deletion warnings use known durations and cancellation follows the deadlin
   Object.assign(detail, { deleteAfter: Math.floor(Date.now() / 1000) });
   expect(await view()).not.toContain("Löschung abbrechen");
 });
+
+test("offering labels are escaped while control names and unlabeled fallbacks keep the ID", async () => {
+  const org = "15";
+  const offering = { name: "Portal", slug: "portal", revision: 1, spec: {
+    fields: [
+      { id: "region", label: "Region <EU>", type: "text", edit: ["org_admin"] },
+      { id: "sync", label: "Synchronisieren", type: "bool", edit: ["org_admin"] },
+      { id: "legacy", type: "text", edit: ["org_admin"] },
+    ],
+    generated: [{ id: "pass", label: "Startpasswort" }],
+  } };
+  const core = (path: string) => Promise.resolve(Response.json(
+    path.endsWith("/offerings") ? { offerings: [offering] } : path.endsWith("/workspaces")
+      ? { items: [] } : { id: org, name: "Team", role: "owner" },
+  ));
+  const page = await instancesPage(core, () => new Response(null, { status: 401 }), org, ["new"],
+    new URL("https://console.example/new?offering=portal"));
+  const html = await page.text();
+  expect(html).toContain("Region &lt;EU&gt;");
+  expect(html).toContain('name="value.region"');
+  expect(html).toContain("Synchronisieren");
+  expect(html).toContain('name="value.sync"');
+  expect(html).toContain("<code>legacy</code>");
+  expect(html).toContain("<li>Startpasswort</li>");
+});

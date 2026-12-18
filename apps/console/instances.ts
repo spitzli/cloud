@@ -1,12 +1,12 @@
 // Organization instances in the Console. Everything is driven by the offering
 // specification; Core enforces membership, project IAM and per-field policy.
 import { date, deletionGrace, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
-import { confirmation, empty, resourceTable, singleLine, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
+import { fieldLabel, fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
-type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
-type SpecGenerated = { id: string; reveal?: string };
+type SpecField = OfferingField & { type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
+type SpecGenerated = OfferingField & { reveal?: string };
 type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
 type Offering = { slug: string; name: string; revision: number; deleteGraceSeconds?: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
@@ -52,11 +52,6 @@ function problem(status: number, back: string, conflict?: string): Response {
   return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p><a class="back-link" href="${e(back)}">Zurück</a></section></div>`, status);
 }
 
-// Spec fields have no labels in schema version 1, so the UI shows field IDs.
-function label(field: string): string {
-  return `<code>${e(field)}</code>`;
-}
-
 function reveals(policy: string | undefined): boolean {
   return policy === "org_admin" || policy === "org_admin_once";
 }
@@ -65,7 +60,7 @@ function input(field: SpecField, value: unknown, create: boolean): string {
   const name = `value.${field.id}`;
   const control = `field-${field.id}`;
   if (field.type === "bool" && !field.secret) {
-    return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${label(field.id)}</label>`;
+    return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${fieldLabel(field.id, field.label)}</label>`;
   }
   const hint = field.secret ? `<p class="notice" id="${e(control)}-hint">${create
     ? "Geheimer Wert. Er wird verschlüsselt gespeichert und hier nie wieder angezeigt."
@@ -75,7 +70,7 @@ function input(field: SpecField, value: unknown, create: boolean): string {
     : field.type === "url" ? 'type="url"' : field.type === "email" ? 'type="email"'
     : field.type === "uuid" ? 'pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" spellcheck="false"' : "";
   const shown = !field.secret && (typeof value === "string" || typeof value === "number") ? String(value) : "";
-  return `<label for="${e(control)}">${label(field.id)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
+  return `<label for="${e(control)}">${fieldLabel(field.id, field.label)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
 }
 
 /** Map form controls to typed values; unchanged and empty entries are left out. */
@@ -101,10 +96,10 @@ export function submittedValues(fields: SpecField[], form: FormData, current: Re
   return values;
 }
 
-function eventRows(events: SecretEvent[]): string {
+function eventRows(events: SecretEvent[], nameOf: (id: string) => string): string {
   if (!events.length) return "<p>Noch keine Ereignisse.</p>";
   return `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${label(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
+    events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
       ? `Betreiber · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
   }</tbody></table></div>`;
 }
@@ -172,7 +167,7 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
       <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
       <input id="slug" name="slug" required minlength="3" maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false" aria-describedby="slug-hint">
       ${fields.length ? `<h3>Einstellungen</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
-      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${label(item.id)}</li>`).join("")}</ul>` : ""}
+      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${fieldLabel(item.id, item.label)}</li>`).join("")}</ul>` : ""}
       <button type="submit">Instanz erstellen</button></form></section>`;
   }
   return page("Instanz erstellen", `<div class="account-page" data-drawer-content><section>${picker}</section>${form}</div>`, 200, { parent });
@@ -198,24 +193,24 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form data-drawer="Einstellungen bearbeiten" method="post" action="${path}/values">${generation}${
     editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
   const readonly = instance.spec.fields.filter(field => !field.secret && (!manage || !field.edit.includes("org_admin")));
-  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${label(field.id)}</dt><dd>${
+  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${fieldLabel(field.id, field.label)}</dt><dd>${
     instance.values[field.id] === undefined ? "Nicht gesetzt" : e(String(instance.values[field.id]))}</dd>`).join("")}</dl></section>` : "";
   const declared = [
-    ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, reveal: field.reveal, generated: false })),
-    ...(instance.spec.generated ?? []).map(item => ({ id: item.id, reveal: item.reveal, generated: true })),
+    ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, label: field.label, reveal: field.reveal, generated: false })),
+    ...(instance.spec.generated ?? []).map(item => ({ id: item.id, label: item.label, reveal: item.reveal, generated: true })),
   ];
   const secrets = declared.length ? `<section><h2>Geheimnisse</h2>${declared.map(item => {
     const stored = instance.secrets.find(secret => secret.field === item.id);
     const once = item.reveal === "org_admin_once";
     const canReveal = manage && open && stored && reveals(item.reveal) && !(once && stored.revealed);
-    return `<div class="iam-row"><strong>${label(item.id)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
+    return `<div class="iam-row"><strong>${fieldLabel(item.id, item.label)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
       stored ? `gespeichert, Revision ${e(stored.revision)}${stored.revealed ? " · bereits angezeigt" : ""}` : "nicht gesetzt"}</span>${
       canReveal ? `<details><summary>Wert anzeigen</summary><p>${once ? "Der Wert wird genau einmal angezeigt. Danach kann er nur neu erzeugt werden." : "Die Anzeige wird im Protokoll festgehalten."}</p><form method="post" action="${path}/secrets/${e(item.id)}/reveal"><button type="submit">Jetzt anzeigen</button></form></details>` : ""}${
       manage && open && item.generated ? `<details data-confirm><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
   }).join("")}</section>` : "";
-  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
+  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items, fieldLabels(instance.spec))}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
-  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
+  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${fieldLabel(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
   const grace = instance.deleteGraceSeconds === undefined ? "" : instance.deleteGraceSeconds === 0
     ? "Die Löschung beginnt sofort und kann nicht abgebrochen werden."
     : `Die Löschfrist beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
@@ -230,7 +225,7 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
 
 function revealedView(path: string, field: string, value: string): Response {
   return page("Geheimnis anzeigen", `<div class="account-page"><a class="back-link" href="${e(path)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
-    <label for="secret">${label(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
+    <label for="secret">${fieldLabel(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
     <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true });
 }
 
