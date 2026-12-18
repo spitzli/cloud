@@ -62,3 +62,13 @@ navigation, and `oncreate` and `onguide` for the empty state.
 `Icon` accepts names from `consoleIcons`. Give the containing control
 an accessible label. The Workspace stories demonstrate local interaction
 with synthetic data and native popovers and dialogs.
+
+### FormDialog
+
+Use `FormDialog` from `@spitzli/ui` with `@spitzli/ui/design.css`. Supply a
+`title` and a form with an explicit submit button as children. The default
+drawer is for creating and editing. Use `mode="confirm"` for short destructive
+confirmations. Localize `closeLabel` and `cancelLabel` when needed. The
+server-rendered disclosure remains usable before hydration. Native dialog
+handles focus containment and Escape. The same enhancement is available
+from `@spitzli/ui/dialog` for HTML disclosures.

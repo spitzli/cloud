@@ -41,6 +41,9 @@ pub struct Lifecycle {
 #[serde(deny_unknown_fields)]
 pub struct Field {
     pub id: String,
+    /// Customer-visible display text. Bindings and submissions always use the ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(rename = "type")]
     pub kind: FieldType,
     #[serde(default)]
@@ -93,6 +96,9 @@ pub enum OperatorAccess {
 #[serde(deny_unknown_fields)]
 pub struct Generated {
     pub id: String,
+    /// Customer-visible display text. Bindings and submissions always use the ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub kind: GeneratedKind,
     #[serde(default)]
     pub reveal: Reveal,
@@ -469,6 +475,18 @@ impl OfferingSpec {
         if self.fields.len() + self.generated.len() > 64 || self.derived.len() > 64 {
             return fail("too many fields");
         }
+        let mut labels = self
+            .fields
+            .iter()
+            .filter_map(|field| field.label.as_deref())
+            .chain(
+                self.generated
+                    .iter()
+                    .filter_map(|item| item.label.as_deref()),
+            );
+        if labels.any(|label| label.trim().is_empty() || !short_text(label, 100)) {
+            return fail("field labels must contain 1–100 characters without control characters");
+        }
         let mut ids = BTreeSet::new();
         let mut targets = BTreeSet::new();
         for field in &self.fields {
@@ -634,6 +652,22 @@ mod tests {
             }
         }
         OfferingSpec::parse(spec)
+    }
+
+    #[test]
+    fn labels_are_optional_display_metadata() {
+        let unlabelled = serde_json::to_value(OfferingSpec::parse(sample()).unwrap()).unwrap();
+        for group in ["fields", "generated"] {
+            assert!(unlabelled[group][0].get("label").is_none());
+            let path = format!("/{group}/0/label");
+            let spec = with(&path, json!("Standort & Größe")).unwrap();
+            let stored = serde_json::to_value(spec).unwrap();
+            assert_eq!(stored[group][0]["label"], "Standort & Größe");
+            assert_eq!(stored[group][0]["id"], unlabelled[group][0]["id"]);
+            for invalid in [json!(" "), json!("a\nb"), json!("a".repeat(101)), json!(17)] {
+                assert!(with(&path, invalid).is_err());
+            }
+        }
     }
 
     #[test]

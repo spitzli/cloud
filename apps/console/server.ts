@@ -4,7 +4,7 @@ import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, o
 import { browserBridge, pluginTarget, pluginPage, contributionLinks } from "./plugin-view.js";
 import { declaredTool, declaredValues, projectToolScript, releaseDigest, toolView, type Tool } from "./plugin-tool.js";
 import { accountManagement } from "./account-management.js";
-import { copyScript, escaping as e, fail, go, id, page, stylesheet } from "./view.js";
+import { copyScript, escaping as e, fail, go, id, page, withShell } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
@@ -56,7 +56,7 @@ function signIn(next: string): Response {
 }
 
 function appView(name: string, target: Target): Response {
-  return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><a href="/projects/${target.project}/tools">Projekt-Tools</a><form method="post" action="/logout"><button type="submit">Abmelden</button></form></nav></section>`);
+  return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><a href="/projects/${target.project}/tools">Projekt-Tools</a></nav></section>`, 200, { logout: true });
 }
 
 function toolsView(project: string, tools: Tool[], contributions: string): Response {
@@ -69,7 +69,7 @@ function toolsView(project: string, tools: Tool[], contributions: string): Respo
 function githubView(target: Target, link: { linked: boolean; repositoryId: string }): Response {
   const path = appPath(target);
   const action = link.linked ? "disconnect" : "connect";
-  return page("GitHub-Verbindung", `<a href="${path}">Zur App</a><section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`);
+  return page("GitHub-Verbindung", `<section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`, 200, { parent: { href: path, label: "Zur App" } });
 }
 
 function buildView(target: Target, build: AppBuild): Response {
@@ -86,7 +86,7 @@ function buildView(target: Target, build: AppBuild): Response {
     ["Rollout-Vorgang", build.operation?.value],
     ["Fehler", build.failure && FailureCodeSchema.value[build.failure.code]?.name],
   ].filter((row): row is [string, string] => typeof row[1] === "string");
-  return page("Build", `<a href="${appPath(target)}">Zur App</a><section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`);
+  return page("Build", `<section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`, 200, { parent: { href: appPath(target), label: "Zur App" } });
 }
 
 function rpcFailure(error: unknown, path?: string): Response {
@@ -343,7 +343,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go(linkPath, clearCookie(GITHUB_LINK));
   }
 
-  return async (request: Request): Promise<Response> => {
+  return withShell({ branding: config.branding, operator: false, accounts: !!accountFlow, updates: false }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
@@ -367,11 +367,10 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (path === "/copy.js") return new Response(copyScript, {
           headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
         });
-        if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });
         if (path === "/") {
           const signUp = registration ? '<a href="/register">Konto erstellen</a>' : "";
-          const account = accountFlow ? '<a href="/account">Mein Konto</a>' : "";
-          return page("App öffnen", `<nav>${signUp}${account}<a href="${PUBLIC_DOCS}">API-Referenz</a></nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
+          const account = accountFlow ? '<a class="sz-button" data-variant="primary" href="/account">Zum Konto</a>' : "";
+          return page(accountFlow ? "Anmelden" : "App öffnen", `<nav>${account}${signUp}${config.branding ? "" : `<a href="${PUBLIC_DOCS}">API-Referenz</a>`}</nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit"${accountFlow ? ' class="secondary"' : ""}>App öffnen</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");
@@ -425,7 +424,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
         const result = url.searchParams.get("result");
         if (result === "denied" || result === "failed") {
-          return page("Verifizierung fehlgeschlagen", `<section><p>${result === "denied" ? "GitHub hat den benötigten Repository-Zugriff nicht bestätigt." : "Die Verifizierung konnte nicht abgeschlossen werden."}</p><a href="${path}">Zur GitHub-Verbindung</a></section>`, result === "denied" ? 403 : 503);
+          return page("Verifizierung fehlgeschlagen", `<section><p>${result === "denied" ? "GitHub hat den benötigten Repository-Zugriff nicht bestätigt." : "Die Verifizierung konnte nicht abgeschlossen werden."}</p></section>`, result === "denied" ? 403 : 503, { parent: { href: path, label: "Zur GitHub-Verbindung" } });
         }
         return githubView(target, await response.json() as { linked: boolean; repositoryId: string });
       }
@@ -444,7 +443,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     } catch {
       return fail(503);
     }
-  };
+  });
 }
 
 if (import.meta.main) {

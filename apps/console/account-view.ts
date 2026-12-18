@@ -1,4 +1,4 @@
-import { escaping as e, id, page } from "./view.js";
+import { confirmation, singleLine, empty as emptyState, escaping as e, id, page } from "./view.js";
 import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 
@@ -26,6 +26,8 @@ export type Transfer = {
 
 const orgRoles = [["owner", "Inhaber"], ["admin", "Administrator"], ["member", "Mitglied"]] as const;
 const projectRoles = [["reader", "Lesen"], ["deployer", "Deployen"], ["admin", "Projekt-IAM verwalten"]] as const;
+const builtInRoles = new Map<string, string>([...orgRoles, ...projectRoles.filter(([id]) => id !== "admin"),
+  ["viewer", "Betrachter"], ["operator", "Betreiber"]]);
 const permissionNames: Record<string, string> = {
   "apps.read": "Apps lesen", "apps.create": "Apps erstellen", "apps.update": "Apps bearbeiten",
   "apps.delete": "Apps löschen", "apps.deploy": "Apps deployen",
@@ -39,13 +41,18 @@ const projectIcons: Record<string, string> = {
 
 type Option = readonly [string, string];
 
-function form(action: string, fields: string, button: string, modifier = ""): string {
-  return `<form method="post" class="${modifier}" action="${e(action)}">${fields}<button type="submit">${e(button)}</button></form>`;
+function form(action: string, fields: string, button: string, modifier = "", drawerTitle?: string): string {
+  const drawer = drawerTitle ? ` data-drawer="${e(drawerTitle)}"` : "";
+  const markup = `<form method="post"${drawer} class="${modifier}" action="${e(action)}">${fields}<button type="submit">${e(button)}</button></form>`;
+  return action.endsWith("/remove") || action.endsWith("/disable")
+    ? confirmation(button, "Die Änderung wirkt sich auf den Zugriff aus. Möchtest du fortfahren?", markup) : markup;
 }
 
 function buttonForm(action: string, button: string, field = "", value = ""): string {
   const hidden = field ? `<input type="hidden" name="${e(field)}" value="${e(value)}">` : "";
-  return `<form method="post" action="${e(action)}">${hidden}<button type="submit" class="secondary">${e(button)}</button></form>`;
+  const markup = `<form method="post" action="${e(action)}">${hidden}<button type="submit" class="secondary">${e(button)}</button></form>`;
+  return /\/(remove|revoke|disable|cancel)$/.test(action)
+    ? confirmation(button, "Möchtest du diese Aktion wirklich ausführen?", markup) : markup;
 }
 
 function labelInput(label: string, name: string, value: string, attributes = ""): string {
@@ -71,8 +78,8 @@ export function date(seconds: number): string {
     : "Unbekannt";
 }
 
-function accountPage(title: string, html: string): Response {
-  return page(title, `<div class="account-page">${html}</div>`);
+function accountPage(title: string, html: string, parent = { href: "/account", label: "Zum Konto" }): Response {
+  return page(title, `<div class="account-page">${html}</div>`, 200, { parent });
 }
 
 export function more(path: string, cursor: string | undefined, parameter = "after", current?: URLSearchParams): string {
@@ -87,7 +94,9 @@ export function more(path: string, cursor: string | undefined, parameter = "afte
 }
 
 function linkList(entries: string[], empty: string): string {
-  return entries.length ? `<ul>${entries.map(entry => `<li>${entry}</li>`).join("")}</ul>` : `<p>${e(empty)}</p>`;
+  return entries.length ? `<ul class="resources">${entries.map(entry =>
+    `<li><span class="sz-tile" aria-hidden="true"><span class="sz-icon" data-icon="projects"></span></span>${entry}<span class="sz-icon" data-icon="chevron-row" aria-hidden="true"></span></li>`
+  ).join("")}</ul>` : emptyState(empty);
 }
 
 function workspaceList(data: Page<Workspace>): string {
@@ -120,27 +129,28 @@ function setupSection(setup: CustomerSetup | undefined): string {
 }
 
 export function overview(workspaces: Page<Workspace>, organizations: Page<Organization> | undefined, current: URLSearchParams, setup?: CustomerSetup): Response {
-  const nav = `<nav><a href="/account/iam-projects">IAM-Projektzugriffe</a><a href="/account/workspace-invitations/accept">Workspace-Einladung einlösen</a>${organizations
-    ? '<a href="/account/organization-invitations/accept">Organisationseinladung einlösen</a><a href="/account/transfers">Übergaben</a>' : ""}<form method="post" action="/logout"><button type="submit" class="secondary">Abmelden</button></form></nav>`;
+  const nav = `<nav aria-label="Konto"><a href="/account/iam-projects">IAM-Projektzugriffe</a>
+    <a data-drawer-link href="/account/workspace-invitations/accept">Workspace-Einladung einlösen</a>${organizations
+    ? '<a data-drawer-link href="/account/organization-invitations/accept">Organisationseinladung einlösen</a><a href="/account/transfers">Übergaben</a>' : ""}</nav>`;
   const organizationsSection = organizations ? `<section><h2>Organisationen</h2>${linkList(
     organizations.items.filter(org => id(org.id)).map(org => `<a href="/account/organizations/${org.id}">${e(org.name)}</a>`),
     "Du gehörst noch keiner Organisation an.",
   )}${more("/account", organizations.nextCursor, "orgAfter", current)}<details><summary>Organisation erstellen</summary>${form("/account/organizations/new", organizationFields(), "Organisation erstellen", "actions")}</details></section>` : "";
   const workspacesSection = `<section><h2>Deine Workspaces</h2>${workspaceList(workspaces)}${more("/account", workspaces.nextCursor, "workspaceAfter", current)}${organizations
     ? `<details><summary>Persönlichen Workspace erstellen</summary>${workspaceForm("/account/workspaces/new")}</details>` : ""}</section>`;
-  return accountPage("Mein Konto", nav + setupSection(setup) + organizationsSection + workspacesSection);
+  return page("Mein Konto", `<div class="account-page">${nav}${setupSection(setup)}${organizationsSection}${workspacesSection}</div>`, 200, { logout: true });
 }
 
 function memberLabel(member: Member): string {
-  return e(member.email || `Konto ${member.principal}`);
+  return member.email || `Konto ${member.principal}`;
 }
 
 function roleName(options: readonly Option[], role: string): string {
-  return options.find(([value]) => value === role)?.[1] ?? role;
+  return options.find(([value]) => value === role)?.[1] ?? builtInRoles.get(role) ?? role;
 }
 
 function membershipRows(members: Page<Member>, path: string, options: readonly Option[], controls: (member: Member) => string, current?: URLSearchParams): string {
-  const rows = members.items.filter(member => id(member.principal)).map(member => `<div class="iam-row"><strong>${memberLabel(member)}</strong> <span class="notice">${e(roleName(options, member.role))}</span>${controls(member)}</div>`).join("");
+  const rows = members.items.filter(member => id(member.principal)).map(member => `<div class="iam-row"><span aria-hidden="true" class="sz-avatar">${e((member.email || member.principal).slice(0, 2).toUpperCase())}</span><strong>${singleLine(memberLabel(member))}</strong> <span class="notice">${e(roleName(options, member.role))}</span>${controls(member)}</div>`).join("");
   return (rows || "<p>Keine Einträge vorhanden.</p>") + more(path, members.nextCursor, "memberAfter", current);
 }
 
@@ -154,9 +164,9 @@ export function organizationView(org: Organization, workspaces: Page<Workspace>,
   const canManage = owner || org.role === "admin";
   const assignable = owner ? orgRoles : orgRoles.filter(([role]) => role === "member");
   const invites = assignable.filter(([role]) => role !== "owner");
-  const summary = `<section><h2>Organisation</h2><p>${e(org.slug)} · ${e(roleName(orgRoles, org.role))}</p><p>Organisations-ID <code>${e(org.id)}</code></p>${canManage
+  const summary = `<section><h2>Organisation</h2><p>${singleLine(org.slug)} · ${e(roleName(orgRoles, org.role))}</p><p>Organisations-ID <code>${e(org.id)}</code></p>${canManage
     ? `<details><summary>Organisation bearbeiten</summary>${form(path + "/edit", organizationFields(org), "Änderungen speichern", "actions")}</details>` : ""}${owner
-    ? `<details><summary>Organisation archivieren</summary><p>Die Organisation muss frei von eigenen Workspaces sein.</p>${buttonForm(path + "/archive", "Organisation archivieren")}</details>` : ""}</section>`;
+    ? `<details data-confirm><summary>Organisation archivieren</summary><p>Die Organisation muss frei von eigenen Workspaces sein.</p>${buttonForm(path + "/archive", "Organisation archivieren")}</details>` : ""}</section>`;
   const owned = `<section><h2>Workspaces der Organisation</h2>${workspaceList(workspaces)}${more(path, workspaces.nextCursor, "workspaceAfter", current)}${canManage
     ? `<details><summary>Workspace in dieser Organisation erstellen</summary>${workspaceForm(path + "/workspaces/new")}</details>` : ""}</section>`;
   const roster = members ? `<section><h2>Organisations-IAM</h2>${membershipRows(members, path, orgRoles, member => {
@@ -165,19 +175,19 @@ export function organizationView(org: Organization, workspaces: Page<Workspace>,
     return `<details><summary>Mitgliedschaft verwalten</summary>${form(action + "/role", roleSelect(assignable, member.role), "Rolle speichern", "actions")}${buttonForm(action + "/remove", "Mitglied entfernen")}</details>`;
   }, current)}</section>` : "";
   const invitationRows = invitations?.items.filter(item => id(item.id)).map(item =>
-    `<div class="iam-row"><strong>${e(item.email ?? item.id)}</strong> <span class="notice">${e(roleName(orgRoles, item.role))} · ${
+    `<div class="iam-row"><strong>${singleLine(item.email ?? item.id)}</strong> <span class="notice">${e(roleName(orgRoles, item.role))} · ${
       e(invitationStates[item.status ?? "pending"] ?? item.status ?? "")}${!item.status || item.status === "pending" ? ` · bis ${e(date(item.expiresAt))}` : ""}</span>${
       canManage && (!item.status || item.status === "pending") && (owner || item.role === "member")
       ? buttonForm(`${path}/invitations/${item.id}/revoke`, "Einladung widerrufen") : ""}</div>`).join("");
   const inviteSection = invitations ? `<section><h2>Einladungen</h2>${invitationRows || "<p>Keine Einladungen vorhanden.</p>"}${more(path, invitations.nextCursor, "inviteAfter", current)}${canManage
     ? `<details><summary>Mitglied einladen</summary>${invitationForm(path + "/invitations/new", invites)}</details>` : ""}</section>` : "";
-  return accountPage(org.name, `<nav><a href="/account">Zum Konto</a><a href="${path}/instances">Instanzen</a></nav>` + summary + owned + roster + inviteSection +
+  return accountPage(org.name, summary + owned + roster + inviteSection +
     (owner ? `<section><h2>IAM-Richtlinien</h2><a href="${path}/iam-policies">Richtlinien verwalten</a> <a href="${path}/iam-groups">Gruppen verwalten</a></section>` : ""));
 }
 
 export function redeemView(kind: "organization" | "workspace"): Response {
   const label = kind === "organization" ? "Organisationseinladung" : "Workspace-Einladung";
-  return accountPage(`${label} einlösen`, `<a href="/account">Zum Konto</a><section><p>Verwende das Konto mit der E-Mail-Adresse, an die die Einladung gerichtet ist.</p>${form(
+  return accountPage(`${label} einlösen`, `<section data-drawer-content><p>Verwende das Konto mit der E-Mail-Adresse, an die die Einladung gerichtet ist.</p>${form(
     `/account/${kind}-invitations/accept`,
     labelInput("Einladungscode", "token", "", 'maxlength=128 autocomplete="off" spellcheck="false" required'),
     "Einladung annehmen",
@@ -185,7 +195,7 @@ export function redeemView(kind: "organization" | "workspace"): Response {
 }
 
 export function issuedView(kind: "organization" | "workspace", back: string, invitation: IssuedInvitation): Response {
-  return accountPage("Einladung erstellt", `<a href="${e(back)}">Zurück</a><section><p>Gib diesen Code vertraulich an die eingeladene Person weiter. Er wird hier einmal angezeigt und läuft am ${e(date(invitation.expiresAt))} ab.</p>${labelInput("Einladungscode", "token", invitation.token, 'readonly autocomplete="off" spellcheck="false"')}<a href="/account/${kind}-invitations/accept">Einlöse-Seite öffnen</a></section>`);
+  return accountPage("Einladung erstellt", `<section><p>Gib diesen Code vertraulich an die eingeladene Person weiter. Er wird hier einmal angezeigt und läuft am ${e(date(invitation.expiresAt))} ab.</p>${labelInput("Einladungscode", "token", invitation.token, 'readonly autocomplete="off" spellcheck="false"')}<a href="/account/${kind}-invitations/accept">Einlöse-Seite öffnen</a></section>`, { href: back, label: "Zurück" });
 }
 
 export function workspaceView(workspace: string, projects: Page<Project>, canManage: boolean, name?: string): Response {
@@ -195,8 +205,8 @@ export function workspaceView(workspace: string, projects: Page<Project>, canMan
   const transfer = canManage ? `<section><h2>Workspace übertragen</h2><p>Die empfangende Person oder Organisation muss die Übergabe annehmen.</p>${form(path + "/transfers/new",
     '<label>Zieltyp<select name="destinationKind" required><option value="account">Persönliches Konto</option><option value="organization">Organisation</option></select></label>' +
     labelInput("Konto- oder Organisations-ID", "destinationId", "", 'inputmode="numeric" pattern="[1-9][0-9]{0,18}" required'),
-    "Übergabe anbieten", "actions")}</section>` : "";
-  return accountPage(name || "Workspace", `<nav><a href="/account">Zum Konto</a>${canManage ? `<a href="${path}/iam">Workspace-IAM</a>` : ""}</nav><section><h2>Projekte</h2>${linkList(
+    "Übergabe anbieten", "actions", "Übergabe anbieten")}</section>` : "";
+  return accountPage(name || "Workspace", `${canManage ? `<nav><a href="${path}/iam">Workspace-IAM</a></nav>` : ""}<section><h2>Projekte</h2>${linkList(
     projects.items.filter(project => id(project.id)).map(project => `<a href="/account/projects/${project.id}/iam"><span aria-hidden="true">${e(projectIcons[project.icon ?? "grid"] ?? projectIcons.grid ?? "")}</span> ${e(project.name || "Unbenanntes Projekt")} · IAM</a>`), "Keine Projekte vorhanden.",
   )}${more(path, projects.nextCursor)}${projectForm}</section>${transfer}`);
 }
@@ -215,7 +225,7 @@ export function transfersView(transfers: Page<Transfer> & { principal: string })
       <p>${e(destinations[transfer.destinationKind] ?? transfer.destinationKind)} ${e(transfer.destinationId)} · ${e(states[transfer.status] ?? transfer.status)}${transfer.status === "pending" ? ` · bis ${e(date(transfer.expiresAt))}` : ""}</p>
       <nav>${transfer.canAccept ? buttonForm(action + "/accept", "Übergabe annehmen") : ""}${transfer.canCancel ? buttonForm(action + "/cancel", "Übergabe widerrufen") : ""}</nav></div>`;
   }).join("");
-  return accountPage("Übergaben", `<a href="/account">Zum Konto</a><section><h2>Ein- und ausgehende Übergaben</h2>
+  return accountPage("Übergaben", `<section><h2>Ein- und ausgehende Übergaben</h2>
     ${id(transfers.principal) ? `<p>Deine Konto-ID für persönliche Übergaben lautet <code>${e(transfers.principal)}</code>.</p>` : ""}
     ${rows || "<p>Keine Übergaben vorhanden.</p>"}${more(path, transfers.nextCursor)}</section>`);
 }
@@ -230,7 +240,7 @@ function roleDefinitionForm(action: string, permissions: string[], role?: Role):
 
 export function workspaceIamView(workspace: string, members: Page<Member>, catalog: RoleCatalog, current: URLSearchParams): Response {
   const path = `/account/workspaces/${workspace}/iam`;
-  const roles = [...catalog.predefined, ...catalog.custom];
+  const roles = [...catalog.predefined.map(role => ({ ...role, name: builtInRoles.get(role.id) ?? role.name })), ...catalog.custom];
   const options = roles.filter(role => !role.disabled).map(role => [role.revision ? `${role.id}:${role.revision}` : role.id, role.name] as const);
   const roster = membershipRows(members, path, roles.map(role => [role.id, role.name]), member => {
     const current = options.find(([value]) => value.split(":")[0] === member.role)?.[0];
@@ -240,8 +250,8 @@ export function workspaceIamView(workspace: string, members: Page<Member>, catal
   const catalogRows = roles.map(role => `<div class="iam-row"><strong>${e(role.name)}</strong>${role.disabled ? ' <span class="notice">Deaktiviert</span>' : ""}
     <div class="notice">${role.permissions.map(permission => e(permissionNames[permission] ?? permission)).join(", ")}</div>${
       !role.disabled && role.revision && id(role.id) ? `<details><summary>Rolle bearbeiten</summary>${roleDefinitionForm(`${path}/roles/${role.id}/edit`, catalog.availablePermissions, role)}${buttonForm(`${path}/roles/${role.id}/disable`, "Rolle deaktivieren", "revision", String(role.revision))}</details>` : ""}</div>`).join("");
-  return accountPage("Workspace-IAM", `<a href="/account/workspaces/${workspace}">Zum Workspace</a> <a href="/account/workspaces/${workspace}/iam-policies">Richtlinien verwalten</a><section><h2>Mitglieder</h2>${roster}<details><summary>Mitglied einladen</summary>${invitationForm(path + "/invitations/new", options.filter(([role]) => role !== "owner"))}</details></section>
-    <section><h2>Rollen</h2>${catalogRows}${more(path, catalog.nextCursor, "roleAfter", current)}<details><summary>Eigene Rolle erstellen</summary>${roleDefinitionForm(path + "/roles/new", catalog.availablePermissions)}</details></section>`);
+  return accountPage("Workspace-IAM", `<nav><a href="/account/workspaces/${workspace}/iam-policies">Richtlinien verwalten</a></nav><section><h2>Mitglieder</h2>${roster}<details><summary>Mitglied einladen</summary>${invitationForm(path + "/invitations/new", options.filter(([role]) => role !== "owner"))}</details></section>
+    <section><h2>Rollen</h2>${catalogRows}${more(path, catalog.nextCursor, "roleAfter", current)}<details><summary>Eigene Rolle erstellen</summary>${roleDefinitionForm(path + "/roles/new", catalog.availablePermissions)}</details></section>`, { href: `/account/workspaces/${workspace}`, label: "Zum Workspace" });
 }
 
 export function projectIamView(project: string, grants: Page<Member> & { workspace?: string; canManageAdmins?: boolean }, workspaceMembers: Member[]): Response {
@@ -257,12 +267,12 @@ export function projectIamView(project: string, grants: Page<Member> & { workspa
   const selectMember = labelInput("Konto-ID eines Workspace-Mitglieds", "principal", "",
     'list="workspace-members" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required');
   const suggestions = `<datalist id="workspace-members">${eligible.map(member =>
-    `<option value="${member.principal}" label="${memberLabel(member)}"></option>`).join("")}</datalist>`;
+    `<option value="${member.principal}" label="${e(memberLabel(member))}"></option>`).join("")}</datalist>`;
   const transfer = grants.canManageAdmins ? `<section><h2>Projekt übertragen</h2><p>Leere Projekte ohne verknüpfte Ressourcen können in einen anderen Workspace verschoben werden.</p>${form(path + "/transfers/new",
     labelInput("ID des Ziel-Workspaces", "destinationWorkspace", "", 'inputmode="numeric" pattern="[1-9][0-9]{0,18}" required'),
-    "Übergabe anbieten", "actions")}</section>` : "";
-  return accountPage("Projekt-IAM", `<a href="${workspace}">Zur Übersicht</a>${grants.canManageAdmins
-    ? ` <a href="/account/projects/${project}/iam-policies">Richtlinien verwalten</a>` : ""}<section><h2>Direkte Projektrollen</h2><p>Weitere Zugriffe können durch Workspace-Rollen oder separate Freigaben bestehen.</p>${roster}${form(path + "/members/new", selectMember + roleSelect(options), "Projektrolle zuweisen", "actions")}${suggestions}</section>${transfer}`);
+    "Übergabe anbieten", "actions", "Übergabe anbieten")}</section>` : "";
+  return accountPage("Projekt-IAM", `${grants.canManageAdmins
+    ? `<nav><a href="/account/projects/${project}/iam-policies">Richtlinien verwalten</a></nav>` : ""}<section><h2>Direkte Projektrollen</h2><p>Weitere Zugriffe können durch Workspace-Rollen oder separate Freigaben bestehen.</p>${roster}${form(path + "/members/new", selectMember + roleSelect(options), "Projektrolle zuweisen", "actions", "Projektrolle zuweisen")}${suggestions}</section>${transfer}`, { href: workspace, label: "Zur Übersicht" });
 }
 
 export function iamPoliciesView(home: string, back: string, allow: IamPolicy, deny: IamPolicy, options: IamOptions, inherited: InheritedIamPolicy[], roles: CustomIamRole[]): Response {
@@ -271,12 +281,12 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
     const path = `${home}/${effect}`;
     const etag = `<input type="hidden" name="etag" value="${e(policy.etag)}">`;
     const choices: Option[] = allowed
-      ? options.roles.map(role => [role.id, `${role.title} (${role.id})`])
+      ? options.roles.map(role => [role.id, builtInRoles.get(role.id) ?? `${role.title} (${role.id})`])
       : options.permissions.map(permission => [permission, permissionNames[permission] ?? permission]);
     const rows = policy.bindings.map((binding, index) => {
       const condition = binding.tag ? ` · ${e(binding.tag.key)}=${e(binding.tag.value)}` : "";
       const expiration = binding.expiresAt === undefined ? "" : ` · bis ${e(date(binding.expiresAt))}`;
-      const label = choices.find(([key]) => key === binding.grant)?.[1] ?? binding.grant;
+      const label = choices.find(([key]) => key === binding.grant)?.[1] ?? builtInRoles.get(binding.grant) ?? binding.grant;
       return `<div class="iam-row"><strong>${e(label)}</strong> <span class="notice">${e(binding.principal)}${expiration}${condition}</span>${form(
         `${path}/remove`, etag + `<input type="hidden" name="index" value="${index}">`, "Regel entfernen",
       )}</div>`;
@@ -291,7 +301,7 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
       <details><summary>Regel hinzufügen</summary>${form(`${path}/add`, etag + principal + select + expiry + tag, "Regel hinzufügen", "actions")}</details></section>`;
   }
   const parents = inherited.flatMap(entry => entry.policy.bindings.map(binding =>
-    `<li><strong>${e(binding.grant)}</strong> · ${e(binding.principal)} · ${entry.effect === "allow" ? "Freigabe" : "Sperre"} · ${e(entry.scope)} / ${e(entry.resourceId)}</li>`,
+    `<li><strong>${e(builtInRoles.get(binding.grant) ?? permissionNames[binding.grant] ?? binding.grant)}</strong> · ${e(binding.principal)} · ${entry.effect === "allow" ? "Freigabe" : "Sperre"} · ${e(entry.scope)} / ${e(entry.resourceId)}</li>`,
   ));
   const inheritedSection = parents.length ? `<section><h2>Geerbte Regeln</h2><ul>${parents.join("")}</ul></section>` : "";
   const roleControls = (role?: CustomIamRole) => {
@@ -308,13 +318,13 @@ export function iamPoliciesView(home: string, back: string, allow: IamPolicy, de
     `<details><summary>${e(role.title)}${role.disabled ? " · deaktiviert" : ""}</summary>${roleControls(role)}</details>`).join("")}
     <details><summary>Rolle erstellen</summary>${roleControls()}</details></section>`;
   const tags = home.startsWith("/account/projects/") ? ` <a href="${e(home.replace(/iam-policies$/, "iam-tags"))}">Projekt-Tags</a>` : "";
-  return accountPage("IAM-Richtlinien", `<a href="${e(back)}">Zurück</a>${tags}<p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}${rolesSection}`);
+  return accountPage("IAM-Richtlinien", `${tags}<p>Diese Regeln gelten für diese Ressource und ihre Nachfahren. Eine wirksame Sperre hat Vorrang.</p>${section("allow", allow)}${section("deny", deny)}${inheritedSection}${rolesSection}`, { href: back, label: "Zurück" });
 }
 
 export function iamProjectsView(projects: Page<Project>): Response {
   const links = projects.items.filter(project => id(project.id)).map(project =>
     `<a href="/projects/${project.id}/tools">${e(project.name || project.id)}</a>`);
-  return accountPage("IAM-Projektzugriffe", `<a href="/account">Zum Konto</a><section><h2>Freigegebene Projekte</h2>${linkList(
+  return accountPage("IAM-Projektzugriffe", `<section><h2>Freigegebene Projekte</h2>${linkList(
     links, "Keine Projekte über IAM-Richtlinien freigegeben.",
   )}${more("/account/iam-projects", projects.nextCursor, "after")}</section>`);
 }
@@ -326,19 +336,19 @@ export function iamGroupsView(org: string, groups: Page<IamGroup>): Response {
     `<section><h2>${e(group.name)}</h2><p>Gruppen-ID <code>${e(group.id)}</code></p>${form(
       `${path}/${group.id}/members`,
       `<input type="hidden" name="etag" value="${e(group.etag)}"><label>Principal-IDs, eine pro Zeile<textarea name="members" rows="5" spellcheck="false">${e(group.members.join("\n"))}</textarea></label>`,
-      "Mitglieder speichern",
+      "Mitglieder speichern", "", "Mitglieder bearbeiten",
     )}</section>`).join("");
-  return accountPage("IAM-Gruppen", `<a href="${orgPath}">Zur Organisation</a><section><h2>Gruppe erstellen</h2>${form(
-    `${path}/new`, labelInput("Name", "name", "", "maxlength=100 required"), "Gruppe erstellen",
-  )}</section>${rows}${more(path, groups.nextCursor, "after")}`);
+  return accountPage("IAM-Gruppen", `<section><h2>Gruppe erstellen</h2>${form(
+    `${path}/new`, labelInput("Name", "name", "", "maxlength=100 required"), "Gruppe erstellen", "", "Gruppe erstellen",
+  )}</section>${rows}${more(path, groups.nextCursor, "after")}`, { href: orgPath, label: "Zur Organisation" });
 }
 
 export function iamProjectTagsView(project: string, policy: ProjectIamTags): Response {
   const values = Object.entries(policy.tags).map(([key, value]) => `${key}=${value}`).join("\n");
   const home = `/account/projects/${project}`;
-  return accountPage("IAM-Projekt-Tags", `<a href="${home}/iam-policies">Zur IAM-Richtlinie</a><section><h2>Projekt-Tags</h2>${form(
+  return accountPage("IAM-Projekt-Tags", `<section><h2>Projekt-Tags</h2>${form(
     home + "/iam-tags",
     `<input type="hidden" name="etag" value="${e(policy.etag)}"><label>Tags als Schlüssel=Wert, eine Zeile pro Tag<textarea name="tags" rows="5" spellcheck="false">${e(values)}</textarea></label>`,
-    "Tags speichern",
-  )}</section>`);
+    "Tags speichern", "", "Tags bearbeiten",
+  )}</section>`, { href: home + "/iam-policies", label: "Zur IAM-Richtlinie" });
 }

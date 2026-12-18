@@ -55,13 +55,13 @@ export function declaredValues(view: ProjectView, result: Record<string, unknown
 }
 
 export function toolView(project: string, tool: Tool, result?: Record<string, unknown>): Response {
-  const back = `<a href="/projects/${project}/tools">Zu den Projekt-Tools</a>`;
+  const parent = { href: `/projects/${project}/tools`, label: "Zu den Projekt-Tools" };
   const path = `/projects/${project}/tools/${e(tool.namespace)}`;
   if (tool.view) {
     const values = result ? declaredValues(tool.view, result) : [];
     const rows = tool.view.fields.map(({ label }, index) =>
       `<dt>${e(label)}</dt><dd data-tool-value>${e(values[index] ?? "")}</dd>`).join("");
-    return page(tool.title, `${back}
+    return page(tool.title, `
       <section>
         <dl><dt>Projekt</dt><dd><code>${project}</code></dd><dt>Release</dt><dd>${e(tool.release.version)}</dd></dl>
         <dl data-tool-result${result ? "" : " hidden"}>${rows}</dl>
@@ -69,11 +69,11 @@ export function toolView(project: string, tool: Tool, result?: Record<string, un
           <button type="submit">${e(tool.view.actionLabel)}</button>
         </form>
         <p data-tool-status role="status"></p>
-      </section>`, 200, { projectTool: true });
+      </section>`, 200, { projectTool: true, parent });
   }
   const rows = result ? `<dl>${Object.entries(result).map(([key, value]) =>
     `<dt>${e(key)}</dt><dd><code>${e(typeof value === "string" ? value : JSON.stringify(value))}</code></dd>`).join("")}</dl>` : "";
-  return page(tool.title, `${back}<section><dl><dt>Projekt</dt><dd><code>${project}</code></dd><dt>Erweiterung</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="${path}"><button type="submit">${result ? "Erneut abfragen" : "Abfragen"}</button></form></section>`);
+  return page(tool.title, `<section><dl><dt>Projekt</dt><dd><code>${project}</code></dd><dt>Erweiterung</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="${path}"><button type="submit">${result ? "Erneut abfragen" : "Abfragen"}</button></form></section>`, 200, { parent });
 }
 
 export const projectToolScript = `

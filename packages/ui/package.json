@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/svelte/index.ts",
     "./design.css": "./src/design.css",
+    "./dialog": "./src/dialog.ts",
     "./styles": "./src/styles.ts",
     "./build": "./src/build.ts",
     "./plugin": "./src/plugin.ts"

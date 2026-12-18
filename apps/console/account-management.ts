@@ -391,7 +391,7 @@ export async function accountManagement(
       if (!attempt.ok && attempt.status !== 401) {
         const failure = (await attempt.json().catch(() => ({})) as { failure?: { field?: string } }).failure;
         const reason = failureCopy[failure?.field ?? ""];
-        if (reason) return page("Einrichtung nicht gestartet", `<section><p>${reason}</p><a href="/account">Zum Konto</a></section>`, attempt.status);
+        if (reason) return page("Einrichtung nicht gestartet", `<section><p>${reason}</p></section>`, attempt.status, { parent: { href: "/account", label: "Zum Konto" } });
       }
       const response = check(attempt);
       const started = await response.json() as CustomerSetup;

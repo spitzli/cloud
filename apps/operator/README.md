@@ -619,3 +619,26 @@ zeroizing plaintext buffers.
 
 Run `just test-instances` for the API, tenant isolation and the Chromium
 flows of the Console and the operator panel.
+
+## Panel branding
+
+Set [deployment branding](../console/README.md#deployment-branding) in the
+operator JSON file to customize the panel and staff sign-in entry. Identity
+settings under `/identity` control the hosted identity provider separately.
+
+
+### Offering field labels
+
+Each entry in `fields` and `generated` can include a customer-visible
+`label` of 1–100 characters without control characters. For example, a
+field with `id: sync` and `label: Automatisch synchronisieren` displays the
+label and still submits the key `sync`. Existing revisions keep their IDs
+as fallback text. Labels are public to customers who can read the offering.
+
+Apply migration 0071 and upgrade processes that deserialize offering specs
+before publishing labeled revisions. Older readers reject unknown keys.
+
+Apply migration 0072 after 0071 for instance display names. The operator
+list resolves the name from the instance revision in the authorized catalog.
+The customer API returns it with the list and detail data. Both retain slugs
+as identifiers.

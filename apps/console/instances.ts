@@ -1,17 +1,17 @@
 // Organization instances in the Console. Everything is driven by the offering
 // specification; Core enforces membership, project IAM and per-field policy.
 import { date, deletionGrace, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
-import { escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
+import { fieldLabel, fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
-type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
-type SpecGenerated = { id: string; reveal?: string };
+type SpecField = OfferingField & { type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
+type SpecGenerated = OfferingField & { reveal?: string };
 type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
 type Offering = { slug: string; name: string; revision: number; deleteGraceSeconds?: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
 type Instance = {
-  id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
+  id: string; organization: string; project: string; offering: string; offeringName?: string; revision: number; slug: string; state: string;
   desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number; deleteGraceSeconds?: number; deleteAfter?: number;
 };
 type Receipt = { id: string; state: string; desiredGeneration: number };
@@ -49,12 +49,7 @@ function problem(status: number, back: string, conflict?: string): Response {
   };
   const text = copy[status];
   if (!text) return fail(status, true);
-  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p><a href="${e(back)}">Zurück</a></section></div>`, status);
-}
-
-// Spec fields have no labels in schema version 1, so the UI shows field IDs.
-function label(field: string): string {
-  return `<code>${e(field)}</code>`;
+  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p></section></div>`, status, { parent: { href: back, label: "Zurück" } });
 }
 
 function reveals(policy: string | undefined): boolean {
@@ -65,7 +60,7 @@ function input(field: SpecField, value: unknown, create: boolean): string {
   const name = `value.${field.id}`;
   const control = `field-${field.id}`;
   if (field.type === "bool" && !field.secret) {
-    return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${label(field.id)}</label>`;
+    return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${fieldLabel(field.id, field.label)}</label>`;
   }
   const hint = field.secret ? `<p class="notice" id="${e(control)}-hint">${create
     ? "Geheimer Wert. Er wird verschlüsselt gespeichert und hier nie wieder angezeigt."
@@ -75,7 +70,7 @@ function input(field: SpecField, value: unknown, create: boolean): string {
     : field.type === "url" ? 'type="url"' : field.type === "email" ? 'type="email"'
     : field.type === "uuid" ? 'pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" spellcheck="false"' : "";
   const shown = !field.secret && (typeof value === "string" || typeof value === "number") ? String(value) : "";
-  return `<label for="${e(control)}">${label(field.id)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
+  return `<label for="${e(control)}">${fieldLabel(field.id, field.label)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
 }
 
 /** Map form controls to typed values; unchanged and empty entries are left out. */
@@ -101,10 +96,10 @@ export function submittedValues(fields: SpecField[], form: FormData, current: Re
   return values;
 }
 
-function eventRows(events: SecretEvent[]): string {
+function eventRows(events: SecretEvent[], nameOf: (id: string) => string): string {
   if (!events.length) return "<p>Noch keine Ereignisse.</p>";
-  return `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    events.map(event => `<tr><td>${e(date(event.at))}</td><td>${label(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
+  return `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+    events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
       ? `Betreiber · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
   }</tbody></table></div>`;
 }
@@ -115,14 +110,17 @@ function viewerSection(viewer: Viewer | undefined, events: Page<ViewerEvent> | u
     ? `Betreiber <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` · Grund: ${e(item.reason)}` : ""}`
     : item.actor ?? item.principal ? `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>` : "System";
   const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} · seit ${e(date(grant.createdAt))}${grant.expiresAt ? ` · bis ${e(date(grant.expiresAt))}` : ""}${manage
-    ? ` <form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">Widerrufen</button></form>` : ""}</li>`).join("")}</ul>` : "<p>Keine offenen Zugriffe.</p>";
+    ? confirmation("Widerrufen", "Dieser Datenbankzugriff wird widerrufen und gesperrt.", `<form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">Widerrufen</button></form>`) : ""}</li>`).join("")}</ul>` : "<p>Keine offenen Zugriffe.</p>";
   const blocks = viewer.blocks.length ? `<h3>Gesperrt</h3><p class="notice">Von einem Owner oder Admin widerrufen. Ein neuer Zugriff ist erst nach dem Aufheben der Sperre möglich.</p><ul>${viewer.blocks.map(block => `<li>${who(block)} · seit ${e(date(block.revokedAt))}${manage
     ? ` <form method="post" action="${path}/viewer/blocks/${e(block.id)}/lift" class="inline"><button type="submit" class="secondary">Sperre aufheben</button></form>` : ""}</li>`).join("")}</ul>` : "";
   const items = events?.items ?? [];
-  const trail = items.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    items.map(event => `<tr><td>${e(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
-  const access = manage ? `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
-    <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>` : "";
+  const trail = items.length ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+    items.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
+  const accessForm = `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
+    <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>`;
+  const access = !manage ? "" : viewer.operatorAccess
+    ? confirmation("Betreiberzugriff entziehen", "Der Betreiber verliert den Zugriff auf diese Datenbank.", accessForm)
+    : confirmation("Betreiberzugriff erlauben", "Betreiber können mit Begründung für höchstens acht Stunden zugreifen.", accessForm);
   return `<section><h2>Datenbank-Viewer</h2>
     <p class="notice">Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Eine Sitzung endet nach spätestens einer Stunde. Jeder Zugriff wird protokolliert.</p>
     ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">Datenbank öffnen</button></form>` : `<p class="notice">Der Viewer ist verfügbar, sobald die Instanz bereit ist.</p>`}
@@ -135,19 +133,26 @@ function link(address: string): string {
 }
 
 function listView(org: Organization, instances: Page<Instance>, base: string, current: URLSearchParams): Response {
-  const rows = instances.items.filter(item => id(item.id)).map(item => `<tr><td><a href="${base}/${item.id}">${e(item.slug)}</a></td><td>${e(item.offering)}</td><td>${stateBadge(item.state)}</td><td>${e(item.progress ?? "–")}</td><td>${item.state === "deleted" ? e(item.address) : link(item.address)}</td></tr>`).join("");
-  const table = rows ? `<div class="table-scroll"><table><caption class="notice">Instanzen von ${e(org.name)}</caption><thead><tr><th scope="col">Kurzname</th><th scope="col">Angebot</th><th scope="col">Status</th><th scope="col">Fortschritt</th><th scope="col">Adresse</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : "<p>Diese Organisation hat noch keine Instanzen.</p>";
-  return page("Instanzen", `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">Zur Organisation</a><a href="${base}/new">Instanz erstellen</a></nav><section>${table}${more(base, instances.nextCursor, "after", current)}</section></div>`,
-    200, instances.items.some(item => transitional(item.state)) ? { refresh: 5 } : {});
+  const rows = instances.items.filter(item => id(item.id)).map(item => [
+    `<a href="${base}/${item.id}">${singleLine(item.slug)}</a>`, singleLine(item.offeringName || item.offering), stateBadge(item.state),
+    e(item.progress ?? "–"), item.state === "deleted" ? e(item.address) : link(item.address),
+  ]);
+  const table = rows.length ? resourceTable(["Kurzname", "Angebot", "Status", "Fortschritt", "Adresse"], rows, `Instanzen von ${org.name}`)
+    : empty("Diese Organisation hat noch keine Instanzen.");
+  return page("Instanzen", `<section>${table}${more(base, instances.nextCursor, "after", current)}</section>`, 200, {
+    parent: { href: `/account/organizations/${org.id}`, label: org.name },
+    action: { href: base + "/new", label: "Instanz erstellen" },
+    refresh: instances.items.some(item => transitional(item.state)) ? 5 : undefined,
+  });
 }
 
 function createView(org: Organization, base: string, offerings: Offering[], projects: { workspace: Workspace; projects: Project[] }[], chosen?: Offering): Response {
-  const picker = `<form method="get" action="${base}/new" class="actions"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
+  const parent = { href: base, label: "Zu den Instanzen" };
+  const picker = `<form method="get" action="${base}/new" class="actions offer-picker"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
     offerings.map(item => `<option value="${e(item.slug)}"${item.slug === chosen?.slug ? " selected" : ""}>${e(item.spec.branding?.display_name || item.name)}</option>`).join("")
   }</select></label><button type="submit" class="secondary">Felder anzeigen</button></form>`;
   if (!offerings.length) {
-    return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section><p>Für diese Organisation sind keine Angebote freigegeben.</p></section></div>`);
+    return page("Instanz erstellen", `<div class="account-page" data-drawer-content><section><p>Für diese Organisation sind keine Angebote freigegeben.</p></section></div>`, 200, { parent });
   }
   let form = "";
   if (chosen) {
@@ -162,10 +167,10 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
       <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
       <input id="slug" name="slug" required minlength="3" maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false" aria-describedby="slug-hint">
       ${fields.length ? `<h3>Einstellungen</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
-      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${label(item.id)}</li>`).join("")}</ul>` : ""}
+      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${fieldLabel(item.id, item.label)}</li>`).join("")}</ul>` : ""}
       <button type="submit">Instanz erstellen</button></form></section>`;
   }
-  return page("Instanz erstellen", `<div class="account-page"><a href="${base}">Zu den Instanzen</a><section>${picker}</section>${form}</div>`);
+  return page("Instanz erstellen", `<div class="account-page" data-drawer-content><section>${picker}</section>${form}</div>`, 200, { parent });
 }
 
 function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams, viewer?: Viewer, viewerEvents?: Page<ViewerEvent>): Response {
@@ -178,50 +183,50 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
     <dt>Fortschritt</dt><dd>${e(instance.progress ?? "–")}</dd>
     <dt>Generation</dt><dd>${e(instance.observedGeneration)} von ${e(instance.desiredGeneration)} angewendet</dd>
     <dt>Adresse</dt><dd>${open ? link(instance.address) : e(instance.address)}</dd>
-    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offering)} · Revision ${e(instance.revision)}</dd>
+    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offeringName || instance.offering)} · Revision ${e(instance.revision)}</dd>
     <dt>Projekt</dt><dd><code>${e(instance.project)}</code></dd>
     <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
     ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>Löschung ab</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
     <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
-    ${transitional(instance.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 5 Sekunden.</p>' : ""}</section>`;
+    ${transitional(instance.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 5 Sekunden.</p>' : ""}</section>`;
   const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
-  const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form method="post" action="${path}/values">${generation}${
+  const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form data-drawer="Einstellungen bearbeiten" method="post" action="${path}/values">${generation}${
     editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
   const readonly = instance.spec.fields.filter(field => !field.secret && (!manage || !field.edit.includes("org_admin")));
-  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${label(field.id)}</dt><dd>${
+  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${fieldLabel(field.id, field.label)}</dt><dd>${
     instance.values[field.id] === undefined ? "Nicht gesetzt" : e(String(instance.values[field.id]))}</dd>`).join("")}</dl></section>` : "";
   const declared = [
-    ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, reveal: field.reveal, generated: false })),
-    ...(instance.spec.generated ?? []).map(item => ({ id: item.id, reveal: item.reveal, generated: true })),
+    ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, label: field.label, reveal: field.reveal, generated: false })),
+    ...(instance.spec.generated ?? []).map(item => ({ id: item.id, label: item.label, reveal: item.reveal, generated: true })),
   ];
   const secrets = declared.length ? `<section><h2>Geheimnisse</h2>${declared.map(item => {
     const stored = instance.secrets.find(secret => secret.field === item.id);
     const once = item.reveal === "org_admin_once";
     const canReveal = manage && open && stored && reveals(item.reveal) && !(once && stored.revealed);
-    return `<div class="iam-row"><strong>${label(item.id)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
+    return `<div class="iam-row"><strong>${fieldLabel(item.id, item.label)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
       stored ? `gespeichert, Revision ${e(stored.revision)}${stored.revealed ? " · bereits angezeigt" : ""}` : "nicht gesetzt"}</span>${
       canReveal ? `<details><summary>Wert anzeigen</summary><p>${once ? "Der Wert wird genau einmal angezeigt. Danach kann er nur neu erzeugt werden." : "Die Anzeige wird im Protokoll festgehalten."}</p><form method="post" action="${path}/secrets/${e(item.id)}/reveal"><button type="submit">Jetzt anzeigen</button></form></details>` : ""}${
-      manage && open && item.generated ? `<details><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
+      manage && open && item.generated ? `<details data-confirm><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
   }).join("")}</section>` : "";
-  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
+  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items, fieldLabels(instance.spec))}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
-  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
+  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${fieldLabel(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
   const grace = instance.deleteGraceSeconds === undefined ? "" : instance.deleteGraceSeconds === 0
     ? "Die Löschung beginnt sofort und kann nicht abgebrochen werden."
     : `Die Löschfrist beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
   const cancel = manage && instance.state === "deleting"
     && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Löschfrist kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
-  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
+  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details data-confirm><summary>Instanz löschen</summary><p class="sz-dialog-warning">${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
     <button type="submit">Endgültig löschen</button></form></details></section>` : "";
-  return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
-    200, transitional(instance.state) ? { refresh: 5 } : {});
+  return page(instance.slug, `<div class="account-page wide-page">${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
+    200, { parent: { href: base, label: "Zu den Instanzen" }, refresh: transitional(instance.state) ? 5 : undefined });
 }
 
 function revealedView(path: string, field: string, value: string): Response {
-  return page("Geheimnis anzeigen", `<div class="account-page"><a href="${e(path)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
-    <label for="secret">${label(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
-    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true });
+  return page("Geheimnis anzeigen", `<div class="account-page"><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
+    <label for="secret">${fieldLabel(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
+    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true, parent: { href: path, label: "Zur Instanz" } });
 }
 
 /** `/account/organizations/{org}/instances[/…]`; `rest` is the path after `instances`. */

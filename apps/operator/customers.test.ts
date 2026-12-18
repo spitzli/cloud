@@ -40,6 +40,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
 
   const listed = await (await customersPanel(config, fetcher, new Request(`${config.origin}/customers?before=99`), session, same)).text();
   expect(listed).toContain("manueller Abgleich");
+  expect(listed).toContain("<details data-confirm><summary>Manuellen Abgleich bestätigen</summary>");
   expect(listed).toContain('action="/customers/42/reconcile"');
   expect(listed).not.toContain("/customers/42/revoke");
   expect(listed).not.toContain("/customers/42/retry");

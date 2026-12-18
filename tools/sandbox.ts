@@ -888,6 +888,7 @@ try {
 
       run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', 'CREATE DATABASE cloud_clock',
         '-c', 'CREATE DATABASE cloud_migrations', '-c', 'CREATE DATABASE cloud_extension_migrations',
+        '-c', 'CREATE DATABASE cloud_offering_migrations',
         '-c', 'CREATE DATABASE cloud_forge_migrations', '-c', 'CREATE DATABASE cloud_owner_migrations']);
       const relayPassword = randomBytes(24).toString('hex');
       const consumerPassword = randomBytes(24).toString('hex');
@@ -921,6 +922,7 @@ try {
         CLOUD_QUEUE_CONSUMER_DSN: queueConsumer.href,
         CLOUD_CLOCK_DSN: `${dbAuthority}/cloud_clock`,
         CLOUD_MIGRATIONS_DSN: `${dbAuthority}/cloud_migrations`,
+        CLOUD_OFFERING_MIGRATIONS_DSN: `${dbAuthority}/cloud_offering_migrations`,
         CLOUD_EXTENSION_MIGRATIONS_DSN: `${dbAuthority}/cloud_extension_migrations`,
         CLOUD_FORGE_MIGRATIONS_DSN: `${dbAuthority}/cloud_forge_migrations`,
         CLOUD_FORGE_BUILDER_DSN: runtimeDatabase(`${dbAuthority}/cloud_forge_migrations`).CLOUD_BUILDER_DSN,

@@ -154,8 +154,8 @@ regeneration, including operator reveals with their reason. Deletion requires
 the instance's short name. The dialog shows the grace period from the
 instance's offering revision or the installation default (normally 24 hours).
 Owners and admins can cancel until the displayed UTC deadline. Immediate
-deletion has no cancellation window. Specification version 1 has no field labels, so the
-Console shows field IDs. Other tools are listed as not yet available.
+deletion has no cancellation window. The Console displays the offering's optional field labels and
+uses the field ID when the revision has no label. Submissions always use IDs. Other tools are listed as not yet available.
 
 Instances of a customer-run offering with the `database-viewer` tool show
 **Datenbank-Viewer** (ADR 0010; never for SaaS-mode offerings). Members with
@@ -264,3 +264,69 @@ Settings are addressed by namespace and instance, with an ETag that also pins
 the manifest digest. Keep a previous catalog available for deployment rollback.
 During a rolling change, a page pinned to another release asks the user to
 reload. Retirement of the previous revision fails closed across replicas.
+
+## Deployment branding
+
+The Console and operator both accept this optional top-level setting in
+their respective JSON files. Use the same values for both services and
+restart them after editing the files.
+
+```json
+{
+  "branding": {
+    "productName": "Example Cloud",
+    "accentSuffix": "Cloud",
+    "light": { "primary": "#19395c", "onPrimary": "#ffffff", "accent": "#204c78" },
+    "dark": { "primary": "#abcdfa", "onPrimary": "#102134", "accent": "#abcdfa" }
+  }
+}
+```
+
+The product name (1–64 characters) replaces the default mark and wordmark
+with text. The optional suffix must end the name and gets the accent color.
+For an image wordmark, set `branding.logo` to a PNG data URL
+(`data:image/png;base64,...`, at most 131072 characters including the prefix).
+Optionally supply `branding.darkLogo` in the same format. Both are served
+in the stylesheet without network requests to another origin. The product
+name remains the accessible label. Without a dark variant both modes use
+the same image. Omit branding to use the bundled Cloud logo.
+
+The browser's color preference selects the palette. Each palette accepts
+six-digit hex colors for `canvas`, `background`, `surface`, `border`, `text`,
+`muted`, `primary`, `onPrimary`, `accent`, `selection`, `sidebarBackground`
+and `sidebarText`. The sidebar uses the inverse logo in both modes. Keep
+the sidebar colors identical in both palettes for a consistent navigation
+area. Leave the content colors unset for a white canvas and cards in light
+mode and neutral gray surfaces in dark mode. Set `branding.colorScheme` to
+`"light"` to keep these panels light even on a dark desktop. Omit it or use
+`"system"` to follow the browser. Verify at least 4.5:1 for text against each
+surface, including primary buttons and selected navigation items.
+The deployment theme does not change offering names (`spec.branding.display_name`)
+or the separately managed hosted login.
+
+Bun embeds the UI assets when bundling from the repository root. Serve
+`/console.css` on the same origin as the app and preserve the HTML response's
+Content Security Policy. The stylesheet includes local fonts and illustrations.
+
+Use the same PNG format for `favicon` and optional `darkFavicon`. On the
+operator server, `docsLogo` and optional `darkDocsLogo` set the logo above
+the private API reference. A dark variant requires its default counterpart.
+
+Forms use native disclosures or ordinary routes without JavaScript. With
+JavaScript enabled, the existing same-origin `/copy.js` asset enhances
+editing and creation into side sheets, and destructive actions into
+confirmation dialogs. Detail URLs and POST targets stay unchanged.
+
+### Cached browser icons
+
+Both panels serve configured favicons under `/account/favicon-*.png` with
+a content hash, ETag and one-year immutable cache. Keep GET and HEAD for
+that prefix and `/console.css` available at the same origin. Only the URL
+is included in HTML. Use a small square PNG, typically 32×32.
+
+### Instance display names
+
+Apply migration 0072 before starting the updated API. Customer instance list
+and detail responses include `offeringName` alongside the unchanged `offering`
+slug. This uses the instance revision's `branding.display_name` when present
+and otherwise the offering name, even for invitation-only offerings.
