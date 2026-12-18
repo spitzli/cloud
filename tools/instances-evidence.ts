@@ -46,10 +46,11 @@ export async function testInstances(ctx: Context) {
     return new TextDecoder().decode(result.stderr);
   };
   // A transaction on its own connection that holds its locks while it sleeps; `held` resolves once it sleeps.
-  const holding = (statements: string[], seconds = 3) => {
+  const holding = (statements: string[], seconds = 3, after: string[] = []) => {
     const pause = `SELECT pg_sleep(${seconds})`;
     const child = Bun.spawn([...psql, '-c', 'BEGIN',
-      ...statements.flatMap(statement => ['-c', statement]), '-c', pause, '-c', 'COMMIT'],
+      ...statements.flatMap(statement => ['-c', statement]), '-c', pause,
+      ...after.flatMap(statement => ['-c', statement]), '-c', 'COMMIT'],
       { env: { ...env, ...pgEnv }, stdout: 'ignore', stderr: 'pipe' });
     const held = until(`held transaction`, () => sql(`SELECT count(*) FROM pg_stat_activity WHERE query='${pause}' AND state='active'`) === '1');
     return { held, exited: child.exited };

@@ -1,61 +1,71 @@
 -- Operator invitations of customer companies (Pachtify360 target note, rule 9).
 -- Staff invite a company: the identity plugin creates its provider organization
 -- and first account under the provisioning key `organization-invite-customer-`
--- plus the invitation key (a key space the raw invitation routes cannot reach;
--- the link records it as provenance, and the plugin manages that organization).
+-- plus the invitation key. The link records it as provenance.
 -- That account's first sign-in runs onboard_organization with it as owner and
 -- binds the Core organization to the provider organization. The SaaS instance is
 -- ordered only when the customer starts the setup. The verified token's issuer
 -- and subject (cloud.issuer, cloud.subject) select the invitation, never a body.
--- Invitations and organization links store the canonical binding key. Normalize token issuers only for binding comparisons.
+-- Invitations and organization links store the canonical binding key. Token issuers remain exact.
 -- Unicode White_Space, matching Rust str::trim and the panel's Unicode property.
 CREATE FUNCTION customer_trim(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT btrim($1,U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000');
 $$;
 
--- Use one spelling for uniqueness, connector checks and advisory locks.
--- Existing aliases that collide must fail migration rather than pick an owner.
+-- Reject aliases instead of silently changing ownership or exact token issuers.
+-- Match the URL serialization checked by validate_issuer at ingestion.
 CREATE FUNCTION customer_issuer(value text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    -- Fold ASCII scheme and authority only. Preserve path bytes and case.
-    WITH parts AS (
-        SELECT regexp_match(rtrim($1,'/'), '^([^/]+://[^/]+)(/.*)?$') AS m
-    ), authority AS (
-        SELECT regexp_replace(lower(m[1] COLLATE "C"), ':0+([0-9]+)$', ':\1') AS origin, m[2] AS path FROM parts
-    )
-    SELECT CASE WHEN origin LIKE 'https://%' THEN regexp_replace(origin, ':443$', '')
-                WHEN origin LIKE 'http://%' THEN regexp_replace(origin, ':80$', '')
-                ELSE coalesce(origin,rtrim($1,'/')) END || coalesce(path,'') FROM authority;
-$$;
+LANGUAGE plpgsql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    parts text[] := regexp_match($1 COLLATE "C",
+        '^(https?)://(\[[0-9a-f:]+\]|[a-z0-9._-]+)(?::(0|[1-9][0-9]{0,4}))?(/.*)?$');
+    hostname text := parts[2];
+    port_number integer := parts[3]::integer;
+BEGIN
+    IF parts IS NULL OR octet_length($1)>2048 OR right($1,1)='/'
+       OR $1 COLLATE "C" ~ '[^!-~]|[?#"<>\\`{}]'
+       OR parts[4] ~* '/(\.|%2e){1,2}(/|$)'
+       OR port_number>65535 OR port_number=(CASE parts[1] WHEN 'https' THEN 443 ELSE 80 END)
+       OR (parts[1]='http' AND hostname NOT IN ('127.0.0.1','[::1]')) THEN
+        RAISE invalid_parameter_value;
+    END IF;
+    -- URL parsing also rewrites abbreviated, octal and hexadecimal IPv4.
+    IF left(hostname,1)='[' THEN
+        IF hostname <> '['||host(trim(both '[]' from hostname)::inet)||']' THEN
+            RAISE invalid_parameter_value;
+        END IF;
+    ELSIF hostname ~ '(^|\.)([0-9]+|0x[0-9a-f]*)\.?$' THEN
+        IF hostname <> host(hostname::inet) THEN RAISE invalid_parameter_value; END IF;
+    END IF;
+    RETURN $1;
+EXCEPTION WHEN invalid_parameter_value OR invalid_text_representation THEN
+    RAISE EXCEPTION 'Noncanonical identity issuer'
+        USING HINT='Verify ownership, resolve duplicate links and use canonical issuer URLs in identities, identity_organization_links and identity_organization_link_audit before retrying migration 0067.';
+END $$;
 
-LOCK TABLE identity_organization_links IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE identities, identity_organization_links, identity_organization_link_audit IN SHARE ROW EXCLUSIVE MODE;
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM public.identity_organization_links WHERE external_id IS NOT NULL
-               GROUP BY public.customer_issuer(issuer),external_id HAVING count(*)>1) THEN
-        RAISE EXCEPTION 'Canonical issuer collision in identity_organization_links'
-            USING HINT='Verify ownership and detach duplicate links for the same issuer and external_id before retrying migration 0067.';
-    END IF;
+    PERFORM public.customer_issuer(issuer) FROM (
+        SELECT issuer FROM public.identities
+        UNION SELECT issuer FROM public.identity_organization_links
+        UNION SELECT issuer FROM public.identity_organization_link_audit
+    ) stored;
 END $$;
 
--- Keep exact token issuers in identities. Only the binding lookup uses this index.
-CREATE INDEX identities_customer_binding ON identities (public.customer_issuer(issuer),subject);
-UPDATE identity_organization_link_audit SET issuer=public.customer_issuer(issuer)
-    WHERE issuer<>public.customer_issuer(issuer);
-UPDATE identity_organization_links SET issuer=public.customer_issuer(issuer)
-    WHERE issuer<>public.customer_issuer(issuer);
-
-CREATE FUNCTION normalize_organization_issuer() RETURNS trigger
+CREATE FUNCTION check_organization_issuer() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
-    NEW.issuer := public.customer_issuer(NEW.issuer);
+    PERFORM public.customer_issuer(NEW.issuer);
     RETURN NEW;
 END $$;
+CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON identities
+    FOR EACH ROW EXECUTE FUNCTION check_organization_issuer();
 CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON identity_organization_link_audit
-    FOR EACH ROW EXECUTE FUNCTION normalize_organization_issuer();
+    FOR EACH ROW EXECUTE FUNCTION check_organization_issuer();
 CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON identity_organization_links
-    FOR EACH ROW EXECUTE FUNCTION normalize_organization_issuer();
+    FOR EACH ROW EXECUTE FUNCTION check_organization_issuer();
 
 CREATE TABLE customer_invitations (
     id bigint PRIMARY KEY CHECK (id>0),
@@ -142,7 +152,7 @@ CREATE TABLE customer_invitations (
     CHECK (NOT provider_cleanup OR provider_removed_at IS NULL)
 );
 CREATE TRIGGER canonical_issuer BEFORE INSERT OR UPDATE OF issuer ON customer_invitations
-    FOR EACH ROW EXECUTE FUNCTION normalize_organization_issuer();
+    FOR EACH ROW EXECUTE FUNCTION check_organization_issuer();
 CREATE UNIQUE INDEX customer_invitations_open_slug ON customer_invitations (slug)
     WHERE state IN ('pending','invited','joined');
 CREATE INDEX customer_invitations_cleanup ON customer_invitations (id) WHERE provider_cleanup;
@@ -177,31 +187,9 @@ CREATE TABLE customer_invitation_events (
 CREATE INDEX customer_invitation_events_invitation ON customer_invitation_events (invitation,id);
 CREATE INDEX customer_invitation_events_key ON customer_invitation_events (operation_key,id) WHERE invitation IS NULL;
 
--- Raw identity account operations (POST/DELETE identity-organizations/invitations).
-CREATE TABLE identity_account_audit (
-    request_id text PRIMARY KEY CHECK (request_id ~ '^[0-9a-f]{32}$'),
-    provider_instance text NOT NULL,
-    issuer text NOT NULL,
-    staff_issuer text NOT NULL,
-    staff_subject text NOT NULL,
-    operation text NOT NULL CHECK (operation IN ('invite','remove')),
-    provisioning_key text NOT NULL CHECK (char_length(provisioning_key) BETWEEN 1 AND 200),
-    allow_verified_accounts boolean NOT NULL,
-    result_code text,
-    outcome text NOT NULL CHECK (outcome IN ('requested','applied','failed')),
-    external_id text,
-    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    finished_at timestamptz,
-    removal_until timestamptz
-);
-CREATE INDEX raw_invitation_target ON identity_account_audit (issuer,provider_instance,provisioning_key)
-    WHERE operation='invite' AND outcome='applied';
-CREATE INDEX raw_removal_leases ON identity_account_audit (issuer,external_id,removal_until)
-    WHERE removal_until IS NOT NULL;
 ALTER TABLE customer_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customer_invitation_events ENABLE ROW LEVEL SECURITY;
-ALTER TABLE identity_account_audit ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON customer_invitations, customer_invitation_events, identity_account_audit FROM PUBLIC;
+REVOKE ALL ON customer_invitations, customer_invitation_events FROM PUBLIC;
 
 -- A link created by a customer invitation records the invitation's provider key
 -- and name (provenance). The identity plugin manages that organization: it
@@ -215,7 +203,7 @@ ALTER TABLE identity_organization_links
     ADD CONSTRAINT identity_organization_links_provisioning_name_check
         CHECK (char_length(provisioning_name) BETWEEN 1 AND 200);
 
--- Reinstall the 0040 and 0059 entry points with normalized arguments.
+-- Reinstall the 0040 and 0059 entry points with validated arguments.
 -- CREATE OR REPLACE keeps installation-specific operator grants on the
 -- original functions. Staff issuer and subject remain exact audit evidence.
 CREATE OR REPLACE FUNCTION begin_identity_organization_binding(
@@ -518,7 +506,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     SELECT EXISTS (SELECT 1 FROM public.customer_invitations c
         WHERE c.id=$1 AND c.id::text=current_setting('cloud.customer_invitation',true)
           AND c.subject=current_setting('cloud.subject',true)
-          AND c.issuer=public.customer_issuer(current_setting('cloud.issuer',true)));
+          AND c.issuer=current_setting('cloud.issuer',true));
 $$;
 
 -- Shared slug reservation: every path that creates or renames an organization
@@ -797,10 +785,14 @@ BEGIN
     PERFORM public.lock_customer_organization(NEW.issuer,NEW.external_id);
     IF EXISTS (SELECT 1 FROM public.customer_invitations c
         WHERE c.issuer=NEW.issuer AND c.external_id=NEW.external_id
-          AND c.removing_since>clock_timestamp()-interval '2 minutes')
-       OR EXISTS (SELECT 1 FROM public.identity_account_audit a
-          WHERE a.issuer=NEW.issuer AND a.external_id=NEW.external_id AND a.removal_until>clock_timestamp()) THEN
-        RAISE unique_violation USING MESSAGE='customer organization removal in progress';
+          -- A provider lookup may have paused across the entire removal.
+          -- The committed audit survives lease expiry and late invite results.
+          AND (c.removing_since>clock_timestamp()-interval '2 minutes'
+               OR c.provider_removed_at IS NOT NULL
+               OR EXISTS (SELECT 1 FROM public.customer_invitation_events e
+                   WHERE e.invitation=c.id AND e.action IN ('cleanup_requested','removed')
+                     AND e.at>=NEW.started_at))) THEN
+        RAISE unique_violation USING MESSAGE='customer organization removal conflicts with link';
     END IF;
     RETURN NEW;
 END $$;
@@ -842,12 +834,10 @@ BEGIN
        (inv.external_id IS NOT NULL AND (inv.external_id,inv.subject) IS DISTINCT FROM ($2,$3))
        OR EXISTS (SELECT 1 FROM public.identity_organization_links l
            WHERE l.issuer=inv.issuer AND l.external_id=$2)
-       OR EXISTS (SELECT 1 FROM public.identity_account_audit a
-           WHERE a.issuer=inv.issuer AND a.external_id=$2 AND a.removal_until>clock_timestamp())
        OR EXISTS (SELECT 1 FROM public.customer_invitations c
            WHERE c.id<>inv.id AND c.issuer=inv.issuer AND (c.external_id=$2 OR c.subject=$3))
        OR EXISTS (SELECT 1 FROM public.identities i JOIN public.organization_onboardings r ON r.principal=i.principal
-           WHERE public.customer_issuer(i.issuer)=inv.issuer AND i.subject=$3)) THEN
+           WHERE i.issuer=inv.issuer AND i.subject=$3)) THEN
         UPDATE public.customer_invitations SET conflict_external_id=$2 WHERE id=inv.id;
         inv.conflict_external_id := $2;
     ELSIF inv.state IN ('pending','revoked','expired') AND $2 IS NOT NULL THEN
@@ -1151,57 +1141,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     ORDER BY coalesce(c.cleanup_recheck_at,c.next_cleanup_at,c.created_at),c.id LIMIT 20;
 $$;
 
--- Raw account invitation and removal: `requested` before the provider call,
--- then `applied` or `failed` under the same request ID.
-CREATE FUNCTION operator_audit_identity_account(correlation text, instance_name text, canonical_issuer text,
-    actor_issuer text, actor_subject text, account_operation text, key text, result text, external text,
-    confirmed boolean, code text)
-RETURNS TABLE (blocker text, expected_external text, lease_expires_at timestamptz)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
-    canonical_issuer := public.customer_issuer($3);
-    IF $6='remove' AND $8='requested' THEN
-        -- Only the plugin knows its derivation secret. Require one unambiguous
-        -- successful invitation through this connector before deleting by key.
-        SELECT min(a.external_id) INTO expected_external FROM public.identity_account_audit a
-            WHERE a.issuer=$3 AND a.provider_instance=$2 AND a.provisioning_key=$7
-              AND a.operation='invite' AND a.outcome='applied'
-            HAVING count(DISTINCT a.external_id)=1;
-        IF expected_external IS NULL THEN
-            blocker := 'provider_id_unknown';
-        ELSE
-            PERFORM public.lock_customer_organization($3,expected_external);
-            IF EXISTS (SELECT 1 FROM public.identity_organization_links l
-                       WHERE l.issuer=$3 AND l.external_id=expected_external)
-               OR EXISTS (SELECT 1 FROM public.customer_invitations c
-                       WHERE c.issuer=$3 AND c.external_id=expected_external) THEN
-                blocker := 'linked_elsewhere';
-            ELSIF EXISTS (SELECT 1 FROM public.identity_account_audit a
-                       WHERE a.issuer=$3 AND a.external_id=expected_external AND a.removal_until>clock_timestamp()) THEN
-                blocker := 'removal_in_progress';
-            ELSE
-                lease_expires_at := clock_timestamp()+interval '2 minutes';
-            END IF;
-        END IF;
-        INSERT INTO public.identity_account_audit(request_id,provider_instance,issuer,staff_issuer,staff_subject,
-            operation,provisioning_key,outcome,external_id,allow_verified_accounts,result_code,removal_until,finished_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN blocker IS NULL THEN 'requested' ELSE 'failed' END,
-                expected_external,$10,blocker,lease_expires_at,CASE WHEN blocker IS NOT NULL THEN clock_timestamp() END);
-    ELSE
-        INSERT INTO public.identity_account_audit AS a(request_id,provider_instance,issuer,staff_issuer,staff_subject,
-            operation,provisioning_key,outcome,external_id,allow_verified_accounts,result_code,finished_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $8<>'requested' THEN clock_timestamp() END)
-        ON CONFLICT (request_id) DO UPDATE SET outcome=EXCLUDED.outcome,
-            external_id=coalesce(a.external_id,EXCLUDED.external_id),
-            removal_until=CASE WHEN $8<>'applied' AND NOT coalesce(public.removal_no_write($11),false)
-                               THEN a.removal_until END,
-            result_code=EXCLUDED.result_code,finished_at=clock_timestamp()
-            WHERE a.outcome='requested' AND EXCLUDED.outcome<>'requested' AND a.operation=$6
-              AND a.provisioning_key=$7 AND a.provider_instance=$2 AND a.issuer=$3;
-    END IF;
-    RETURN NEXT;
-END $$;
-
 -- Account admission beyond the home organization: a provider organization the
 -- Core binds (linked, organization not archived) or that holds an open
 -- invitation. After the join only the link counts, so a detach or an archive
@@ -1238,7 +1177,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
     LEFT JOIN public.cloud_organizations o ON o.id=c.organization
     LEFT JOIN public.organization_memberships m
         ON m.organization=c.organization AND m.principal=public.customer_principal()
-    WHERE c.issuer=public.customer_issuer(current_setting('cloud.issuer',true))
+    WHERE c.issuer=current_setting('cloud.issuer',true)
       AND c.subject=current_setting('cloud.subject',true)
       AND ((c.state='invited' AND c.expires_at>clock_timestamp())
         OR (c.state IN ('joined','started') AND o.archived_at IS NULL AND m.role IS NOT NULL));
@@ -1264,7 +1203,7 @@ DECLARE
     reason text;
 BEGIN
     SELECT c.* INTO inv FROM public.customer_invitations c
-        WHERE c.issuer=public.customer_issuer(current_setting('cloud.issuer',true))
+        WHERE c.issuer=current_setting('cloud.issuer',true)
           AND c.subject=current_setting('cloud.subject',true)
           AND c.state IN ('invited','joined','started') FOR UPDATE;
     IF NOT FOUND THEN RETURN; END IF;
@@ -1345,14 +1284,19 @@ DECLARE
     ordered integer;
 BEGIN
     SELECT c.* INTO inv FROM public.customer_invitations c
-        WHERE c.issuer=public.customer_issuer(current_setting('cloud.issuer',true))
+        WHERE c.issuer=current_setting('cloud.issuer',true)
+          AND c.subject=current_setting('cloud.subject',true)
+          AND c.state IN ('joined','started');
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    -- Archive locks the organization before erasing the invitation contact.
+    -- Follow that order and recheck both membership and invitation after waiting.
+    caller_role := public.lock_cloud_organization(inv.organization);
+    SELECT c.* INTO inv FROM public.customer_invitations c
+        WHERE c.id=inv.id AND c.organization=inv.organization
+          AND c.issuer=current_setting('cloud.issuer',true)
           AND c.subject=current_setting('cloud.subject',true)
           AND c.state IN ('joined','started') FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    -- Lock the organization first (0036); lock_cloud_organization reads the role
-    -- afterwards in its own statement, so a role change that committed while
-    -- this waited counts.
-    caller_role := public.lock_cloud_organization(inv.organization);
     SELECT r.* INTO receipt FROM public.organization_onboardings r
         JOIN public.workspace_ownership w ON w.workspace=r.workspace AND w.organization=r.organization
         JOIN public.projects p ON p.id=r.project AND p.organization=w.workspace
@@ -1403,9 +1347,8 @@ REVOKE ALL ON FUNCTION customer_trim(text), customer_invitation_in_progress(bigi
     operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
     operator_claim_customer_cleanup(bigint,text,text,text,text,text),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
-    operator_customer_invitation_cleanups(text,text), customer_issuer(text), normalize_organization_issuer(),
+    operator_customer_invitation_cleanups(text,text), customer_issuer(text), check_organization_issuer(),
     customer_cleanup_blocker(customer_invitations,text,text),
-    operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text),
     account_organization_admitted(text,text), customer_principal(),
     customer_invitation(), join_customer_invitation(bigint,bigint,bigint,bigint,text,text,text),
     start_customer_setup(text) FROM PUBLIC;

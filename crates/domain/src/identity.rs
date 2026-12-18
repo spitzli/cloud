@@ -91,7 +91,22 @@ pub fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
         allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
         "issuer requires HTTPS or loopback HTTP"
     );
+    // Reject aliases at ingestion. Token verification still compares iss exactly.
+    anyhow::ensure!(
+        issuer.len() <= 2048 && issuer == url.as_str().trim_end_matches('/'),
+        "use the canonical issuer URL without a trailing slash or default port"
+    );
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn canonical_issuers() {
+    let cases: Vec<(String, bool)> =
+        serde_json::from_str(include_str!("../../../tests/customer-issuers.json")).unwrap();
+    for (issuer, accepted) in cases {
+        assert_eq!(validate_issuer(&issuer).is_ok(), accepted, "{issuer}");
+    }
 }
 
 pub fn allowed_url(url: &Url) -> bool {

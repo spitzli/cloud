@@ -150,13 +150,6 @@ impl Provider for Invitations {
         input: RemoveOrganizationAccountRequest,
     ) -> Call<'_, OrganizationAccountRemoval> {
         Box::pin(async move {
-            if input.allow_verified_accounts
-                && self.switched("delay-raw-failure")
-                && !input.provisioning_key.starts_with(PREFIX)
-            {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                return Err(Error::Unavailable);
-            }
             let key = key(&input.provisioning_key)?;
             let mut directory = self.directory()?;
             let email = directory.emails.get(&key).cloned().unwrap_or_default();

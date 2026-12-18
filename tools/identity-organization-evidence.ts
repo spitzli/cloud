@@ -140,14 +140,6 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     await until('identity organization Core operator endpoint', async () => (await call('')).ok);
     assert.equal((await call('', 'GET', undefined, undefined, customer)).status, 401);
     assert.equal((await call('', 'GET', undefined, undefined, otherStaff)).status, 403);
-    const invite = {
-      provisioningKey: randomBytes(16).toString('hex'), organizationName: 'Invited Company',
-      email: 'tenant@example.test', givenName: 'Lea', familyName: 'Test', sendInvitation: false,
-    };
-    assert.equal((await call('/invitations', 'POST', undefined, invite)).status, 404);
-    assert.equal((await call('/invitations', 'POST', undefined, invite, customer)).status, 401);
-    assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE')).status, 404);
-    assert.equal((await call(`/invitations/${invite.provisioningKey}`, 'DELETE', undefined, undefined, customer)).status, 401);
     const archive = (port: number, org: string, body: object = { expectedIdentityOrganizationId: null }, token = staff) =>
       fetch(`http://127.0.0.1:${port}/v1/operator/onboarded-organizations/${org}`, { method: 'DELETE', headers: {
         authorization: `Bearer ${token}`, 'content-type': 'application/json',
@@ -235,7 +227,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     for (const [org, target] of [[98212, 'external-a'], [98213, 'external-b']] as const) {
       const key = randomBytes(16).toString('hex');
       sql(`SELECT status FROM begin_identity_organization_binding(
-        ${org},0,'fixture-directory','${new URL(issuer).href}','link','${target}','${key}','${key}','${issuer}','${subject}')`);
+        ${org},0,'fixture-directory','${issuer}','link','${target}','${key}','${key}','${issuer}','${subject}')`);
       sql(`UPDATE identity_organization_links SET started_at = clock_timestamp() - interval '3 minutes' WHERE organization = ${org}`);
     }
     const allowed = await otherProfile(scopedPort, '/98212/reconcile', 'POST', undefined, '"1"');
@@ -261,9 +253,9 @@ export async function testIdentityOrganizations(fixture: Fixture) {
         (98230,'archive-fixture-a-0001',sha256('a'),98220,98222,98224),(98231,'archive-fixture-b-0001',sha256('b'),98221,98223,98225);
       INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,
         external_id,external_name,state,request_id) VALUES
-        (98220,'fixture-directory','${new URL(issuer).href}',1,'${randomBytes(16).toString('hex')}','external-archive','Archive A','linked','${randomBytes(16).toString('hex')}');
+        (98220,'fixture-directory','${issuer}',1,'${randomBytes(16).toString('hex')}','external-archive','Archive A','linked','${randomBytes(16).toString('hex')}');
       INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,state,operation,request_id)
-        VALUES (98221,'fixture-directory','${new URL(issuer).href}',1,'${randomBytes(16).toString('hex')}','pending','provision','${randomBytes(16).toString('hex')}')`);
+        VALUES (98221,'fixture-directory','${issuer}',1,'${randomBytes(16).toString('hex')}','pending','provision','${randomBytes(16).toString('hex')}')`);
     await until('archive organization endpoint', async () => (await archive(archivePort, '98210')).status === 404);
     assert.equal((await archive(archivePort, '98220', {})).status, 400);
     assert.equal((await archive(archivePort, '98220', { expectedIdentityOrganizationId: null, extra: 1 })).status, 422);

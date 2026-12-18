@@ -274,46 +274,6 @@ impl IdentityOrganizationStore for InstallationConfig {
             .collect()
     }
 
-    async fn audit_identity_account(
-        &self,
-        audit: &AccountAudit<'_>,
-    ) -> anyhow::Result<AccountAuditResult> {
-        let client = self.pool.get().await?;
-        let started = std::time::Instant::now();
-        let row = client
-            .query_one(
-                "SELECT blocker,expected_external,
-                    floor(extract(epoch FROM lease_expires_at-clock_timestamp())*1000)::bigint
-                 FROM public.operator_audit_identity_account($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-                &[
-                    &audit.request_id,
-                    &audit.instance,
-                    &audit.issuer,
-                    &audit.actor.issuer(),
-                    &audit.actor.subject(),
-                    &audit.operation,
-                    &audit.key,
-                    &audit.outcome,
-                    &audit.external_id,
-                    &audit.allow_verified_accounts,
-                    &audit.result_code,
-                ],
-            )
-            .await?;
-        if let Some(reason) = row.try_get(0)? {
-            return Ok(AccountAuditResult::Blocked(reason));
-        }
-        if let Some(remaining) = row.try_get::<_, Option<i64>>(2)? {
-            return Ok(AccountAuditResult::Claimed(CleanupLease {
-                expires_at: started + std::time::Duration::from_millis(remaining.max(0) as u64),
-                expected_external: row.try_get(1)?,
-                key: audit.key.to_owned(),
-                confirmed: audit.allow_verified_accounts,
-            }));
-        }
-        Ok(AccountAuditResult::Recorded)
-    }
-
     async fn identity_organization_binding(
         &self,
         organization: i64,

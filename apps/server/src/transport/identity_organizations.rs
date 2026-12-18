@@ -33,9 +33,8 @@ use crate::{
     identity::IdentityBinding,
     storage::InstallationStore,
     storage::identity_organizations::{
-        AccountAudit, AccountAuditResult, BindingDecision, BindingIntent, BindingResult,
-        BindingWrite, CustomerInvite, OrganizationArchive, OrganizationBinding,
-        PendingOrganization,
+        BindingDecision, BindingIntent, BindingResult, BindingWrite, CustomerInvite,
+        OrganizationArchive, OrganizationBinding, PendingOrganization,
     },
 };
 
@@ -50,26 +49,6 @@ pub struct ExternalOrganizationConnector {
     allow_provisioning: bool,
     allow_account_invitations: bool,
     allow_organization_archive: bool,
-}
-
-/// Binding comparisons only. Keep the configured path byte-for-byte, even
-/// where URL serialization would rewrite it. See SQL customer_issuer.
-fn binding_issuer(value: &str) -> String {
-    let value = value.trim_end_matches('/');
-    let Some((scheme, rest)) = value.split_once("://") else {
-        return value.to_owned();
-    };
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let mut origin = format!("{scheme}://{authority}").to_ascii_lowercase();
-    if let Some((host, port)) = origin.rsplit_once(':')
-        && let Ok(port) = port.parse::<u16>()
-    {
-        origin = match (scheme.to_ascii_lowercase().as_str(), port) {
-            ("http", 80) | ("https", 443) => host.to_owned(),
-            _ => format!("{host}:{port}"),
-        };
-    }
-    origin + path
 }
 
 impl ExternalOrganizationConnector {
@@ -94,23 +73,7 @@ impl ExternalOrganizationConnector {
                     .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-')),
             "invalid identity organization provider instance"
         );
-        let issuer = url::Url::parse(configured_issuer)?;
-        let loopback = match issuer.host() {
-            Some(url::Host::Ipv4(address)) => address.is_loopback(),
-            Some(url::Host::Ipv6(address)) => address.is_loopback(),
-            Some(url::Host::Domain(host)) => host == "localhost",
-            None => false,
-        };
-        anyhow::ensure!(
-            (issuer.scheme() == "https" || (issuer.scheme() == "http" && loopback))
-                && issuer.host().is_some()
-                && issuer.username().is_empty()
-                && issuer.password().is_none()
-                && issuer.query().is_none()
-                && issuer.fragment().is_none()
-                && issuer.as_str().len() <= 2048,
-            "invalid identity organization issuer"
-        );
+        spitzli_domain::identity::validate_issuer(configured_issuer)?;
         anyhow::ensure!(
             !subjects.is_empty() && subjects.iter().all(|subject| valid_text(subject, 256)),
             "invalid identity organization operator subjects"
@@ -133,7 +96,7 @@ impl ExternalOrganizationConnector {
             provider,
             capabilities,
             instance: provider_instance,
-            issuer: binding_issuer(configured_issuer),
+            issuer: configured_issuer.to_owned(),
             subjects,
             organization_ids,
             allow_provisioning,
@@ -250,14 +213,6 @@ pub(super) fn router() -> Router<Admin> {
             get(external_organizations),
         )
         .route(
-            "/v1/operator/identity-organizations/invitations",
-            post(invite_account).layer(axum::extract::DefaultBodyLimit::max(4096)),
-        )
-        .route(
-            "/v1/operator/identity-organizations/invitations/{key}",
-            axum::routing::delete(remove_account),
-        )
-        .route(
             "/v1/operator/customer-invitations",
             get(customer_invitations)
                 .post(invite_customer)
@@ -322,114 +277,7 @@ async fn access<'a>(
     Ok((connector, actor))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct InviteAccount {
-    provisioning_key: String,
-    organization_name: String,
-    email: String,
-    given_name: String,
-    family_name: String,
-    send_invitation: bool,
-}
-
-async fn invite_account(
-    State(admin): State<Admin>,
-    headers: HeaderMap,
-    Json(input): Json<InviteAccount>,
-) -> Result<Response, Response> {
-    let (connector, actor) = access(&admin, &headers).await?;
-    if !connector.allow_account_invitations {
-        return Err(unavailable_capability());
-    }
-    let key = &input.provisioning_key;
-    invitation_key(key)?;
-    let email = input.email.trim().to_ascii_lowercase();
-    let organization_name = input.organization_name.trim();
-    let given_name = input.given_name.trim();
-    let family_name = input.family_name.trim();
-    if ![organization_name, given_name, family_name]
-        .iter()
-        .all(|value| valid_text(value, 100))
-        || !valid_email(&email)
-    {
-        return Err(reply(StatusCode::BAD_REQUEST, "invalid invitation input"));
-    }
-    let request_id =
-        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
-    let provisioning_key = format!("{RAW_INVITE_PREFIX}{key}");
-    let audit = |outcome, external_id| AccountAudit {
-        request_id: &request_id,
-        instance: &connector.instance,
-        issuer: &connector.issuer,
-        actor: &actor,
-        operation: "invite",
-        allow_verified_accounts: false,
-        result_code: None,
-        key: &provisioning_key,
-        outcome,
-        external_id,
-    };
-    record_account_audit(&admin, &audit("requested", None)).await?;
-    let result = connector
-        .provider
-        .invite_organization_account(InviteOrganizationAccountRequest {
-            provisioning_key: provisioning_key.clone(),
-            organization_name: organization_name.to_owned(),
-            email,
-            given_name: given_name.to_owned(),
-            family_name: family_name.to_owned(),
-            context: Some(RequestContext {
-                request_id: request_id.clone(),
-            }),
-            send_invitation: input.send_invitation,
-        })
-        .await;
-    tracing::info!(
-        request_id,
-        staff = masked(actor.subject()),
-        provider_instance = connector.instance,
-        send_invitation = input.send_invitation,
-        accepted = result.is_ok(),
-        "identity organization account invitation requested"
-    );
-    let external = result
-        .as_ref()
-        .ok()
-        .map(|r| r.external_organization_id.as_str());
-    record_account_audit(
-        &admin,
-        &audit(if result.is_ok() { "applied" } else { "failed" }, external),
-    )
-    .await?;
-    let response = match result {
-        Ok(invitation) => directory_response(json!({
-            "issuer": connector.issuer,
-            "organizationId": invitation.external_organization_id,
-            "subject": invitation.subject,
-        })),
-        Err(error) => provider_error(error),
-    };
-    Ok(with_correlation(response, &request_id))
-}
-
-/// Raw routes use `organization-invite-<key>`; customer invitations use
-/// `organization-invite-customer-<key>`. Raw keys are 32 hex digits, so the raw
-/// routes never reach a customer's provider organization. Both start with the
-/// prefix the identity plugin's removal accepts.
-const RAW_INVITE_PREFIX: &str = "organization-invite-";
 const CUSTOMER_INVITE_PREFIX: &str = "organization-invite-customer-";
-
-async fn record_account_audit(
-    admin: &Admin,
-    audit: &AccountAudit<'_>,
-) -> Result<AccountAuditResult, Response> {
-    admin
-        .settings
-        .audit_identity_account(audit)
-        .await
-        .map_err(log_database_error)
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -1108,137 +956,6 @@ fn invitation_key(key: &str) -> Result<(), Response> {
     }
 }
 
-/// Permanently removes the provider organization created for an invitation
-/// key. Verified accounts only with `?confirm=verified-account`; otherwise the
-/// plugin refuses (409 `accountVerified`).
-async fn remove_account(
-    State(admin): State<Admin>,
-    Path(key): Path<String>,
-    Query(query): Query<RevokeQuery>,
-    headers: HeaderMap,
-) -> Result<Response, Response> {
-    let (connector, actor) = access(&admin, &headers).await?;
-    if !connector.allow_account_invitations {
-        return Err(unavailable_capability());
-    }
-    let confirmed = confirmation(&query)?;
-    invitation_key(&key)?;
-    let request_id =
-        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
-    let provisioning_key = format!("{RAW_INVITE_PREFIX}{key}");
-    let audit = |outcome, external_id, result_code| AccountAudit {
-        request_id: &request_id,
-        instance: &connector.instance,
-        issuer: &connector.issuer,
-        actor: &actor,
-        operation: "remove",
-        allow_verified_accounts: confirmed,
-        result_code,
-        key: &provisioning_key,
-        outcome,
-        external_id,
-    };
-    let guard = removal_guard(connector).await;
-    let result = if let Err(error) = guard {
-        Err(error)
-    } else {
-        let claim = record_account_audit(&admin, &audit("requested", None, None)).await?;
-        let lease = match claim {
-            AccountAuditResult::Claimed(lease) => lease,
-            AccountAuditResult::Blocked(reason) => {
-                let status = if reason == "provider_id_unknown" {
-                    StatusCode::BAD_REQUEST
-                } else {
-                    StatusCode::CONFLICT
-                };
-                return Ok(with_correlation((status, Json(json!({
-                    "error": "cannot safely remove this invitation organization", "code": reason
-                }))).into_response(), &request_id));
-            }
-            AccountAuditResult::Recorded => return Err(unavailable_capability()),
-        };
-        if !removal_fits(lease.expires_at, Instant::now()) {
-            record_account_audit(&admin, &audit("failed", None, Some("lease_too_short"))).await?;
-            return Ok(with_correlation(
-                provider_error(identity::Error::Unavailable),
-                &request_id,
-            ));
-        }
-        tokio::time::timeout(
-            identity::CALL_TIMEOUT,
-            guarded_removal(connector, guard, lease.key, &request_id, lease.confirmed),
-        )
-        .await
-        .unwrap_or(Err(Some(identity::Error::Uncertain)))
-        .and_then(|removal| {
-            if removal.external_organization_id == lease.expected_external {
-                Ok(removal)
-            } else {
-                Err(Some(identity::Error::Uncertain))
-            }
-        })
-    };
-    let code = match &result {
-        Ok(removal) if removal.removed => "removed".to_owned(),
-        Ok(_) => "absent".to_owned(),
-        Err(error) => removal_code(*error),
-    };
-    let external = result
-        .as_ref()
-        .ok()
-        .map(|r| r.external_organization_id.as_str());
-    record_account_audit(
-        &admin,
-        &audit(
-            if result.is_ok() { "applied" } else { "failed" },
-            external,
-            Some(&code),
-        ),
-    )
-    .await?;
-    tracing::info!(
-        confirmed,
-        request_id,
-        staff = masked(actor.subject()),
-        provider_instance = connector.instance,
-        organization_id = result
-            .as_ref()
-            .ok()
-            .map(|r| r.external_organization_id.as_str()),
-        removed = result.as_ref().ok().map(|r| r.removed),
-        accepted = result.is_ok(),
-        "identity organization account removal requested"
-    );
-    let response = match result {
-        Ok(removal) => directory_response(json!({
-            "issuer": connector.issuer,
-            "organizationId": removal.external_organization_id,
-            "removed": removal.removed,
-        })),
-        Err(None | Some(identity::Error::VerifiedAccount | identity::Error::ForeignAccount)) => {
-            let error = match code.as_str() {
-                "removal_unguarded" => {
-                    "the identity plugin does not guard removals; upgrade it first"
-                }
-                "foreign_account" => {
-                    "another account is in this organization; resolve it manually at the identity provider"
-                }
-                _ => {
-                    "an account of this organization verified its email; confirm the removal deliberately"
-                }
-            };
-            (
-                StatusCode::CONFLICT,
-                [(header::CACHE_CONTROL, "no-store")],
-                Json(json!({ "error": error, "code": hold_code(&code) })),
-            )
-                .into_response()
-        }
-        Err(Some(error)) => provider_error(error),
-    };
-    Ok(with_correlation(response, &request_id))
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ArchiveOrganization {
@@ -1887,16 +1604,6 @@ fn with_correlation(mut response: Response, request_id: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn binding_issuer_matches_postgres() {
-        let cases: Vec<(String, String)> =
-            serde_json::from_str(include_str!("../../../../tests/customer-issuers.json")).unwrap();
-        for (raw, expected) in cases {
-            assert_eq!(super::binding_issuer(&raw), expected);
-            assert_eq!(super::binding_issuer(&expected), expected);
-        }
-    }
-
     #[test]
     fn delayed_removal_requires_the_full_rpc_deadline_and_margin() {
         let now = super::Instant::now();

@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared boundary cases of the identity plugin input rules (customer invitations and raw account invitations). Read by the Core unit test, the operator panel test and the sandbox evidence (API routes and table checks).",
+  "_comment": "Shared boundary cases of the identity plugin input rules (customer invitations). Read by the Core unit test, the operator panel test and the sandbox evidence (API routes and table checks).",
   "normalization": {
     "rule": "Trim Unicode White_Space at both ends before validation. Preserve internal spaces and lowercase ASCII A-Z in emails only.",
     "name": "\u0085\u00a0 Kappa  GmbH\t\u3000",

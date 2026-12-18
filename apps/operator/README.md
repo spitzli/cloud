@@ -252,8 +252,7 @@ at most 100 bytes, an ASCII email of at most 200 bytes with a local part of at
 most 64 characters and a dotted domain, normalized to lower case, and no
 control characters in names. The provider organization name `<name> · <slug>`
 must also pass the plugin's 200-character rule. The table checks repeat these
-rules, the operator panel checks them before calling Core, and the raw account
-route applies them too (organization name at most 100 bytes). The shared
+rules and the operator panel checks them before calling Core. The shared
 boundary cases live in `tests/customer-invitation-limits.json` and are used by
 the Core unit test, the panel test and the sandbox evidence.
 
@@ -263,7 +262,7 @@ is unavailable: the slug is free, the contact data is erased, the account is
 no longer admitted, and the provider removal is marked. Core then removes the
 provider organization through the plugin (`RemoveOrganizationAccount`).
 
-Before every removal (revoke, sweep, late invitation result, raw route) Core
+Before every removal (revoke, sweep, late invitation result) Core
 calls `CheckOrganizationAccountInvitations` and requires
 `removal_guard: true`; older plugins ignore `allow_verified_accounts` and may
 delete every account of the organization. Core also compares the
@@ -339,13 +338,13 @@ key. Identical consecutive refusals within ten minutes (same staff issuer and
 subject) count on one row
 (`repeats`, `last_at`, `last_request_id`). Logs carry a pseudonym of the staff
 subject, never the subject itself. The join's `identity_organization_link_audit` row names the invited
-account, not the inviting staff member. The raw routes
-`POST /v1/operator/identity-organizations/invitations` and
-`DELETE .../invitations/{key}` use the key space `organization-invite-<key>`
-(32 hex digits), which never reaches a customer invitation, and write
-`identity_account_audit` before and after the provider call, with the same
-validation as customer invitations. Raw DELETE records `allow_verified_accounts`
-with `requested` before calling the provider and adds `result_code` on completion.
+account, not the inviting staff member.
+
+Use canonical issuer URLs without trailing slashes, credentials, query strings,
+fragments or default ports. Use lowercase ASCII hosts (Punycode for IDNs) and
+compressed IPv6. Migration 0067 stops on legacy aliases. Verify ownership and
+resolve affected identities and organization links before retrying. Token
+issuers must still match exactly.
 
 The link of a joined organization records the invitation's provisioning key
 as provenance. The identity plugin manages that provider organization and
@@ -399,7 +398,6 @@ GRANT EXECUTE ON FUNCTION
   operator_claim_customer_cleanup(bigint,text,text,text,text,text),
   operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
   operator_customer_invitation_cleanups(text,text),
-  operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text),
   expire_customer_invitations(text)
 TO your_config_service_role;
 ```

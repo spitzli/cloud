@@ -817,15 +817,21 @@ mod tests {
             .unwrap()
             .as_db_error()
             .unwrap();
-        assert!(collision.message().contains("Canonical issuer collision"));
-        assert!(collision.hint().unwrap().contains("detach duplicate links"));
+        assert!(collision.message().contains("Noncanonical identity issuer"));
+        assert!(
+            collision
+                .hint()
+                .unwrap()
+                .contains("resolve duplicate links")
+        );
         assert!(db.query_one(
             "SELECT (SELECT max(version) FROM cloud_schema)=66
                 AND to_regprocedure('public.customer_issuer(text)') IS NULL
                 AND (SELECT issuer FROM identity_organization_links WHERE organization=101)='https://ID.example'",
             &[],
         ).await?.get::<_,bool>(0));
-        db.batch_execute("DELETE FROM identity_organization_links WHERE organization=102")
+        db.batch_execute("DELETE FROM identity_organization_links WHERE organization=102;
+             UPDATE identity_organization_links SET issuer='https://id.example' WHERE organization=101")
             .await?;
         tokio::try_join!(run(&pool), run(&pool))?;
         assert_eq!(
