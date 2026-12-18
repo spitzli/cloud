@@ -457,8 +457,17 @@ TO your_config_service_role;
 
 `/offerings` lists offerings with visibility, SaaS mode and revisions. Staff
 create offerings, add a revision by pasting or uploading a YAML or JSON
-specification and approve and activate a revision. Core's validation error
-is shown next to the submitted text. `/instances` lists instances across
+specification and approve and activate a revision. The editor highlights syntax
+and loads uploads into the draft for editing. Press Escape then Tab to leave
+the editor. Without JavaScript the textarea and file upload still work.
+Core's validation error is shown next to the submitted text.
+
+Bun bundles CodeMirror and the YAML parser into the Operator server via
+`editor-bundle.ts` at transpile time. Source deployments need the pinned root
+dependencies and the editor sources. Bundled deployments serve the embedded
+script at `/editor.js` under the configured mount.
+
+`/instances` lists instances across
 organizations with state, offering and organization filters.
 `/instances/{id}` shows status, non-secret values, secret status and the
 secret event trail. A secret whose field policy is `reveal_with_reason` can

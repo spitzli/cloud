@@ -126,7 +126,7 @@ export function singleLine(value: string) {
 type Parent = { href: string; label: string };
 
 type PageOptions = {
-  frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number;
+  styleNonce?: string; frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number;
   parent?: Parent; action?: Parent; primary?: true; logout?: true | { csrf: string };
 };
 
@@ -243,7 +243,7 @@ export function page(title: string, html: string, status = 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; style-src 'self'; font-src data:; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'self'${options.styleNonce ? ` 'nonce-${options.styleNonce}'` : ""}; font-src data:; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
       "Referrer-Policy": status < 400 ? "same-origin" : "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },
