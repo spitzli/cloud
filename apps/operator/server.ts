@@ -1,5 +1,5 @@
 import {
-  authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, now, openCookie, openValue, random, sameSecret,
+  authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, operatorBasePath, now, openCookie, openValue, random, sameSecret,
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
 } from "../console/auth.js";
 import { copyScript, escaping as e, page, withShell } from "../console/view.js";
@@ -11,10 +11,17 @@ import { identitySettings } from "./identity.js";
 import { updateControllerClient, type OperatorUpdates } from "./update-controller.js";
 import type { UpdateSnapshot } from "./updates.js";
 
-const LOGIN = "__Host-spitzli-operator-login";
-const SESSION = "__Host-spitzli-operator-session";
-/** ID token of the latest login; Core requires it for break-glass reveals. */
-const STEP_UP = "__Host-spitzli-operator-step-up";
+function operatorCookies(config: ConsoleConfig) {
+  // __Host- requires Path=/; keep narrower cookies host-only by omitting Domain.
+  const prefix = config.basePath ? "__Secure-spitzli-operator" : "__Host-spitzli-operator";
+  return {
+    path: config.basePath || "/",
+    login: `${prefix}-login`,
+    session: `${prefix}-session`,
+    stepUp: `${prefix}-step-up`,
+  };
+}
+
 const STEP_UP_SECONDS = 600;
 /** ID tokens can exceed one cookie; two parts hold about 5.6 KB and keep the request headers well below 16 KB. */
 const STEP_UP_PARTS = 2;
@@ -71,23 +78,25 @@ function record(value: unknown): Record<string, unknown> {
  * sending staff into another login that cannot help.
  */
 export function stepUpCookies(config: ConsoleConfig, idToken: string | undefined): string[] {
+  const cookies = operatorCookies(config);
   const issued = now(), expires = issued + STEP_UP_SECONDS;
-  let value = sealValue(config, STEP_UP, idToken ? { idToken, issued } : { issued, problem: "missing" }, expires);
-  if (value.length > COOKIE_VALUE_LIMIT * STEP_UP_PARTS) value = sealValue(config, STEP_UP, { issued, problem: "oversized" }, expires);
+  let value = sealValue(config, cookies.stepUp, idToken ? { idToken, issued } : { issued, problem: "missing" }, expires);
+  if (value.length > COOKIE_VALUE_LIMIT * STEP_UP_PARTS) value = sealValue(config, cookies.stepUp, { issued, problem: "oversized" }, expires);
   return Array.from({ length: STEP_UP_PARTS }, (_, index) => {
     const part = value.slice(index * COOKIE_VALUE_LIMIT, (index + 1) * COOKIE_VALUE_LIMIT);
-    return part ? setCookie(`${STEP_UP}-${index}`, part, expires) : clearCookie(`${STEP_UP}-${index}`);
+    return part ? setCookie(`${cookies.stepUp}-${index}`, part, expires, cookies.path) : clearCookie(`${cookies.stepUp}-${index}`, cookies.path);
   });
 }
 
 export function openStepUp(config: ConsoleConfig, request: Request): StepUpState | undefined {
+  const cookies = operatorCookies(config);
   const parts: string[] = [];
   for (let index = 0; index < STEP_UP_PARTS; index++) {
-    const part = cookieValue(request, `${STEP_UP}-${index}`);
+    const part = cookieValue(request, `${cookies.stepUp}-${index}`);
     if (part === undefined) break;
     parts.push(part);
   }
-  return parts.length ? openValue<StepUp>(config, STEP_UP, parts.join(""), COOKIE_VALUE_LIMIT * STEP_UP_PARTS) : undefined;
+  return parts.length ? openValue<StepUp>(config, cookies.stepUp, parts.join(""), COOKIE_VALUE_LIMIT * STEP_UP_PARTS) : undefined;
 }
 
 function redirect(location: string, ...cookies: string[]): Response {
@@ -264,7 +273,9 @@ function updateView(snapshot: UpdateSnapshot, session: Session) {
 }
 
 export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, updates?: OperatorUpdates) {
-  const flow = authorizationCode(config, fetcher, `${config.origin}/api/auth/callback`);
+  const basePath = operatorBasePath(config.basePath);
+  const cookies = operatorCookies(config);
+  const flow = authorizationCode(config, fetcher, `${config.origin}${basePath}/api/auth/callback`);
   const configurationUrl = `${config.coreOrigin}/v1/operator/config`;
 
   function configuration(session: Pick<Session, "accessToken">, settings?: object, revision?: number) {
@@ -308,11 +319,11 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
     return { revision, settings: record(data.settings) };
   }
 
-  return withShell({ branding: config.branding, operator: true, accounts: false, updates: !!updates }, async (request: Request): Promise<Response> => {
+  const handle = withShell({ branding: config.branding, operator: true, accounts: false, updates: !!updates }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
-      const session = openCookie<Session>(config, request, SESSION);
+      const session = openCookie<Session>(config, request, cookies.session);
       if (path === "/identity") {
         if (!session) return redirect("/");
         return await identitySettings(config, fetcher, request, session, sameSecret);
@@ -326,7 +337,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         return await offeringsPanel(config, fetcher, request, session, sameSecret, openStepUp(config, request));
       }
       if (request.method === "GET") {
-        const asset = referenceAsset(path);
+        const asset = referenceAsset(path, basePath);
         if (asset) return asset;
         if (path === "/docs" || path === "/docs/openapi.json") {
           const spec = path === "/docs/openapi.json";
@@ -337,14 +348,14 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           if (!verified?.ok) {
             const status = verified?.status ?? 401;
             if (spec) return new Response(null, { status, headers: privateReferenceHeaders });
-            if (status === 401) return redirect("/login?next=docs", clearCookie(SESSION));
+            if (status === 401) return redirect("/login?next=docs", clearCookie(cookies.session, cookies.path));
             const response = statusPage(status);
             for (const [key, value] of Object.entries(privateReferenceHeaders)) response.headers.set(key, value);
             return response;
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`, config.branding);
+            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`, config.branding, basePath);
         }
         if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/") {
@@ -357,10 +368,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           const target = url.searchParams.get("next") ?? "";
           const docs = target === "docs";
           const next = NEXT.test(target) ? target : undefined;
-          return redirect(login.destination, sealCookie(config, LOGIN, { state: login.state, verifier: login.verifier, docs, ...(next ? { next } : {}) }, now() + 600));
+          return redirect(login.destination, sealCookie(config, cookies.login, { state: login.state, verifier: login.verifier, docs, ...(next ? { next } : {}) }, now() + 600, cookies.path));
         }
         if (path === "/api/auth/callback") {
-          const login = openCookie<Login>(config, request, LOGIN);
+          const login = openCookie<Login>(config, request, cookies.login);
           const state = url.searchParams.get("state") ?? "";
           const code = url.searchParams.get("code") ?? "";
           if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return statusPage(400);
@@ -369,12 +380,12 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           const verified = await configuration(token);
           if (!verified.ok) {
             const response = statusPage(verified.status);
-            response.headers.append("Set-Cookie", clearCookie(LOGIN));
+            response.headers.append("Set-Cookie", clearCookie(cookies.login, cookies.path));
             return response;
           }
           const { idToken, ...session } = token;
           const next = login.docs ? "/docs" : login.next && NEXT.test(login.next) ? login.next : "/setup";
-          return redirect(next, clearCookie(LOGIN), sealCookie(config, SESSION, { ...session, csrf: random() }, token.expires),
+          return redirect(next, clearCookie(cookies.login, cookies.path), sealCookie(config, cookies.session, { ...session, csrf: random() }, token.expires, cookies.path),
             ...stepUpCookies(config, idToken));
         }
         if (path === "/updates") {
@@ -416,8 +427,8 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
-        if (path === "/logout") return redirect("/", clearCookie(SESSION), clearCookie(LOGIN),
-          ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${STEP_UP}-${index}`)));
+        if (path === "/logout") return redirect("/", clearCookie(cookies.session, cookies.path), clearCookie(cookies.login, cookies.path),
+          ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${cookies.stepUp}-${index}`, cookies.path)));
         if (path === "/updates") {
           const target = form.get("target"), current = form.get("current"), approval = form.get("approval");
           if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||
@@ -475,6 +486,34 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
       return statusPage(503);
     }
   });
+  return basePath ? mountOperator(basePath, handle) : handle;
+}
+
+// Keep shell assets, nested panels and error pages in the same mount. Only
+// root-relative browser destinations change; issuer and viewer URLs stay absolute.
+function mountOperator(basePath: string, handle: (request: Request) => Promise<Response>) {
+  const local = (value: string) => value.startsWith("/") && !value.startsWith("//");
+  return async (request: Request) => {
+    const url = new URL(request.url);
+    if (url.pathname !== basePath && !url.pathname.startsWith(basePath + "/")) {
+      return new Response(null, { status: 404 });
+    }
+    url.pathname = url.pathname.slice(basePath.length) || "/";
+    const response = await handle(new Request(url, request));
+    const location = response.headers.get("location");
+    if (location && local(location)) response.headers.set("location", basePath + location);
+    if (!response.headers.get("content-type")?.startsWith("text/html")) return response;
+    const html = new HTMLRewriter();
+    for (const attr of ["href", "src", "action", "formaction"]) {
+      html.on(`[${attr}]`, {
+        element(element) {
+          const value = element.getAttribute(attr);
+          if (value && local(value)) element.setAttribute(attr, basePath + value);
+        },
+      });
+    }
+    return html.transform(response);
+  };
 }
 
 if (import.meta.main) {

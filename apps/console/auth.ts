@@ -6,6 +6,7 @@ import { loadUiPlugins, type UiPluginRegistry } from "./plugin-registry.js";
 
 export type ConsoleConfig = {
   origin: string;
+  basePath?: string; // Operator mount only.
   coreOrigin: string;
   issuer: string;
   clientId: string;
@@ -73,6 +74,12 @@ function validRegistration(value: unknown): value is AccountSignInConfig["regist
       && /^[!#-\x5b\x5d-~]+(?: [!#-\x5b\x5d-~]+)*$/.test(scopes)));
 }
 
+export function operatorBasePath(value: unknown): string {
+  if (value === undefined || value === "") return "";
+  if (typeof value !== "string" || !/^\/[a-z0-9-]+$/.test(value)) throw new Error("Invalid operator basePath");
+  return value;
+}
+
 export function loadConfig(file: string): ConsoleConfig {
   const input = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   function required(key: string): string {
@@ -111,6 +118,7 @@ export function loadConfig(file: string): ConsoleConfig {
   const origin = exactOrigin(required("origin"), false);
   return {
     origin,
+    ...(input.basePath === undefined ? {} : { basePath: operatorBasePath(input.basePath) }),
     uiPlugins: loadUiPlugins(input.uiPlugins, dirname(file), origin),
     coreOrigin: exactOrigin(required("coreOrigin"), true),
     issuer: exactIssuer(required("issuer")),
@@ -131,7 +139,7 @@ export function sameSecret(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const COOKIE_OPTIONS = "Path=/; Secure; HttpOnly; SameSite=Lax";
+const COOKIE_OPTIONS = "Secure; HttpOnly; SameSite=Lax";
 
 /** Largest sealed value one cookie carries. */
 export const COOKIE_VALUE_LIMIT = 3800;
@@ -146,20 +154,20 @@ export function sealValue(
   return Buffer.concat([iv, cipher.update(JSON.stringify({ ...data, expires })), cipher.final(), cipher.getAuthTag()]).toString("base64url");
 }
 
-export function setCookie(name: string, value: string, expires: number): string {
-  return `${name}=${value}; ${COOKIE_OPTIONS}; Max-Age=${Math.max(0, expires - now())}`;
+export function setCookie(name: string, value: string, expires: number, path = "/"): string {
+  return `${name}=${value}; Path=${path}; ${COOKIE_OPTIONS}; Max-Age=${Math.max(0, expires - now())}`;
 }
 
 export function sealCookie(
-  config: ConsoleConfig, name: string, data: Record<string, unknown>, expires: number,
+  config: ConsoleConfig, name: string, data: Record<string, unknown>, expires: number, path = "/",
 ): string {
   const value = sealValue(config, name, data, expires);
   if (value.length > COOKIE_VALUE_LIMIT) throw new Error("Console session exceeds the cookie size limit");
-  return setCookie(name, value, expires);
+  return setCookie(name, value, expires, path);
 }
 
-export function clearCookie(name: string): string {
-  return `${name}=; ${COOKIE_OPTIONS}; Max-Age=0`;
+export function clearCookie(name: string, path = "/"): string {
+  return setCookie(name, "", 0, path);
 }
 
 /** The raw value of exactly one cookie called `name`. */
