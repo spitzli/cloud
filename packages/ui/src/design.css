@@ -546,3 +546,84 @@
     width: 100%;
   }
 }
+
+/* Native top layer keeps drawers inside the focus boundary, even in tables. */
+html:has(.sz-dialog[open]) { overflow: hidden }
+.sz-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(480px, calc(100% - 24px));
+  max-width: 100%;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--sz-border);
+  border-radius: 14px;
+  background: var(--sz-bg);
+  color: var(--sz-text);
+  font: var(--sz-body);
+  text-align: left;
+  box-shadow: 0 1px 3px #1a1a200f, 0 12px 32px #0002;
+}
+.sz-dialog::backdrop { background: rgb(9 9 11 / 55%) }
+.sz-dialog[data-mode='drawer'] {
+  margin: 0 0 0 auto;
+  width: min(480px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 14px 0 0 14px;
+}
+.sz-dialog-header,.sz-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  background: var(--sz-bg);
+}
+.sz-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--sz-border);
+}
+.sz-dialog-header h2 { margin: 0; font: var(--sz-section) }
+.sz-dialog .sz-dialog-close {
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  font: 20px/1 system-ui;
+  color: var(--sz-text-muted);
+  cursor: pointer;
+}
+.sz-dialog .sz-dialog-close:hover { background: var(--sz-surface); color: var(--sz-text) }
+.sz-dialog :focus-visible { outline: 2px solid var(--sz-teal-700); outline-offset: 2px }
+.sz-dialog-body { padding: 20px; overflow-wrap: anywhere }
+.sz-dialog-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin: 20px -20px -20px;
+  padding-block: 14px;
+  border-top: 1px solid var(--sz-border);
+}
+.sz-dialog[data-mode='confirm'] .sz-dialog-actions button[type='submit'] {
+  background: var(--sz-danger);
+  color: var(--sz-on-ink);
+  border: 0;
+}
+.sz-dialog .sz-dialog-warning {
+  padding: 10px 12px;
+  background: var(--sz-danger-50);
+  color: var(--sz-danger);
+  border-radius: 8px;
+  font: var(--sz-small);
+}
+@media (max-width: 480px) {
+  .sz-dialog[data-mode='drawer'] { border-radius: 0 }
+  .sz-dialog-actions button,.sz-dialog-trigger { white-space: normal; height: auto; min-height: 36px }
+}

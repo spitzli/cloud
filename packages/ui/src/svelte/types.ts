@@ -93,3 +93,11 @@ export type ProjectListProps = {
   oncreate?: () => void;
   onguide?: () => void;
 };
+
+export type FormDialogProps = {
+  title: string;
+  mode?: 'drawer' | 'confirm';
+  cancelLabel?: string;
+  closeLabel?: string;
+  children?: import('svelte').Snippet;
+};

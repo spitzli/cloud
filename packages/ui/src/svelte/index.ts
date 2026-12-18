@@ -36,3 +36,7 @@ export const UsageMeter: Component<UsageMeterProps> = UsageMeterComponent;
 export const AlertRow: Component<AlertRowProps> = AlertRowComponent;
 export const ProjectRow: Component<ProjectRowProps> = ProjectRowComponent;
 export const ProjectList: Component<ProjectListProps, Record<string, unknown>, 'query'> = ProjectListComponent;
+
+import FormDialogComponent from './FormDialog.svelte';
+import type { FormDialogProps } from './types.js';
+export const FormDialog: Component<FormDialogProps> = FormDialogComponent;
