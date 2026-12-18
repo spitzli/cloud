@@ -1,4 +1,6 @@
-import { UI_STYLES } from "@spitzli/ui/styles";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { designStyles } from "./design.js" with { type: "macro" };
+import { brandStyles, parseBranding, type Branding } from "./branding.js";
 
 export function escaping(value: string | number): string {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -28,49 +30,79 @@ export function fail(status: number, account = false): Response {
   };
   const [title, body] = copy[status] ?? copy[503]!;
   const back = account ? '<a href="/account">Zum Konto</a>' : '<a href="/">Eine App öffnen</a>';
-  return page(title, `<section><p>${body}</p>${back}</section>`, status in copy ? status : 503);
+  return page(title, `<section class="sz-empty">${icon("warning-dot")}<p>${body}</p>${back}</section>`, status in copy ? status : 503);
 }
 
-export const stylesheet = `
-${UI_STYLES}
-:root{--bg:var(--spitzli-bg);--panel:var(--spitzli-panel);--text:var(--spitzli-text);--muted:var(--spitzli-muted);--border:var(--spitzli-border);--accent:var(--spitzli-accent)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
-header{border-bottom:1px solid var(--border);padding:16px 24px}header a{color:var(--text);font-weight:700}
-main{width:min(650px,calc(100% - 32px));margin:56px auto}h1{font-size:clamp(1.75rem,4vw,2.4rem);line-height:1.15;margin:0 0 16px}
-section{margin:24px 0;padding:24px;border:1px solid var(--border);background:var(--panel);border-radius:12px}
-a{color:var(--accent);text-underline-offset:.2em}p{margin:0 0 16px}label,dt{display:block;color:var(--muted)}
-dd{margin:0 0 16px;overflow-wrap:anywhere}code{font:0.9em ui-monospace,monospace}
-input{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:6px}
-button{color:#102321;background:var(--accent);border:0;border-radius:6px;padding:10px 15px;font:inherit;font-weight:650;cursor:pointer}
-button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.notice{color:var(--muted)}nav{display:flex;gap:16px;flex-wrap:wrap}
-main:has(.plugin-frame){width:min(980px,calc(100% - 32px))}
-.plugin-frame{display:block;width:100%;height:min(75vh,720px);min-height:320px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
-#plugin-status{margin:12px 0;color:var(--muted)}
-main:has(.account-page){width:min(900px,calc(100% - 32px))}
-.account-page nav{align-items:center}.account-page h2{margin:0 0 16px}.account-page h3{margin:20px 0 12px}
-.account-page ul{padding-inline-start:20px}.account-page li{margin-block:8px;overflow-wrap:anywhere}
-.actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.actions>label{flex:1 1 11rem;min-width:0}
-.actions select,.actions input{margin-bottom:0}.actions button{min-height:44px}
-select{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font:inherit}
-select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.account-page fieldset{margin:12px 0 16px;border:1px solid var(--border);border-radius:6px;padding:8px 12px}
-.account-page fieldset input{display:inline;width:auto;margin:0 6px 0 0}
-.account-page details+details{margin-top:12px}.account-page summary{cursor:pointer}.account-page details>form{margin-top:12px}
-.account-page .iam-row{padding:10px 0;border-bottom:1px solid var(--border)}
-.account-page .iam-row:last-child{border-bottom:0}
-.account-page .secondary{color:var(--text);background:var(--panel);border:1px solid var(--border)}
-main:has(.wide-page){width:min(1100px,calc(100% - 32px))}
-.table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
-th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}th{color:var(--muted);font-weight:600}
-.badge{display:inline-block;border-radius:999px;padding:1px 10px;font-size:.85em;border:1px solid var(--border);white-space:nowrap}
-.badge[data-state=ready]{color:#102321;background:var(--accent);border-color:var(--accent)}
-.badge[data-state=provisioning],.badge[data-state=reconciling],.badge[data-state=pending]{color:#f5d68a;border-color:#8a6d2a}
-.badge[data-state=deleting],.badge[data-state=paused]{color:#f2a7a0;border-color:#8a3d36}
-textarea{display:block;width:100%;margin:6px 0 16px;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;font:0.9em ui-monospace,monospace;resize:vertical}
-textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.warning{border-color:#8a6d2a}.check{display:flex;align-items:center;gap:9px;margin:10px 0 16px}.check input{width:auto;margin:0}
-`;
+const styles = designStyles();
+type Shell = { path: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
+const context = new AsyncLocalStorage<Shell>();
+
+// Keep the active route and deployment scoped to this request, including
+// nested error views and concurrent Console/operator handlers.
+export function withShell(settings: Omit<Shell, "path">, handle: (request: Request) => Promise<Response>) {
+  const branding = parseBranding(settings.branding);
+  const css = styles + brandStyles(branding);
+  return (request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (request.method === "GET" && path === "/console.css") {
+      return Promise.resolve(new Response(css, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "private, no-cache" } }));
+    }
+    return context.run({ ...settings, branding, path }, handle, request);
+  };
+}
+
+function icon(name: string) {
+  return `<span aria-hidden="true" class="sz-icon" data-icon="${name}"></span>`;
+}
+
+function shell(content: string, error: boolean) {
+  const { path = "", operator, accounts, updates, branding } = context.getStore() ?? {};
+  const name = branding?.productName ?? "Spitzli Cloud";
+  const suffix = branding?.accentSuffix ?? "";
+  const wordmark = branding
+    ? escaping(name.slice(0, name.length - suffix.length)) + `<span>${escaping(suffix)}</span>`
+    : `${icon("mark")}Spitzli Cloud<span>.</span>`;
+  const home = operator ? "/setup" : accounts ? "/account" : "/";
+  const brand = `<a class="brand" href="${home}">${wordmark}</a>`;
+  const skip = '<a class="skip" href="#content">Zum Inhalt</a>';
+  if (path === "/" && !error) {
+    return `${skip}<div class="entry${branding ? " custom" : ""}"><header>${brand}${branding ? "" : '<div class="hub"></div><p>Eine Plattform.<br><span>Deine Cloud.</span></p>'}</header>
+      <main id="content"><div>${content}</div></main></div>`;
+  }
+  const links = operator ? [
+    ["/setup", "settings", "Installation"], ["/customers", "members", "Kunden"], ["/offerings", "projects", "Angebote"],
+    ["/instances", "app", "Instanzen"], ["/identity", "security", "Identität"], ["/plugins", "integrations", "Plugins"],
+    ...(updates ? [["/updates", "usage", "Updates"]] : []), ["/docs", "docs", "Operator-API"],
+  ] : [
+    ...(accounts ? [["/account", "overview", "Mein Konto"], ["/account/iam-projects", "projects", "IAM-Projektzugriffe"],
+      ["/account/workspace-invitations/accept", "workspaces", "Workspace-Einladung"]] : []),
+    ...(!branding || !accounts ? [["/", "app", "App öffnen"], ["/docs", "docs", "API-Referenz"]] : []),
+  ];
+  const nav = links.map(([href, glyph, label]) => {
+    const current = path === href || (operator && path.startsWith(href + "/"));
+    const location = href === "/account" && path.startsWith("/account/") && !links.some(([url]) => url === path);
+    return `<a class="sz-nav-item" href="${href}"${current ? ' aria-current="page"' : location ? ' aria-current="location"' : ""}>${icon(glyph!)}${label}</a>`;
+  }).join("");
+  return `${skip}<div class="shell"><header>${brand}<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? "Betrieb" : "Konsole"}</a></header>
+    <nav class="sidebar" aria-label="Hauptnavigation">${nav}</nav>
+    <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
+}
+
+// Cells are HTML fragments escaped by their view, just like page content.
+// Keep table roles when mobile CSS lays out each row vertically.
+export function resourceTable(columns: string[], rows: string[][], caption?: string) {
+  const headers = columns.map(label => `<th role="columnheader" scope="col">${escaping(label)}</th>`).join("");
+  const body = rows.map(row => `<tr role="row">${row.map((cell, index) =>
+    `<td role="cell"><span aria-hidden="true" class="mobile-label">${escaping(columns[index]!)}</span><div>${cell}</div></td>`
+  ).join("")}</tr>`).join("");
+  return `<div class="table-scroll"><table role="table" class="responsive">${caption ? `<caption>${escaping(caption)}</caption>` : ""}
+    <thead role="rowgroup"><tr role="row">${headers}</tr></thead><tbody role="rowgroup">${body}</tbody></table></div>`;
+}
+
+export function empty(message: string, search = false) {
+  return `<div class="sz-empty">${context.getStore()?.branding ? icon(search ? "search" : "projects") :
+    `<div class="sz-illustration"${search ? ' data-empty="search"' : ""}></div>`}<h2>${escaping(message)}</h2></div>`;
+}
 
 /** Lifecycle badge shared by the Console and the operator panel. */
 export const instanceStates: Record<string, string> = {
@@ -79,7 +111,8 @@ export const instanceStates: Record<string, string> = {
 };
 
 export function stateBadge(state: string): string {
-  return `<span class="badge" data-state="${escaping(state)}">${escaping(instanceStates[state] ?? state)}</span>`;
+  const tone = state === "ready" ? "live" : transitional(state) && state !== "deleting" ? "building" : "failed";
+  return `<span class="sz-badge" data-status="${tone}" data-state="${escaping(state)}">${escaping(instanceStates[state] ?? state)}</span>`;
 }
 
 /** States the runner is still working on; their pages reload themselves. */
@@ -87,23 +120,40 @@ export function transitional(state: string): boolean {
   return state === "pending" || state === "provisioning" || state === "reconciling" || state === "deleting";
 }
 
-// The single copy button script; the value is rendered server-side in a readonly input.
-export const copyScript = `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent="Kopiert"}catch{i.select()}});`;
+// Keep both enhancements on the existing edge-approved script path.
+export const copyScript = `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent="Kopiert"}catch{i.select()}});
+const toggle = document.querySelector("[data-refresh]");
+if (toggle) {
+  let timer;
+  function setPolling(enabled) {
+    clearTimeout(timer);
+    timer = enabled ? setTimeout(() => location.reload(), Number(toggle.dataset.refresh) * 1000) : undefined;
+    toggle.textContent = enabled ? "Aktualisierung pausieren" : "Aktualisierung fortsetzen";
+  }
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => setPolling(!timer));
+  document.addEventListener("focusin", event => {
+    if (event.target !== toggle) setPolling(false);
+  });
+  document.addEventListener("input", () => setPolling(false));
+  setPolling(true);
+}`;
 
 export function page(title: string, html: string, status = 200,
   options: { frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number } = {}): Response {
   const script = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
     : options.projectTool ? '<script src="/project-tool.js" defer></script>'
-    : options.copy ? '<script src="/copy.js" defer></script>' : "";
-  const refresh = options.refresh ? `<meta http-equiv="refresh" content="${options.refresh}">` : "";
+    : options.copy || options.refresh ? '<script src="/copy.js" defer></script>' : "";
+  const refresh = options.refresh
+    ? `<button hidden type="button" class="secondary" data-refresh="${options.refresh}"></button>` : "";
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
-  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${refresh}<title>${escaping(title)} · Spitzli Cloud</title><link rel="stylesheet" href="/console.css">${script}</head><body><header><a href="/">Spitzli Cloud</a></header><main><h1>${escaping(title)}</h1>${html}</main></body></html>`, {
+  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title><link rel="stylesheet" href="/console.css">${script}</head><body>${shell(`<h1>${escaping(title)}</h1>${refresh}${html}`, status >= 400)}</body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'self'; font-src data:; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
       "Referrer-Policy": status < 400 ? "same-origin" : "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },

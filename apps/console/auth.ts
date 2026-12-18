@@ -1,3 +1,4 @@
+import { parseBranding, type Branding } from "./branding.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -12,6 +13,7 @@ export type ConsoleConfig = {
   bind: string;
   port: number;
   key: Buffer;
+  branding?: Branding;
   accounts?: AccountSignInConfig;
   uiPlugins?: UiPluginRegistry;
 };
@@ -114,7 +116,7 @@ export function loadConfig(file: string): ConsoleConfig {
     issuer: exactIssuer(required("issuer")),
     clientId: required("clientId"),
     scopes: required("scopes"),
-    bind, port, accounts,
+    bind, port, accounts, branding: parseBranding(input.branding),
     key: Buffer.from(raw, "hex"),
   };
 }

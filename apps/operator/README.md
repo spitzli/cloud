@@ -619,3 +619,9 @@ zeroizing plaintext buffers.
 
 Run `just test-instances` for the API, tenant isolation and the Chromium
 flows of the Console and the operator panel.
+
+## Panel branding
+
+Set [deployment branding](../console/README.md#deployment-branding) in the
+operator JSON file to customize the panel and staff sign-in entry. Identity
+settings under `/identity` control the hosted identity provider separately.

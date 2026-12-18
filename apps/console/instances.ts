@@ -1,7 +1,7 @@
 // Organization instances in the Console. Everything is driven by the offering
 // specification; Core enforces membership, project IAM and per-field policy.
 import { date, deletionGrace, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
-import { escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
+import { empty, resourceTable, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
@@ -103,7 +103,7 @@ export function submittedValues(fields: SpecField[], form: FormData, current: Re
 
 function eventRows(events: SecretEvent[]): string {
   if (!events.length) return "<p>Noch keine Ereignisse.</p>";
-  return `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+  return `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
     events.map(event => `<tr><td>${e(date(event.at))}</td><td>${label(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
       ? `Betreiber · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
   }</tbody></table></div>`;
@@ -119,7 +119,7 @@ function viewerSection(viewer: Viewer | undefined, events: Page<ViewerEvent> | u
   const blocks = viewer.blocks.length ? `<h3>Gesperrt</h3><p class="notice">Von einem Owner oder Admin widerrufen. Ein neuer Zugriff ist erst nach dem Aufheben der Sperre möglich.</p><ul>${viewer.blocks.map(block => `<li>${who(block)} · seit ${e(date(block.revokedAt))}${manage
     ? ` <form method="post" action="${path}/viewer/blocks/${e(block.id)}/lift" class="inline"><button type="submit" class="secondary">Sperre aufheben</button></form>` : ""}</li>`).join("")}</ul>` : "";
   const items = events?.items ?? [];
-  const trail = items.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
+  const trail = items.length ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
     items.map(event => `<tr><td>${e(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
   const access = manage ? `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
     <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>` : "";
@@ -135,10 +135,13 @@ function link(address: string): string {
 }
 
 function listView(org: Organization, instances: Page<Instance>, base: string, current: URLSearchParams): Response {
-  const rows = instances.items.filter(item => id(item.id)).map(item => `<tr><td><a href="${base}/${item.id}">${e(item.slug)}</a></td><td>${e(item.offering)}</td><td>${stateBadge(item.state)}</td><td>${e(item.progress ?? "–")}</td><td>${item.state === "deleted" ? e(item.address) : link(item.address)}</td></tr>`).join("");
-  const table = rows ? `<div class="table-scroll"><table><caption class="notice">Instanzen von ${e(org.name)}</caption><thead><tr><th scope="col">Kurzname</th><th scope="col">Angebot</th><th scope="col">Status</th><th scope="col">Fortschritt</th><th scope="col">Adresse</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : "<p>Diese Organisation hat noch keine Instanzen.</p>";
-  return page("Instanzen", `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">Zur Organisation</a><a href="${base}/new">Instanz erstellen</a></nav><section>${table}${more(base, instances.nextCursor, "after", current)}</section></div>`,
+  const rows = instances.items.filter(item => id(item.id)).map(item => [
+    `<a href="${base}/${item.id}">${e(item.slug)}</a>`, e(item.offering), stateBadge(item.state),
+    e(item.progress ?? "–"), item.state === "deleted" ? e(item.address) : link(item.address),
+  ]);
+  const table = rows.length ? resourceTable(["Kurzname", "Angebot", "Status", "Fortschritt", "Adresse"], rows, `Instanzen von ${org.name}`)
+    : empty("Diese Organisation hat noch keine Instanzen.");
+  return page("Instanzen", `<div class="account-page wide-page"><nav aria-label="Organisation"><a class="sz-tab" href="/account/organizations/${org.id}">Zur Organisation</a><a class="sz-button" data-variant="primary" href="${base}/new"><span class="sz-icon" data-icon="plus" aria-hidden="true"></span>Instanz erstellen</a></nav><section>${table}${more(base, instances.nextCursor, "after", current)}</section></div>`,
     200, instances.items.some(item => transitional(item.state)) ? { refresh: 5 } : {});
 }
 
@@ -183,7 +186,7 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
     <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
     ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>Löschung ab</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
     <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
-    ${transitional(instance.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 5 Sekunden.</p>' : ""}</section>`;
+    ${transitional(instance.state) ? '<p class="notice" role="status">Automatische Aktualisierung alle 5 Sekunden.</p>' : ""}</section>`;
   const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
   const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form method="post" action="${path}/values">${generation}${
     editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
@@ -214,7 +217,7 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
     <button type="submit">Endgültig löschen</button></form></details></section>` : "";
-  return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
+  return page(instance.slug, `<div class="account-page wide-page"><nav aria-label="Organisation"><a class="sz-tab" href="/account/organizations/${org.id}">${e(org.name)}</a><a class="sz-tab" href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
     200, transitional(instance.state) ? { refresh: 5 } : {});
 }
 

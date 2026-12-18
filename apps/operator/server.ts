@@ -2,7 +2,7 @@ import {
   authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, now, openCookie, openValue, random, sameSecret,
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
 } from "../console/auth.js";
-import { copyScript, escaping as e, page, stylesheet } from "../console/view.js";
+import { copyScript, escaping as e, page, withShell } from "../console/view.js";
 import { isOfferingsPath, offeringsPanel, type StepUpState } from "./offerings.js";
 import { customersPanel } from "./customers.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
@@ -59,20 +59,6 @@ function pluginList(value: unknown): Response {
   }</section>`);
 }
 
-
-const identityStyles = `
-main:has(.identity-layout){width:min(1120px,calc(100% - 32px))}
-.identity-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start}
-.identity-nav,.identity-panel{margin:24px 0;padding:20px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
-.identity-nav nav{display:grid;gap:4px;margin-top:16px}
-.identity-nav a{padding:7px 10px;border-radius:6px;color:var(--muted);text-decoration:none}
-.identity-nav a[aria-current=page]{background:var(--bg);color:var(--accent);font-weight:600}
-.identity-panel h2{margin:0 0 16px}.identity-panel form+form{margin-top:16px}
-.identity-panel textarea{width:100%;margin:6px 0 16px;padding:10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;resize:vertical}
-.identity-check{display:flex;align-items:center;gap:9px;margin:10px 0}.identity-check input{width:auto;margin:0}
-.identity-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:24px}
-@media(max-width:680px){.identity-layout{grid-template-columns:minmax(0,1fr);gap:0}.identity-nav{margin-bottom:0}}
-`;
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -215,7 +201,7 @@ function submitted(plugin: Plugin, form: FormData): Record<string, unknown> | un
   return next;
 }
 
-function wizard(current: Configuration, session: Session, plugin?: string, updates = false): Response {
+function wizard(current: Configuration, session: Session, plugin?: string): Response {
   const storage = record(current.settings.file_storage);
   const instances = Object.keys(record(storage.backends));
   const policies = Object.entries(record(storage.placement));
@@ -237,7 +223,7 @@ function wizard(current: Configuration, session: Session, plugin?: string, updat
       <button name="action" value="placement">Speicherregel speichern</button>
     </form>`;
   return page("Installation einrichten", `
-    <nav><a href="/docs">Operator-API</a><a href="/identity">Identität</a><a href="/customers">Kunden</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a><a href="/plugins">Plugins</a>${updates ? '<a href="/updates">Updates</a>' : ""}${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}</nav>
+    ${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
     <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
@@ -324,7 +310,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
     return { revision, settings: record(data.settings) };
   }
 
-  return async (request: Request): Promise<Response> => {
+  return withShell({ branding: config.branding, operator: true, accounts: false, updates: !!updates }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
@@ -360,13 +346,12 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage("Spitzli Cloud Operator API");
+            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`);
         }
         if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
-        if (path === "/console.css") return new Response(stylesheet + identityStyles, { headers: { "content-type": "text/css; charset=utf-8" } });
         if (path === "/") {
-          return session ? redirect("/setup") : page("Spitzli Cloud Betrieb",
-            '<section><p>Melde dich mit deinem Staff-Konto an, um die Installation einzurichten.</p><a href="/login">Anmelden</a></section>');
+          return session ? redirect("/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} Betrieb`,
+            '<section><p>Melde dich mit deinem Staff-Konto an, um die Installation einzurichten.</p><a class="sz-button" data-variant="primary" href="/login">Anmelden</a></section>');
         }
         if (path === "/login") {
           // Every staff login is a fresh one (prompt=login, max_age=0), so its ID token can prove step-up.
@@ -406,7 +391,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           if (!response.ok) return statusPage(response.status);
           const current = await snapshot(response);
           const settings = await plugin(session, { instance: "default" }).catch(() => undefined);
-          return wizard(current, session, typeof settings === "object" ? settings.title : undefined, !!updates);
+          return wizard(current, session, typeof settings === "object" ? settings.title : undefined);
         }
         if (path === "/plugins") {
           if (!session) return redirect("/");
@@ -491,7 +476,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
     } catch {
       return statusPage(503);
     }
-  };
+  });
 }
 
 if (import.meta.main) {

@@ -1,4 +1,4 @@
-import { escaping as e, id, page } from "./view.js";
+import { empty as emptyState, escaping as e, id, page } from "./view.js";
 import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
 
 
@@ -87,7 +87,9 @@ export function more(path: string, cursor: string | undefined, parameter = "afte
 }
 
 function linkList(entries: string[], empty: string): string {
-  return entries.length ? `<ul>${entries.map(entry => `<li>${entry}</li>`).join("")}</ul>` : `<p>${e(empty)}</p>`;
+  return entries.length ? `<ul class="resources">${entries.map(entry =>
+    `<li><span class="sz-tile" aria-hidden="true"><span class="sz-icon" data-icon="projects"></span></span>${entry}<span class="sz-icon" data-icon="chevron-row" aria-hidden="true"></span></li>`
+  ).join("")}</ul>` : emptyState(empty);
 }
 
 function workspaceList(data: Page<Workspace>): string {
@@ -120,7 +122,7 @@ function setupSection(setup: CustomerSetup | undefined): string {
 }
 
 export function overview(workspaces: Page<Workspace>, organizations: Page<Organization> | undefined, current: URLSearchParams, setup?: CustomerSetup): Response {
-  const nav = `<nav><a href="/account/iam-projects">IAM-Projektzugriffe</a><a href="/account/workspace-invitations/accept">Workspace-Einladung einlösen</a>${organizations
+  const nav = `<nav aria-label="Konto">${organizations
     ? '<a href="/account/organization-invitations/accept">Organisationseinladung einlösen</a><a href="/account/transfers">Übergaben</a>' : ""}<form method="post" action="/logout"><button type="submit" class="secondary">Abmelden</button></form></nav>`;
   const organizationsSection = organizations ? `<section><h2>Organisationen</h2>${linkList(
     organizations.items.filter(org => id(org.id)).map(org => `<a href="/account/organizations/${org.id}">${e(org.name)}</a>`),
@@ -140,7 +142,7 @@ function roleName(options: readonly Option[], role: string): string {
 }
 
 function membershipRows(members: Page<Member>, path: string, options: readonly Option[], controls: (member: Member) => string, current?: URLSearchParams): string {
-  const rows = members.items.filter(member => id(member.principal)).map(member => `<div class="iam-row"><strong>${memberLabel(member)}</strong> <span class="notice">${e(roleName(options, member.role))}</span>${controls(member)}</div>`).join("");
+  const rows = members.items.filter(member => id(member.principal)).map(member => `<div class="iam-row"><span aria-hidden="true" class="sz-avatar">${e((member.email || member.principal).slice(0, 2).toUpperCase())}</span><strong>${memberLabel(member)}</strong> <span class="notice">${e(roleName(options, member.role))}</span>${controls(member)}</div>`).join("");
   return (rows || "<p>Keine Einträge vorhanden.</p>") + more(path, members.nextCursor, "memberAfter", current);
 }
 

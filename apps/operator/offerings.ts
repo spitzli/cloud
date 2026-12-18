@@ -2,7 +2,7 @@
 // identity on every call; reveals need a reason the customer can read.
 import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
-import { escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
+import { empty, resourceTable, escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
@@ -48,7 +48,7 @@ function viewerSection(detail: Detail, viewer: Viewer | undefined, session: Sess
   const events = viewer.events.map(event => `<tr><td>${e(date(event.at ?? 0))}</td><td>${e(viewerActions[event.action ?? ""] ?? event.action ?? "")}</td><td>${who(event)}</td><td><code>${e(event.requestId ?? "")}</code></td></tr>`).join("");
   return `<section><h2>Datenbank-Viewer</h2><p class="notice">Nur lesend, auf der eigenen Adresse der Instanz, mit einmaligem Zugang. Nie für SaaS-Angebote.</p>${actions}
     <h3>Offene Zugriffe</h3>${viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)}</li>`).join("")}</ul>` : "<p>Keine.</p>"}
-    <h3>Viewer-Protokoll</h3>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>`;
+    <h3>Viewer-Protokoll</h3>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>`;
 }
 
 export function isOfferingsPath(path: string): boolean {
@@ -85,19 +85,15 @@ function csrfField(session: Session): string {
   return `<input type="hidden" name="csrf" value="${e(session.csrf)}">`;
 }
 
-function nav(): string {
-  return '<nav><a href="/setup">Zur Installation</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a></nav>';
-}
-
 function offeringsView(offerings: Offering[], session: Session, draft?: { offering: string; spec: string; error: string }): Response {
   const cards = offerings.map(offering => {
     const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
-      revision.revision === offering.activeRevision ? '<span class="badge" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
+      revision.revision === offering.activeRevision ? '<span class="sz-badge" data-status="live" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
       revision.revision === offering.activeRevision ? "" : `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit" class="secondary">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
     return `<section><h2>${e(offering.name)}</h2><dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
-      ${revisions ? `<div class="table-scroll"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
+      ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
       <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">Instanzen dieses Angebots</a></p>
       <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
         ${failed ? `<p role="alert"><strong>Core hat die Spezifikation abgelehnt:</strong> <code>${e(failed.error)}</code></p>` : ""}
@@ -107,7 +103,7 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
         <p class="notice">Neue Revisionen sind erst nach der Freigabe für neue Instanzen sichtbar. Bestehende Instanzen behalten ihre Revision.</p>
         <button type="submit">Revision prüfen und speichern</button></form></details></section>`;
   }).join("");
-  return page("Angebote", `<div class="wide-page">${nav()}${cards || "<section><p>Es gibt noch keine Angebote.</p></section>"}
+  return page("Angebote", `<div class="wide-page">${cards || empty("Es gibt noch keine Angebote.")}
     <section><h2>Angebot erstellen</h2><form method="post" action="/offerings">${csrfField(session)}
       <label for="offering-name">Name</label><input id="offering-name" name="name" required maxlength="100">
       <label for="offering-slug">Kurzname</label><input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
@@ -116,7 +112,7 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
       <button type="submit">Angebot erstellen</button></form></section></div>`);
 }
 
-const unboundBadge = ' <span class="badge" data-state="paused">Zuordnung unterbrochen</span>';
+const unboundBadge = ' <span class="sz-badge" data-status="failed" data-state="paused">Zuordnung unterbrochen</span>';
 
 function instancesView(items: Instance[], next: string | undefined, offerings: Offering[], query: URLSearchParams): Response {
   const selected = (name: string, value: string) => query.get(name) === value ? " selected" : "";
@@ -125,11 +121,16 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
     <label>Angebot<select name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></label>
     ${query.get("organization") ? `<input type="hidden" name="organization" value="${e(query.get("organization") ?? "")}">` : ""}
     <button type="submit" class="secondary">Filtern</button></form>${query.get("organization") ? `<p>Gefiltert nach Organisation <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">Filter entfernen</a></p>` : ""}`;
-  const rows = items.map(item => `<tr><td><a href="/instances/${e(item.id)}">${e(item.slug)}</a></td><td><a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a></td><td>${e(item.offering)} · ${e(item.revision)}</td><td>${stateBadge(item.state)}${item.bound ? "" : unboundBadge}</td><td>${e(item.progress ?? "–")}</td><td>${e(item.observedGeneration)}/${e(item.desiredGeneration)}</td></tr>`).join("");
+  const rows = items.map(item => [
+    `<a href="/instances/${e(item.id)}">${e(item.slug)}</a>`,
+    `<a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a>`,
+    `${e(item.offering)} · ${e(item.revision)}`, stateBadge(item.state) + (item.bound ? "" : unboundBadge),
+    e(item.progress ?? "–"), `${e(item.observedGeneration)}/${e(item.desiredGeneration)}`,
+  ]);
   const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">Weitere anzeigen</a></p>`; })() : "";
-  return page("Instanzen", `<div class="wide-page">${nav()}<section>${filters}</section><section>${rows
-    ? `<div class="table-scroll"><table><thead><tr><th scope="col">Kurzname</th><th scope="col">Organisation</th><th scope="col">Angebot · Revision</th><th scope="col">Status</th><th scope="col">Fortschritt</th><th scope="col">Generation</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : "<p>Keine Instanzen für diese Auswahl.</p>"}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
+  return page("Instanzen", `<div class="wide-page"><section>${filters}</section><section>${rows.length
+    ? resourceTable(["Kurzname", "Organisation", "Angebot · Revision", "Status", "Fortschritt", "Generation"], rows)
+    : empty("Keine Instanzen für diese Auswahl.", true)}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
 }
 
 function detailView(detail: Detail, session: Session, viewer?: Viewer): Response {
@@ -146,7 +147,7 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
   }).join("");
   const events = detail.events.map(event => `<tr><td>${e(date(event.at))}</td><td><code>${e(event.field)}</code></td><td>${e(actions[event.action] ?? event.action)}</td><td>${
     event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
-  return page(detail.slug, `<div class="wide-page">${nav()}
+  return page(detail.slug, `<div class="wide-page">
     ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>Zuordnung unterbrochen.</strong> Das Projekt liegt nicht mehr in einem Arbeitsbereich dieser Organisation. Kunde, Runner und Anzeigen erreichen die Instanz nicht, bis die Zuordnung wiederhergestellt ist.</p></section>`}
     <section><h2>Status</h2><dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
       <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
@@ -155,10 +156,10 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
       ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
       ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
-      ${transitional(detail.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 10 Sekunden.</p>' : ""}</section>
+      ${transitional(detail.state) ? '<p class="notice" role="status">Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
     <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt><code>${e(key)}</code></dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
     <section><h2>Geheimnisse</h2>${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
-    <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
+    <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
     ${viewerSection(detail, viewer, session)}</div>`,
   200, transitional(detail.state) ? { refresh: 10 } : {});
 }

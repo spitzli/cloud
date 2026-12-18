@@ -83,13 +83,16 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.getByRole('button', { name: 'Instanz erstellen' }).click();
     await heading(owner, 'acme-browser');
     await owner.getByText('Wird bereitgestellt').first().waitFor();
-    assert.equal(await owner.locator('meta[http-equiv="refresh"]').count(), 1, 'provisioning pages poll');
+    const pause = owner.getByRole('button', { name: 'Aktualisierung pausieren' });
+    await pause.click();
+    await owner.getByRole('button', { name: 'Aktualisierung fortsetzen' }).click();
+    await pause.waitFor();
     const detail = owner.url();
     assert.match(detail, /\/account\/organizations\/[0-9]+\/instances\/[0-9]+$/);
     assert(!(await owner.content()).includes('browser-client-secret'));
     settle('acme-browser');
     await owner.reload();
-    assert.equal(await owner.locator('meta[http-equiv="refresh"]').count(), 0, 'ready pages do not poll');
+    assert.equal(await owner.locator('[data-refresh]').count(), 0, 'ready pages do not poll');
     await owner.getByLabel('tenant').fill('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
     await owner.getByRole('button', { name: 'Änderungen anwenden' }).click();
     await owner.getByText('1 von 2 angewendet').waitFor();

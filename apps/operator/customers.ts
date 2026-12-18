@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { date } from "../console/account-view.js";
 import type { ConsoleConfig, Fetch } from "../console/auth.js";
-import { escaping as e, page } from "../console/view.js";
+import { empty, resourceTable, escaping as e, page } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number;
@@ -94,24 +94,34 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
       : cleanup && item.cleanupConfirmed === true ? "Bewusste Entfernung bestätigt – noch nicht abgeschlossen"
       : cleanup ? "Eingeladenes Konto beim Identitätsanbieter noch nicht entfernt"
       : item.providerRemoved === true ? "Eingeladenes Konto beim Identitätsanbieter nicht mehr vorhanden" : "";
-    return `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email ?? "–")}</td><td>${e(states[item.state] ?? item.state)}${
-      note ? `<br><small>${e(note)}</small>` : ""}</td><td>${
-      item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–"}</td><td>${e(date(item.createdAt))}</td><td>${actions}</td></tr>`;
-  }).join("");
+    const tone = held || ["revoked", "expired"].includes(item.state) ? "failed"
+      : item.state === "started" ? "live" : "building";
+    const status = `<span class="sz-badge" data-status="${tone}">${e(states[item.state] ?? item.state)}</span>`;
+    const warning = held ? "<strong>Bereinigung angehalten</strong><br>" : "";
+    return [
+      e(item.name), `<code>${e(item.slug)}</code>`, e(item.email ?? "–"),
+      status + (note ? `<small>${warning}${e(note)}</small>` : ""),
+      item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–",
+      e(date(item.createdAt)), actions || "–",
+    ];
+  });
   // A fresh key per rendered form. A form that failed stays as an open invitation in the list,
   // where "Erneut versuchen" reuses its stored key, so a reloaded form never strands the slug.
   const key = randomBytes(16).toString("hex");
   const older = next && ID.test(next) ? `<p><a href="/customers?before=${e(next)}">Ältere Einladungen</a></p>` : "";
-  return page("Kunden", `<div class="wide-page"><nav><a href="/setup">Zur Installation</a><a href="/offerings">Angebote</a><a href="/instances">Instanzen</a></nav>
+  return page("Kunden", `<div class="wide-page">
     <section><h2>Kunden einladen</h2><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
-      <label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
-      <label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
-      <label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
-      <label for="customer-given">Vorname</label><input id="customer-given" name="givenName" required maxlength="100">
-      <label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
+      <div class="invite-fields"><div><label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
+      </div><div><label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
+      </div><div><label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
+      </div><div><label for="customer-given">Vorname</label><input id="customer-given" name="givenName" required maxlength="100">
+      </div><div><label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
+      </div></div>
       <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet. Nicht angenommene Einladungen laufen nach 30 Tagen ab.</p>
       <button type="submit">Einladen</button></form></section>
-    <section><h2>Einladungen</h2>${rows ? `<div class="table-scroll"><table><thead><tr><th scope="col">Firma</th><th scope="col">Kurzname</th><th scope="col">E-Mail</th><th scope="col">Status</th><th scope="col">Organisation</th><th scope="col">Erstellt</th><th scope="col">Aktionen</th></tr></thead><tbody>${rows}</tbody></table></div>` : "<p>Keine Einladungen.</p>"}${older}</section></div>`);
+    <section><h2>Einladungen</h2>${rows.length
+      ? resourceTable(["Firma", "Kurzname", "E-Mail", "Status", "Organisation", "Erstellt", "Aktionen"], rows)
+      : empty("Keine Einladungen.")}${older}</section></div>`);
 }
 
 export async function customersPanel(

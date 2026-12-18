@@ -4,7 +4,7 @@ import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, o
 import { browserBridge, pluginTarget, pluginPage, contributionLinks } from "./plugin-view.js";
 import { declaredTool, declaredValues, projectToolScript, releaseDigest, toolView, type Tool } from "./plugin-tool.js";
 import { accountManagement } from "./account-management.js";
-import { copyScript, escaping as e, fail, go, id, page, stylesheet } from "./view.js";
+import { copyScript, escaping as e, fail, go, id, page, withShell } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
@@ -343,7 +343,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go(linkPath, clearCookie(GITHUB_LINK));
   }
 
-  return async (request: Request): Promise<Response> => {
+  return withShell({ branding: config.branding, operator: false, accounts: !!accountFlow, updates: false }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
@@ -367,11 +367,10 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (path === "/copy.js") return new Response(copyScript, {
           headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
         });
-        if (path === "/console.css") return new Response(stylesheet, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=300" } });
         if (path === "/") {
           const signUp = registration ? '<a href="/register">Konto erstellen</a>' : "";
-          const account = accountFlow ? '<a href="/account">Mein Konto</a>' : "";
-          return page("App öffnen", `<nav>${signUp}${account}<a href="${PUBLIC_DOCS}">API-Referenz</a></nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
+          const account = accountFlow ? '<a class="sz-button" data-variant="primary" href="/account">Zum Konto</a>' : "";
+          return page(accountFlow ? "Anmelden" : "App öffnen", `<nav>${account}${signUp}${config.branding ? "" : `<a href="${PUBLIC_DOCS}">API-Referenz</a>`}</nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit">App öffnen</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");
@@ -444,7 +443,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     } catch {
       return fail(503);
     }
-  };
+  });
 }
 
 if (import.meta.main) {
