@@ -294,11 +294,21 @@ The answer is 200 once the removal is confirmed and 202 while it is pending
 (`cleanupPending`, `failure`, and `code` for a hold). While an invitation call
 is active (`provider_call_running`) or the provider ID is unknown
 (`provider_id_unknown`), cleanup stays pending without a removal call. If no
-result arrives, staff must reconcile the unknown organization at the provider.
+result arrives, the list shows **Anbieter-ID unbekannt**. Check ZITADEL for
+the invitation's provisioning key and resolve any outstanding work there.
+Only then select **Manuellen Abgleich bestätigen**
+(`POST /v1/operator/customer-invitations/{id}/reconcile`). This requires the
+same staff allowlist and invitation permission as revoke. It records
+`reconciled` with the staff identity and request ID and closes the pending
+cleanup without calling the provider or asserting removal. It rejects active
+calls, known IDs and conflicting bindings. A late result reopens cleanup.
+
 Before each removal Core rechecks the binding and commits a two-minute lease.
-Other customers cannot link that organization during the lease. Only the
-matching request can record a result. A "nothing there" result needs another
-observation started at least five minutes after the first result was recorded
+The claim records `cleanup_requested` under the request ID. Core requires
+more than 35 seconds remaining for the 30-second RPC. An uncertain outcome
+keeps the lease until expiry, blocking other links and removals. Core records
+stale or expired responses as `cleanup_discarded`. A "nothing there" result needs another
+observation started at least five minutes after the first observation started
 (`cleanup_recheck_at`). A refusal or unknown result restarts that requirement.
 A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
 at most one hour). A pending row shows **Bereinigung wiederholen** (the same
@@ -385,7 +395,8 @@ GRANT EXECUTE ON FUNCTION
   operator_list_customer_invitations(bigint,text),
   operator_read_customer_invitation(bigint),
   operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
-  operator_claim_customer_cleanup(bigint,text,text,text,boolean),
+  operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
+  operator_claim_customer_cleanup(bigint,text,text,text,text,text),
   operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
   operator_customer_invitation_cleanups(text,text),
   operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text),

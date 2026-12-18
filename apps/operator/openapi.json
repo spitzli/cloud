@@ -629,6 +629,35 @@
         }
       }
     },
+    "/v1/operator/customer-invitations/{id}/reconcile": {
+      "post": {
+        "operationId": "reconcileCustomerInvitation",
+        "summary": "Record manual reconciliation of an unknown provider organization",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Reconciliation recorded without calling the provider."
+          },
+          "409": {
+            "description": "Invitation is not awaiting manual reconciliation."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
     "/v1/operator/customer-invitations/{id}": {
       "delete": {
         "operationId": "revokeCustomerInvitation",
@@ -865,6 +894,7 @@
               "foreign_account",
               "removal_unguarded",
               "linked_elsewhere",
+              "provider_id_unknown",
               null
             ]
           },

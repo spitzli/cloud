@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -107,7 +111,7 @@ impl ExternalOrganizationConnector {
             provider,
             capabilities,
             instance: provider_instance,
-            issuer: issuer.to_string(),
+            issuer: issuer.as_str().trim_end_matches('/').to_owned(),
             subjects,
             organization_ids,
             allow_provisioning,
@@ -246,6 +250,10 @@ pub(super) fn router() -> Router<Admin> {
             post(retry_customer),
         )
         .route(
+            "/v1/operator/customer-invitations/{invitation}/reconcile",
+            post(reconcile_customer),
+        )
+        .route(
             "/v1/operator/identity-organizations/{organization}",
             get(binding).put(bind).delete(detach),
         )
@@ -374,7 +382,7 @@ async fn invite_account(
     .await?;
     let response = match result {
         Ok(invitation) => directory_response(json!({
-            "issuer": connector.issuer.trim_end_matches('/'),
+            "issuer": connector.issuer,
             "organizationId": invitation.external_organization_id,
             "subject": invitation.subject,
         })),
@@ -661,6 +669,48 @@ fn confirmation(query: &RevokeQuery) -> Result<bool, Response> {
     }
 }
 
+async fn reconcile_customer(
+    State(admin): State<Admin>,
+    Path(invitation): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (connector, actor) = access(&admin, &headers).await?;
+    if !connector.allow_account_invitations {
+        return Err(unavailable_capability());
+    }
+    let id = wire::id::parse(&invitation).ok_or_else(invitation_missing)?;
+    let request_id =
+        request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
+    let reconciled = admin
+        .settings
+        .reconcile_customer_invitation(
+            id,
+            &request_id,
+            &actor,
+            &connector.instance,
+            &connector.issuer,
+        )
+        .await
+        .map_err(log_database_error)?;
+    tracing::info!(%request_id, invitation=id, staff=masked(actor.subject()),
+        provider_instance=connector.instance, reconciled, "customer invitation manual reconciliation");
+    let response = if reconciled {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        reply(
+            StatusCode::CONFLICT,
+            "invitation is not awaiting manual reconciliation",
+        )
+    };
+    Ok(with_correlation(response, &request_id))
+}
+
+// Leave five seconds for scheduling and recording the outcome. The gRPC
+// request uses the same CALL_TIMEOUT, so it fits even at the boundary.
+fn removal_fits(expires_at: Instant, now: Instant) -> bool {
+    expires_at.saturating_duration_since(now) > identity::CALL_TIMEOUT + Duration::from_secs(5)
+}
+
 /// Revokes an invitation that was not joined yet and removes its provider
 /// organization (and account) through the identity plugin. Repeating it
 /// repeats a pending removal; for a joined invitation it removes the provider
@@ -774,7 +824,7 @@ async fn cleanup_attempt(
             request_id,
             &connector.instance,
             &connector.issuer,
-            actor.is_none(),
+            actor,
         )
         .await?
     else {
@@ -783,15 +833,30 @@ async fn cleanup_attempt(
             "cleanupPending": true, "failure": null,
         }));
     };
-    let result = guarded_removal(
-        connector,
-        guard,
-        format!("{CUSTOMER_INVITE_PREFIX}{}", cleanup.key),
-        request_id,
-        cleanup.confirmed,
-    )
-    .await
-    .map_err(removal_code);
+    let result = if removal_fits(cleanup.expires_at, Instant::now()) {
+        tokio::time::timeout(
+            identity::CALL_TIMEOUT,
+            guarded_removal(
+                connector,
+                guard,
+                format!("{CUSTOMER_INVITE_PREFIX}{}", cleanup.key),
+                request_id,
+                cleanup.confirmed,
+            ),
+        )
+        .await
+        .map_err(|_| "provider_uncertain".to_owned())
+        .and_then(|result| result.map_err(removal_code))
+        .and_then(|removal| {
+            if removal.external_organization_id == cleanup.expected_external {
+                Ok(removal)
+            } else {
+                Err("organization_mismatch".to_owned())
+            }
+        })
+    } else {
+        Err("lease_too_short".to_owned())
+    };
     tracing::info!(
         request_id,
         invitation = id,
@@ -1087,7 +1152,7 @@ async fn remove_account(
     );
     let response = match result {
         Ok(removal) => directory_response(json!({
-            "issuer": connector.issuer.trim_end_matches('/'),
+            "issuer": connector.issuer,
             "organizationId": removal.external_organization_id,
             "removed": removal.removed,
         })),
@@ -1763,6 +1828,18 @@ fn with_correlation(mut response: Response, request_id: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn delayed_removal_requires_the_full_rpc_deadline_and_margin() {
+        let now = super::Instant::now();
+        let boundary = now + super::identity::CALL_TIMEOUT + super::Duration::from_secs(5);
+        assert!(super::removal_fits(
+            boundary + super::Duration::from_millis(1),
+            now
+        ));
+        assert!(!super::removal_fits(boundary, now));
+        assert!(!super::removal_fits(now, boundary));
+    }
+
     /// The plugin's input rules, from the boundary cases every path shares.
     #[test]
     fn invitation_inputs_follow_the_shared_limits() {

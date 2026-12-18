@@ -61,7 +61,9 @@ function heldRemoval(code: string, id: string, session: Session): Response {
   return page("Kunden", `<section>${body}<a href="/customers">Zur Liste</a></section>`, 409);
 }
 
+const unknownIdNote = "Anbieter-ID unbekannt – manueller Abgleich in ZITADEL erforderlich";
 const holdNotes: Record<string, string> = {
+  provider_id_unknown: unknownIdNote,
   linked_elsewhere: "Organisation oder Konto anderweitig verknüpft – Zuordnung prüfen",
   verified_account: "Konto bestätigt – nur bewusste Entfernung",
   foreign_account: "Weiteres Konto in der Organisation – manuell in ZITADEL klären, dann erneut prüfen",
@@ -83,7 +85,8 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
       ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true) : "",
       // Not confirmed removed yet: revoking again repeats the removal (the sweep also retries).
       cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session) : "",
-      held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true)
+      held && item.holdReason === "provider_id_unknown" ? action(`/customers/${item.id}/reconcile`, "Manuellen Abgleich bestätigen", session, true)
+        : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true)
         : held ? action(`/customers/${item.id}/revoke`, "Erneut prüfen", session, true) : "",
       archived ? action(`/customers/${item.id}/revoke`, "Beim Anbieter entfernen", session, true) : "",
     ].join("");
@@ -143,6 +146,8 @@ export async function customersPanel(
     if (!validInvitationInput(input)) return result(400);
     input.email = input.email.toLowerCase();
     response = await core("", "POST", { operationKey: text("operationKey"), slug: text("slug"), ...input });
+  } else if (ID.test(id) && rest.length === 0 && verb === "reconcile") {
+    response = await core(`/${id}/reconcile`, "POST");
   } else if (ID.test(id) && rest.length === 0 && (verb === "retry" || verb === "revoke" || verb === "remove")) {
     response = await core(verb === "retry" ? `/${id}/retry` : verb === "remove" ? `/${id}?confirm=verified-account` : `/${id}`,
       verb === "retry" ? "POST" : "DELETE");
@@ -150,7 +155,12 @@ export async function customersPanel(
     return result(404);
   }
   const failure = [202, 409].includes(response.status)
-    ? await response.json().catch(() => ({})) as { error?: string; code?: string } : {};
+    ? await response.json().catch(() => ({})) as { error?: string; code?: string; failure?: string } : {};
+  if (failure.failure === "provider_id_unknown") {
+    return page("Kunden", `<section><p role="alert">${e(unknownIdNote)} (provider_id_unknown).</p>
+      <p>Prüfe die Organisation beim Anbieter. Bestätige den Abgleich erst, wenn die Bereinigung dort abgeschlossen ist.
+      Die Bestätigung löscht keine Organisation.</p><a href="/customers">Zur Liste</a></section>`, 409);
+  }
   // A verified or foreign account, or a plugin without the removal guard, holds the provider removal.
   if (id && ["accountVerified", "foreignAccount", "removalUnguarded"].includes(failure.code ?? "")) {
     return heldRemoval(failure.code ?? "", id, session);

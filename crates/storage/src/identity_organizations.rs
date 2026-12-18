@@ -107,6 +107,8 @@ pub struct RevokedInvitation {
 
 /// Provider inputs from a committed removal claim.
 pub struct CleanupLease {
+    pub expires_at: std::time::Instant,
+    pub expected_external: String,
     pub key: String,
     pub confirmed: bool,
 }
@@ -160,6 +162,14 @@ pub trait IdentityOrganizationStore: Send + Sync {
         issuer: &str,
         deliberate: bool,
     ) -> anyhow::Result<RevokedInvitation>;
+    async fn reconcile_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<bool>;
     /// Revalidate and commit a lease fenced by (id, random request_id).
     /// None means no provider call is authorized.
     async fn claim_customer_cleanup(
@@ -168,7 +178,7 @@ pub trait IdentityOrganizationStore: Send + Sync {
         request_id: &str,
         instance: &str,
         issuer: &str,
-        sweep: bool,
+        actor: Option<&IdentityBinding<'_>>,
     ) -> anyhow::Result<Option<CleanupLease>>;
     /// Records one provider removal: the organization and whether the plugin
     /// removed it, or a failure code (`verified_account` holds the cleanup). `actor` is `None` for the cleanup sweep.

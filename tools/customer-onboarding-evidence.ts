@@ -47,7 +47,8 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql(`GRANT EXECUTE ON FUNCTION operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
     operator_finish_customer_invitation(text,text,text,text,text,text,text), operator_list_customer_invitations(bigint,text),
     operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
-    operator_claim_customer_cleanup(bigint,text,text,text,boolean),
+    operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
+    operator_claim_customer_cleanup(bigint,text,text,text,text,text),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
     operator_customer_invitation_cleanups(text,text),
     operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text), expire_customer_invitations(text),
@@ -89,7 +90,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const idOf = (key: string) => sql(`SELECT id FROM customer_invitations WHERE operation_key='${key}'`);
   // action:actor[:detail], the actor being the staff subject, `account` or `system`.
   const eventsOf = (where: string) => sql(`SELECT string_agg(e.action||':'||CASE e.actor WHEN 'staff' THEN e.staff_subject
-    ELSE e.actor END||coalesce(':'||e.detail,''),',' ORDER BY e.id) FROM customer_invitation_events e WHERE ${where}`);
+    ELSE e.actor END||coalesce(':'||e.detail,''),',' ORDER BY e.id) FROM customer_invitation_events e WHERE e.action<>'cleanup_requested' AND ${where}`);
   const events = (key: string) => eventsOf(`e.invitation=(SELECT id FROM customer_invitations WHERE operation_key='${key}')`);
   const keyEvents = (key: string) => eventsOf(`e.invitation IS NULL AND e.operation_key='${key}'`);
   // state:provider_cleanup:hold reason
@@ -97,7 +98,9 @@ export async function testCustomerOnboarding(ctx: Context) {
     FROM customer_invitations WHERE operation_key='${key}'`);
   // Makes a pending recheck or backoff due now (never creates one).
   const due = (key: string) => sql(`UPDATE customer_invitations SET cleanup_recheck_at=CASE WHEN cleanup_recheck_at IS NOT NULL
-    THEN clock_timestamp() END, next_cleanup_at=CASE WHEN next_cleanup_at IS NOT NULL THEN clock_timestamp() END
+    THEN clock_timestamp() END,
+    removing_since=CASE WHEN removing_since IS NOT NULL THEN clock_timestamp()-interval '3 minutes' END,
+    next_cleanup_at=CASE WHEN next_cleanup_at IS NOT NULL THEN clock_timestamp() END
     WHERE operation_key='${key}'`);
   const pause = () => new Promise(done => setTimeout(done, 2500));
   // The sweep (every second) leaves the cleanup open while its recheck, backoff, hold or block lasts.
@@ -114,10 +117,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   const testKey = hex();
   const seed = `BEGIN; INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
     staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
-    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test/','revoked','staff','tester','${hex()}',true,'org','owner');`;
+    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test//','revoked','staff','tester','${hex()}',true,'org','owner');`;
   const target = `WHERE operation_key='${testKey}'`;
-  const lease = (token: string) => `SELECT * FROM operator_claim_customer_cleanup(
-    (SELECT id FROM customer_invitations ${target}),'${token}','test','test/',false)`;
+  const lease = (token: string) => `SELECT operation_key,confirmed FROM operator_claim_customer_cleanup(
+    (SELECT id FROM customer_invitations ${target}),'${token}','test','test/','staff','tester')`;
   const resultSql = (token: string, failure?: string) => `SELECT operator_customer_invitation_removed(
     (SELECT id FROM customer_invitations ${target}),${failure ? `NULL,NULL,'${failure}'` : "'org',false,NULL"},
     '${token}','staff','tester','test','test/');`;
@@ -125,14 +128,21 @@ export async function testCustomerOnboarding(ctx: Context) {
     const token = hex();
     return `DO $$ BEGIN PERFORM 1 FROM (${lease(token)}) claimed; ASSERT FOUND; END $$; ${resultSql(token, failure)}`;
   };
+  const expireLease = `UPDATE customer_invitations SET removing_since=now()-interval '3 minutes'
+    ${target} AND removing_since IS NOT NULL;`;
   const elapsed = `UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp()-interval '1 second'
     ${target} AND cleanup_recheck_at IS NOT NULL;`;
   assert.equal(sql(`${seed} ${observe()} ${observe()} ${elapsed} ${observe()} ROLLBACK`), 't\nt\nf');
   for (const failure of ['verified_account', 'foreign_account', 'provider_uncertain', 'provider_unavailable', 'removal_unguarded']) {
-    assert.equal(sql(`${seed} ${observe()} ${observe(failure)} ${elapsed} ${observe()}
+    assert.equal(sql(`${seed} ${observe()} ${observe(failure)} ${expireLease} ${elapsed} ${observe()}
       SELECT cleanup_recheck_at>clock_timestamp()+interval '4 minutes' FROM customer_invitations ${target};
       ${elapsed} ${observe()} ROLLBACK`), 't\nt\nt\nt\nf', failure);
   }
+  const wrong = hex();
+  assert.equal(sql(`${seed} ${lease(wrong)};
+    ${resultSql(wrong).replace("'org',false", "'wrong',true")}
+    SELECT provider_cleanup,removing_request,cleanup_recheck_at IS NULL FROM customer_invitations ${target};
+    ROLLBACK`), `${testKey}|f\nt\nt|${wrong}|t`);
   // A blocker appearing during a provider call must not hide a contradictory result.
   const blockedToken = hex();
   assert.equal(sql(`${seed} ${observe()}
@@ -690,6 +700,20 @@ export async function testCustomerOnboarding(ctx: Context) {
   await staysOpen(pendingKey);
   assert.doesNotMatch(events(pendingKey), /,removed:/);
 
+  const reconcile = (key: string, token = staff) => operator(`/customer-invitations/${idOf(key)}/reconcile`, 'POST', undefined, token);
+  const unknown = await row(pendingKey);
+  assert.deepEqual([unknown?.cleanupHold, unknown?.holdReason], [true, 'provider_id_unknown']);
+  assert.equal((await reconcile(pendingKey, other.token)).status, 401);
+  assert.equal((await reconcile(key)).status, 409, 'known organization');
+  const reconciled = await reconcile(pendingKey);
+  assert.equal(reconciled.status, 204);
+  assert.equal(cleanup(pendingKey), 'revoked:false:-');
+  assert.equal((await row(pendingKey))?.providerRemoved, false);
+  assert.equal(sql(`SELECT staff_subject,request_id,detail FROM customer_invitation_events
+    WHERE invitation=${idOf(pendingKey)} AND action='reconciled'`),
+    `${staffSubject}|${reconciled.headers.get('x-request-id')}|provider_id_unknown`);
+  assert.equal((await reconcile(pendingKey)).status, 409);
+
   // A provider conflict without an ID also requires reconciliation.
   const conflictKey = hex();
   assert.equal((await invite({ operationKey: conflictKey, name: 'Konflikt AG', slug: 'konflikt',
@@ -761,6 +785,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await invite(chi)).status, 409, 'busy while the call may still run');
   const chiRevoked = await operator(`/customer-invitations/${idOf(chiKey)}`, 'DELETE');
   assert.equal(chiRevoked.status, 202, 'no removal is final while the call may still create the organization');
+  assert.equal((await reconcile(chiKey)).status, 409, 'active invitation call');
   assert.equal(cleanup(chiKey), 'revoked:true:-');
   sql(`UPDATE customer_invitations SET inviting_since=clock_timestamp()-interval '3 minutes' WHERE operation_key='${chiKey}'`);
   await staysOpen(chiKey);
@@ -929,22 +954,23 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // Two real psql sessions: leave the first finish uncommitted while the
   // second reaches the same organization or account. Neither may roll back.
-  const beginRace = (key: string, slug: string) => sql(`SELECT status FROM operator_begin_customer_invitation(
-    '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${issuer.origin}/','${key}','staff','tester')`);
+  const beginRace = (key: string, slug: string, slash = '/') => sql(`SELECT status FROM operator_begin_customer_invitation(
+    '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${issuer.origin}${slash}','${key}','staff','tester')`);
   const finishRace = (key: string, org: string, subject: string) => `SELECT operator_finish_customer_invitation(
     '${key}','${org}','${subject}','${key}','staff','tester',NULL)`;
-  for (const duplicate of ['org', 'subject']) {
+  for (const duplicate of ['org', 'subject', 'double-slash']) {
+    const slash = duplicate === 'double-slash' ? '//' : '/';
     const winner = hex(), loser = hex();
-    assert.equal(beginRace(winner, `winner-${duplicate}`), 'pending');
-    assert.equal(beginRace(loser, `loser-${duplicate}`), 'pending');
+    assert.equal(beginRace(winner, `winner-${duplicate}`, slash), 'pending');
+    assert.equal(beginRace(loser, `loser-${duplicate}`, slash), 'pending');
     const first = holding([finishRace(winner, winner, winner)], 2);
     await first.held;
-    const external = duplicate === 'org' ? winner : loser;
+    const external = duplicate === 'subject' ? loser : winner;
     assert.equal(sql(finishRace(loser, external, duplicate === 'subject' ? winner : loser)), 'conflict');
     assert.equal(await first.exited, 0);
     assert.equal(sql(`SELECT state,external_id,conflict_external_id FROM customer_invitations
       WHERE operation_key IN ('${winner}','${loser}') ORDER BY id`), `invited|${winner}|\npending||${external}`);
-    if (duplicate === 'org') {
+    if (duplicate !== 'subject') {
       const refused = await operator(`/customer-invitations/${idOf(loser)}?confirm=verified-account`, 'DELETE');
       assert.equal(asRecord(await refused.json()).failure, 'linked_elsewhere');
       assert.equal((await row(loser))?.holdReason, 'linked_elsewhere');
@@ -965,6 +991,34 @@ export async function testCustomerOnboarding(ctx: Context) {
   await staysOpen(racingKey);
   assert.equal((await row(racingKey))?.holdReason, 'linked_elsewhere');
   assert.doesNotMatch(events(racingKey), /,removed:/);
+
+  assert.equal(sql(`BEGIN; ${finishRace(racingKey, 'late-clean', 'late-owner')};
+    SELECT external_id,conflict_external_id IS NULL FROM customer_invitations WHERE operation_key='${racingKey}'; ROLLBACK`),
+    'revoked\nlate-clean|t');
+
+  // Three sessions. An unrelated row expires under lock. Neither a join
+  // crossing expiry nor a revoke should try to expire that row.
+  const unrelated = hex(), joining = hex(), revoking = hex();
+  for (const k of [unrelated, joining, revoking]) {
+    assert.equal(beginRace(k, `lock-${k}`), 'pending');
+    assert.equal(sql(finishRace(k, k, k)), 'invited');
+  }
+  sql(`UPDATE customer_invitations SET expires_at=clock_timestamp()+interval '2 seconds' WHERE operation_key='${unrelated}'`);
+  const locked = holding([`SELECT id FROM customer_invitations WHERE operation_key='${unrelated}' FOR UPDATE`], 6);
+  await locked.held;
+  await until('unrelated row expired', () => sql(`SELECT expires_at<=clock_timestamp() FROM customer_invitations
+    WHERE operation_key='${unrelated}'`) === 't');
+  const join = holding(["SET LOCAL lock_timeout='500ms'", `SET LOCAL cloud.issuer='${issuer.origin}'`,
+    `SET LOCAL cloud.subject='${joining}'`,
+    `UPDATE customer_invitations SET expires_at=now() WHERE operation_key='${joining}'`,
+    `SELECT * FROM join_customer_invitation(1,2,3,4,'owner@race.example','${joining}','${hex()}')`], 2);
+  await join.held;
+  assert.equal(sql(`BEGIN; SET LOCAL lock_timeout='500ms';
+    SELECT status FROM operator_revoke_customer_invitation(${idOf(revoking)},'${hex()}','staff','tester',
+      'fixture-identity','${issuer.origin}/',false); COMMIT`), 'revoked');
+  assert.equal(await join.exited, 0);
+  assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${joining}'`), 'expired');
+  assert.equal(await locked.exited, 0);
 
   // The actual sweep has already selected both rows when its first claim
   // blocks. Link the second before its turn, then prove it still exists by
@@ -993,8 +1047,36 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // A committed lease excludes both another remover and a link writer.
   // Expiry permits takeover but a delayed first result cannot release it.
+  const linkOrg = () => {
+    const request = hex();
+    return sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','test//',
+      'link','org','${hex()}','${request}','staff','tester');
+      SELECT finish_identity_organization_binding(${other.org},'${request}','applied','org','Test')`);
+  };
+  const unlinkOrg = () => sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const old = hex(), fresh = hex();
   sql(`${seed} COMMIT`);
+  assert.equal(linkOrg(), 'pending\napplied');
+  assert.equal(sql(lease(old)), '', 'committed double-slash link blocks claim');
+  assert.equal(sql(`SELECT issuer FROM identity_organization_links WHERE organization=${other.org}`), 'test');
+  const bindingLock = holding(["SELECT lock_customer_organization('test','org')"], 2);
+  await bindingLock.held;
+  sql(`BEGIN; SET LOCAL lock_timeout='500ms'; UPDATE identity_organization_links
+    SET external_name='Renamed' WHERE organization=${other.org}; COMMIT`);
+  assert.equal(await bindingLock.exited, 0, 'metadata-only update skips the binding guard');
+  unlinkOrg();
+  const uncertain = hex();
+  assert.equal(sql(lease(uncertain)), `${testKey}|f`);
+  assert.equal(sql(`SELECT action,request_id,staff_subject FROM customer_invitation_events WHERE invitation=${idOf(testKey)}`),
+    `cleanup_requested|${uncertain}|tester`);
+  assert.equal(sql(resultSql(uncertain, 'provider_uncertain')), 't');
+  assert.equal(linkOrg(), 'pending\nconflict', 'unknown outcome still fences links');
+  unlinkOrg();
+  assert.equal(sql(lease(old)), '');
+  sql(expireLease);
+  assert.equal(linkOrg(), 'pending\napplied', 'link allowed after expiry');
+  unlinkOrg();
+  assert.equal(sql(resultSql(uncertain)), 't', 'expired result discarded');
   assert.equal(sql(lease(old)), `${testKey}|f`);
   assert.equal(sql(lease(fresh)), '');
   const contender = hex();
@@ -1002,16 +1084,18 @@ export async function testCustomerOnboarding(ctx: Context) {
     'owner@lease.example','Lease','Ag','test','test/','${contender}','staff','tester');
     ${finishRace(contender, 'org', 'contender')};
     SELECT conflict_external_id FROM customer_invitations WHERE operation_key='${contender}'`), 'pending\nconflict\norg');
-  const linkRequest = hex();
-  assert.equal(sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','test/',
-    'link','org','${hex()}','${linkRequest}','staff','tester');
-    SELECT finish_identity_organization_binding(${other.org},'${linkRequest}','applied','org','Test')`), 'pending\nconflict');
-  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org};
-    UPDATE customer_invitations SET removing_since=now()-interval '3 minutes' ${target}`);
+  assert.equal(linkOrg(), 'pending\nconflict', 'lease blocks double-slash link');
+  unlinkOrg();
+  sql(expireLease);
   assert.equal(sql(lease(fresh)), `${testKey}|f`);
   assert.equal(sql(`${resultSql(old)} SELECT removing_request,cleanup_recheck_at IS NULL
     FROM customer_invitations ${target}`), `t\n${fresh}|t`);
-  assert.equal(sql(resultSql(fresh)), 't');
+  assert.equal(sql(`SELECT request_id FROM customer_invitation_events WHERE invitation=${idOf(testKey)}
+    AND action='cleanup_discarded' ORDER BY id`), `${uncertain}\n${old}`);
+  assert.equal(sql(`UPDATE customer_invitations SET removing_since=clock_timestamp()-interval '30 seconds' ${target};
+    CREATE TEMP TABLE first_lease AS SELECT removing_since FROM customer_invitations ${target};
+    ${resultSql(fresh)} SELECT cleanup_recheck_at=first_lease.removing_since+interval '5 minutes'
+    FROM customer_invitations CROSS JOIN first_lease ${target}`), 't\nt');
 
   // Record an early observation only after another session holds the row
   // across the shortened deadline. Only a new observation can close cleanup.

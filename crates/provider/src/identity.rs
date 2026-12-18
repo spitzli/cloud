@@ -25,7 +25,7 @@ pub const CONTRACT: &str = "spitzli.provider.identity.v1.IdentityProvider";
 pub const MAX_JSON_BYTES: usize = 128 * 1024;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const MAX_PAGE_SIZE: u32 = 100;
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

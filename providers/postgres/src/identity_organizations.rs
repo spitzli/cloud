@@ -154,25 +154,66 @@ impl IdentityOrganizationStore for InstallationConfig {
         })
     }
 
+    async fn reconcile_customer_invitation(
+        &self,
+        id: i64,
+        request_id: &str,
+        actor: &IdentityBinding<'_>,
+        instance: &str,
+        issuer: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.operator_reconcile_customer_invitation($1,$2,$3,$4,$5,$6)",
+                &[
+                    &id,
+                    &request_id,
+                    &actor.issuer(),
+                    &actor.subject(),
+                    &instance,
+                    &issuer,
+                ],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
     async fn claim_customer_cleanup(
         &self,
         id: i64,
         request_id: &str,
         instance: &str,
         issuer: &str,
-        sweep: bool,
+        actor: Option<&IdentityBinding<'_>>,
     ) -> anyhow::Result<Option<CleanupLease>> {
-        // Standalone statement: its transaction commits before the RPC.
-        self.pool
-            .get()
-            .await?
+        // A standalone statement commits before dispatch. Anchor the DB's
+        // remaining time before the query, conservatively charging the entire
+        // round trip (including lock waits) without relying on clock sync.
+        let client = self.pool.get().await?;
+        let started = std::time::Instant::now();
+        client
             .query_opt(
-                "SELECT * FROM public.operator_claim_customer_cleanup($1,$2,$3,$4,$5)",
-                &[&id, &request_id, &instance, &issuer, &sweep],
+                "SELECT operation_key,confirmed,expected_external,
+                    floor(extract(epoch FROM lease_expires_at-clock_timestamp())*1000)::bigint
+                 FROM public.operator_claim_customer_cleanup($1,$2,$3,$4,$5,$6)",
+                &[
+                    &id,
+                    &request_id,
+                    &instance,
+                    &issuer,
+                    &actor.map(|a| a.issuer()),
+                    &actor.map(|a| a.subject()),
+                ],
             )
             .await?
             .map(|row| {
+                let remaining: i64 = row.try_get(3)?;
                 Ok(CleanupLease {
+                    expires_at: started + std::time::Duration::from_millis(remaining.max(0) as u64),
+                    expected_external: row.try_get(2)?,
                     key: row.try_get(0)?,
                     confirmed: row.try_get(1)?,
                 })

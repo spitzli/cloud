@@ -15,6 +15,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
     calls.push(`${init?.method} ${url}`);
     if (init?.method === "GET") {
       return Promise.resolve(Response.json({ next: "40", items: [
+        { id: "42", name: "Unbekannt", slug: "unknown", state: "expired", providerCleanup: true, cleanupHold: true, holdReason: "provider_id_unknown", createdAt: 1, expiresAt: 2 },
         { id: "41", name: "Kappa GmbH", slug: "kappa", email: "k@kappa.example", state: "pending", createdAt: 1, expiresAt: 2 },
         { id: "40", name: "Lambda AG", slug: "lambda", email: null, state: "revoked", createdAt: 1, expiresAt: 2 },
         { id: "39", name: "My AG", slug: "my", email: null, state: "revoked", providerCleanup: true, createdAt: 1, expiresAt: 2 },
@@ -26,6 +27,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
         { id: "35", name: "Omi AG", slug: "omi", email: null, state: "joined", organization: "8", organizationArchived: true, providerRemoved: true, createdAt: 1, expiresAt: 2 },
       ] }));
     }
+    if (url.endsWith("/42")) return Promise.resolve(Response.json({ failure: "provider_id_unknown" }, { status: 202 }));
     if (url.includes("/32?")) return Promise.resolve(Response.json({ state: "revoked", cleanupPending: true, failure: "foreign_account", code: "foreignAccount" }, { status: 202 }));
     if (url.endsWith("/31")) return Promise.resolve(Response.json({ error: "unguarded", code: "removalUnguarded" }, { status: 409 }));
     if (url.endsWith("/36")) return Promise.resolve(Response.json({ state: "revoked", cleanupPending: true, failure: "verified_account", code: "accountVerified" }, { status: 202 }));
@@ -37,6 +39,14 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   }), session, same);
 
   const listed = await (await customersPanel(config, fetcher, new Request(`${config.origin}/customers?before=99`), session, same)).text();
+  expect(listed).toContain("manueller Abgleich");
+  expect(listed).toContain('action="/customers/42/reconcile"');
+  expect(listed).not.toContain("/customers/42/revoke");
+  expect(listed).not.toContain("/customers/42/retry");
+  const unknown = await post("/customers/42/revoke");
+  expect(unknown.status).toBe(409);
+  expect(await unknown.text()).toContain("provider_id_unknown");
+  expect((await post("/customers/42/reconcile")).status).toBe(303);
   expect(listed).toContain('action="/customers/41/retry"');
   expect(listed).toContain('action="/customers/41/revoke"');
   expect(listed).not.toContain("/customers/40/");
@@ -91,6 +101,8 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   expect((await invite({ name: "ä".repeat(51) })).status).toBe(400);
   expect(calls).toEqual([
     `GET ${config.coreOrigin}/v1/operator/customer-invitations?before=99`,
+    `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/42`,
+    `POST ${config.coreOrigin}/v1/operator/customer-invitations/42/reconcile`,
     `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/39`,
     `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/36`,
     `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/38?confirm=verified-account`,
