@@ -40,6 +40,8 @@ pub struct Catalog {
     pub required: BTreeMap<String, String>,
     pub optional: BTreeMap<String, String>,
     pub fallback: Option<String>,
+    #[serde(skip)]
+    pub fallback_spec: Option<Specification>,
 }
 
 impl Catalog {
@@ -78,24 +80,31 @@ pub(super) fn router() -> Router<Admin> {
         .layer(DefaultBodyLimit::max(23 * 1024 * 1024))
 }
 
-fn document(admin: &Admin, mut value: Value) -> Response {
+fn document(admin: &Admin, mut value: Value, named_staff: bool) -> Response {
     let Some(rev) = value["revision"].as_i64() else {
         return reply(StatusCode::SERVICE_UNAVAILABLE, "invalid SaaS revision");
     };
+    value["namedStaff"] = json!(named_staff);
     value["catalog"] = json!(admin.saas);
     value["engines"] = json!(["helm", "compose", "iac"]);
     if value["managed"] == false {
         value["active"] = json!(admin.saas.fallback);
+        // File plans can be effective before import. Keep them out of the
+        // staged catalog until their bundle is actually available.
+        if let Some(spec) = &admin.saas.fallback_spec {
+            value["fallbackSpec"] = json!(spec);
+        }
     }
     versioned(rev, value)
 }
 
 async fn snapshot(State(admin): State<Admin>, headers: HeaderMap) -> Response {
-    if let Err(status) = authorize(&admin, &headers).await {
-        return reply(status, "operator authentication rejected");
-    }
+    let named_staff = match authorize(&admin, &headers).await {
+        Ok(actor) => actor.is_some(),
+        Err(status) => return reply(status, "operator authentication rejected"),
+    };
     match admin.settings.saas_control().await {
-        Ok(value) => document(&admin, value),
+        Ok(value) => document(&admin, value, named_staff),
         Err(_) => reply(StatusCode::SERVICE_UNAVAILABLE, "SaaS settings unavailable"),
     }
 }
@@ -110,6 +119,7 @@ async fn change(
         Ok(actor) => actor,
         Err(status) => return reply(status, "operator authentication rejected"),
     };
+    let named_staff = staff.is_some();
     let Some(expected) = revision(&headers) else {
         return reply(StatusCode::PRECONDITION_REQUIRED, "send If-Match");
     };
@@ -204,7 +214,7 @@ async fn change(
     {
         Ok(mut value) => {
             value["pin"] = json!(pin);
-            let mut response = document(&admin, value);
+            let mut response = document(&admin, value, named_staff);
             response
                 .headers_mut()
                 .insert("x-request-id", id.parse().expect("hex request id"));

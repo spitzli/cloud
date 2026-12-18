@@ -455,6 +455,28 @@ GRANT EXECUTE ON FUNCTION
 TO your_config_service_role;
 ```
 
+## SaaS plan
+
+On `/setup`, **SaaS-Plan** shows the effective plan, staged versions and
+the offering revisions that pin each version. Unmanaged installations use
+the file fallback, if configured. Activating or disabling a plan takes
+control of that selection, including when there is no file plan.
+
+1. Prepare an offering with an active revision that pins the staged plan.
+   Uploading new bundles remains an Operator API operation
+   (`PUT /v1/operator/saas`, action `stage`).
+2. Choose **Plan aktivieren** and immediately enable SaaS mode under
+   **Angebot bearbeiten** on the linked offering. Until a SaaS offering
+   has an active revision, customer setup uses the legacy installation job.
+3. To stop without a replacement, choose **Plan deaktivieren** before
+   turning off SaaS mode. New customer setup cannot start while disabled.
+
+The panel checks `namedStaff` on an authenticated SaaS snapshot for each
+change and sends the displayed SaaS revision in `If-Match`. Older Core
+versions without this field leave the card read-only. The raw API still
+supports service credentials for automation. An unmanaged file plan can
+appear as `fallbackSpec` before its bundle has been staged.
+
 ## Offerings and instances
 
 `/offerings` lists offerings with visibility, SaaS mode and revisions. Staff

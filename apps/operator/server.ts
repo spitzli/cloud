@@ -5,6 +5,7 @@ import {
 import { copyScript, escaping as e, help, helpHeading, helpLabel, page, withShell } from "../console/view.js";
 import { editorBundle } from "./editor-bundle.js" with { type: "macro" };
 import { isOfferingsPath, offeringsPanel, type StepUpState } from "./offerings.js";
+import { saasPanel } from "./saas.js";
 import { customersPanel } from "./customers.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
@@ -217,7 +218,7 @@ function submitted(plugin: Plugin, form: FormData): Record<string, unknown> | un
   return next;
 }
 
-function wizard(current: Configuration, session: Session, plugin?: string): Response {
+function wizard(current: Configuration, session: Session, saas: string, plugin?: string, status = 200): Response {
   const storage = record(current.settings.file_storage);
   const instances = Object.keys(record(storage.backends));
   const policies = Object.entries(record(storage.placement));
@@ -241,6 +242,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
   return page("Installation einrichten", `
     <section>${helpHeading("Installation", "Hier siehst du, ob die Datenbank erreichbar ist und welchen Stand die gespeicherten Einstellungen haben.")}<dl><dt>Datenbank ${help("Datenbank", "Die Konfiguration liegt in der Datenbank. „Verbunden“ bedeutet, dass die Installation sie abrufen konnte.")}</dt><dd>Verbunden</dd><dt>Konfigurationsrevision ${help("Konfigurationsrevision", "Die Nummer steigt bei jedem Speichern. Sie verhindert, dass du mit einem älteren Formular neuere Änderungen überschreibst.")}</dt><dd>${current.revision}</dd>
       ${plugin ? `<dt>Plugin-Einstellungen ${help("Plugin-Einstellungen", "Über diesen Link öffnest du die Einstellungen der Standardinstanz des Plugins.")}</dt><dd><a href="/plugins/default">${e(plugin)}</a></dd>` : ""}</dl></section>
+    ${saas}
     <section>${helpHeading("Provisionierungs-Worker", "Dieser Hintergrunddienst arbeitet Aufträge aus der Warteschlange ab, etwa zum Bereitstellen oder Löschen von Apps.")}<form data-drawer="Worker bearbeiten" method="post" action="/setup">${fields}
       ${helpLabel("worker-concurrency", "Gleichzeitige Aufträge", "Wähle, wie viele Aufträge zum Bereitstellen oder Löschen der Worker parallel bearbeitet (1 bis 8). Die Änderung gilt nach dem Worker-Neustart.")}<input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
       <p class="notice">Der Worker übernimmt die Einstellung beim Neustart.</p>
@@ -256,7 +258,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       <button name="action" value="smtp">SMTP-Profil speichern</button>
     </form></section>
     <section>${helpHeading("Speicherzuordnung", "Hier ordnest du jedem Speicherzweck einen Standardspeicher zu. Eigene Regeln für einzelne Arbeitsbereiche bleiben erhalten.")}${purposes}</section>
-  `, 200, { logout: { csrf: session.csrf } });
+  `, status, { logout: { csrf: session.csrf } });
 }
 
 function updateView(snapshot: UpdateSnapshot, session: Session) {
@@ -325,6 +327,17 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
       throw new Error("invalid operator configuration revision");
     }
     return { revision, settings: record(data.settings) };
+  }
+
+  async function setup(session: Session, error?: number) {
+    const response = await configuration(session);
+    if (!response.ok) return statusPage(response.status);
+    const current = await snapshot(response);
+    const [settings, saas] = await Promise.all([
+      plugin(session, { instance: "default" }).catch(() => undefined),
+      saasPanel(config.coreOrigin, fetcher, session).render(error),
+    ]);
+    return wizard(current, session, saas, typeof settings === "object" ? settings.title : undefined, error);
   }
 
   const handle = withShell({ branding: config.branding, operator: true, accounts: false, updates: !!updates }, async (request: Request): Promise<Response> => {
@@ -407,11 +420,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         }
         if (path === "/setup") {
           if (!session) return redirect("/");
-          const response = await configuration(session);
-          if (!response.ok) return statusPage(response.status);
-          const current = await snapshot(response);
-          const settings = await plugin(session, { instance: "default" }).catch(() => undefined);
-          return wizard(current, session, typeof settings === "object" ? settings.title : undefined);
+          return await setup(session);
         }
         if (path === "/plugins") {
           if (!session) return redirect("/");
@@ -460,11 +469,17 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           const saved = await pluginConfiguration(session, pluginInstance, value, current.etag);
           return saved.ok ? redirect(path) : statusPage(saved.status);
         }
+        const action = form.get("action");
+        if (action === "saasActivate" || action === "saasDisable") {
+          const status = await saasPanel(config.coreOrigin, fetcher, session).change(
+            action === "saasActivate" ? "activate" : "disable", Number(displayedRevision), form.get("pin"),
+          );
+          return status === 200 ? redirect("/setup#saas") : await setup(session, status);
+        }
         const existing = await configuration(session);
         if (!existing.ok) return statusPage(existing.status);
         const current = await snapshot(existing);
         if (Number(displayedRevision) !== current.revision) return statusPage(412);
-        const action = form.get("action");
         let settings: Record<string, unknown>;
         if (action === "workers") {
           const lanes = form.get("lanes");

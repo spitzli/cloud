@@ -129,7 +129,7 @@ test("staff OIDC, step-up, viewer navigation and logout use the mounted routes a
   expect(setup).toContain('href="/operator/console.css"');
   expect(setup).toContain("Hilfe zu „Konfigurationsrevision“");
   expect(setup).toContain("Hilfe zu „Gleichzeitige Aufträge“");
-  expectHelpLinks(setup, 13);
+  expectHelpLinks(setup, 14);
   const csrf = setup.match(/name="csrf" value="([^"]+)"/)![1]!;
   const post = (path: string, cookie = all, from = origin) => app(new Request(origin + "/operator" + path, {
     method: "POST", headers: { origin: from, cookie }, body: new URLSearchParams({ csrf }),
