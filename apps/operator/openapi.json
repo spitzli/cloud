@@ -864,6 +864,7 @@
               "verified_account",
               "foreign_account",
               "removal_unguarded",
+              "linked_elsewhere",
               null
             ]
           },
@@ -937,7 +938,7 @@
               "string",
               "null"
             ],
-            "description": "Fixed failure code: provider_<code>, verified_account, foreign_account, removal_unguarded, provider_changed or linked_elsewhere."
+            "description": "Fixed failure code: provider_<code>, verified_account, foreign_account, removal_unguarded, provider_changed, provider_call_running, provider_id_unknown or linked_elsewhere."
           },
           "code": {
             "type": "string",

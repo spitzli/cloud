@@ -149,11 +149,35 @@ impl IdentityOrganizationStore for InstallationConfig {
             .await?;
         Ok(RevokedInvitation {
             status: row.try_get(0)?,
-            key: row.try_get(1)?,
             cleanup: row.try_get(2)?,
-            confirmed: row.try_get(3)?,
             blocker: row.try_get(4)?,
         })
+    }
+
+    async fn claim_customer_cleanup(
+        &self,
+        id: i64,
+        request_id: &str,
+        instance: &str,
+        issuer: &str,
+        sweep: bool,
+    ) -> anyhow::Result<Option<CleanupLease>> {
+        // Standalone statement: its transaction commits before the RPC.
+        self.pool
+            .get()
+            .await?
+            .query_opt(
+                "SELECT * FROM public.operator_claim_customer_cleanup($1,$2,$3,$4,$5)",
+                &[&id, &request_id, &instance, &issuer, &sweep],
+            )
+            .await?
+            .map(|row| {
+                Ok(CleanupLease {
+                    key: row.try_get(0)?,
+                    confirmed: row.try_get(1)?,
+                })
+            })
+            .transpose()
     }
 
     async fn customer_invitation_removed(
@@ -195,23 +219,17 @@ impl IdentityOrganizationStore for InstallationConfig {
         &self,
         instance: &str,
         issuer: &str,
-    ) -> anyhow::Result<Vec<DueCleanup>> {
+    ) -> anyhow::Result<Vec<i64>> {
         self.pool
             .get()
             .await?
             .query(
-                "SELECT * FROM public.operator_customer_invitation_cleanups($1,$2)",
+                "SELECT invitation_id FROM public.operator_customer_invitation_cleanups($1,$2)",
                 &[&instance, &issuer],
             )
             .await?
             .iter()
-            .map(|row| {
-                Ok(DueCleanup {
-                    id: row.try_get(0)?,
-                    key: row.try_get(1)?,
-                    confirmed: row.try_get(2)?,
-                })
-            })
+            .map(|row| Ok(row.try_get(0)?))
             .collect()
     }
 

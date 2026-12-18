@@ -62,6 +62,7 @@ function heldRemoval(code: string, id: string, session: Session): Response {
 }
 
 const holdNotes: Record<string, string> = {
+  linked_elsewhere: "Organisation oder Konto anderweitig verknüpft – Zuordnung prüfen",
   verified_account: "Konto bestätigt – nur bewusste Entfernung",
   foreign_account: "Weiteres Konto in der Organisation – manuell in ZITADEL klären, dann erneut prüfen",
   removal_unguarded: "Identitäts-Plugin ohne Entfernungsschutz – erst aktualisieren, dann erneut prüfen",

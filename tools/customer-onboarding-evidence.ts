@@ -47,6 +47,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql(`GRANT EXECUTE ON FUNCTION operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
     operator_finish_customer_invitation(text,text,text,text,text,text,text), operator_list_customer_invitations(bigint,text),
     operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
+    operator_claim_customer_cleanup(bigint,text,text,text,boolean),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
     operator_customer_invitation_cleanups(text,text),
     operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text), expire_customer_invitations(text),
@@ -112,12 +113,18 @@ export async function testCustomerOnboarding(ctx: Context) {
   // the recheck timestamp to model the elapsed five minutes.
   const testKey = hex();
   const seed = `BEGIN; INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
-    staff_issuer,staff_subject,request_id,provider_cleanup)
-    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test/','revoked','staff','tester','${hex()}',true);`;
+    staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
+    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test/','revoked','staff','tester','${hex()}',true,'org','owner');`;
   const target = `WHERE operation_key='${testKey}'`;
-  const observe = (failure?: string) => `SELECT operator_customer_invitation_removed(
+  const lease = (token: string) => `SELECT * FROM operator_claim_customer_cleanup(
+    (SELECT id FROM customer_invitations ${target}),'${token}','test','test/',false)`;
+  const resultSql = (token: string, failure?: string) => `SELECT operator_customer_invitation_removed(
     (SELECT id FROM customer_invitations ${target}),${failure ? `NULL,NULL,'${failure}'` : "'org',false,NULL"},
-    '${hex()}','staff','tester','test','test/');`;
+    '${token}','staff','tester','test','test/');`;
+  const observe = (failure?: string) => {
+    const token = hex();
+    return `DO $$ BEGIN PERFORM 1 FROM (${lease(token)}) claimed; ASSERT FOUND; END $$; ${resultSql(token, failure)}`;
+  };
   const elapsed = `UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp()-interval '1 second'
     ${target} AND cleanup_recheck_at IS NOT NULL;`;
   assert.equal(sql(`${seed} ${observe()} ${observe()} ${elapsed} ${observe()} ROLLBACK`), 't\nt\nf');
@@ -127,15 +134,17 @@ export async function testCustomerOnboarding(ctx: Context) {
       ${elapsed} ${observe()} ROLLBACK`), 't\nt\nt\nt\nf', failure);
   }
   // A blocker appearing during a provider call must not hide a contradictory result.
+  const blockedToken = hex();
   assert.equal(sql(`${seed} ${observe()}
+    DO $$ BEGIN PERFORM 1 FROM (${lease(blockedToken)}) claimed; ASSERT FOUND; END $$;
     UPDATE customer_invitations SET conflict_external_id='org' ${target};
-    ${observe('provider_uncertain')}
+    ${resultSql(blockedToken, 'provider_uncertain')}
     SELECT cleanup_recheck_at IS NULL FROM customer_invitations ${target}; ROLLBACK`), 't\nt\nt');
   // Twenty-one fresh requests must not displace an overdue retry.
   assert.equal(sql(`${seed} UPDATE customer_invitations SET cleanup_attempts=1,next_cleanup_at=now()-interval '1 hour' ${target};
     INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
-      staff_issuer,staff_subject,request_id,provider_cleanup)
-    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','test/','revoked','staff','tester','${hex()}',true
+      staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
+    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','test/','revoked','staff','tester','${hex()}',true,'org-'||i,'subject-'||i
       FROM generate_series(1,21) i;
     SELECT count(*),min(ordinality) FILTER (WHERE operation_key='${testKey}')
       FROM operator_customer_invitation_cleanups('test','test/') WITH ORDINALITY; ROLLBACK`), '20|1');
@@ -671,21 +680,17 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await invite({ operationKey: hex(), name: 'Omikron GmbH', slug: 'omikron', email: 'new@omikron.example',
     givenName: 'Oma', familyName: 'Mikron' })).status, 200, 'the slug is free again');
 
-  // Every "nothing there" is only a snapshot and waits for its recheck (five minutes later), whatever
-  // the invitation call answered: a lapsed claim without a finish …
+  // A lapsed claim without a provider ID never authorizes removal by key alone.
   sql(`UPDATE customer_invitations SET inviting_since=clock_timestamp()-interval '3 minutes', inviting_request='${hex()}'
     WHERE operation_key='${pendingKey}'`);
   const lapsed = await operator(`/customer-invitations/${idOf(pendingKey)}`, 'DELETE');
   assert.equal(lapsed.status, 202, 'pending invitations are revoked too; the lapsed call may have created the organization');
-  assert.deepEqual(asRecord(await lapsed.json()), { id: idOf(pendingKey), state: 'revoked', organizationId: `org-${pendingKey}`,
-    removed: false, cleanupPending: true, failure: null });
+  assert.deepEqual(asRecord(await lapsed.json()), { id: idOf(pendingKey), state: 'revoked', organizationId: null,
+    removed: false, cleanupPending: true, failure: 'provider_id_unknown' });
   await staysOpen(pendingKey);
-  due(pendingKey);
-  await until('recheck closes the lapsed invitation', () => cleanup(pendingKey) === 'revoked:false:-');
-  assert.match(events(pendingKey), new RegExp(`,revoked:${staffSubject},removed:[^,]+:absent:org-${pendingKey},`
-    + `(removed:[^,]+:absent:org-${pendingKey},)?removed:system:absent:org-${pendingKey}$`));
+  assert.doesNotMatch(events(pendingKey), /,removed:/);
 
-  // … a provider conflict (the plugin answers conflict also when this call created the organization) …
+  // A provider conflict without an ID also requires reconciliation.
   const conflictKey = hex();
   assert.equal((await invite({ operationKey: conflictKey, name: 'Konflikt AG', slug: 'konflikt',
     email: 'conflict-lagging-owner@konflikt.example', givenName: 'Kon', familyName: 'Flikt' })).status, 409, 'provider conflict');
@@ -694,12 +699,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   const conflicted = await operator(`/customer-invitations/${idOf(conflictKey)}`, 'DELETE');
   assert.equal(conflicted.status, 202);
   await staysOpen(conflictKey);
-  due(conflictKey);
-  await until('recheck removes the organization of the conflict', () => cleanup(conflictKey) === 'revoked:false:-');
-  assert.match(events(conflictKey), new RegExp(`,revoked:${staffSubject},removed:[^,]+:absent:org-${conflictKey},`
-    + `(removed:[^,]+:absent:org-${conflictKey},)?removed:system:org-${conflictKey}$`));
+  assert.equal(asRecord(await conflicted.json()).failure, 'provider_id_unknown');
+  assert.doesNotMatch(events(conflictKey), /,removed:/);
 
-  // … and a late success after the revoke (the provider reference and the cleanup are kept).
+  // A late success supplies the provider reference; only then can cleanup begin.
   const lateKey = hex();
   const lateInvite = invite({ operationKey: lateKey, name: 'Spät AG', slug: 'spaet-ag', email: 'slow-lagging-owner@spaet.example',
     givenName: 'Sp', familyName: 'Ät' });
@@ -711,11 +714,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   await staysOpen(lateKey);
   due(lateKey);
   await until('recheck removes the late organization', () => cleanup(lateKey) === 'revoked:false:-');
-  assert.match(events(lateKey), new RegExp(`,revoked:${staffSubject},removed:${staffSubject}:absent:org-${lateKey},`
-    + `rejected:${staffSubject}:provider_result_after_close,removed:${staffSubject}:absent:org-${lateKey},removed:system:org-${lateKey}$`));
+  assert.match(events(lateKey), new RegExp(`,revoked:${staffSubject},remove_failed:${staffSubject}:provider_call_running,`
+    + `rejected:${staffSubject}:provider_result_after_close,removed:[^,]+:absent:org-${lateKey},removed:system:org-${lateKey}$`));
 
-  // A confirmation given while the call ran stays: the late result's removal (without it) is refused
-  // for the verified invitee, backs off instead of holding, and the sweep removes it with the confirmation.
+  // The committed claim reads the confirmation given while the invite was running.
   const lateVerifiedKey = hex();
   const lateVerifiedInvite = invite({ operationKey: lateVerifiedKey, name: 'Spät Vau AG', slug: 'spaet-vau',
     email: 'slow-verified-owner@spaet-vau.example', givenName: 'Sp', familyName: 'Vau' });
@@ -723,17 +725,12 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await operator(`/customer-invitations/${idOf(lateVerifiedKey)}`, 'DELETE')).status, 202);
   assert.equal((await operator(`/customer-invitations/${idOf(lateVerifiedKey)}?confirm=verified-account`, 'DELETE')).status, 202);
   assert.equal((await lateVerifiedInvite).status, 409);
-  assert.equal(sql(`SELECT coalesce(cleanup_hold,'-')||':'||cleanup_confirmed||':'||(next_cleanup_at IS NOT NULL)
-    FROM customer_invitations WHERE operation_key='${lateVerifiedKey}'`), '-:true:true');
-  due(lateVerifiedKey);
-  await until('the sweep removes it with the confirmation', () => cleanup(lateVerifiedKey) === 'revoked:false:-');
-  assert.match(events(lateVerifiedKey), new RegExp(`,revoked:${staffSubject},removed:${staffSubject}:absent:org-${lateVerifiedKey},`
-    + `cleanup:${staffSubject}:verified_account_confirmed,removed:${staffSubject}:absent:org-${lateVerifiedKey},`
-    + `rejected:${staffSubject}:provider_result_after_close,remove_failed:${staffSubject}:verified_account,`
-    + `removed:system:org-${lateVerifiedKey}$`));
+  await until('late removal uses stored confirmation', () => cleanup(lateVerifiedKey) === 'revoked:false:-');
+  assert.match(events(lateVerifiedKey), new RegExp(`,revoked:${staffSubject},remove_failed:${staffSubject}:provider_call_running,`
+    + `cleanup:${staffSubject}:verified_account_confirmed,remove_failed:${staffSubject}:provider_call_running,`
+    + `rejected:${staffSubject}:provider_result_after_close,removed:[^,]+:org-${lateVerifiedKey}$`));
 
-  // Revoke while the provider call runs: the late provider result is removed again, and the
-  // cleanup stays pending (shown in the list) until no invitation call can create it anew.
+  // Revoke while the provider call runs defers removal until the result is known.
   const upsilonKey = hex();
   const upsilonInvite = invite({ operationKey: upsilonKey, name: 'Ypsilon AG', slug: 'ypsilon', email: 'slow-owner@ypsilon.example',
     givenName: 'Yps', familyName: 'Ilon' });
@@ -743,21 +740,20 @@ export async function testCustomerOnboarding(ctx: Context) {
     givenName: 'Yps', familyName: 'Ilon' })).status, 409, 'busy');
   const early = await operator(`/customer-invitations/${idOf(upsilonKey)}`, 'DELETE');
   assert.equal(early.status, 202);
-  assert.deepEqual(asRecord(await early.json()), { id: idOf(upsilonKey), state: 'revoked', organizationId: `org-${upsilonKey}`,
-    removed: false, cleanupPending: true, failure: null });
+  assert.deepEqual(asRecord(await early.json()), { id: idOf(upsilonKey), state: 'revoked', organizationId: null,
+    removed: false, cleanupPending: true, failure: 'provider_call_running' });
   assert.equal((await row(upsilonKey))?.providerCleanup, true);
   assert.equal((await upsilonInvite).status, 409, 'the late provider result is refused');
   assert.equal(sql(`SELECT state||':'||provider_cleanup||':'||(inviting_since IS NULL)||':'||external_id FROM customer_invitations
     WHERE operation_key='${upsilonKey}'`), `revoked:false:true:org-${upsilonKey}`);
   assert.match(events(upsilonKey), new RegExp(`^invite:${staffSubject},rejected:${staffSubject}:provider_call_running,`
-    + `revoked:${staffSubject},removed:${staffSubject}:absent:org-${upsilonKey},rejected:${staffSubject}:provider_result_after_close,`
+    + `revoked:${staffSubject},remove_failed:${staffSubject}:provider_call_running,rejected:${staffSubject}:provider_result_after_close,`
     + `.*removed:[^,]+:org-${upsilonKey}`));
   // A repeated revoke finds nothing left to remove.
   assert.deepEqual(asRecord(await (await operator(`/customer-invitations/${idOf(upsilonKey)}`, 'DELETE')).json()),
     { id: idOf(upsilonKey), state: 'revoked', organizationId: null, removed: false, cleanupPending: false, failure: null });
 
-  // An unknown invitation outcome keeps the call claimed (retries are busy), and a removal that sees
-  // nothing is only a snapshot: the sweep confirms it once the claim lapsed and again at the recheck.
+  // A timeout may leave an organization behind. Claim expiry alone cannot identify it.
   const chiKey = hex();
   const chi = { operationKey: chiKey, name: 'Chi AG', slug: 'chi-ag', email: 'uncertain-owner@chi.example', givenName: 'Chi', familyName: 'Ag' };
   assert.equal((await invite(chi)).status, 502, 'outcome unknown');
@@ -767,14 +763,9 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(chiRevoked.status, 202, 'no removal is final while the call may still create the organization');
   assert.equal(cleanup(chiKey), 'revoked:true:-');
   sql(`UPDATE customer_invitations SET inviting_since=clock_timestamp()-interval '3 minutes' WHERE operation_key='${chiKey}'`);
-  await until('ambiguous removal awaits its recheck', () =>
-    sql(`SELECT (cleanup_recheck_at IS NOT NULL)::text FROM customer_invitations WHERE operation_key='${chiKey}'`) === 'true');
-  assert.equal(cleanup(chiKey), 'revoked:true:-');
-  due(chiKey);
-  await until('recheck confirms the removal', () => cleanup(chiKey) === 'revoked:false:-');
-  assert.match(events(chiKey), new RegExp(`^invite:${staffSubject},rejected:${staffSubject}:provider_uncertain,`
-    + `rejected:${staffSubject}:provider_call_running,revoked:${staffSubject},removed:${staffSubject}:org-${chiKey},`
-    + `removed:system:absent:org-${chiKey},removed:system:absent:org-${chiKey}$`));
+  await staysOpen(chiKey);
+  assert.doesNotMatch(events(chiKey), /,removed:/);
+  assert.equal(asRecord(await chiRevoked.json()).failure, 'provider_call_running');
 
   // A provider that does not see the organization yet: the recheck finds and removes it. The
   // invitation email is stored lower-case.
@@ -935,6 +926,104 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.match(events(sigmaKey), new RegExp(`,expired:system,removed:system:org-${sigmaKey}$`));
   assert.match(sql(`SELECT e.request_id FROM customer_invitation_events e JOIN customer_invitations c ON c.id=e.invitation
     WHERE c.operation_key='${sigmaKey}' AND e.action='expired'`), /^[0-9a-f]{32}$/, 'sweep request ID');
+
+  // Two real psql sessions: leave the first finish uncommitted while the
+  // second reaches the same organization or account. Neither may roll back.
+  const beginRace = (key: string, slug: string) => sql(`SELECT status FROM operator_begin_customer_invitation(
+    '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${issuer.origin}/','${key}','staff','tester')`);
+  const finishRace = (key: string, org: string, subject: string) => `SELECT operator_finish_customer_invitation(
+    '${key}','${org}','${subject}','${key}','staff','tester',NULL)`;
+  for (const duplicate of ['org', 'subject']) {
+    const winner = hex(), loser = hex();
+    assert.equal(beginRace(winner, `winner-${duplicate}`), 'pending');
+    assert.equal(beginRace(loser, `loser-${duplicate}`), 'pending');
+    const first = holding([finishRace(winner, winner, winner)], 2);
+    await first.held;
+    const external = duplicate === 'org' ? winner : loser;
+    assert.equal(sql(finishRace(loser, external, duplicate === 'subject' ? winner : loser)), 'conflict');
+    assert.equal(await first.exited, 0);
+    assert.equal(sql(`SELECT state,external_id,conflict_external_id FROM customer_invitations
+      WHERE operation_key IN ('${winner}','${loser}') ORDER BY id`), `invited|${winner}|\npending||${external}`);
+    if (duplicate === 'org') {
+      const refused = await operator(`/customer-invitations/${idOf(loser)}?confirm=verified-account`, 'DELETE');
+      assert.equal(asRecord(await refused.json()).failure, 'linked_elsewhere');
+      assert.equal((await row(loser))?.holdReason, 'linked_elsewhere');
+    } else {
+      assert.equal(beginRace(loser, 'loser-subject'), 'pending');
+      assert.equal(sql(finishRace(loser, 'clean-org', 'clean-account')), 'invited');
+      assert.equal(sql(`SELECT conflict_external_id IS NULL FROM customer_invitations WHERE operation_key='${loser}'`), 't');
+    }
+  }
+
+  // Revoke between begin and a conflicting finish. Even confirmation cannot
+  // remove by provisioning key before we know which organization it denotes.
+  const racingKey = hex();
+  assert.equal(beginRace(racingKey, 'racing-invite'), 'pending');
+  const deferred = await operator(`/customer-invitations/${idOf(racingKey)}?confirm=verified-account`, 'DELETE');
+  assert.equal(asRecord(await deferred.json()).failure, 'provider_call_running');
+  assert.equal(sql(finishRace(racingKey, 'clean-org', 'different-account')), 'closed');
+  await staysOpen(racingKey);
+  assert.equal((await row(racingKey))?.holdReason, 'linked_elsewhere');
+  assert.doesNotMatch(events(racingKey), /,removed:/);
+
+  // The actual sweep has already selected both rows when its first claim
+  // blocks. Link the second before its turn, then prove it still exists by
+  // requiring a positive removal after the link is detached.
+  const front = hex(), behind = hex();
+  for (const [operationKey, slug] of [[front, 'batch-front'], [behind, 'batch-behind']] as const) {
+    assert.equal((await invite({ operationKey, slug, name: 'Batch AG', email: `${slug}@batch.example`,
+      givenName: 'Batch', familyName: 'Ag' })).status, 200);
+  }
+  const paused = holding([`SELECT lock_customer_organization('${issuer.origin}/','org-${front}')`], 5);
+  await paused.held;
+  sql([front, behind].map(k => `SELECT * FROM operator_revoke_customer_invitation(
+    ${idOf(k)},'${hex()}','staff','tester','fixture-identity','${issuer.origin}/',false)`).join(';'));
+  await waitingOnLock('sandbox_instances_config', 'first sweep claim waits');
+  sql(`INSERT INTO identity_organization_links(organization,provider_instance,issuer,revision,provisioning_key,
+    external_id,external_name,state,request_id) VALUES (${other.org},'fixture-identity','${issuer.origin}/',1,
+      '${hex()}','org-${behind}','Batch','linked','${hex()}')`);
+  assert.equal(await paused.exited, 0);
+  await until('first batch removal', () => cleanup(front) === 'revoked:false:-');
+  await staysOpen(behind);
+  assert.equal((await row(behind))?.holdReason, 'linked_elsewhere');
+  assert.doesNotMatch(events(behind), /,remove/);
+  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
+  await until('second batch removal', () => cleanup(behind) === 'revoked:false:-');
+  assert.ok(events(behind).endsWith(`removed:system:org-${behind}`));
+
+  // A committed lease excludes both another remover and a link writer.
+  // Expiry permits takeover but a delayed first result cannot release it.
+  const old = hex(), fresh = hex();
+  sql(`${seed} COMMIT`);
+  assert.equal(sql(lease(old)), `${testKey}|f`);
+  assert.equal(sql(lease(fresh)), '');
+  const contender = hex();
+  assert.equal(sql(`SELECT status FROM operator_begin_customer_invitation('${contender}','Lease','lease-race',
+    'owner@lease.example','Lease','Ag','test','test/','${contender}','staff','tester');
+    ${finishRace(contender, 'org', 'contender')};
+    SELECT conflict_external_id FROM customer_invitations WHERE operation_key='${contender}'`), 'pending\nconflict\norg');
+  const linkRequest = hex();
+  assert.equal(sql(`SELECT status FROM begin_identity_organization_binding(${other.org},0,'test','test/',
+    'link','org','${hex()}','${linkRequest}','staff','tester');
+    SELECT finish_identity_organization_binding(${other.org},'${linkRequest}','applied','org','Test')`), 'pending\nconflict');
+  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org};
+    UPDATE customer_invitations SET removing_since=now()-interval '3 minutes' ${target}`);
+  assert.equal(sql(lease(fresh)), `${testKey}|f`);
+  assert.equal(sql(`${resultSql(old)} SELECT removing_request,cleanup_recheck_at IS NULL
+    FROM customer_invitations ${target}`), `t\n${fresh}|t`);
+  assert.equal(sql(resultSql(fresh)), 't');
+
+  // Record an early observation only after another session holds the row
+  // across the shortened deadline. Only a new observation can close cleanup.
+  const earlyToken = hex();
+  sql(`UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp()+interval '2 seconds' ${target}`);
+  assert.equal(sql(lease(earlyToken)), `${testKey}|f`);
+  const blocked = holding([`SELECT id FROM customer_invitations ${target} FOR UPDATE`], 3);
+  await blocked.held;
+  assert.equal(sql(`SELECT clock_timestamp()<cleanup_recheck_at FROM customer_invitations ${target};
+    ${resultSql(earlyToken)} SELECT clock_timestamp()>cleanup_recheck_at FROM customer_invitations ${target}`), 't\nt\nt');
+  assert.equal(await blocked.exited, 0);
+  assert.equal(sql(observe()), 'f');
 
   // The list pages through all invitations, newest first.
   sql(`INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,staff_issuer,staff_subject,request_id)

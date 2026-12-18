@@ -98,23 +98,15 @@ pub struct StoredInvitation {
     pub state: String,
 }
 
-/// A revoke or cleanup request: `status` is `missing`, `joined` (refused while
-/// the organization is not archived) or the invitation state; `same_provider`
-/// tells whether the configured connector invited it.
+/// A revoke or cleanup request: missing, joined (refused) or the invitation state.
 pub struct RevokedInvitation {
     pub status: String,
-    pub key: Option<String>,
-    /// A provider removal is pending.
     pub cleanup: bool,
-    /// Staff confirmed removing verified accounts.
-    pub confirmed: bool,
-    /// `provider_changed` or `linked_elsewhere`: no removal through this connector now.
     pub blocker: Option<String>,
 }
 
-/// A provider removal the cleanup sweep attempts now.
-pub struct DueCleanup {
-    pub id: i64,
+/// Provider inputs from a committed removal claim.
+pub struct CleanupLease {
     pub key: String,
     pub confirmed: bool,
 }
@@ -168,6 +160,16 @@ pub trait IdentityOrganizationStore: Send + Sync {
         issuer: &str,
         deliberate: bool,
     ) -> anyhow::Result<RevokedInvitation>;
+    /// Revalidate and commit a lease fenced by (id, random request_id).
+    /// None means no provider call is authorized.
+    async fn claim_customer_cleanup(
+        &self,
+        id: i64,
+        request_id: &str,
+        instance: &str,
+        issuer: &str,
+        sweep: bool,
+    ) -> anyhow::Result<Option<CleanupLease>>;
     /// Records one provider removal: the organization and whether the plugin
     /// removed it, or a failure code (`verified_account` holds the cleanup). `actor` is `None` for the cleanup sweep.
     /// Returns whether the cleanup is still pending.
@@ -180,12 +182,12 @@ pub trait IdentityOrganizationStore: Send + Sync {
         instance: &str,
         issuer: &str,
     ) -> anyhow::Result<bool>;
-    /// Invitations whose provider organization the sweep removes now, longest waiting first.
+    /// Candidates only, longest waiting first. Claim each before removal.
     async fn customer_invitation_cleanups(
         &self,
         instance: &str,
         issuer: &str,
-    ) -> anyhow::Result<Vec<DueCleanup>>;
+    ) -> anyhow::Result<Vec<i64>>;
     /// Audit of the raw account invitation and removal routes.
     async fn audit_identity_account(&self, audit: &AccountAudit<'_>) -> anyhow::Result<()>;
     async fn identity_organization_binding(

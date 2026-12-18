@@ -22,6 +22,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
         { id: "37", name: "Xi AG", slug: "xi", email: null, state: "started", organization: "9", organizationArchived: true, createdAt: 1, expiresAt: 2 },
         { id: "34", name: "Pi AG", slug: "pi", email: null, state: "revoked", providerCleanup: true, cleanupHold: true, holdReason: "foreign_account", createdAt: 1, expiresAt: 2 },
         { id: "33", name: "Rho AG", slug: "rho", email: null, state: "revoked", providerCleanup: true, cleanupHold: true, holdReason: "removal_unguarded", createdAt: 1, expiresAt: 2 },
+        { id: "30", name: "Tau AG", slug: "tau", state: "revoked", providerCleanup: true, cleanupHold: true, holdReason: "linked_elsewhere", createdAt: 1, expiresAt: 2 },
         { id: "35", name: "Omi AG", slug: "omi", email: null, state: "joined", organization: "8", organizationArchived: true, providerRemoved: true, createdAt: 1, expiresAt: 2 },
       ] }));
     }
@@ -54,6 +55,8 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   expect(listed).toContain("manuell in ZITADEL klären");
   expect(listed).not.toContain('action="/customers/33/remove"');
   expect(listed).toContain("ohne Entfernungsschutz");
+  expect(listed).toContain("anderweitig verknüpft");
+  expect(listed).not.toContain('action="/customers/30/remove"');
   // Removed at the provider: no repeat offered.
   expect(listed).not.toContain('action="/customers/35/');
   expect(listed).toContain("Beim Identitätsanbieter entfernt");

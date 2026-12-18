@@ -85,7 +85,7 @@ export async function testInstallationConfig(ctx: Context) {
        GRANT USAGE ON SCHEMA public TO sandbox_config;
        GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
        GRANT EXECUTE ON FUNCTION save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
-         bound_file_destinations(),read_extension_configuration(text,text,text),
+         expire_customer_invitations(text),bound_file_destinations(),read_extension_configuration(text,text,text),
          save_extension_configuration(text,text,text,bigint,jsonb,text),
          begin_identity_settings_change(text,text,text,text,text,text,text,jsonb),
          finish_identity_settings_change(text,text,text),

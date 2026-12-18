@@ -571,15 +571,10 @@ async fn invite(
                         // created through the connector that created it (never
                         // verified accounts without a confirmation).
                         let id = record.id.ok_or_else(database_error)?;
-                        let cleanup = Cleanup {
-                            id,
-                            key: &input.operation_key,
-                            confirmed: false,
-                        };
                         cleanup_attempt(
                             admin.settings.as_ref(),
                             connector,
-                            &cleanup,
+                            id,
                             &request_id,
                             Some(actor),
                         )
@@ -712,8 +707,8 @@ async fn revoke_customer(
             "failure": failure,
         })
     };
-    let (status, body) = match (state, revoked.key) {
-        ("joined", _) => {
+    let (status, body) = match state {
+        "joined" => {
             return Ok(with_correlation(
                 reply(
                     StatusCode::CONFLICT,
@@ -722,21 +717,16 @@ async fn revoke_customer(
                 &request_id,
             ));
         }
-        ("missing", _) | (_, None) => return Err(invitation_missing()),
+        "missing" => return Err(invitation_missing()),
         _ if !revoked.cleanup => (StatusCode::OK, body(false, None)),
         _ if revoked.blocker.is_some() => {
             (StatusCode::ACCEPTED, body(true, revoked.blocker.as_deref()))
         }
-        (_, Some(key)) => {
-            let attempt = Cleanup {
-                id,
-                key: &key,
-                confirmed: revoked.confirmed,
-            };
+        _ => {
             let mut body = cleanup_attempt(
                 admin.settings.as_ref(),
                 connector,
-                &attempt,
+                id,
                 &request_id,
                 Some(&actor),
             )
@@ -761,14 +751,6 @@ async fn revoke_customer(
     Ok(with_correlation(response, &request_id))
 }
 
-/// One provider removal of an invitation's organization.
-struct Cleanup<'a> {
-    id: i64,
-    key: &'a str,
-    /// Staff confirmed removing verified accounts.
-    confirmed: bool,
-}
-
 /// Removes the provider organization of a closed invitation through the
 /// identity plugin and records the outcome; returns the receipt body.
 /// Idempotent. Without a staff confirmation the plugin removes nothing while
@@ -778,12 +760,32 @@ struct Cleanup<'a> {
 async fn cleanup_attempt(
     settings: &dyn InstallationStore,
     connector: &ExternalOrganizationConnector,
-    cleanup: &Cleanup<'_>,
+    id: i64,
     request_id: &str,
     actor: Option<&IdentityBinding<'_>>,
 ) -> anyhow::Result<serde_json::Value> {
+    // Probe before claiming so no network wait separates the committed
+    // revalidation from the destructive RPC. Guard failures also need a
+    // lease to record their hold or backoff.
+    let guard = removal_guard(connector).await;
+    let Some(cleanup) = settings
+        .claim_customer_cleanup(
+            id,
+            request_id,
+            &connector.instance,
+            &connector.issuer,
+            actor.is_none(),
+        )
+        .await?
+    else {
+        return Ok(json!({
+            "id": id.to_string(), "organizationId": null, "removed": false,
+            "cleanupPending": true, "failure": null,
+        }));
+    };
     let result = guarded_removal(
         connector,
+        guard,
         format!("{CUSTOMER_INVITE_PREFIX}{}", cleanup.key),
         request_id,
         cleanup.confirmed,
@@ -792,7 +794,7 @@ async fn cleanup_attempt(
     .map_err(removal_code);
     tracing::info!(
         request_id,
-        invitation = cleanup.id,
+        invitation = id,
         staff = actor.map(|actor| masked(actor.subject())),
         provider_instance = connector.instance,
         confirmed = cleanup.confirmed,
@@ -806,7 +808,7 @@ async fn cleanup_attempt(
     };
     let pending = settings
         .customer_invitation_removed(
-            cleanup.id,
+            id,
             outcome,
             request_id,
             actor,
@@ -815,7 +817,7 @@ async fn cleanup_attempt(
         )
         .await?;
     Ok(json!({
-        "id": cleanup.id.to_string(),
+        "id": id.to_string(),
         "organizationId": result.as_ref().ok().map(|r| &r.external_organization_id),
         "removed": result.as_ref().is_ok_and(|r| r.removed),
         "cleanupPending": pending,
@@ -827,12 +829,9 @@ async fn cleanup_attempt(
 /// removal guard, checked before every call: older plugins ignore
 /// `allow_verified_accounts` and may delete every account of the
 /// organization. `Err(None)`: not guarded, nothing called.
-async fn guarded_removal(
+async fn removal_guard(
     connector: &ExternalOrganizationConnector,
-    provisioning_key: String,
-    request_id: &str,
-    allow_verified_accounts: bool,
-) -> Result<OrganizationAccountRemoval, Option<identity::Error>> {
+) -> Result<(), Option<identity::Error>> {
     let support = connector
         .provider
         .check_organization_account_invitations(DescribeRequest {})
@@ -841,6 +840,17 @@ async fn guarded_removal(
     if !support.removal_guard {
         return Err(None);
     }
+    Ok(())
+}
+
+async fn guarded_removal(
+    connector: &ExternalOrganizationConnector,
+    guard: Result<(), Option<identity::Error>>,
+    provisioning_key: String,
+    request_id: &str,
+    allow_verified_accounts: bool,
+) -> Result<OrganizationAccountRemoval, Option<identity::Error>> {
+    guard?;
     connector
         .provider
         .remove_organization_account(RemoveOrganizationAccountRequest {
@@ -924,17 +934,12 @@ pub async fn sweep_customer_invitations(
                 continue;
             }
         };
-        for due in due {
-            let cleanup = Cleanup {
-                id: due.id,
-                key: &due.key,
-                confirmed: due.confirmed,
-            };
+        for id in due {
             if let Err(error) =
-                cleanup_attempt(settings.as_ref(), connector, &cleanup, &request_id, None).await
+                cleanup_attempt(settings.as_ref(), connector, id, &request_id, None).await
             {
                 tracing::warn!(event = "customer_invitation_cleanup_failed", %request_id,
-                    invitation = due.id, error = %error, "customer invitation removal not recorded");
+                    invitation = id, error = %error, "customer invitation removal not recorded");
             }
         }
     }
@@ -1041,7 +1046,14 @@ async fn remove_account(
         external_id,
     };
     record_account_audit(&admin, &audit("requested", None, None)).await?;
-    let result = guarded_removal(connector, provisioning_key.clone(), &request_id, confirmed).await;
+    let result = guarded_removal(
+        connector,
+        removal_guard(connector).await,
+        provisioning_key.clone(),
+        &request_id,
+        confirmed,
+    )
+    .await;
     let code = match &result {
         Ok(removal) if removal.removed => "removed".to_owned(),
         Ok(_) => "absent".to_owned(),

@@ -291,17 +291,20 @@ also across a blocked or failed attempt; the sweep then removes with it. A
 repeated identical hold counts on the previous event within ten minutes.
 
 The answer is 200 once the removal is confirmed and 202 while it is pending
-(`cleanupPending`, `failure`, and `code` for a hold). Every "nothing there"
-(`removed: false`) is only a snapshot, whatever the invitation call answered
-(also after a conflict, a lapsed claim or a late success), so Core confirms it
-once more five minutes later (`cleanup_recheck_at`). A refusal or unknown
-result restarts that two-observation requirement. A removal does not end
-the cleanup while an invitation call may still run (a claim younger than two
-minutes). A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
+(`cleanupPending`, `failure`, and `code` for a hold). While an invitation call
+is active (`provider_call_running`) or the provider ID is unknown
+(`provider_id_unknown`), cleanup stays pending without a removal call. If no
+result arrives, staff must reconcile the unknown organization at the provider.
+Before each removal Core rechecks the binding and commits a two-minute lease.
+Other customers cannot link that organization during the lease. Only the
+matching request can record a result. A "nothing there" result needs another
+observation started at least five minutes after the first result was recorded
+(`cleanup_recheck_at`). A refusal or unknown result restarts that requirement.
+A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
 at most one hour). A pending row shows **Bereinigung wiederholen** (the same
 request). A revoke while the invitation call still runs leaves the cleanup
 pending; when that call returns, Core keeps its provider reference, removes
-its result again and answers 409. A joined invitation is not revoked (409);
+its result if safe and answers 409. A joined invitation is not revoked (409);
 once its organization is archived, **Beim Anbieter entfernen** removes the
 provider organization the same way. A confirmed removal (`providerRemoved` in
 the list) is not repeated: a later request answers 200 without a provider call.
@@ -382,6 +385,7 @@ GRANT EXECUTE ON FUNCTION
   operator_list_customer_invitations(bigint,text),
   operator_read_customer_invitation(bigint),
   operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
+  operator_claim_customer_cleanup(bigint,text,text,text,boolean),
   operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
   operator_customer_invitation_cleanups(text,text),
   operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text),
