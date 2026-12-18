@@ -1006,8 +1006,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(await locked.exited, 0);
 
   // The actual sweep has already selected both rows when its first claim
-  // blocks. Link the second before its turn, then prove it still exists by
-  // requiring a positive removal after the link is detached.
+  // blocks. Pending cleanup fences the second even before its first claim.
   const front = hex(), behind = hex();
   for (const [operationKey, slug] of [[front, 'batch-front'], [behind, 'batch-behind']] as const) {
     assert.equal((await invite({ operationKey, slug, name: 'Batch AG', email: `${slug}@batch.example`,
@@ -1018,15 +1017,11 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql([front, behind].map(k => `SELECT * FROM operator_revoke_customer_invitation(
     ${idOf(k)},'${hex()}','staff','tester','fixture-identity','${issuer.origin}',false)`).join(';'));
   await waitingOnLock('sandbox_instances_config', 'first sweep claim waits');
-  sql(`INSERT INTO identity_organization_links(organization,provider_instance,issuer,revision,provisioning_key,
+  assert.throws(() => sql(`INSERT INTO identity_organization_links(organization,provider_instance,issuer,revision,provisioning_key,
     external_id,external_name,state,request_id) VALUES (${other.org},'fixture-identity','${issuer.origin}',1,
-      '${hex()}','org-${behind}','Batch','linked','${hex()}')`);
+      '${hex()}','org-${behind}','Batch','linked','${hex()}')`), Error);
   assert.equal(await paused.exited, 0);
   await until('first batch removal', () => cleanup(front) === 'revoked:false:-');
-  await staysOpen(behind);
-  assert.equal((await row(behind))?.holdReason, 'linked_elsewhere');
-  assert.doesNotMatch(events(behind), /,remove/);
-  sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   await until('second batch removal', () => cleanup(behind) === 'revoked:false:-');
   assert.ok(events(behind).endsWith(`removed:system:org-${behind}`));
 
@@ -1040,6 +1035,16 @@ export async function testCustomerOnboarding(ctx: Context) {
   };
   const unlinkOrg = () => sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   const old = hex(), fresh = hex();
+  // The original invitation outlives its lease. A retry resolves the same invitee.
+  const original = hex(), retry = hex();
+  const begin = (request: string) => `SELECT status FROM operator_begin_customer_invitation(
+    '${testKey}','Test','cleanup-test','owner@lease.example','Lease','Ag','test','https://id.example',
+    '${request}','staff','tester')`;
+  const finish = (request: string) => `SELECT operator_finish_customer_invitation(
+    '${testKey}','org','owner','${request}','staff','tester',NULL)`;
+  assert.equal(sql(`${begin(original)};
+    UPDATE customer_invitations SET inviting_since=now()-interval '3 minutes' ${target};
+    ${begin(retry)}; ${finish(retry)}`), 'pending\npending\ninvited');
   assert.equal(linkOrg(), 'pending\napplied');
   const mixedKey = hex();
   assert.equal(beginRace(mixedKey, 'mixed-link', 'https://id.example'), 'pending');
@@ -1049,7 +1054,8 @@ export async function testCustomerOnboarding(ctx: Context) {
     SELECT count(*) FROM operator_claim_customer_cleanup(${idOf(mixedKey)},'${hex()}','fixture-identity',
       'https://id.example','staff','tester')`), 'conflict\nlinked_elsewhere\n0');
   assert.equal(sql(`SELECT issuer FROM identity_organization_links WHERE organization=${other.org}`), 'https://id.example');
-  sql(`${seed} COMMIT`);
+  assert.equal(sql(`SELECT status FROM operator_revoke_customer_invitation(${idOf(testKey)},'${hex()}',
+    'staff','tester','test','https://id.example',false)`), 'revoked');
   assert.equal(sql(lease(old)), '', 'committed link blocks claim');
   assert.equal(sql(`BEGIN; SELECT detach_identity_organization_binding(${other.org},2,'test','https://id.example',
     '${hex()}','staff','tester'); ROLLBACK`), 'detached');
@@ -1061,14 +1067,15 @@ export async function testCustomerOnboarding(ctx: Context) {
   unlinkOrg();
   const uncertain = hex();
   assert.equal(sql(lease(uncertain)), `${testKey}|f`);
-  assert.equal(sql(`SELECT action,request_id,staff_subject FROM customer_invitation_events WHERE invitation=${idOf(testKey)}`),
+  assert.equal(sql(`SELECT action,request_id,staff_subject FROM customer_invitation_events WHERE invitation=${idOf(testKey)}
+    AND action='cleanup_requested'`),
     `cleanup_requested|${uncertain}|tester`);
   assert.equal(sql(resultSql(uncertain, 'provider_uncertain')), 't');
   assert.equal(linkOrg(), 'pending\nconflict', 'unknown outcome still fences links');
   unlinkOrg();
   assert.equal(sql(lease(old)), '');
   sql(expireLease);
-  assert.equal(linkOrg(), 'pending\napplied', 'link allowed after expiry');
+  assert.equal(linkOrg(), 'pending\nconflict', 'uncertain cleanup still fences links after lease expiry');
   unlinkOrg();
   assert.equal(sql(resultSql(uncertain)), 't', 'expired result discarded');
   assert.equal(sql(lease(old)), `${testKey}|f`);
@@ -1112,7 +1119,12 @@ export async function testCustomerOnboarding(ctx: Context) {
     SELECT outcome FROM identity_organization_link_audit WHERE request_id='${delayed}'`), 'conflict\nrejected');
   unlinkOrg();
 
-  // The provider organization survives invitee deletion. Even a fresh link is fenced.
+  // The original result arrives after confirmed removal. Only the audit may change.
+  assert.equal(sql(`${finish(original)};
+    SELECT provider_removed_at IS NOT NULL,provider_cleanup FROM customer_invitations ${target};
+    SELECT action,detail FROM customer_invitation_events WHERE invitation=${idOf(testKey)}
+      AND request_id='${original}' AND action='rejected'`), 'closed\nt|f\nrejected|provider_result_after_removal');
+  assert.equal(sql(lease(hex())), '', 'late result does not reopen cleanup');
   assert.equal(linkOrg(), 'pending\nconflict', 'confirmed cleanup keeps the organization ID reserved');
   unlinkOrg();
 

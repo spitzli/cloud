@@ -34,8 +34,13 @@ export function exactOrigin(input: string, allowLoopback: boolean): string {
 
 function exactIssuer(input: string): string {
   const url = new URL(input);
-  exactOrigin(url.origin, true);
-  if (input !== url.origin + url.pathname && !(url.pathname === "/" && input === url.origin)) {
+  const host = url.hostname;
+  const loopback = url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(host);
+  // PostgreSQL serializes these IPv6 forms with dotted IPv4 octets.
+  const dotted = /^\[::(?:ffff:)?[0-9a-f]+:[0-9a-f]+\]$/.test(host);
+  if ((url.protocol !== "https:" && !loopback) || input.length > 2048 || input.endsWith("/")
+    || (!host.startsWith("[") && !/^[a-z0-9._-]+$/.test(host)) || dotted
+    || input !== url.origin + (url.pathname === "/" ? "" : url.pathname)) {
     throw new Error("Expected a canonical OIDC issuer URL");
   }
   return input;

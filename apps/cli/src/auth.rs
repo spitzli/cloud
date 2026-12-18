@@ -437,7 +437,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
     )))
     .await?;
     ensure!(
-        checked_url(&metadata.issuer)? == issuer,
+        metadata.issuer == settings.issuer,
         "identity issuer mismatch"
     );
     let mut authorization = checked_url(&metadata.authorization_endpoint)?;
@@ -540,7 +540,7 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
             endpoint,
             access_token: token.access_token,
             expires_at: now()?.saturating_add(token.expires_in),
-            issuer: issuer.to_string(),
+            issuer: settings.issuer,
             subject: info.sub,
             client_id: settings.client_id,
             email,

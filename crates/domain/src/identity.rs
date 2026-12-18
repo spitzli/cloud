@@ -88,12 +88,24 @@ impl AccountActor {
 pub fn validate_issuer(issuer: &str) -> anyhow::Result<()> {
     let url = Url::parse(issuer)?;
     anyhow::ensure!(
-        allowed_url(&url) && url.query().is_none() && url.host_str().is_some(),
+        allowed_url(&url) && url.query().is_none(),
         "issuer requires HTTPS or loopback HTTP"
     );
+    // PostgreSQL renders mapped and compatible IPv4 addresses with dotted octets.
+    let canonical_host = match url.host() {
+        Some(url::Host::Ipv6(ip)) => !matches!(
+            ip.segments(),
+            [0, 0, 0, 0, 0, 0xffff, _, _] | [0, 0, 0, 0, 0, 0, 1..=0xffff, _]
+        ),
+        Some(url::Host::Domain(host)) => host.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        }),
+        Some(url::Host::Ipv4(_)) => true,
+        None => false,
+    };
     // Reject aliases at ingestion. Token verification still compares iss exactly.
     anyhow::ensure!(
-        issuer.len() <= 2048 && issuer == url.as_str().trim_end_matches('/'),
+        canonical_host && issuer.len() <= 2048 && issuer == url.as_str().trim_end_matches('/'),
         "use the canonical issuer URL without a trailing slash or default port"
     );
     Ok(())

@@ -50,7 +50,7 @@ function result(status: number, detail?: string): Response {
 // A held provider removal: Core already revoked the invitation; the identity plugin removed nothing.
 function heldRemoval(code: string, id: string, session: Session): Response {
   const body = code === "accountVerified"
-    ? `<p>Die E-Mail-Adresse des eingeladenen Kontos ist bestätigt. Die automatische Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
+    ? `<p>Beim eingeladenen Konto gibt es Hinweise auf eine Verifizierung oder die Einrichtung der Anmeldung. Die automatische Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
     <p>Bestätige die Entfernung nur, wenn das eingeladene Konto gelöscht werden soll. Die Organisation und andere Konten bleiben erhalten. Die Bestätigung gilt, bis die Entfernung gelungen ist.</p>
     ${action(`/customers/${id}/remove`, "Bewusst entfernen", session, true)}`
     : code === "foreignAccount"
@@ -65,7 +65,7 @@ const unknownIdNote = "Anbieter-ID unbekannt – manueller Abgleich in ZITADEL e
 const holdNotes: Record<string, string> = {
   provider_id_unknown: unknownIdNote,
   linked_elsewhere: "Organisation oder Konto anderweitig verknüpft – Zuordnung prüfen",
-  verified_account: "Konto bestätigt – nur bewusste Entfernung",
+  verified_account: "Verifizierung oder Anmeldeeinrichtung erkannt – nur bewusste Entfernung",
   foreign_account: "Weiteres Konto in der Organisation – manuell in ZITADEL klären, dann erneut prüfen",
   removal_unguarded: "Identitäts-Plugin ohne Entfernungsschutz – erst aktualisieren, dann erneut prüfen",
 };

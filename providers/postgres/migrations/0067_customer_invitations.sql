@@ -25,6 +25,7 @@ DECLARE
 BEGIN
     IF parts IS NULL OR octet_length($1)>2048 OR right($1,1)='/'
        OR $1 COLLATE "C" ~ '[^!-~]|[?#"<>\\`{}]'
+       OR hostname ~ '(^|\.)xn--(\.|$)'
        OR parts[4] ~* '/(\.|%2e){1,2}(/|$)'
        OR port_number>65535 OR port_number=(CASE parts[1] WHEN 'https' THEN 443 ELSE 80 END)
        OR (parts[1]='http' AND hostname NOT IN ('127.0.0.1','[::1]')) THEN
@@ -787,7 +788,8 @@ BEGIN
         WHERE c.issuer=NEW.issuer AND c.external_id=NEW.external_id
           -- A provider lookup may have paused across the entire removal.
           -- The committed audit survives lease expiry and late invite results.
-          AND (c.removing_since>clock_timestamp()-interval '2 minutes'
+          AND ((c.state IN ('revoked','expired') AND c.provider_cleanup)
+               OR c.removing_since>clock_timestamp()-interval '2 minutes'
                -- Keep the retained organization reserved after invitee removal.
                OR c.provider_removed_at IS NOT NULL
                OR EXISTS (SELECT 1 FROM public.customer_invitation_events e
@@ -823,6 +825,11 @@ DECLARE
 BEGIN
     SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.operation_key=$1 FOR UPDATE;
     IF NOT FOUND THEN RETURN 'missing'; END IF;
+    -- A delayed response cannot undo confirmed removal or release the retained organization.
+    IF inv.provider_removed_at IS NOT NULL THEN
+        PERFORM public.customer_event(inv.id,NULL,'rejected','provider_result_after_removal','staff',$5,$6,NULL,$4);
+        RETURN 'closed';
+    END IF;
     IF settled AND inv.inviting_request=$4 THEN
         UPDATE public.customer_invitations SET inviting_since=NULL,inviting_request=NULL WHERE id=inv.id;
     END IF;
@@ -846,9 +853,9 @@ BEGIN
         inv.conflict_external_id := NULL;
     END IF;
     IF inv.state IN ('revoked','expired') THEN
-        -- A late invitee needs cleanup even after a confirmed removal.
+        -- A late invitee can reopen a manually reconciled cleanup.
         UPDATE public.customer_invitations SET provider_cleanup=true,cleanup_recheck_at=NULL,
-            next_cleanup_at=coalesce(next_cleanup_at,clock_timestamp()),provider_removed_at=NULL WHERE id=inv.id;
+            next_cleanup_at=coalesce(next_cleanup_at,clock_timestamp()) WHERE id=inv.id;
         IF $2 IS NOT NULL AND inv.external_id IS NULL AND inv.conflict_external_id IS NULL THEN
             UPDATE public.customer_invitations SET external_id=$2,subject=$3,conflict_external_id=NULL WHERE id=inv.id;
         END IF;

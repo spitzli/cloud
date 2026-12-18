@@ -59,7 +59,7 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   // A verified account is only removed deliberately; an archived organization's invitee on request.
   expect(listed).toContain('action="/customers/38/remove"');
   expect(listed).not.toContain('action="/customers/38/revoke"');
-  expect(listed).toContain("Konto bestätigt");
+  expect(listed).toContain("Verifizierung oder Anmeldeeinrichtung erkannt");
   expect(listed).toContain('action="/customers/37/revoke"');
   // A foreign account is never removed deliberately; it and a plugin without the removal guard are retried after manual work.
   expect(listed).not.toContain('action="/customers/34/remove"');
@@ -77,6 +77,8 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   const verified = await post("/customers/36/revoke");
   expect(verified.status).toBe(409);
   const verifiedText = await verified.text();
+  expect(verifiedText).toContain("Hinweise auf eine Verifizierung oder die Einrichtung der Anmeldung");
+  expect(verifiedText).not.toContain("E-Mail-Adresse");
   expect(verifiedText).toContain("Die Organisation und andere Konten bleiben erhalten");
   expect(verifiedText).toContain('action="/customers/36/remove"');
   expect((await post("/customers/38/remove")).status).toBe(303);

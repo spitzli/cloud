@@ -146,6 +146,9 @@ const list = async () => {
 try {
   assert.match((await run(['apps', 'update', '--help'])).out, /--expected-generation/);
   assert.match((await run(['completions', 'bash'])).out, /spitzli/);
+  const mismatch = await run([...saved, 'login', 'alice@example.test', '--no-browser',
+    '--issuer', issuer.url.origin + '/', '--client-id', 'spitzli-native-test'], 1);
+  assert.match(mismatch.error, /identity issuer mismatch/);
   await signIn('alice@example.test');
   const accountOutput = (await run([...human, 'auth', 'list'])).out;
   assert.match(accountOutput, /ACTIVE\s+ACCOUNT\s+SESSION/);

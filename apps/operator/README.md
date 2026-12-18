@@ -287,7 +287,7 @@ The plugin decides about accounts, and Core sends
 
 | Plugin answer | Core |
 | --- | --- |
-| `FAILED_PRECONDITION`, `spitzli-reason: verified_account` | Held (`verified_account`, **Konto bestätigt**); code `accountVerified`. Only **Bewusst entfernen** (`DELETE …/{id}?confirm=verified-account`) sends `true`. |
+| `FAILED_PRECONDITION`, `spitzli-reason: verified_account` | Held (`verified_account`, code `accountVerified`). The account shows verification or sign-in setup activity. Only **Bewusst entfernen** (`DELETE …/{id}?confirm=verified-account`) sends `true`. |
 | `FAILED_PRECONDITION`, `spitzli-reason: foreign_account` | Held (`foreign_account`); code `foreignAccount`. No override, also not with a confirmation: resolve it manually in ZITADEL, then **Erneut prüfen**. |
 | no `removal_guard` | Held (`removal_unguarded`); code `removalUnguarded`, nothing called. Upgrade the plugin, then **Erneut prüfen**. |
 | `UNAVAILABLE`, `spitzli-reason: removal_read_unavailable` | Nothing written; retried after a backoff. |
@@ -328,8 +328,9 @@ the invitee if safe and answers 409. A joined invitation is not revoked (409);
 once its organization is archived, **Konto beim Anbieter entfernen** removes the
 invited account the same way. A confirmed removal (`providerRemoved` in
 the list) is not repeated: a later request answers 200 without a provider call.
-Core keeps the issuer and external organization ID reserved after confirmed
-cleanup. A new link to that retained ZITADEL organization will conflict.
+Core blocks links while cleanup of a revoked or expired invitation is pending,
+even after a removal lease expires. The issuer and external organization ID
+remain reserved permanently after confirmed cleanup, including after late results. A new link to that retained ZITADEL organization will conflict.
 
 Invitations that are not joined within 30 days expire: the slug is free, the
 contact data erased and the provider removal pending. `config-serve` sweeps
@@ -357,7 +358,8 @@ Use canonical issuer URLs without trailing slashes, credentials, query strings,
 fragments or default ports. Use lowercase ASCII hosts (Punycode for IDNs) and
 compressed IPv6. Migration 0067 stops on legacy aliases. Verify ownership and
 resolve affected identities and organization links before retrying. Token
-issuers must still match exactly.
+issuers must still match exactly. Providers whose issuer ends in `/` (including
+some Auth0 configurations) are unsupported. Removing the slash changes the issuer.
 
 The link of a joined organization records the invitation's provisioning key
 as provenance. The identity plugin manages that provider organization and

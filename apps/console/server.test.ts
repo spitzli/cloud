@@ -2,9 +2,28 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import issuers from "../../tests/customer-issuers.json";
 import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js";
 import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
+
+test("Console accepts only canonical customer issuers", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spitzli-console-issuer-"));
+  try {
+    const file = join(directory, "console.json");
+    writeFileSync(join(directory, "key"), "1".repeat(64), { mode: 0o600 });
+    for (const [issuer, accepted] of issuers) {
+      writeFileSync(file, JSON.stringify({
+        origin: "https://console.example", coreOrigin: "https://core.example", issuer,
+        clientId: "console-product", scopes: "openid", sessionKeyFile: "key",
+      }));
+      if (accepted) expect(loadConfig(file).issuer).toBe(String(issuer));
+      else expect(() => loadConfig(file), String(issuer)).toThrow();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 // setup: the account's customer-setup state (404 none); join: the join answer. A refused join
 // (409, 500) or a transport failure ("reject": the fetch promise rejects, as on a timeout) never
