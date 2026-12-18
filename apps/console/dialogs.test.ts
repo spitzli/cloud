@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { enhanceDialog } from "@spitzli/ui/dialog";
 import { chromium, type Browser } from "playwright";
 import { dialogScript } from "./dialogs.js";
-import { page as render } from "./view.js";
+import { helpHeading, helpLabel, page as render } from "./view.js";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch(); });
@@ -74,5 +74,40 @@ test("tool pages load both their transport and the dialog enhancement", async ()
     const html = await response.text();
     expect(html).toContain('src="/copy.js"');
     expect(html).toContain("frameOrigin" in options ? "/plugin-bridge.js" : "/project-tool.js");
+  }
+});
+
+test("help works on hover, focus and touch and Escape dismisses help before the drawer", async () => {
+  const page = await browser.newPage({ hasTouch: true });
+  try {
+    const card = helpHeading("Installation", "Stand der Installation");
+    const field = helpLabel("jobs", "Aufträge", "Anzahl < 9");
+    const standalone = await render("Panel", card).text();
+    expect(standalone).toContain('src="/copy.js"');
+    await page.setContent(`<main>${card}<form data-drawer="Bearbeiten">${field}<input id="jobs"></form></main>`);
+    await page.addScriptTag({ content: dialogScript });
+    const button = page.getByRole("button", { name: "Hilfe zu „Installation“" });
+    const tip = page.getByRole("tooltip");
+    await button.hover();
+    expect(await tip.textContent()).toBe("Stand der Installation");
+    await tip.hover();
+    expect(await tip.isVisible()).toBe(true);
+    await page.mouse.move(0, 0);
+    expect(await tip.count()).toBe(0);
+    await button.tap();
+    expect(await tip.isVisible()).toBe(true);
+    await button.tap();
+    expect(await tip.count()).toBe(0);
+    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await page.keyboard.press("Tab");
+    expect(await tip.textContent()).toBe("Anzahl < 9");
+    expect(await page.getByLabel("Aufträge").count()).toBe(1);
+    await page.keyboard.press("Escape");
+    expect(await tip.count()).toBe(0);
+    expect(await page.getByRole("dialog").isVisible()).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  } finally {
+    await page.close();
   }
 });

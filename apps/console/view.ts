@@ -9,6 +9,20 @@ export function escaping(value: string | number): string {
   })[char] ?? char);
 }
 
+// Keep the button outside the label so tapping help never toggles a control.
+export function help(subject: string, description: string): string {
+  const id = "help-" + crypto.randomUUID();
+  return `<span class="help"><button type="button" aria-describedby="${id}"><span class="help-name">Hilfe zu „${escaping(subject)}“</span><span aria-hidden="true">i</span></button><span id="${id}" role="tooltip" popover="manual">${escaping(description)}</span></span>`;
+}
+
+export function helpHeading(title: string, description: string): string {
+  return `<div class="help-heading"><h2>${escaping(title)}</h2>${help(title, description)}</div>`;
+}
+
+export function helpLabel(id: string, label: string, description: string): string {
+  return `<div class="help-label"><label for="${escaping(id)}">${escaping(label)}</label>${help(label, description)}</div>`;
+}
+
 export function id(value: string | null | undefined): value is string {
   return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 }
@@ -212,7 +226,7 @@ export function page(title: string, html: string, status = 200,
   const toolScript = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
     : options.projectTool ? '<script src="/project-tool.js" defer></script>'
     : "";
-  const script = toolScript + (toolScript || dialogs || options.copy || options.refresh
+  const script = toolScript + (toolScript || dialogs || html.includes('class="help"') || options.copy || options.refresh
     ? '<script src="/copy.js" defer></script>' : "");
   const refresh = options.refresh
     ? `<button hidden type="button" class="secondary" data-refresh="${options.refresh}"></button>` : "";

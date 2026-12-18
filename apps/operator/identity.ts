@@ -1,4 +1,5 @@
-import { escaping as e, page } from "../console/view.js";
+import { identityHelp } from "./identity-help.js";
+import { escaping as e, help, helpHeading, helpLabel, page } from "../console/view.js";
 import type { ConsoleConfig, Fetch } from "../console/auth.js";
 
 type Session = { accessToken: string; csrf: string };
@@ -66,29 +67,30 @@ function viewUrl(selection: Select): string {
   return route + "?" + query.toString();
 }
 
-function select(name: string, label: string, options: Option[], selected: string): string {
-  return `<label class="identity-picker">${e(label)}<select name="${e(name)}">${options.map(option =>
+function select(name: string, label: string, options: Option[], selected: string, description: string): string {
+  return `<div class="identity-picker">${helpLabel(name, label, description)}<select id="${e(name)}" name="${e(name)}">${options.map(option =>
     `<option value="${e(option.id)}"${option.id === selected ? " selected" : ""}>${e(option.label)}</option>`
-  ).join("")}</select></label>`;
+  ).join("")}</select></div>`;
 }
 
 function input(catalog: Catalog, field: Field, value: unknown): string {
   const key = "field." + field.key;
-  const label = `<label for="${e(key)}">${e(field.label)}</label>`;
+  const description = identityHelp(field);
   const name = `name="${e(key)}" id="${e(key)}"`;
   const textValue = typeof value === "string" ? value : "";
   if (field.kind === "boolean") {
-    return `<label class="identity-check"><input type="checkbox" ${name} value="true"${value === true ? " checked" : ""}> ${e(field.label)}</label>`;
+    return `<div class="help-label"><label class="identity-check"><input type="checkbox" ${name} value="true"${value === true ? " checked" : ""}> ${e(field.label)}</label>${help(field.label, description)}</div>`;
   }
   if (field.kind === "choices") {
-    return select(key, field.label, (field.choices ?? []).map(item => ({ id: item, label: item })), textValue);
+    return select(key, field.label, (field.choices ?? []).map(item => ({ id: item, label: item })), textValue, description);
   }
   if (field.key === "organization") {
-    return select(key, field.label, catalog.organizations.map(org => ({ id: org.id, label: org.name })), textValue);
+    return select(key, field.label, catalog.organizations.map(org => ({ id: org.id, label: org.name })), textValue, description);
   }
   if (field.key === "language") {
-    return select(key, field.label, catalog.languages.map(id => ({ id, label: id })), textValue);
+    return select(key, field.label, catalog.languages.map(id => ({ id, label: id })), textValue, description);
   }
+  const label = helpLabel(key, field.label, description);
   if (field.kind === "translations" || field.kind === "list" || field.key === "text") {
     const text = field.kind === "translations" ? JSON.stringify(value ?? {}, null, 2)
       : field.kind === "list" ? (Array.isArray(value) ? value.join("\n") : "") : textValue;
@@ -133,7 +135,7 @@ function submitted(snapshot: Snapshot, form: FormData): Record<string, unknown> 
 function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: Session): Response {
   const options = [...(catalog.instanceSettings ? [{ id: "instance", label: "Instanz" }] : []),
     ...catalog.organizations.map(org => ({ id: org.id, label: org.name }))];
-  const scope = select("scope", "Bereich", options, selection.scope);
+  const scope = select("scope", "Bereich", options, selection.scope, "Wähle die gesamte Identitätsinstanz oder eine einzelne Organisation als Geltungsbereich.");
   const scopes = `<form method="get" action="${route}">${scope}<button type="submit" class="secondary">Bereich öffnen</button></form>`;
   const groups = catalog.groups.filter(group => selection.scope === "instance" || !group.instance_only).map(group => {
     const location = new URLSearchParams({ scope: selection.scope, group: group.id });
@@ -141,8 +143,8 @@ function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: 
   }).join("");
   const groupOptions = selection.locale || selection.variant ? `<form method="get" action="${route}" class="identity-filters">
     <input type="hidden" name="scope" value="${e(selection.scope)}"><input type="hidden" name="group" value="${e(selection.group.id)}">
-    ${selection.locale ? select("locale", "Sprache", catalog.languages.map(id => ({ id, label: id })), selection.locale) : ""}
-    ${selection.variant ? select("variant", "Typ", selection.group.variants, selection.variant) : ""}
+    ${selection.locale ? select("locale", "Sprache", catalog.languages.map(id => ({ id, label: id })), selection.locale, "Wähle die Sprachfassung, deren Texte du bearbeiten möchtest.") : ""}
+    ${selection.variant ? select("variant", "Typ", selection.group.variants, selection.variant, "Wähle die Variante, für die du die Einstellungen öffnen möchtest.") : ""}
     <button class="secondary" type="submit">Auswahl öffnen</button></form>` : "";
   const formFields = snapshot.fields.map(field => input(catalog, field, snapshot.settings[field.key])).join("");
   const hidden = `<input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${e(snapshot.revision)}">`;
@@ -152,7 +154,9 @@ function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: 
     ? ` <a href="${e(catalog.providerConsole)}">Zitadel-Admin</a>` : "";
   return page("Identität verwalten", `${providerLink ? `<nav>${providerLink}</nav>` : ""}
     <div class="identity-layout"><aside class="identity-nav">${scopes}<nav aria-label="Identitätseinstellungen">${groups}</nav></aside>
-    <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p><h2>${e(snapshot.label)}</h2>
+    <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p>${helpHeading(snapshot.label, selection.scope === "instance"
+      ? "Du bearbeitest die zentralen Einstellungen des Identitätsanbieters. Organisationen können je nach Einstellung eigene Regeln haben."
+      : "Du bearbeitest die Einstellungen für die ausgewählte Organisation. Eigene Regeln ersetzen hier die geerbten Vorgaben.")}
       ${groupOptions}${inherited}
       <form data-drawer="Einstellungen bearbeiten" method="post" action="${e(viewUrl(selection))}">${hidden}${formFields}<button type="submit">Speichern</button></form>
       ${snapshot.can_reset && !snapshot.inherited

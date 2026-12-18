@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { date } from "../console/account-view.js";
 import type { ConsoleConfig, Fetch } from "../console/auth.js";
-import { confirmation, empty, resourceTable, singleLine, escaping as e, page } from "../console/view.js";
+import { confirmation, empty, resourceTable, singleLine, escaping as e, helpHeading, helpLabel, page } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number;
@@ -119,15 +119,15 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
   const older = next && ID.test(next) ? `<p><a href="/customers?before=${e(next)}">Ältere Einladungen</a></p>` : "";
   return page("Kunden", `<div class="wide-page customers">
     <details data-primary><summary>Kunden einladen</summary><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
-      <div class="invite-fields"><div><label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
-      </div><div><label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
-      </div><div><label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
-      </div><div><label for="customer-given">Vorname</label><input id="customer-given" name="givenName" required maxlength="100">
-      </div><div><label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
+      <div class="invite-fields"><div>${helpLabel("customer-name", "Firmenname", "Unter diesem Namen wird die Organisation des Kunden angelegt.")}<input id="customer-name" name="name" required maxlength="100">
+      </div><div>${helpLabel("customer-slug", "Kurzname (Adresse der Instanz)", "Der Kurzname wird für die Organisation und die Instanzadresse reserviert. Verwende 3 bis 40 Kleinbuchstaben, Ziffern oder Bindestriche und beginne mit einem Buchstaben.")}<input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
+      </div><div>${helpLabel("customer-email", "E-Mail der Ansprechperson", "An diese Adresse sendet der Identitätsanbieter die Einladung. Bei der ersten Anmeldung übernimmt die Person die Inhaberrolle.")}<input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
+      </div><div>${helpLabel("customer-given", "Vorname", "Trage den Vornamen für das Benutzerkonto der eingeladenen Person ein.")}<input id="customer-given" name="givenName" required maxlength="100">
+      </div><div>${helpLabel("customer-family", "Nachname", "Trage den Familiennamen für dasselbe Benutzerkonto ein.")}<input id="customer-family" name="familyName" required maxlength="100">
       </div></div>
       <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet. Nicht angenommene Einladungen laufen nach 30 Tagen ab.</p>
       <button type="submit">Einladen</button></form></details>
-    <section><h2>Einladungen</h2>${rows.length
+    <section>${helpHeading("Einladungen", "Hier prüfst du, wer die Einladung angenommen hat und ob die Einrichtung der Instanz schon gestartet wurde.")}${rows.length
       ? resourceTable(["Firma", "Kurzname", "E-Mail", "Status", "Organisation", "Erstellt", "Aktionen"], rows)
       : empty("Keine Einladungen.")}${older}</section></div>`, 200, { primary: true });
 }
