@@ -534,7 +534,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await callback(pi)).status, 403, 'no sign-in lockout, no admission');
   assert.equal(sql(`SELECT (email IS NULL)::text FROM customer_invitations WHERE operation_key='${piKey}'`), 'true',
     'the archive erases the contact email');
-  // The archived organization's provider side is removed on request, never automatically.
+  // The archived organization's invitee is removed on request, never automatically.
   assert.equal(cleanup(piKey), 'started:false:-');
   const archivedRemoval = await operator(`/customer-invitations/${idOf(piKey)}`, 'DELETE');
   assert.equal(archivedRemoval.status, 200);
@@ -645,8 +645,8 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql(`DELETE FROM identity_organization_links WHERE organization=${other.org}`);
   assert.match(events(xiKey), /rejected:account:provider_organization_linked_elsewhere/);
 
-  // Revoke: before the join only; the slug is free, the contact data erased, the provider
-  // organization removed through the plugin (its removal guard checked first), the account no longer admitted.
+  // Revoke: before the join only; the slug is free, the contact data erased, the invited
+  // account removed through the plugin (its removal guard checked first), the account no longer admitted.
   const omicronKey = hex();
   assert.equal((await invite({ operationKey: omicronKey, name: 'Omikron GmbH', slug: 'omikron', email: 'owner@omikron.example',
     givenName: 'Oma', familyName: 'Mikron' })).status, 200);
@@ -725,7 +725,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     FROM customer_invitations WHERE operation_key='${lateKey}'`), `revoked:true:org-${lateKey}:true`);
   await staysOpen(lateKey);
   due(lateKey);
-  await until('recheck removes the late organization', () => cleanup(lateKey) === 'revoked:false:-');
+  await until('recheck removes the late invitee', () => cleanup(lateKey) === 'revoked:false:-');
   assert.match(events(lateKey), new RegExp(`,revoked:${staffSubject},remove_failed:${staffSubject}:provider_call_running,`
     + `rejected:${staffSubject}:provider_result_after_close,removed:[^,]+:absent:org-${lateKey},removed:system:org-${lateKey}$`));
 
@@ -765,14 +765,14 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.deepEqual(asRecord(await (await operator(`/customer-invitations/${idOf(upsilonKey)}`, 'DELETE')).json()),
     { id: idOf(upsilonKey), state: 'revoked', organizationId: null, removed: false, cleanupPending: false, failure: null });
 
-  // A timeout may leave an organization behind. Claim expiry alone cannot identify it.
+  // A timeout may leave an invitee behind. Claim expiry alone cannot identify it.
   const chiKey = hex();
   const chi = { operationKey: chiKey, name: 'Chi AG', slug: 'chi-ag', email: 'uncertain-owner@chi.example', givenName: 'Chi', familyName: 'Ag' };
   assert.equal((await invite(chi)).status, 502, 'outcome unknown');
   assert.equal(sql(`SELECT (inviting_since IS NOT NULL)::text FROM customer_invitations WHERE operation_key='${chiKey}'`), 'true');
   assert.equal((await invite(chi)).status, 409, 'busy while the call may still run');
   const chiRevoked = await operator(`/customer-invitations/${idOf(chiKey)}`, 'DELETE');
-  assert.equal(chiRevoked.status, 202, 'no removal is final while the call may still create the organization');
+  assert.equal(chiRevoked.status, 202, 'no removal is final while the call may still create the invitee');
   assert.equal((await reconcile(chiKey)).status, 409, 'active invitation call');
   assert.equal(cleanup(chiKey), 'revoked:true:-');
   sql(`UPDATE customer_invitations SET inviting_since=clock_timestamp()-interval '3 minutes' WHERE operation_key='${chiKey}'`);
@@ -780,7 +780,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.doesNotMatch(events(chiKey), /,removed:/);
   assert.equal(asRecord(await chiRevoked.json()).failure, 'provider_call_running');
 
-  // A provider that does not see the organization yet: the recheck finds and removes it. The
+  // A provider that does not see the invitee yet: the recheck finds and removes it. The
   // invitation email is stored lower-case.
   const lagKey = hex();
   assert.equal((await invite({ operationKey: lagKey, name: 'Lag AG', slug: 'lag-ag', email: 'Lagging-Owner@Lag.Example',
@@ -894,7 +894,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.match(events(altKey), new RegExp(`,revoked:${staffSubject},remove_failed:[^,]+:removal_unguarded,`
     + `removed:${staffSubject}:org-${altKey}$`));
 
-  // A provider organization linked to another live Core organization is never removed.
+  // A link to another live Core organization blocks invitee removal.
   const linkedKey = hex();
   assert.equal((await invite({ operationKey: linkedKey, name: 'Tau AG', slug: 'tau-ag', email: 'owner@tau.example',
     givenName: 'Ta', familyName: 'U' })).status, 200);
@@ -930,7 +930,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await api('/v1/account/customer-setup', sigma)).status, 403);
   assert.equal(sql(`SELECT instance_slug_allowed('sigma')`), 't', 'an expired slug is free');
   // The periodic sweep of config-serve erases the contact data without any list call and removes
-  // the provider organization.
+  // the invited account.
   await until('expiry sweep', () => cleanup(sigmaKey) === 'expired:false:-');
   assert.equal(sql(`SELECT (email IS NULL AND given_name IS NULL AND family_name IS NULL)::text FROM customer_invitations
     WHERE operation_key='${sigmaKey}'`), 'true');
@@ -1110,6 +1110,10 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(resultSql(last).replace("'org',false", "'org',true")), 'f');
   assert.equal(sql(`SELECT finish_identity_organization_binding(${other.org},'${delayed}','applied','org','Test');
     SELECT outcome FROM identity_organization_link_audit WHERE request_id='${delayed}'`), 'conflict\nrejected');
+  unlinkOrg();
+
+  // The provider organization survives invitee deletion. Even a fresh link is fenced.
+  assert.equal(linkOrg(), 'pending\nconflict', 'confirmed cleanup keeps the organization ID reserved');
   unlinkOrg();
 
   // The list pages through all invitations, newest first.

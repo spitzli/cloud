@@ -28,9 +28,9 @@ service IdentityProvider {
   // Prepare an organization and its first ordinary account. When requested,
   // issue an invitation to that account without verifying its email in advance.
   rpc InviteOrganizationAccount(InviteOrganizationAccountRequest) returns (OrganizationAccountInvitation);
-  // Permanently remove the organization, including its accounts, that the
-  // provider created for this provisioning key. Never removes another
-  // organization. Succeeds when it is already gone. Require removal_guard
+  // Remove only the invitee derived from this provisioning key. Leave the
+  // organization and other accounts intact. Succeeds when the invitee
+  // is already absent. Require removal_guard
   // before each call. UNAVAILABLE is only valid before any write. If a
   // write may have happened, return ABORTED (uncertain outcome) on failure.
   rpc RemoveOrganizationAccount(RemoveOrganizationAccountRequest) returns (OrganizationAccountRemoval);
@@ -161,8 +161,9 @@ message RemoveOrganizationAccountRequest {
 }
 
 message OrganizationAccountRemoval {
+  // Derived from the provisioning key even when the invitee is absent.
   string external_organization_id = 1;
-  // False when no organization was observable for this key. Under eventual
+  // True if the invitee was deleted, false if absent. Under eventual
   // consistency this is a snapshot. While an invite for this key may still
   // commit, callers must not treat false as final and must retry later.
   bool removed = 2;

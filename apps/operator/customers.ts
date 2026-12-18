@@ -50,12 +50,12 @@ function result(status: number, detail?: string): Response {
 // A held provider removal: Core already revoked the invitation; the identity plugin removed nothing.
 function heldRemoval(code: string, id: string, session: Session): Response {
   const body = code === "accountVerified"
-    ? `<p>Ein Konto dieser Organisation hat seine E-Mail-Adresse bestätigt. Der Identitätsanbieter entfernt die Organisation deshalb nicht automatisch; die Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
-    <p>Soll die Organisation beim Identitätsanbieter trotzdem samt bestätigtem Konto entfernt werden, bestätige das bewusst. Die Bestätigung gilt, bis die Entfernung gelungen ist.</p>
+    ? `<p>Die E-Mail-Adresse des eingeladenen Kontos ist bestätigt. Die automatische Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
+    <p>Bestätige die Entfernung nur, wenn das eingeladene Konto gelöscht werden soll. Die Organisation und andere Konten bleiben erhalten. Die Bestätigung gilt, bis die Entfernung gelungen ist.</p>
     ${action(`/customers/${id}/remove`, "Bewusst entfernen", session, true)}`
     : code === "foreignAccount"
-      ? `<p>In der Organisation beim Identitätsanbieter gibt es ein weiteres Konto. Sie wird deshalb nie automatisch entfernt, auch nicht mit Bestätigung; die Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
-    <p>Kläre das manuell in ZITADEL (Konto entfernen oder die Organisation behalten) und prüfe die Entfernung danach erneut.</p>`
+      ? `<p>In der Organisation beim Identitätsanbieter gibt es ein weiteres Konto. Das blockiert die Entfernung des eingeladenen Kontos auch mit Bestätigung. In Core ist die Einladung bereits widerrufen.</p>
+    <p>Kläre die Zuordnung manuell in ZITADEL und prüfe die Entfernung danach erneut.</p>`
       : `<p>Das Identitäts-Plugin meldet keinen Entfernungsschutz (ältere Version). Core lässt es deshalb nichts entfernen; die Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
     <p>Aktualisiere das Plugin und prüfe die Entfernung danach erneut.</p>`;
   return page("Kunden", `<section>${body}<a href="/customers">Zur Liste</a></section>`, 409);
@@ -88,12 +88,12 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
       held && item.holdReason === "provider_id_unknown" ? action(`/customers/${item.id}/reconcile`, "Manuellen Abgleich bestätigen", session, true)
         : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true)
         : held ? action(`/customers/${item.id}/revoke`, "Erneut prüfen", session, true) : "",
-      archived ? action(`/customers/${item.id}/revoke`, "Beim Anbieter entfernen", session, true) : "",
+      archived ? action(`/customers/${item.id}/revoke`, "Konto beim Anbieter entfernen", session, true) : "",
     ].join("");
     const note = held ? holdNotes[item.holdReason ?? ""] ?? holdNotes.verified_account
       : cleanup && item.cleanupConfirmed === true ? "Bewusste Entfernung bestätigt – noch nicht abgeschlossen"
-      : cleanup ? "Organisation beim Identitätsanbieter noch nicht entfernt"
-      : item.providerRemoved === true ? "Beim Identitätsanbieter entfernt" : "";
+      : cleanup ? "Eingeladenes Konto beim Identitätsanbieter noch nicht entfernt"
+      : item.providerRemoved === true ? "Eingeladenes Konto beim Identitätsanbieter nicht mehr vorhanden" : "";
     return `<tr><td>${e(item.name)}</td><td><code>${e(item.slug)}</code></td><td>${e(item.email ?? "–")}</td><td>${e(states[item.state] ?? item.state)}${
       note ? `<br><small>${e(note)}</small>` : ""}</td><td>${
       item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–"}</td><td>${e(date(item.createdAt))}</td><td>${actions}</td></tr>`;
@@ -158,8 +158,8 @@ export async function customersPanel(
     ? await response.json().catch(() => ({})) as { error?: string; code?: string; failure?: string } : {};
   if (failure.failure === "provider_id_unknown") {
     return page("Kunden", `<section><p role="alert">${e(unknownIdNote)} (provider_id_unknown).</p>
-      <p>Prüfe die Organisation beim Anbieter. Bestätige den Abgleich erst, wenn die Bereinigung dort abgeschlossen ist.
-      Die Bestätigung löscht keine Organisation.</p><a href="/customers">Zur Liste</a></section>`, 409);
+      <p>Prüfe das eingeladene Konto in ZITADEL. Bestätige den Abgleich erst, wenn dieses Konto nicht mehr vorhanden ist.
+      Die Organisation und andere Konten bleiben erhalten. Die Bestätigung selbst löscht nichts.</p><a href="/customers">Zur Liste</a></section>`, 409);
   }
   // A verified or foreign account, or a plugin without the removal guard, holds the provider removal.
   if (id && ["accountVerified", "foreignAccount", "removalUnguarded"].includes(failure.code ?? "")) {

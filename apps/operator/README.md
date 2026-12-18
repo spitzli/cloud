@@ -259,8 +259,18 @@ the Core unit test, the panel test and the sandbox evidence.
 **Widerrufen** (`DELETE /v1/operator/customer-invitations/{id}`) ends a
 pending or invited invitation in Core first, also while the identity provider
 is unavailable: the slug is free, the contact data is erased, the account is
-no longer admitted, and the provider removal is marked. Core then removes the
-provider organization through the plugin (`RemoveOrganizationAccount`).
+no longer admitted, and the provider removal is marked. Core calls
+`RemoveOrganizationAccount` to remove the invited account. The ZITADEL plugin
+deletes only the user whose ID it derives by HMAC from the provisioning key.
+It never deletes the organization or other users. It tries to deactivate an
+empty organization, which remains in ZITADEL even if deactivation succeeds.
+Deactivation failure does not change the account result.
+
+On a successful plugin call, `organizationId` is the key-derived organization
+ID. `removed: true` means the invitee was deleted and `removed: false` means
+the invitee was absent at that observation. Core also returns false when no
+deletion was reported (for example, on a hold or repeat request). Use
+`cleanupPending` to determine whether cleanup is complete.
 
 Before every removal (revoke, sweep, late invitation result) Core
 calls `CheckOrganizationAccountInvitations` and requires
@@ -294,7 +304,8 @@ The answer is 200 once the removal is confirmed and 202 while it is pending
 is active (`provider_call_running`) or the provider ID is unknown
 (`provider_id_unknown`), cleanup stays pending without a removal call. If no
 result arrives, the list shows **Anbieter-ID unbekannt**. Check ZITADEL for
-the invitation's provisioning key and resolve any outstanding work there.
+the invited account under the invitation's provisioning key. Confirm that
+the invitee is absent. Leave the organization and any other accounts intact.
 Only then select **Manuellen Abgleich bestätigen**
 (`POST /v1/operator/customer-invitations/{id}/reconcile`). This requires the
 same staff allowlist and invitation permission as revoke. It records
@@ -306,17 +317,19 @@ Before each removal Core rechecks the binding and commits a two-minute lease.
 The claim records `cleanup_requested` under the request ID. Core requires
 more than 35 seconds remaining for the 30-second RPC. An uncertain outcome
 keeps the lease until expiry, blocking other links and removals. Core records
-stale or expired responses as `cleanup_discarded`. A "nothing there" result needs another
+stale or expired responses as `cleanup_discarded`. An absent invitee needs another
 observation started at least five minutes after the first observation started
 (`cleanup_recheck_at`). A refusal or unknown result restarts that requirement.
 A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
 at most one hour). A pending row shows **Bereinigung wiederholen** (the same
 request). A revoke while the invitation call still runs leaves the cleanup
 pending; when that call returns, Core keeps its provider reference, removes
-its result if safe and answers 409. A joined invitation is not revoked (409);
-once its organization is archived, **Beim Anbieter entfernen** removes the
-provider organization the same way. A confirmed removal (`providerRemoved` in
+the invitee if safe and answers 409. A joined invitation is not revoked (409);
+once its organization is archived, **Konto beim Anbieter entfernen** removes the
+invited account the same way. A confirmed removal (`providerRemoved` in
 the list) is not repeated: a later request answers 200 without a provider call.
+Core keeps the issuer and external organization ID reserved after confirmed
+cleanup. A new link to that retained ZITADEL organization will conflict.
 
 Invitations that are not joined within 30 days expire: the slug is free, the
 contact data erased and the provider removal pending. `config-serve` sweeps

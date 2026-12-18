@@ -632,7 +632,7 @@
     "/v1/operator/customer-invitations/{id}/reconcile": {
       "post": {
         "operationId": "reconcileCustomerInvitation",
-        "summary": "Record manual reconciliation of an unknown provider organization",
+        "summary": "Record manual invitee reconciliation when the provider organization ID is unknown",
         "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id.",
         "parameters": [
           {
@@ -661,8 +661,8 @@
     "/v1/operator/customer-invitations/{id}": {
       "delete": {
         "operationId": "revokeCustomerInvitation",
-        "summary": "Revoke an invitation and remove its provider organization",
-        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Pending and invited invitations are revoked in Core first; revoked and expired ones repeat a pending removal; joined ones only once the organization is archived; a confirmed removal is not repeated. Before every removal Core requires removal_guard from CheckOrganizationAccountInvitations. confirm=verified-account records an audited staff confirmation that lets the plugin remove a verified invitee; it stays until the removal succeeds and never overrides a foreign account.",
+        "summary": "Revoke an invitation and remove only the invited account",
+        "description": "Requires a Staff account of the identity binding with allow_account_invitations. Responses carry x-request-id. Pending and invited invitations are revoked in Core first; revoked and expired ones repeat a pending removal; joined ones only once the organization is archived; a confirmed removal is not repeated. Before every removal Core requires removal_guard from CheckOrganizationAccountInvitations. confirm=verified-account records an audited staff confirmation that lets the plugin remove a verified invitee; it stays until the removal succeeds and never overrides a foreign account. ZITADEL retains the organization and tries to deactivate it if empty.",
         "parameters": [
           {
             "name": "id",
@@ -958,6 +958,7 @@
             ]
           },
           "removed": {
+            "description": "True only when this call deleted the invitee. On a successful provider response, false means the invitee was absent. Check cleanupPending for completion.",
             "type": "boolean"
           },
           "cleanupPending": {

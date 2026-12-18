@@ -122,7 +122,7 @@ pub trait IdentityOrganizationStore: Send + Sync {
     /// Records the provider outcome: `Ok((organization, subject))` or a fixed
     /// failure code. Returns the recorded state, `failed`, `uncertain`,
     /// `conflict`, `missing`, `revoked` (closed meanwhile: remove the
-    /// provider organization) or `closed` (closed meanwhile, removal blocked
+    /// invited account) or `closed` (closed meanwhile, removal blocked
     /// by a link of another live organization).
     async fn finish_customer_invitation(
         &self,
@@ -165,8 +165,8 @@ pub trait IdentityOrganizationStore: Send + Sync {
         issuer: &str,
         actor: Option<&IdentityBinding<'_>>,
     ) -> anyhow::Result<Option<CleanupLease>>;
-    /// Records one provider removal: the organization and whether the plugin
-    /// removed it, or a failure code (`verified_account` holds the cleanup). `actor` is `None` for the cleanup sweep.
+    /// Records the key-derived organization ID and whether the plugin deleted
+    /// the invitee, or a failure code. `actor` is `None` for the cleanup sweep.
     /// Returns whether the cleanup is still pending.
     async fn customer_invitation_removed(
         &self,

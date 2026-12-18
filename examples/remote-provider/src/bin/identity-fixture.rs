@@ -1,8 +1,8 @@
 //! Loopback identity plugin for customer invitation evidence, modelled on the
-//! ZITADEL plugin (4a611682). Each customer provisioning key maps to one
+//! ZITADEL plugin (a197f7bf). Each customer provisioning key maps to one
 //! organization and account. It advertises `removal_guard` unless the file
 //! `unguarded` exists in `PROVIDER_CONTROL_DIR` (an older plugin). Removal
-//! answers `removed: false` when no organization is visible under the key
+//! answers `removed: false` when no invitee is visible under the key
 //! (never created, or not yet visible), refuses with `ForeignAccount` while
 //! another account is in the organization (always), and with `VerifiedAccount`
 //! while the invitee verified its email unless the request allows verified
@@ -11,9 +11,9 @@
 //! - `uncertain…`: the first invitation creates everything but answers uncertain;
 //! - `conflict…`: the first invitation creates everything but answers conflict;
 //! - `slow…`: the invitation takes three seconds;
-//! - `stuck…`: the first removal deletes the organization but answers uncertain,
+//! - `stuck…`: the first removal deletes the invitee but answers uncertain,
 //!   the second cannot read the accounts (unavailable, nothing written);
-//! - containing `lagging`: the first removal after the organization exists does not see it;
+//! - containing `lagging`: the first removal after the invitee exists does not see it;
 //! - containing `verified`: the account has verified its email;
 //! - containing `foreign`: another account joined the organization while the
 //!   file `foreign-accounts` exists in `PROVIDER_CONTROL_DIR` (removing the
@@ -38,13 +38,13 @@ const PREFIX: &str = "organization-invite-customer-";
 struct Directory {
     /// Keys whose first invitation call happened.
     invited: HashSet<String>,
-    /// Existing organizations: key → email of its account.
-    organizations: HashMap<String, String>,
+    /// Existing invitees by key. The organization ID remains derivable after removal.
+    invitees: HashMap<String, String>,
     /// Removal calls per key.
     removals: HashMap<String, u32>,
     /// Email of every key ever invited (behaviour selection).
     emails: HashMap<String, String>,
-    /// `lagging` organizations the next removal does not see yet.
+    /// `lagging` invitees the next removal does not see yet.
     lagging: HashSet<String>,
 }
 
@@ -124,7 +124,7 @@ impl Provider for Invitations {
             {
                 let mut directory = self.directory()?;
                 if directory
-                    .organizations
+                    .invitees
                     .insert(key.clone(), email.clone())
                     .is_none()
                     && email.contains("lagging")
@@ -160,12 +160,12 @@ impl Provider for Invitations {
             };
             if email.starts_with("stuck") && attempt <= 2 {
                 if attempt == 1 {
-                    directory.organizations.remove(&key);
+                    directory.invitees.remove(&key);
                     return Err(Error::Uncertain);
                 }
                 return Err(Error::Unavailable);
             }
-            let exists = directory.organizations.contains_key(&key);
+            let exists = directory.invitees.contains_key(&key);
             if exists && email.contains("foreign") && self.switched("foreign-accounts") {
                 return Err(Error::ForeignAccount);
             }
@@ -175,7 +175,7 @@ impl Provider for Invitations {
             let removed = if directory.lagging.remove(&key) {
                 false
             } else {
-                directory.organizations.remove(&key).is_some()
+                directory.invitees.remove(&key).is_some()
             };
             Ok(OrganizationAccountRemoval {
                 external_organization_id: format!("org-{key}"),
@@ -192,7 +192,7 @@ impl Provider for Invitations {
                 .ok_or(Error::NotFound)?;
             let email = self
                 .directory()?
-                .organizations
+                .invitees
                 .get(key)
                 .cloned()
                 .ok_or(Error::NotFound)?;

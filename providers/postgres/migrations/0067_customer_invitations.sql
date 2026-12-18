@@ -109,11 +109,11 @@ CREATE TABLE customer_invitations (
     -- provider call deadline is 30 seconds).
     inviting_since timestamptz,
     inviting_request text CHECK (inviting_request ~ '^[0-9a-f]{32}$'),
-    -- The provider organization still needs removal (revoked, expired, or staff
+    -- The invited account still needs removal (revoked, expired, or staff
     -- asked after an archive); false only once a removal is confirmed and no
     -- invitation call can create it again.
     provider_cleanup boolean NOT NULL DEFAULT false,
-    -- A removal saw no organization under the key. That is only a snapshot (the
+    -- A removal saw no invitee under the key. That is only a snapshot (the
     -- provider may not show it yet, and any invitation call, also one that failed,
     -- lapsed or answered conflict, may have created it), so every such answer is
     -- confirmed by one more removal at this time.
@@ -164,8 +164,8 @@ CREATE TABLE customer_invitation_events (
     operation_key text CHECK (operation_key ~ '^[0-9a-f]{32}$'),
     action text NOT NULL CHECK (action IN ('invite','invited','joined','started','rejected','revoked','cleanup',
         'removed','remove_failed','expired','cleanup_requested','cleanup_discarded','reconciled')),
-    -- For `removed`: the plugin removed the organization (true) or saw none (false).
-    -- A fixed reason code of a refusal, or the removed provider organization.
+    -- For `removed`: the plugin deleted the invitee (true) or saw none (false).
+    -- A fixed reason code of a refusal, or the key-derived organization ID.
     detail text CHECK (char_length(detail) BETWEEN 1 AND 256),
     -- staff (staff_issuer/subject), the invited account (its principal once it
     -- has one) or Core itself (system: expiry, cleanup sweep).
@@ -587,7 +587,7 @@ END;
 $$;
 
 -- Unjoined invitations end after expires_at: the slug is free, the contact
--- data erased and the provider organization due for removal. Runs on every
+-- data erased and the invited account due for removal. Runs on every
 -- invitation write and list and periodically from config-serve, each under its
 -- request ID; returns how many invitations expired.
 CREATE FUNCTION expire_customer_invitations(correlation text, only_id bigint) RETURNS bigint
@@ -788,6 +788,7 @@ BEGIN
           -- A provider lookup may have paused across the entire removal.
           -- The committed audit survives lease expiry and late invite results.
           AND (c.removing_since>clock_timestamp()-interval '2 minutes'
+               -- Keep the retained organization reserved after invitee removal.
                OR c.provider_removed_at IS NOT NULL
                OR EXISTS (SELECT 1 FROM public.customer_invitation_events e
                    WHERE e.invitation=c.id AND e.action IN ('cleanup_requested','removed')
@@ -808,10 +809,10 @@ CREATE TRIGGER guard_customer_removal BEFORE INSERT ON identity_organization_lin
 -- (success, invalid, conflict, forbidden, rejected, unsupported) ends that
 -- call's claim; after an unknown outcome (uncertain, unavailable, a Core
 -- timeout) the provider may still finish it. None of them proves that no
--- organization exists (the plugin answers conflict also for one it created in
+-- invitee exists (the plugin answers conflict also for one it created in
 -- that call), so removals always confirm "nothing there" by a recheck. Returns
 -- the recorded state, failed, uncertain, conflict, missing or revoked (revoked
--- or expired while the call ran: its provider organization is due for removal,
+-- or expired while the call ran: its invited account is due for removal,
 -- and a result keeps its provider reference).
 CREATE FUNCTION operator_finish_customer_invitation(key text, resolved_external text, resolved_subject text,
     correlation text, actor_issuer text, actor_subject text, failure text) RETURNS text
@@ -845,7 +846,7 @@ BEGIN
         inv.conflict_external_id := NULL;
     END IF;
     IF inv.state IN ('revoked','expired') THEN
-        -- Whatever this call created must go, also after a confirmed removal.
+        -- A late invitee needs cleanup even after a confirmed removal.
         UPDATE public.customer_invitations SET provider_cleanup=true,cleanup_recheck_at=NULL,
             next_cleanup_at=coalesce(next_cleanup_at,clock_timestamp()),provider_removed_at=NULL WHERE id=inv.id;
         IF $2 IS NOT NULL AND inv.external_id IS NULL AND inv.conflict_external_id IS NULL THEN
@@ -853,7 +854,7 @@ BEGIN
         END IF;
         PERFORM public.customer_event(inv.id,NULL,'rejected',CASE WHEN $2 IS NULL THEN 'provider_'||coalesce($7,'failed')
             ELSE 'provider_result_after_close' END,'staff',$5,$6,NULL,$4);
-        -- revoked: remove it now through this (the inviting) connector;
+        -- revoked: remove the invitee now through this (the inviting) connector;
         -- closed: the result is blocked, so do not call the provider.
         SELECT c.* INTO inv FROM public.customer_invitations c WHERE c.id=inv.id;
         RETURN CASE WHEN public.customer_cleanup_blocker(inv,inv.provider_instance,inv.issuer) IS NULL
@@ -878,7 +879,7 @@ BEGIN
     RETURN 'invited';
 END $$;
 
--- Why the provider organization of an invitation must not be removed now
+-- Why the invited account must not be removed now
 -- through this connector. A clear result still requires a removal lease.
 CREATE FUNCTION customer_cleanup_blocker(inv public.customer_invitations, instance_name text, canonical_issuer text)
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -928,7 +929,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 $$;
 
 -- Revokes an unjoined invitation (slug free, contact data erased, account no
--- longer admitted) and marks its provider organization for removal; a joined
+-- longer admitted) and marks the invited account for removal; a joined
 -- one only once its organization is archived. A revoked or expired invitation
 -- repeats a pending removal; a confirmed one stays confirmed. `deliberate`:
 -- staff confirmed removing verified accounts (lifts cleanup_hold and stays
@@ -982,7 +983,7 @@ BEGIN
     RETURN QUERY SELECT inv.state,inv.operation_key,inv.provider_cleanup,inv.cleanup_confirmed,reason;
 END $$;
 
--- Staff have checked the unknown organization at the provider. This
+-- Staff have checked the invitee despite an unknown organization ID. This
 -- acknowledges manual work only. A late invitation result reopens cleanup.
 CREATE FUNCTION operator_reconcile_customer_invitation(invitation_id bigint, correlation text,
     actor_issuer text, actor_subject text, instance_name text, canonical_issuer text)
@@ -1037,14 +1038,14 @@ LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER SET search_path=pg_catalog,pg_tem
         'provider_not_found','provider_forbidden','provider_stale','provider_conflict','provider_unsupported');
 $$;
 
--- Outcome of one provider removal: the organization and whether the plugin
--- removed it (false: it saw none), or a failure code. `verified_account`,
+-- Outcome of one provider removal: the organization ID and whether the plugin
+-- deleted the invitee (false: absent), or a failure code. `verified_account`,
 -- `foreign_account` (plugin refusals, nothing written) and `removal_unguarded`
 -- (the plugin does not advertise removal_guard, so Core called nothing) hold
 -- the cleanup for staff; other failures back off (an uncertain one is
 -- confirmed by the next removal and its recheck). The cleanup ends only
 -- through the inviting provider, while no invitation call can create the
--- organization again (no claim, or one older than two minutes), and once the
+-- invitee again (no claim, or one older than two minutes), and once the
 -- removal is confirmed: removed, or nothing seen again at cleanup_recheck_at,
 -- set five minutes after the first "nothing there" (always only a snapshot).
 -- Returns whether the cleanup is still pending. NULL staff is the sweep.
@@ -1126,7 +1127,7 @@ BEGIN
     RETURN true;
 END $$;
 
--- Invitations whose provider organization the cleanup sweep may remove now:
+-- Invitations whose invitee the cleanup sweep may remove now:
 -- marked, invited through this connector, not linked to another live Core
 -- organization, not held for a verified account, no invitation call running,
 -- recheck and backoff due; the longest-waiting first.

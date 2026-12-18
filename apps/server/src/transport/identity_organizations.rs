@@ -448,9 +448,8 @@ async fn invite(
                         // Closed while the provider call ran, with a binding conflict.
                         Err(invitation_closed())
                     } else if state == "revoked" {
-                        // Closed while the provider call ran: remove what it
-                        // created through the connector that created it (never
-                        // verified accounts without a confirmation).
+                        // Closed while the provider call ran: remove the invitee
+                        // through the inviting connector if the guards allow it.
                         let id = record.id.ok_or_else(database_error)?;
                         cleanup_attempt(
                             admin.settings.as_ref(),
@@ -529,8 +528,8 @@ async fn invite(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RevokeQuery {
-    /// `verified-account`: staff deliberately remove a provider organization
-    /// whose accounts may have verified their email.
+    /// `verified-account`: staff deliberately remove the invited account
+    /// even if its email is verified.
     confirm: Option<String>,
 }
 
@@ -584,12 +583,10 @@ fn removal_fits(expires_at: Instant, now: Instant) -> bool {
     expires_at.saturating_duration_since(now) > identity::CALL_TIMEOUT + Duration::from_secs(5)
 }
 
-/// Revokes an invitation that was not joined yet and removes its provider
-/// organization (and account) through the identity plugin. Repeating it
-/// repeats a pending removal; for a joined invitation it removes the provider
-/// organization once the Core organization is archived. The plugin removes
-/// nothing while an account verified its email unless staff confirm with
-/// `?confirm=verified-account`; the cleanup is then held (`accountVerified`).
+/// Revokes an unjoined invitation and requests removal of the invited account.
+/// A repeat retries pending cleanup. Joined invitations require an archived
+/// Core organization. A verified invitee holds cleanup (`accountVerified`)
+/// until staff confirm with `?confirm=verified-account`.
 /// 200 once the removal is confirmed, 202 while it is pending or held.
 async fn revoke_customer(
     State(admin): State<Admin>,
@@ -674,10 +671,10 @@ async fn revoke_customer(
     Ok(with_correlation(response, &request_id))
 }
 
-/// Removes the provider organization of a closed invitation through the
+/// Removes the invited account of a closed invitation through the
 /// identity plugin and records the outcome; returns the receipt body.
 /// Idempotent. Without a staff confirmation the plugin removes nothing while
-/// an account verified its email (`allow_verified_accounts: false`), which
+/// the invitee has verified its email (`allow_verified_accounts: false`), which
 /// holds the cleanup. Other failures and a first "nothing there" keep it
 /// pending for the sweep. `actor` is `None` for the sweep.
 async fn cleanup_attempt(
@@ -741,7 +738,7 @@ async fn cleanup_attempt(
         confirmed = cleanup.confirmed,
         removed = result.as_ref().ok().map(|r| r.removed),
         failure = result.as_ref().err(),
-        "customer invitation provider organization removal"
+        "customer invitation invitee removal"
     );
     let outcome = match &result {
         Ok(removal) => Ok((removal.external_organization_id.as_str(), removal.removed)),

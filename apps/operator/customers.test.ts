@@ -45,16 +45,18 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   expect(listed).not.toContain("/customers/42/retry");
   const unknown = await post("/customers/42/revoke");
   expect(unknown.status).toBe(409);
-  expect(await unknown.text()).toContain("provider_id_unknown");
+  const unknownText = await unknown.text();
+  expect(unknownText).toContain("provider_id_unknown");
+  expect(unknownText).toContain("Prüfe das eingeladene Konto in ZITADEL");
   expect((await post("/customers/42/reconcile")).status).toBe(303);
   expect(listed).toContain('action="/customers/41/retry"');
   expect(listed).toContain('action="/customers/41/revoke"');
   expect(listed).not.toContain("/customers/40/");
-  // A revoked row whose provider organization is not confirmed removed offers the repeat.
+  // A revoked row whose invitee is not confirmed removed offers the repeat.
   expect(listed).toContain('action="/customers/39/revoke"');
   expect(listed).toContain("Bereinigung wiederholen");
   expect(listed).toContain("noch nicht entfernt");
-  // A verified account is only removed deliberately; an archived organization's provider side on request.
+  // A verified account is only removed deliberately; an archived organization's invitee on request.
   expect(listed).toContain('action="/customers/38/remove"');
   expect(listed).not.toContain('action="/customers/38/revoke"');
   expect(listed).toContain("Konto bestätigt");
@@ -69,12 +71,14 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
   expect(listed).not.toContain('action="/customers/30/remove"');
   // Removed at the provider: no repeat offered.
   expect(listed).not.toContain('action="/customers/35/');
-  expect(listed).toContain("Beim Identitätsanbieter entfernt");
+  expect(listed).toContain("Eingeladenes Konto beim Identitätsanbieter nicht mehr vorhanden");
   expect(listed).toContain('maxlength="200"');
   expect((await post("/customers/39/revoke")).status).toBe(303);
   const verified = await post("/customers/36/revoke");
   expect(verified.status).toBe(409);
-  expect(await verified.text()).toContain('action="/customers/36/remove"');
+  const verifiedText = await verified.text();
+  expect(verifiedText).toContain("Die Organisation und andere Konten bleiben erhalten");
+  expect(verifiedText).toContain('action="/customers/36/remove"');
   expect((await post("/customers/38/remove")).status).toBe(303);
   const foreign = await post("/customers/32/remove");
   expect(foreign.status).toBe(409);
