@@ -11,7 +11,7 @@ type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: st
 type Offering = { slug: string; name: string; revision: number; deleteGraceSeconds?: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
 type Instance = {
-  id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
+  id: string; organization: string; project: string; offering: string; offeringName?: string; revision: number; slug: string; state: string;
   desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number; deleteGraceSeconds?: number; deleteAfter?: number;
 };
 type Receipt = { id: string; state: string; desiredGeneration: number };
@@ -49,7 +49,7 @@ function problem(status: number, back: string, conflict?: string): Response {
   };
   const text = copy[status];
   if (!text) return fail(status, true);
-  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p><a class="back-link" href="${e(back)}">Zurück</a></section></div>`, status);
+  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p></section></div>`, status, { parent: { href: back, label: "Zurück" } });
 }
 
 function reveals(policy: string | undefined): boolean {
@@ -120,7 +120,7 @@ function viewerSection(viewer: Viewer | undefined, events: Page<ViewerEvent> | u
     <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>`;
   const access = !manage ? "" : viewer.operatorAccess
     ? confirmation("Betreiberzugriff entziehen", "Der Betreiber verliert den Zugriff auf diese Datenbank.", accessForm)
-    : `<details><summary>Betreiberzugriff erlauben</summary><p>Betreiber können mit Begründung für höchstens acht Stunden zugreifen.</p>${accessForm}</details>`;
+    : confirmation("Betreiberzugriff erlauben", "Betreiber können mit Begründung für höchstens acht Stunden zugreifen.", accessForm);
   return `<section><h2>Datenbank-Viewer</h2>
     <p class="notice">Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Eine Sitzung endet nach spätestens einer Stunde. Jeder Zugriff wird protokolliert.</p>
     ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">Datenbank öffnen</button></form>` : `<p class="notice">Der Viewer ist verfügbar, sobald die Instanz bereit ist.</p>`}
@@ -134,7 +134,7 @@ function link(address: string): string {
 
 function listView(org: Organization, instances: Page<Instance>, base: string, current: URLSearchParams): Response {
   const rows = instances.items.filter(item => id(item.id)).map(item => [
-    `<a href="${base}/${item.id}">${singleLine(item.slug)}</a>`, singleLine(item.offering), stateBadge(item.state),
+    `<a href="${base}/${item.id}">${singleLine(item.slug)}</a>`, singleLine(item.offeringName || item.offering), stateBadge(item.state),
     e(item.progress ?? "–"), item.state === "deleted" ? e(item.address) : link(item.address),
   ]);
   const table = rows.length ? resourceTable(["Kurzname", "Angebot", "Status", "Fortschritt", "Adresse"], rows, `Instanzen von ${org.name}`)
@@ -183,12 +183,12 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
     <dt>Fortschritt</dt><dd>${e(instance.progress ?? "–")}</dd>
     <dt>Generation</dt><dd>${e(instance.observedGeneration)} von ${e(instance.desiredGeneration)} angewendet</dd>
     <dt>Adresse</dt><dd>${open ? link(instance.address) : e(instance.address)}</dd>
-    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offering)} · Revision ${e(instance.revision)}</dd>
+    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offeringName || instance.offering)} · Revision ${e(instance.revision)}</dd>
     <dt>Projekt</dt><dd><code>${e(instance.project)}</code></dd>
     <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
     ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>Löschung ab</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
     <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
-    ${transitional(instance.state) ? '<p class="notice" role="status">Automatische Aktualisierung alle 5 Sekunden.</p>' : ""}</section>`;
+    ${transitional(instance.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 5 Sekunden.</p>' : ""}</section>`;
   const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
   const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form data-drawer="Einstellungen bearbeiten" method="post" action="${path}/values">${generation}${
     editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
@@ -224,9 +224,9 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
 }
 
 function revealedView(path: string, field: string, value: string): Response {
-  return page("Geheimnis anzeigen", `<div class="account-page"><a class="back-link" href="${e(path)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
+  return page("Geheimnis anzeigen", `<div class="account-page"><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
     <label for="secret">${fieldLabel(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
-    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true });
+    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true, parent: { href: path, label: "Zur Instanz" } });
 }
 
 /** `/account/organizations/{org}/instances[/…]`; `rest` is the path after `instances`. */

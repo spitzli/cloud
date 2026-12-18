@@ -52,8 +52,27 @@ test("logos are bounded local PNG data and both variants go into the stylesheet"
   }
   const app = createConsole({ ...config, branding: { ...branding, logo, darkLogo, favicon: logo, darkFavicon: darkLogo } });
   const html = await (await app(new Request(config.origin))).text();
-  expect(html).toContain(`rel="icon" type="image/png" href="${logo}"`);
-  expect(html).toContain(`media="(prefers-color-scheme: dark)" href="${darkLogo}"`);
+  expect(html).not.toContain("data:image/png");
+  const paths = [...html.matchAll(/href="(\/account\/favicon[^"]+\.png)"/g)].map(match => match[1]!);
+  expect(paths).toHaveLength(2);
+  expect(html).toContain(`media="(prefers-color-scheme: dark)" href="${paths[1]}"`);
+  for (const [index, path] of paths.entries()) {
+    const response = await app(new Request(config.origin + path));
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toContain("immutable");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    expect(bytes.toString("base64")).toBe((index ? darkLogo : logo).split(",")[1]!);
+    const etag = response.headers.get("etag")!;
+    expect(etag).toBeTruthy();
+    expect((await app(new Request(config.origin + path, { headers: { "if-none-match": etag } }))).status).toBe(304);
+    const head = await app(new Request(config.origin + path, { method: "HEAD" }));
+    expect(head.status).toBe(200);
+    expect(head.body).toBeNull();
+    expect(head.headers.get("content-length")).toBe(String(bytes.length));
+  }
+  const head = await app(new Request(config.origin + "/console.css", { method: "HEAD" }));
+  expect(head.status).toBe(200);
+  expect(head.body).toBeNull();
   expect(html).toContain('role="img" aria-label="A &amp; B&lt;Cloud&gt;"');
   const css = await (await app(new Request(config.origin + "/console.css"))).text();
   expect(css).toContain(logo);
@@ -94,4 +113,15 @@ test("navigation colors and light-only mode are independent of content colors", 
   expect(css).not.toContain("--sz-canvas:#153040");
   expect(() => parseBranding({ ...branding, colorScheme: "invalid" })).toThrow();
   expect(() => parseBranding({ ...branding, light: { sidebarText: "#fff; color:red" } })).toThrow();
+});
+
+test("account roles and return navigation use the localized parent header", async () => {
+  const app = createConsole({ ...config, accounts: { clientId: "account", scopes: "openid email" } }, async () =>
+    Response.json({ workspace: "22", canManageAdmins: true, items: [{ principal: "7", role: "owner" }] }));
+  const cookie = sealCookie(config, "__Host-spitzli-account-session", { accessToken: "fixture" }, now() + 60).split(";")[0]!;
+  const response = await app(new Request(config.origin + "/account/projects/33/iam", { headers: { cookie } }));
+  const html = await response.text();
+  expect(html).toContain('class="notice">Inhaber</span>');
+  expect(html).toContain('<header><a class="area back" href="/account/workspaces/22">');
+  expect(html).not.toContain('class="back-link"');
 });

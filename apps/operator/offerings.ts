@@ -7,7 +7,7 @@ import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, si
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
 export type StepUpState = { idToken?: string; issued: number; problem?: "missing" | "oversized" };
-type Revision = { revision: number; deleteGraceSeconds: number; plan: string; approved: boolean; spec: Record<string, unknown> };
+type Revision = { revision: number; deleteGraceSeconds: number; plan: string; approved: boolean; spec: Spec };
 type Offering = { id: string; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
@@ -16,7 +16,7 @@ type Instance = {
   /** false when the project no longer sits in a workspace of the organization. */
   bound: boolean;
 };
-type Spec = { fields?: (OfferingField & { secret?: boolean; operator?: string })[]; generated?: (OfferingField & { operator?: string })[]; tools?: { id: string }[] };
+type Spec = { branding?: { display_name?: string }; fields?: (OfferingField & { secret?: boolean; operator?: string })[]; generated?: (OfferingField & { operator?: string })[]; tools?: { id: string }[] };
 type ViewerEntry = { id: string; action?: string; principal?: string | null; actor?: string | null; operator: boolean; staffSubject?: string | null; reason?: string | null; requestId?: string; at?: number; createdAt?: number; expiresAt?: number | null };
 /** Database viewer (ADR 0010): customer-approved, reasoned and audited operator access. */
 type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerEntry[]; events: ViewerEntry[] };
@@ -65,7 +65,7 @@ function result(status: number, back: string, detail?: string): Response {
     413: "Die Spezifikation ist zu groß.",
   };
   return page("Angebote und Instanzen", `<section><p>${e(copy[status] ?? "Die Operator-API ist gerade nicht verfügbar.")}</p>${
-    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}<a class="back-link" href="${e(back)}">Zurück</a></section>`, status);
+    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}</section>`, status, { parent: { href: back, label: "Zurück" } });
 }
 
 /** YAML or JSON text to a JSON value; `undefined` when neither parses. */
@@ -89,7 +89,11 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
   const cards = offerings.map(offering => {
     const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
       revision.revision === offering.activeRevision ? '<span class="sz-badge" data-status="live" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
-      revision.revision === offering.activeRevision ? "" : `<details><summary>${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</summary><p>${e(offering.name)} · Revision ${e(revision.revision)} wird für neue Instanzen verwendet.</p><form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit" class="secondary">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form></details>`}</td></tr>`).join("");
+      revision.revision === offering.activeRevision ? "" : confirmation(
+        revision.approved ? "Aktivieren" : "Freigeben und aktivieren",
+        `${offering.name} · Revision ${revision.revision} wird für neue Instanzen verwendet.`,
+        `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`,
+      )}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
     return `<section><h2>${e(offering.name)}</h2><dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
@@ -121,10 +125,16 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
     <label>Angebot<select name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></label>
     ${query.get("organization") ? `<input type="hidden" name="organization" value="${e(query.get("organization") ?? "")}">` : ""}
     <button type="submit" class="secondary">Filtern</button></form>${query.get("organization") ? `<p>Gefiltert nach Organisation <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">Filter entfernen</a></p>` : ""}`;
+  const bySlug = new Map(offerings.map(offering => [offering.slug, offering]));
+  const displayName = (item: Instance) => {
+    const offering = bySlug.get(item.offering);
+    const revision = offering?.revisions.find(entry => entry.revision === item.revision);
+    return revision?.spec.branding?.display_name || offering?.name || item.offering;
+  };
   const rows = items.map(item => [
     `<a href="/instances/${e(item.id)}">${singleLine(item.slug)}</a>`,
     `<a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a>`,
-    `${singleLine(item.offering)} · ${e(item.revision)}`, stateBadge(item.state) + (item.bound ? "" : unboundBadge),
+    `${singleLine(displayName(item))} · ${e(item.revision)}`, stateBadge(item.state) + (item.bound ? "" : unboundBadge),
     e(item.progress ?? "–"), `${e(item.observedGeneration)}/${e(item.desiredGeneration)}`,
   ]);
   const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">Weitere anzeigen</a></p>`; })() : "";
@@ -153,11 +163,11 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
     <section><h2>Status</h2><dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
       <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
       <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
-      <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.offeringName)} · Revision ${e(detail.revision)}</dd>
+      <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.spec.branding?.display_name || detail.offeringName)} · Revision ${e(detail.revision)}</dd>
       ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
       ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
-      ${transitional(detail.state) ? '<p class="notice" role="status">Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
+      ${transitional(detail.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
     <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
     <section><h2>Geheimnisse</h2>${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
     <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
@@ -170,8 +180,8 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
 const STEP_UP_FRESH_SECONDS = 120;
 
 function stepUpUnavailable(instance: string, cause: string): Response {
-  return page("Anzeige nicht möglich", `<a class="back-link" href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Die Anmeldung kann die Anzeige nicht bestätigen.</strong> ${cause}</p>
-    <p>Eine weitere Anmeldung ändert daran nichts. Wende dich an die Verwaltung des Identitätsanbieters.</p></section>`, 403);
+  return page("Anzeige nicht möglich", `<section class="warning" role="alert"><p><strong>Die Anmeldung kann die Anzeige nicht bestätigen.</strong> ${cause}</p>
+    <p>Eine weitere Anmeldung ändert daran nichts. Wende dich an die Verwaltung des Identitätsanbieters.</p></section>`, 403, { parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
 }
 
 const stepUpCauses = {
@@ -182,14 +192,14 @@ const stepUpCauses = {
 
 // Break-glass reveals need a fresh multi-factor login; its ID token is the evidence Core checks.
 function reauthenticate(instance: string): Response {
-  return page("Erneut anmelden", `<a class="back-link" href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Für die Anzeige ist eine frische Anmeldung mit zweitem Faktor nötig.</strong> Die Bestätigung gilt zehn Minuten.</p>
-    <a href="/login?next=${e(encodeURIComponent(`/instances/${instance}`))}">Erneut anmelden</a></section>`, 403);
+  return page("Erneut anmelden", `<section class="warning" role="alert"><p><strong>Für die Anzeige ist eine frische Anmeldung mit zweitem Faktor nötig.</strong> Die Bestätigung gilt zehn Minuten.</p>
+    <a href="/login?next=${e(encodeURIComponent(`/instances/${instance}`))}">Erneut anmelden</a></section>`, 403, { parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
 }
 
 function revealedView(instance: string, field: string, value: string): Response {
-  return page("Geheimnis anzeigen", `<a class="back-link" href="/instances/${e(instance)}">Zur Instanz</a><section class="warning" role="alert"><p><strong>Der Zugriff ist protokolliert und für den Kunden sichtbar.</strong> Verwende den Wert nur für den angegebenen Zweck und speichere ihn nicht.</p>
+  return page("Geheimnis anzeigen", `<section class="warning" role="alert"><p><strong>Der Zugriff ist protokolliert und für den Kunden sichtbar.</strong> Verwende den Wert nur für den angegebenen Zweck und speichere ihn nicht.</p>
     <label for="secret"><code>${e(field)}</code></label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
-    <button type="button" data-copy="secret">Kopieren</button></section>`, 200, { copy: true });
+    <button type="button" data-copy="secret">Kopieren</button></section>`, 200, { copy: true, parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
 }
 
 export async function offeringsPanel(

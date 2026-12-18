@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const tokens = {
   canvas: "canvas", background: "bg", surface: "surface", border: "border",
   text: "text", muted: "text-muted", primary: "ink", onPrimary: "on-ink",
@@ -57,10 +59,35 @@ export function brandStyles(brand?: Branding): string {
 }
 
 
-// Only parsed PNG data URLs are accepted. No external image hosts are needed.
-export function faviconLinks(brand?: Branding) {
-  if (!brand?.favicon) return "";
-  const icon = `<link rel="icon" type="image/png" href="${brand.favicon}">`;
-  return brand.darkFavicon
-    ? icon + `<link rel="icon" type="image/png" media="(prefers-color-scheme: dark)" href="${brand.darkFavicon}">` : icon;
+// Keep URLs under the public account prefix so an edge that only permits
+// account routes need not open another location. A new image gets a new URL.
+export function faviconAssets(brand?: Branding) {
+  const files = new Map<string, { bytes: Uint8Array<ArrayBuffer>; etag: string }>();
+  function icon(data: string, dark: boolean) {
+    const bytes = Buffer.from(data.slice("data:image/png;base64,".length), "base64");
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const path = `/account/favicon${dark ? "-dark" : ""}-${hash}.png`;
+    files.set(path, { bytes: new Uint8Array(bytes), etag: `"${hash}"` });
+    const media = dark ? ' media="(prefers-color-scheme: dark)"' : "";
+    return `<link rel="icon" type="image/png"${media} href="${path}">`;
+  }
+  const links = (brand?.favicon ? icon(brand.favicon, false) : "")
+    + (brand?.darkFavicon ? icon(brand.darkFavicon, true) : "");
+  return {
+    links,
+    response(request: Request, path: string) {
+      const file = files.get(path);
+      if (!file) return;
+      const headers = {
+        "Content-Type": "image/png", "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "public, max-age=31536000, immutable", ETag: file.etag,
+      };
+      const match = request.headers.get("if-none-match")?.split(",").some(tag =>
+        tag.trim() === "*" || tag.trim().replace(/^W\//, "") === file.etag);
+      if (match) return new Response(null, { status: 304, headers });
+      return new Response(request.method === "HEAD" ? null : file.bytes, {
+        headers: { ...headers, "Content-Length": String(file.bytes.length) },
+      });
+    },
+  };
 }

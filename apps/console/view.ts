@@ -1,7 +1,7 @@
 import { dialogScript } from "./dialogs.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { designStyles } from "./design.js" with { type: "macro" };
-import { faviconLinks, brandStyles, parseBranding, type Branding } from "./branding.js";
+import { faviconAssets, brandStyles, parseBranding, type Branding } from "./branding.js";
 
 export function escaping(value: string | number): string {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -30,25 +30,32 @@ export function fail(status: number, account = false): Response {
     503: ["Dienst nicht verfügbar", "Der Vorgang kann gerade nicht abgeschlossen werden."],
   };
   const [title, body] = copy[status] ?? copy[503]!;
-  const back = account ? '<a class="back-link" href="/account">Zum Konto</a>' : '<a href="/">Eine App öffnen</a>';
-  return page(title, `<section class="sz-empty">${icon("warning-dot")}<p>${body}</p>${back}</section>`, status in copy ? status : 503);
+  const parent = account ? { href: "/account", label: "Zum Konto" } : { href: "/", label: "Eine App öffnen" };
+  return page(title, `<section class="sz-empty">${icon("warning-dot")}<p>${body}</p></section>`, status in copy ? status : 503, { parent });
 }
 
 const styles = designStyles();
-type Shell = { path: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
+type Shell = { path: string; icons: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
 const context = new AsyncLocalStorage<Shell>();
 
 // Keep the active route and deployment scoped to this request, including
 // nested error views and concurrent Console/operator handlers.
-export function withShell(settings: Omit<Shell, "path">, handle: (request: Request) => Promise<Response>) {
+export function withShell(settings: Omit<Shell, "path" | "icons">, handle: (request: Request) => Promise<Response>) {
   const branding = parseBranding(settings.branding);
   const css = styles + brandStyles(branding);
+  const icons = faviconAssets(branding);
   return (request: Request) => {
     const path = new URL(request.url).pathname;
-    if (request.method === "GET" && path === "/console.css") {
-      return Promise.resolve(new Response(css, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "private, no-cache" } }));
+    if (request.method === "GET" || request.method === "HEAD") {
+      const icon = icons.response(request, path);
+      if (icon) return Promise.resolve(icon);
+      if (path === "/console.css") {
+        return Promise.resolve(new Response(request.method === "HEAD" ? null : css, {
+          headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "private, no-cache" },
+        }));
+      }
     }
-    return context.run({ ...settings, branding, path }, handle, request);
+    return context.run({ ...settings, branding, path, icons: icons.links }, handle, request);
   };
 }
 
@@ -104,7 +111,12 @@ export function singleLine(value: string) {
 
 type Parent = { href: string; label: string };
 
-function shell(content: string, error: boolean, parent?: Parent) {
+type PageOptions = {
+  frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number;
+  parent?: Parent; action?: Parent; primary?: true; logout?: true | { csrf: string };
+};
+
+function shell(content: string, error: boolean, { parent, logout }: PageOptions) {
   const { path = "", operator, accounts, updates, branding } = context.getStore() ?? {};
   const name = branding?.productName ?? "Spitzli Cloud";
   const suffix = branding?.accentSuffix ?? "";
@@ -133,9 +145,11 @@ function shell(content: string, error: boolean, parent?: Parent) {
   const area = parent
     ? `<a class="area back" href="${escaping(parent.href)}">${icon("chevron-row")}${escaping(parent.label)}</a>`
     : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? "Betrieb" : "Konsole"}</a>`;
+  const signOut = logout ? `<form method="post" action="/logout">${logout === true ? "" :
+    `<input type="hidden" name="csrf" value="${escaping(logout.csrf)}">`}<button type="submit" class="secondary">Abmelden</button></form>` : "";
   return `${skip}<div class="shell"><div class="rail">
     <div class="rail-content">${brand}<nav class="sidebar" aria-label="Hauptnavigation">${nav}</nav></div>
-    </div><header>${area}</header>
+    </div><header>${area}${signOut}</header>
     <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
 }
 
@@ -179,6 +193,8 @@ if (toggle) {
   function setPolling(enabled) {
     clearTimeout(timer);
     timer = enabled ? setTimeout(() => location.reload(), Number(toggle.dataset.refresh) * 1000) : undefined;
+    const status = document.querySelector("[data-refresh-status]");
+    if (status) status.hidden = !enabled;
     toggle.textContent = enabled ? "Aktualisierung pausieren" : "Aktualisierung fortsetzen";
   }
   toggle.hidden = false;
@@ -191,11 +207,13 @@ if (toggle) {
 }`;
 
 export function page(title: string, html: string, status = 200,
-  options: { frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number; parent?: Parent; action?: Parent; primary?: true } = {}): Response {
+  options: PageOptions = {}): Response {
   const dialogs = !!options.action || !!options.primary || html.includes("<details") || html.includes("data-drawer");
-  const script = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
+  const toolScript = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
     : options.projectTool ? '<script src="/project-tool.js" defer></script>'
-    : dialogs || options.copy || options.refresh ? '<script src="/copy.js" defer></script>' : "";
+    : "";
+  const script = toolScript + (toolScript || dialogs || options.copy || options.refresh
+    ? '<script src="/copy.js" defer></script>' : "");
   const refresh = options.refresh
     ? `<button hidden type="button" class="secondary" data-refresh="${options.refresh}"></button>` : "";
   const action = options.action
@@ -206,12 +224,12 @@ export function page(title: string, html: string, status = 200,
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
   const theme = context.getStore()?.branding?.colorScheme === "light" ? ' data-spitzli-theme="light"' : "";
-  return new Response(`<!doctype html><html lang="de"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${faviconLinks(context.getStore()?.branding)}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options.parent)}</body></html>`, {
+  return new Response(`<!doctype html><html lang="de"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; style-src 'self'; font-src data:; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'self'; font-src data:; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,
       "Referrer-Policy": status < 400 ? "same-origin" : "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },

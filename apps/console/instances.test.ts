@@ -140,3 +140,20 @@ test("offering labels are escaped while control names and unlabeled fallbacks ke
   expect(html).toContain("<code>legacy</code>");
   expect(html).toContain("<li>Startpasswort</li>");
 });
+
+test("allowing operator access is a short confirmation and keeps the original form", async () => {
+  const route = (path: string) => {
+    if (path.endsWith("/viewer")) return Response.json({ enabled: true, operatorAccess: false, grants: [], blocks: [] });
+    if (path.endsWith("/44")) return Response.json({
+      id: "44", slug: "demo", state: "ready", spec: { fields: [], tools: [{ id: "database-viewer" }] },
+      secrets: [], values: {}, address: "demo.example", createdAt: 1,
+    });
+    if (path.endsWith("/15")) return Response.json({ id: "15", name: "Team", role: "owner" });
+    return Response.json({ items: [] });
+  };
+  const page = await instancesPage(path => Promise.resolve(route(path)), () => new Response(null, { status: 401 }), "15", ["44"], new URL("https://console.example/"));
+  const html = await page.text();
+  expect(html).toContain("<details data-confirm><summary>Betreiberzugriff erlauben</summary>");
+  expect(html).toContain('action="/account/organizations/15/instances/44/viewer/operator-access"');
+  expect(html).toContain('name="allowed" value="true"');
+});

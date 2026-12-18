@@ -1,4 +1,4 @@
-import { faviconLinks, parseBranding, type Branding } from "./console/branding.js";
+import { faviconAssets, parseBranding, type Branding } from "./console/branding.js";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { escaping } from "./console/view.js";
@@ -39,7 +39,7 @@ export function referencePage(title: string, branding?: Branding): Response {
   </picture></a>` : "";
   return new Response(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escaping(title)}</title>${faviconLinks(brand)}
+<title>${escaping(title)}</title>${faviconAssets(brand).links}
 ${logo ? "<style>body{margin:0}body>a{display:block;padding:16px 24px;background:white}@media(prefers-color-scheme:dark){body>a{background:#121215}}</style>" : ""}
 <script defer src="/docs/scalar.js"></script><script defer src="/docs/init.js"></script>
 </head><body>${logo}<main id="reference"></main><noscript><a href="/docs/openapi.json">OpenAPI JSON</a></noscript></body></html>`, {

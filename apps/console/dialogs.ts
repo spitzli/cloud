@@ -22,6 +22,11 @@ function installDialogs(enhance: typeof enhanceDialog) {
     if (!(details instanceof HTMLDetailsElement) || !details.querySelector("form")) continue;
     const result = enhance(details, "Abbrechen", "Schließen");
     if (result && details.hasAttribute("data-primary")) {
+      const plus = document.createElement("span");
+      plus.className = "sz-icon";
+      plus.dataset.icon = "plus";
+      plus.setAttribute("aria-hidden", "true");
+      result.trigger.prepend(plus);
       document.querySelector(".page-actions")?.append(result.trigger);
     }
   }

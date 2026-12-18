@@ -316,3 +316,17 @@ Forms use native disclosures or ordinary routes without JavaScript. With
 JavaScript enabled, the existing same-origin `/copy.js` asset enhances
 editing and creation into side sheets, and destructive actions into
 confirmation dialogs. Detail URLs and POST targets stay unchanged.
+
+### Cached browser icons
+
+Both panels serve configured favicons under `/account/favicon-*.png` with
+a content hash, ETag and one-year immutable cache. Keep GET and HEAD for
+that prefix and `/console.css` available at the same origin. Only the URL
+is included in HTML. Use a small square PNG, typically 32×32.
+
+### Instance display names
+
+Apply migration 0072 before starting the updated API. Customer instance list
+and detail responses include `offeringName` alongside the unchanged `offering`
+slug. This uses the instance revision's `branding.display_name` when present
+and otherwise the offering name, even for invitation-only offerings.

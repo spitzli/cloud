@@ -627,3 +627,30 @@ html:has(.sz-dialog[open]) { overflow: hidden }
   .sz-dialog[data-mode='drawer'] { border-radius: 0 }
   .sz-dialog-actions button,.sz-dialog-trigger { white-space: normal; height: auto; min-height: 36px }
 }
+
+.sz-dialog[data-mode='drawer'][open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.sz-dialog[data-mode='drawer'] > .sz-dialog-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scroll-padding-bottom: 76px;
+}
+.sz-dialog[data-mode='drawer'] .sz-dialog-body > form:has(> .sz-dialog-actions),
+.sz-dialog[data-mode='drawer'] .sz-dialog-body > [data-drawer-content],
+.sz-dialog[data-mode='drawer'] [data-drawer-content] > section:has(> form[method='post']),
+.sz-dialog[data-mode='drawer'] [data-drawer-content] form[method='post'] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1 0 auto;
+}
+.sz-dialog[data-mode='drawer'] .sz-dialog-actions {
+  position: sticky;
+  bottom: -20px;
+  margin-top: auto;
+  flex: none;
+}

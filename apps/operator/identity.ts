@@ -36,7 +36,7 @@ function result(status: number): Response {
     422: "Der Identitätsanbieter hat die Einstellung zurückgewiesen.",
     502: "Der Identitätsanbieter hat die Änderung noch nicht bestätigt. Lade den aktuellen Stand, bevor du erneut speicherst.",
   };
-  return page("Identität verwalten", `<section><p>${e(details[status] ?? "Die Identitätsverwaltung ist gerade nicht erreichbar.")}</p><a class="back-link" href="${route}">Zu den Identitätseinstellungen</a></section>`, status);
+  return page("Identität verwalten", `<section><p>${e(details[status] ?? "Die Identitätsverwaltung ist gerade nicht erreichbar.")}</p></section>`, status, { parent: { href: route, label: "Zu den Identitätseinstellungen" } });
 }
 
 function selected(catalog: Catalog, input: URLSearchParams): Select | undefined {
@@ -150,14 +150,14 @@ function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: 
     ? '<p class="notice">Diese Einstellungen werden geerbt. Änderungen werden als eigene Einstellungen gespeichert.</p>' : "";
   const providerLink = catalog.providerConsole && /^https?:\/\//.test(catalog.providerConsole)
     ? ` <a href="${e(catalog.providerConsole)}">Zitadel-Admin</a>` : "";
-  return page("Identität verwalten", `<nav><a class="back-link" href="/setup">Zur Installation</a>${providerLink}</nav>
+  return page("Identität verwalten", `${providerLink ? `<nav>${providerLink}</nav>` : ""}
     <div class="identity-layout"><aside class="identity-nav">${scopes}<nav aria-label="Identitätseinstellungen">${groups}</nav></aside>
     <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p><h2>${e(snapshot.label)}</h2>
       ${groupOptions}${inherited}
       <form data-drawer="Einstellungen bearbeiten" method="post" action="${e(viewUrl(selection))}">${hidden}${formFields}<button type="submit">Speichern</button></form>
       ${snapshot.can_reset && !snapshot.inherited
       ? `<details data-confirm><summary>Standardeinstellung wiederherstellen</summary><p>Die eigene Einstellung wird entfernt.</p><form method="post" action="${e(viewUrl(selection))}">${hidden}<button class="secondary" type="submit" name="reset" value="true">Standardeinstellung wiederherstellen</button></form></details>` : ""}
-    </section></div>`);
+    </section></div>`, 200, { parent: { href: "/setup", label: "Zur Installation" } });
 }
 
 export async function identitySettings(

@@ -69,6 +69,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.getByRole('link', { name: 'Instanzen', exact: true }).click();
     await heading(owner, 'Instanzen');
     await owner.getByRole('row', { name: /acme-prod/ }).getByText('Bereit').waitFor();
+    await owner.getByRole('row', { name: /acme-prod/ }).getByText('Team Portal').waitFor();
     await shot(owner, 'console-instances');
     await owner.getByRole('link', { name: 'Instanz erstellen' }).click();
     await owner.getByLabel('Angebot').selectOption('pachtify');
@@ -133,6 +134,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByLabel('Spezifikation (YAML oder JSON)').fill(Bun.YAML.stringify(ctx.spec, null, 2));
     await staff.getByRole('button', { name: 'Revision prüfen und speichern' }).click();
     await staff.getByRole('row', { name: /^2 .*Entwurf/ }).getByRole('button', { name: 'Freigeben und aktivieren' }).click();
+    assert.equal(await staff.getByRole('dialog').getAttribute('data-mode'), 'confirm');
     await staff.getByRole('dialog').getByRole('button', { name: 'Freigeben und aktivieren' }).click();
     await staff.getByRole('row', { name: /^2 .*Aktiv/ }).waitFor();
     await staff.getByText('Ja – neue Organisationen').waitFor();

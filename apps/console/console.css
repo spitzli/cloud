@@ -40,7 +40,7 @@ a:hover { text-decoration: underline }
 .skip:not(:focus) { position: absolute; clip-path: inset(50%) }
 .skip:focus { position: fixed; top: 8px; left: 8px; padding: 8px; background: var(--panel); z-index: 1 }
 .shell { display: grid; grid-template-columns: 240px minmax(0,1fr); grid-template-rows: auto 1fr; min-height: 100dvh }
-.shell header { display: flex; align-items: center; min-height: 64px; padding: 0 34px; background: var(--sz-canvas); border-bottom: 1px solid var(--border) }
+.shell header { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 64px; padding: 0 34px; background: var(--sz-canvas); border-bottom: 1px solid var(--border) }
 .rail { grid-row: 1 / -1; background: var(--sz-sidebar-bg); color: var(--sz-sidebar-fg) }
 .rail-content { position: sticky; top: 0; padding: 0 12px 12px; max-height: 100dvh; overflow-y: auto }
 .rail .brand { min-height: 64px; color: inherit; margin-bottom: 12px }
@@ -186,9 +186,6 @@ section:has(.table-scroll) { min-width: 0 }
 .entry .brand-logo { width: 150px; height: 32px }
 .area.back { gap: 4px; font: var(--sz-body-strong) }
 .area.back .sz-icon { transform: rotate(90deg); color: var(--muted) }
-main a.back-link { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); font: var(--sz-body-strong); text-decoration: none }
-main a.back-link::before { content: "‹"; font-size: 18px }
-main a.back-link:hover { text-decoration: underline }
 .page-heading,.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
 .page-heading { justify-content: space-between; margin-bottom: 24px }
 .page-heading h1 { margin: 0 }
@@ -214,9 +211,9 @@ td code .single-line { max-width: 7rem }
 }
 .sz-dialog-trigger[hidden],details[hidden] { display: none }
 .sz-dialog-trigger { max-width: 100%; height: auto; min-height: 32px; white-space: normal }
-.sz-dialog-trigger + dialog + details + .sz-dialog-trigger { margin-top: 8px }
-.sz-dialog-body .actions { display: block }
-.sz-dialog-body .actions label + label { margin-top: 14px }
+.sz-dialog-body .actions { display: block; gap: 0 }
+.sz-dialog-body .actions > label { flex: none }
+
 .sz-dialog-body :where(section,.account-page) { background: transparent; box-shadow: none; padding: 0; border: 0; margin: 0 }
 .sz-dialog-body .account-page section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border) }
 .sz-dialog-body .actions > button { margin-top: 12px }
@@ -225,10 +222,22 @@ td code .single-line { max-width: 7rem }
 .sz-dialog .sz-dialog-header h2 { margin: 0 }
 .sz-dialog .sz-dialog-body p { font: var(--sz-small); color: var(--muted) }
 .sz-dialog .sz-dialog-body .sz-dialog-warning { color: var(--sz-danger) }
-.sz-dialog-body form + details + .sz-dialog-trigger { margin-top: 32px }
 
 .sz-dialog[data-mode='confirm'] { margin: auto }
-.sz-dialog-trigger + .sz-dialog + .sz-dialog-trigger { margin-top: 8px }
 .sz-dialog .sz-dialog-close { min-height: 32px }
 .sz-dialog-body form.actions > label { margin-bottom: 14px }
 .sz-dialog-body .sz-dialog-actions button { min-height: 32px; font: var(--sz-body-strong) }
+
+.shell header form { flex: none }
+main details + .sz-dialog-trigger { display: flex; width: fit-content; margin-top: 10px }
+.customers td:last-child :is(.sz-dialog-trigger, form > button) {
+  white-space: nowrap;
+  font: var(--sz-small-strong);
+  padding-inline: 10px;
+}
+.customers td:last-child > div > :first-child + .sz-dialog-trigger { margin-top: 0 }
+.customers td:last-child > div > :not(:first-child) + form { margin-top: 8px }
+@container (max-width: 999px) {
+  .customers td:last-child:has(form) { display: block }
+  .customers td:last-child:has(form) .mobile-label { margin-bottom: 6px }
+}
