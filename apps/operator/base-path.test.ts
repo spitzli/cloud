@@ -1,0 +1,154 @@
+import { expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, now, sealCookie, type ConsoleConfig } from "../console/auth.js";
+import { createConsole } from "../console/server.js";
+import { createOperator } from "./server.js";
+
+const origin = "https://console.example.eu";
+const issuer = "https://auth.example.eu";
+const config: ConsoleConfig = {
+  origin, issuer, coreOrigin: "http://127.0.0.1:8090", clientId: "staff", scopes: "openid",
+  bind: "127.0.0.1", port: 3001, key: randomBytes(32),
+};
+const mounted = { ...config, basePath: "/operator" };
+const request = (path: string, cookie = "") => new Request(origin + path, { headers: { cookie } });
+const pair = (cookie: string) => cookie.split(";")[0]!;
+const attributes = "; Path=/operator; Secure; HttpOnly; SameSite=Lax; Max-Age=";
+
+test("operator configuration accepts one optional path segment and preserves the root deployment", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "operator-"));
+  try {
+    writeFileSync(join(dir, "key"), config.key.toString("hex"), { mode: 0o600 });
+    const load = (basePath?: unknown) => {
+      const file = join(dir, "operator.json");
+      writeFileSync(file, JSON.stringify({ ...config, key: undefined, sessionKeyFile: "key", basePath }));
+      return loadConfig(file);
+    };
+    for (const invalid of [null, 1, [], "/", "ops", "/A", "/a_b", "/ops/", "//ops", "/a/b", "/a?b", "/.."]) {
+      expect(() => load(invalid)).toThrow("basePath");
+    }
+    expect(load("/ops-2").basePath).toBe("/ops-2");
+    const root = createOperator(load());
+    const empty = createOperator(load(""));
+    expect(await (await empty(request("/"))).text()).toBe(await (await root(request("/"))).text());
+    expect((await empty(request("/docs"))).headers.get("set-cookie")).toBe(
+      "__Host-spitzli-operator-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mount boundary covers the shell, branded icons, nested panels and Scalar assets", async () => {
+  const app = createOperator({ ...mounted, branding: {
+    productName: "Example", favicon: "data:image/png;base64,iVBORw0KGgoAAAAB",
+  } }, async () => Response.json({ items: [] }));
+  const cookie = pair(sealCookie(config, "__Secure-spitzli-operator-session", { accessToken: "staff", csrf: "test" }, now() + 60, "/operator"));
+  const get = (path: string) => app(request(path, cookie));
+  const html = await (await app(request("/operator"))).text();
+  expect(html).toContain('href="/operator/login"');
+  expect(html).toContain('href="/operator/console.css"');
+  const icon = html.match(/href="(\/operator\/account\/favicon-[a-f0-9]+\.png)"/)![1]!;
+  for (const path of ["/", "/operator2/setup", "/login", "/api/auth/callback", "/setup", "/console.css",
+    "/copy.js", "/docs/init.js", icon.slice("/operator".length)]) {
+    expect((await get(path)).status).toBe(404);
+  }
+  expect((await get(icon)).headers.get("content-type")).toBe("image/png");
+  expect((await get("/operator/console.css")).status).toBe(200);
+  expect((await get("/operator/copy.js")).status).toBe(200);
+  expect((await get("/operator/")).headers.get("location")).toBe("/operator/setup");
+  expect((await app(request("/operator/docs"))).headers.get("location")).toBe("/operator/login?next=docs");
+  const customers = await (await get("/operator/customers")).text();
+  expect(customers).toContain('href="/operator/customers" aria-current="page"');
+  expect(customers).toContain('action="/operator/customers"');
+  expect(customers).toContain('src="/operator/copy.js"');
+  const docs = await (await get("/operator/docs")).text();
+  expect(docs).toContain('src="/operator/docs/scalar.js"');
+  expect(docs).toContain('href="/operator/docs/openapi.json"');
+  expect(docs).toContain(icon);
+  expect(await (await get("/operator/docs/init.js")).text()).toContain('url: "/operator/docs/openapi.json"');
+  for (const page of [html, customers, docs, await (await get("/operator/missing")).text()]) {
+    expect(page).not.toMatch(/(?:href|src|action)="\/(?!operator\/)/);
+  }
+});
+
+test("staff OIDC, step-up, viewer navigation and logout use the mounted routes and scoped cookies", async () => {
+  const ticket = "https://123.views.example.eu/.spitzli/redeem?ticket=" + "a".repeat(43);
+  const callback = origin + "/operator/api/auth/callback";
+  const idToken = "id." + "a".repeat(4000) + ".signature";
+  const observed: { callback?: string | null; evidence?: string | null } = {};
+  const app = createOperator(mounted, async (url, init) => {
+    if (url === issuer + "/.well-known/openid-configuration") return Response.json({
+      issuer, authorization_endpoint: issuer + "/authorize", token_endpoint: issuer + "/token",
+    });
+    if (url === issuer + "/token") {
+      observed.callback = (init?.body as URLSearchParams).get("redirect_uri");
+      return Response.json({ access_token: "staff", token_type: "Bearer", expires_in: 3600, id_token: idToken });
+    }
+    if (url === config.coreOrigin + "/v1/operator/config") {
+      return Response.json({ revision: 1, settings: {} }, { headers: { etag: '"1"' } });
+    }
+    if (url === config.coreOrigin + "/v1/operator/instances/123/viewer/ticket") {
+      observed.evidence = new Headers(init?.headers).get("x-spitzli-step-up");
+      return Response.json({ url: ticket });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const start = await app(request("/operator/login?next=%2Finstances%2F123"));
+  const authorize = new URL(start.headers.get("location")!);
+  expect(authorize.origin).toBe(issuer);
+  expect(authorize.searchParams.get("redirect_uri")).toBe(callback);
+  const login = start.headers.get("set-cookie")!;
+  expect(login).toStartWith("__Secure-spitzli-operator-login=");
+  expect(login).toContain(attributes);
+  const finish = await app(request("/operator/api/auth/callback?code=ok&state=" + authorize.searchParams.get("state"), pair(login)));
+  expect(observed.callback).toBe(callback);
+  expect(finish.headers.get("location")).toBe("/operator/instances/123");
+  const cookies = finish.headers.getSetCookie();
+  const names = ["login", "session", "step-up-0", "step-up-1"].map(name => "__Secure-spitzli-operator-" + name);
+  expect(cookies.map(c => c.split("=")[0]).sort()).toEqual(names);
+  for (const cookie of cookies) expect(cookie).toContain(attributes);
+  expect(cookies).toContain(names[0] + "=" + attributes + "0");
+  const all = cookies.map(pair).join("; ");
+  const setup = await (await app(request("/operator/setup", all))).text();
+  expect(setup).toContain('action="/operator/logout"');
+  expect(setup).toContain('action="/operator/setup"');
+  const csrf = setup.match(/name="csrf" value="([^"]+)"/)![1]!;
+  const post = (path: string, cookie = all, from = origin) => app(new Request(origin + "/operator" + path, {
+    method: "POST", headers: { origin: from, cookie }, body: new URLSearchParams({ csrf }),
+  }));
+  const viewer = "/instances/123/viewer/open";
+  const missing = await post(viewer, pair(cookies.find(c => c.startsWith(names[1] + "="))!));
+  expect(missing.status).toBe(403);
+  expect(await missing.text()).toContain('href="/operator/login?next=%2Finstances%2F123"');
+  expect((await post(viewer)).headers.get("location")).toBe(ticket);
+  expect(observed.evidence).toBe(idToken);
+  expect((await post("/logout", all, origin + "/operator")).status).toBe(403);
+  const logout = await post("/logout");
+  expect(logout.headers.get("location")).toBe("/operator/");
+  expect(logout.headers.getSetCookie().sort()).toEqual(names.map(name => name + "=" + attributes + "0"));
+});
+
+test("neither panel accepts the other session, even renamed with a shared test key", async () => {
+  const offline = async () => new Response(null, { status: 500 });
+  const staff = createOperator(mounted, offline);
+  const customer = createConsole({ ...config, accounts: { clientId: "accounts", scopes: "openid email" } }, offline);
+  const session = { accessToken: "test", csrf: "test" };
+  const consoleName = "__Host-spitzli-session", staffName = "__Secure-spitzli-operator-session";
+  const accountName = "__Host-spitzli-account-session";
+  const consoleCookie = pair(sealCookie(config, consoleName, session, now() + 60));
+  const accountCookie = pair(sealCookie(config, accountName, session, now() + 60));
+  const staffCookie = pair(sealCookie(config, staffName, session, now() + 60, "/operator"));
+  for (const cookie of [consoleCookie, accountCookie, consoleCookie.replace(consoleName, staffName), accountCookie.replace(accountName, staffName)]) {
+    expect((await staff(request("/operator/setup", cookie))).headers.get("location")).toBe("/operator/");
+  }
+  for (const cookie of [staffCookie, staffCookie.replace(staffName, consoleName)]) {
+    expect((await customer(request("/projects/42/tools", cookie))).headers.get("location")).toBe("/login?next=%2Fprojects%2F42%2Ftools");
+  }
+  for (const cookie of [staffCookie, staffCookie.replace(staffName, accountName)]) {
+    expect((await customer(request("/account", cookie))).headers.get("location")).toBe("/account/sign-in");
+  }
+  expect((await staff(request("/operator/", consoleCookie + "; " + staffCookie))).headers.get("location")).toBe("/operator/setup");
+});

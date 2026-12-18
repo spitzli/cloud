@@ -15,7 +15,7 @@ maps are shown read-only and kept on save. Saves use the same CSRF,
 revision and audit path as the wizard. Keep credentials out of plugin
 settings.
 
-Run the panel behind an HTTPS reverse proxy on its own origin. Keep the
+Run the panel behind an HTTPS reverse proxy. Keep the
 panel and the configuration API bound to loopback. Configure the Staff
 OIDC profile through the Core YAML `operator_identity` section.
 Use a dedicated public staff client with S256 PKCE, JWT access tokens and
@@ -43,6 +43,42 @@ bun apps/operator/server.ts /etc/spitzli/operator.json
 Keep OAuth callback query strings and cookies out of proxy logs. Run
 `just test-config` for the local staff, wizard and customer registration
 flows against Core and PostgreSQL.
+
+## Sharing the Console origin
+
+By default the panel runs at `/` on its own origin. To serve it at
+`https://console.example.eu/operator`, set these fields in `operator.json`
+and keep the other staff settings from the example above.
+
+```json
+{
+  "origin": "https://console.example.eu",
+  "basePath": "/operator"
+}
+```
+
+Omit `basePath` or set it to `""` for the default. A nonempty value must match
+`^/[a-z0-9-]+$` with no trailing slash. Keep `origin` free of paths. The panel
+compares POST origins against this exact value.
+
+Run Console and Operator as separate processes with separate session keys and
+OIDC clients. Reserve the chosen path at the gateway. Route both `${basePath}`
+and `${basePath}/*` to Operator **without stripping the prefix**, including
+assets and callbacks. Route the remaining paths to Console. Register
+`https://console.example.eu/operator/api/auth/callback` as the exact redirect
+URI of the staff client at the identity provider. Leave the Console callback
+at `https://console.example.eu/api/auth/callback`.
+
+The mounted panel sets host-only `__Secure-spitzli-operator-*` cookies with
+`Path=/operator; Secure; HttpOnly; SameSite=Lax`. The default deployment keeps
+`__Host-spitzli-operator-*` because `__Host-` requires `Path=/`. Browsers also
+send root-scoped Console cookies to the panel. Each app reads only its own
+cookie names and binds sealed values to those names. Both apps share a browser
+origin, so only use this deployment when you trust scripts on that origin
+with staff access.
+
+Paths in the rest of this guide are relative to the panel mount. For example,
+open `/operator/identity` for the identity settings in this deployment.
 
 ## Identity settings
 
