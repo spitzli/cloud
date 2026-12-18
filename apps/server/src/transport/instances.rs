@@ -19,21 +19,20 @@ use super::{
 };
 use crate::{
     identity::Identity,
-    instances::Keyring,
+    instances::{DeleteGrace, Keyring},
     storage::{
         AccountStore,
         instances::{InstanceChange, NewInstance},
     },
 };
 
-/// The last element is the deletion grace period in seconds.
-type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>, i32);
+type Instances = (Arc<dyn AccountStore>, Identity, Arc<Keyring>, DeleteGrace);
 
 pub fn router(
     store: Arc<dyn AccountStore>,
     identity: Identity,
     keyring: Arc<Keyring>,
-    delete_grace_seconds: i32,
+    grace: DeleteGrace,
 ) -> Router {
     let base = "/v1/account/organizations/{org}/instances";
     Router::new()
@@ -55,7 +54,7 @@ pub fn router(
         .route(&format!("{base}/{{instance}}/secret-events"), get(events))
         .route("/v1/account/organizations/{org}/offerings", get(catalog))
         .layer(DefaultBodyLimit::max(384 * 1024))
-        .with_state((store, identity, keyring, delete_grace_seconds))
+        .with_state((store, identity, keyring, grace))
 }
 
 #[derive(Deserialize)]
@@ -90,7 +89,7 @@ struct Delete {
 }
 
 async fn list(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
     Query(cursor): Query<Cursor>,
@@ -98,13 +97,13 @@ async fn list(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .instances(&actor, id(&org, "organization")?, cursor.after()?)
+            .instances(&actor, id(&org, "organization")?, cursor.after()?, grace)
             .await?,
     ))
 }
 
 async fn read(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path((org, instance)): Path<(String, String)>,
 ) -> HttpResult<Response> {
@@ -115,6 +114,7 @@ async fn read(
                 &actor,
                 id(&org, "organization")?,
                 id(&instance, "instance")?,
+                grace,
             )
             .await?,
     ))
@@ -285,13 +285,18 @@ async fn events(
 }
 
 async fn catalog(
-    State((store, identity, ..)): State<Instances>,
+    State((store, identity, _, grace)): State<Instances>,
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
-    let offerings = store
+    let mut offerings = store
         .catalog_offerings(&actor, id(&org, "organization")?)
         .await?;
+    if let Some(items) = offerings.as_array_mut() {
+        for item in items {
+            super::offerings::fill_grace(item, grace);
+        }
+    }
     Ok(read_response(json!({ "offerings": offerings })))
 }

@@ -1,18 +1,18 @@
 // Offerings and instances in the operator panel. Core authorizes the staff
 // identity on every call; reveals need a reason the customer can read.
-import { date } from "../console/account-view.js";
+import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
 import { escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
 export type StepUpState = { idToken?: string; issued: number; problem?: "missing" | "oversized" };
-type Revision = { revision: number; plan: string; approved: boolean; spec: Record<string, unknown> };
+type Revision = { revision: number; deleteGraceSeconds: number; plan: string; approved: boolean; spec: Record<string, unknown> };
 type Offering = { id: string; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
   revision: number; slug: string; state: string; desiredGeneration: number; observedGeneration: number; progress?: string | null;
-  address: string; createdAt: number;
+  address: string; createdAt: number; deleteAfter?: number | null; deleteGraceSeconds?: number;
   /** false when the project no longer sits in a workspace of the organization. */
   bound: boolean;
 };
@@ -91,18 +91,19 @@ function nav(): string {
 
 function offeringsView(offerings: Offering[], session: Session, draft?: { offering: string; spec: string; error: string }): Response {
   const cards = offerings.map(offering => {
-    const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${
+    const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
       revision.revision === offering.activeRevision ? '<span class="badge" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
       revision.revision === offering.activeRevision ? "" : `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit" class="secondary">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
     return `<section><h2>${e(offering.name)}</h2><dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
-      ${revisions ? `<div class="table-scroll"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
+      ${revisions ? `<div class="table-scroll"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
       <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">Instanzen dieses Angebots</a></p>
       <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
         ${failed ? `<p role="alert"><strong>Core hat die Spezifikation abgelehnt:</strong> <code>${e(failed.error)}</code></p>` : ""}
         <label for="spec-${e(offering.id)}">Spezifikation (YAML oder JSON)</label><textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
         <label for="file-${e(offering.id)}">Oder Datei hochladen</label><input id="file-${e(offering.id)}" type="file" name="file" accept=".yml,.yaml,.json,application/json,application/yaml">
+        <p class="notice">Mit <code>lifecycle: { delete_grace: 86400 }</code> legst du die Löschfrist in Sekunden fest. Ohne Angabe gilt der Standard der Installation.</p>
         <p class="notice">Neue Revisionen sind erst nach der Freigabe für neue Instanzen sichtbar. Bestehende Instanzen behalten ihre Revision.</p>
         <button type="submit">Revision prüfen und speichern</button></form></details></section>`;
   }).join("");
@@ -151,6 +152,8 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
       <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
       <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
       <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.offeringName)} · Revision ${e(detail.revision)}</dd>
+      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
+      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
       ${transitional(detail.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 10 Sekunden.</p>' : ""}</section>
     <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt><code>${e(key)}</code></dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>

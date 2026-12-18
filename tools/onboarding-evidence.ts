@@ -97,6 +97,7 @@ export async function testOnboarding(ctx: Context) {
   assert.match(spec.headers.get('cache-control') ?? '', /private, no-store/);
   const privateSpec = await spec.text();
   assert.deepEqual(Object.keys(asRecord(asRecord(JSON.parse(privateSpec)).paths)), [
+    '/v1/operator/offerings', '/v1/operator/offerings/{offering}/revisions',
     '/v1/operator/config', '/v1/operator/identity', '/v1/operator/identity/{scope}/{group}', '/v1/operator/plugin/{instance}',
     '/v1/operator/plugins/{namespace}/{instance}', '/v1/operator/plugins', '/v1/operator/customer-invitations',
     '/v1/operator/customer-invitations/{id}/retry', '/v1/operator/customer-invitations/{id}/reconcile', '/v1/operator/customer-invitations/{id}',

@@ -15,7 +15,7 @@ use super::installation_config::{Admin, authorize, reply, step_up};
 use crate::{
     domain::offering::OfferingSpec,
     identity::IdentityBinding,
-    instances::Keyring,
+    instances::{DeleteGrace, Keyring},
     storage::instances::{
         Activation, NewOffering, OperatorReveal, OperatorSecretReveal, OperatorViewer,
     },
@@ -113,23 +113,50 @@ async fn named_staff<'a>(
     }
 }
 
-async fn list(State(admin): State<Admin>, headers: HeaderMap) -> Response {
+pub(super) fn fill_grace(item: &mut Value, grace: DeleteGrace) {
+    if item["deleteAfter"].is_null() {
+        let revision = item["deleteGraceSeconds"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok());
+        item["deleteGraceSeconds"] = json!(grace.effective(revision));
+    } else if item["deleteGraceSeconds"].is_null() {
+        item.as_object_mut().unwrap().remove("deleteGraceSeconds");
+    }
+}
+
+async fn list(
+    State(admin): State<Admin>,
+    Extension(grace): Extension<DeleteGrace>,
+    headers: HeaderMap,
+) -> Response {
     if let Err(status) = authorize(&admin, &headers).await {
         return reply(status, "operator authentication rejected");
     }
     match admin.settings.offerings().await {
-        Ok(offerings) => (
-            [("cache-control", "no-store")],
-            Json(json!({ "offerings": offerings })),
-        )
-            .into_response(),
-        Err(_) => unavailable(),
+        Ok(Value::Array(mut offerings)) => {
+            for offering in &mut offerings {
+                if let Some(revisions) = offering["revisions"].as_array_mut() {
+                    for revision in revisions {
+                        revision["deleteGraceSeconds"] =
+                            revision["spec"]["lifecycle"]["delete_grace"].clone();
+                        fill_grace(revision, grace);
+                    }
+                }
+            }
+            (
+                [("cache-control", "no-store")],
+                Json(json!({ "offerings": offerings })),
+            )
+                .into_response()
+        }
+        _ => unavailable(),
     }
 }
 
 async fn instances(
     State(admin): State<Admin>,
     headers: HeaderMap,
+    Extension(grace): Extension<DeleteGrace>,
     Query(filter): Query<Filter>,
 ) -> Response {
     if let Err(status) = authorize(&admin, &headers).await {
@@ -161,6 +188,9 @@ async fn instances(
         .await
     {
         Ok(Value::Array(mut items)) => {
+            for item in &mut items {
+                fill_grace(item, grace);
+            }
             let next_cursor = (items.len() > 50).then(|| {
                 items.truncate(50);
                 items[49]["id"].clone()
@@ -178,6 +208,7 @@ async fn instances(
 async fn instance(
     State(admin): State<Admin>,
     headers: HeaderMap,
+    Extension(grace): Extension<DeleteGrace>,
     Path(instance): Path<String>,
 ) -> Response {
     if let Err(status) = authorize(&admin, &headers).await {
@@ -187,7 +218,10 @@ async fn instance(
         return reply(StatusCode::NOT_FOUND, "unknown instance");
     };
     match admin.settings.operator_instance(instance).await {
-        Ok(Some(detail)) => ([("cache-control", "no-store")], Json(detail)).into_response(),
+        Ok(Some(mut detail)) => {
+            fill_grace(&mut detail, grace);
+            ([("cache-control", "no-store")], Json(detail)).into_response()
+        }
         Ok(None) => reply(StatusCode::NOT_FOUND, "unknown instance"),
         Err(_) => unavailable(),
     }
@@ -245,10 +279,20 @@ async fn create(
     }
 }
 
+fn invalid_spec(detail: String) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [("cache-control", "no-store")],
+        Json(json!({ "error": "invalid offering specification", "detail": detail })),
+    )
+        .into_response()
+}
+
 async fn add_revision(
     State(admin): State<Admin>,
     headers: HeaderMap,
     Path(offering): Path<String>,
+    Extension(grace): Extension<DeleteGrace>,
     Json(body): Json<Revision>,
 ) -> Response {
     let staff = match named_staff(&admin, &headers).await {
@@ -260,15 +304,16 @@ async fn add_revision(
     };
     let spec = match OfferingSpec::parse(body.spec) {
         Ok(spec) => spec,
-        Err(error) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                [("cache-control", "no-store")],
-                Json(json!({ "error": "invalid offering specification", "detail": error })),
-            )
-                .into_response();
-        }
+        Err(error) => return invalid_spec(error),
     };
+    if let Some(policy) = &spec.lifecycle
+        && !(grace.min_seconds..=grace.max_seconds).contains(&policy.delete_grace)
+    {
+        return invalid_spec(format!(
+            "lifecycle.delete_grace must be {}–{} seconds",
+            grace.min_seconds, grace.max_seconds
+        ));
+    }
     if !admin.saas.runners.contains(&spec.target.runner) {
         return reply(StatusCode::BAD_REQUEST, "unknown runner");
     }

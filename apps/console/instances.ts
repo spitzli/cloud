@@ -1,6 +1,6 @@
 // Organization instances in the Console. Everything is driven by the offering
 // specification; Core enforces membership, project IAM and per-field policy.
-import { date, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
+import { date, deletionGrace, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
 import { escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
@@ -8,11 +8,11 @@ type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
 type SpecField = { id: string; type: FieldType; secret?: boolean; edit: string[]; reveal?: string };
 type SpecGenerated = { id: string; reveal?: string };
 type Spec = { fields: SpecField[]; generated?: SpecGenerated[]; tools?: { id: string }[]; branding?: { display_name?: string | null } };
-type Offering = { slug: string; name: string; revision: number; spec: Spec };
+type Offering = { slug: string; name: string; revision: number; deleteGraceSeconds?: number; spec: Spec };
 type Secret = { field: string; origin: string; revision: number; revealed: boolean };
 type Instance = {
   id: string; organization: string; project: string; offering: string; revision: number; slug: string; state: string;
-  desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number;
+  desiredGeneration: number; observedGeneration: number; progress?: string; address: string; createdAt: number; deleteGraceSeconds?: number; deleteAfter?: number;
 };
 type Receipt = { id: string; state: string; desiredGeneration: number };
 type Detail = Instance & { spec: Spec; values: Record<string, unknown>; secrets: Secret[] };
@@ -156,6 +156,7 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
     const fields = chosen.spec.fields.filter(field => field.edit.includes("org_admin"));
     const generated = chosen.spec.generated ?? [];
     form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${e(chosen.revision)}</h2>
+      ${chosen.deleteGraceSeconds === undefined ? "" : `<p>Löschfrist: ${e(deletionGrace(chosen.deleteGraceSeconds))}</p>`}
       <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}"><input type="hidden" name="revision" value="${e(chosen.revision)}">
       <label for="project">Projekt</label><select id="project" name="project" required><option value="">Projekt auswählen</option>${options}</select>
       <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
@@ -180,6 +181,7 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
     <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offering)} · Revision ${e(instance.revision)}</dd>
     <dt>Projekt</dt><dd><code>${e(instance.project)}</code></dd>
     <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
+    ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>Löschung ab</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
     <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
     ${transitional(instance.state) ? '<p class="notice" role="status">Die Seite aktualisiert sich alle 5 Sekunden.</p>' : ""}</section>`;
   const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
@@ -204,8 +206,12 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items)}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
   const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${label(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
-  const cancel = manage && instance.state === "deleting" ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Karenzzeit kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
-  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>Die Löschung beginnt nach einer Karenzzeit und kann bis dahin abgebrochen werden. Danach werden alle Daten und Geheimnisse der Instanz entfernt; das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
+  const grace = instance.deleteGraceSeconds === undefined ? "" : instance.deleteGraceSeconds === 0
+    ? "Die Löschung beginnt sofort und kann nicht abgebrochen werden."
+    : `Die Löschfrist beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
+  const cancel = manage && instance.state === "deleting"
+    && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Löschfrist kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
+  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details><summary>Instanz löschen</summary><p>${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
     <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
     <button type="submit">Endgültig löschen</button></form></details></section>` : "";
   return page(instance.slug, `<div class="account-page wide-page"><nav><a href="/account/organizations/${org.id}">${e(org.name)}</a><a href="${base}">Zu den Instanzen</a></nav>${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
@@ -300,7 +306,7 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "cancel-delete") {
-      await call(path + "/cancel-delete", "POST", undefined, "Die Karenzzeit ist abgelaufen oder die Instanz wird nicht gelöscht.");
+      await call(path + "/cancel-delete", "POST", undefined, "Die Löschfrist ist abgelaufen oder die Instanz wird nicht gelöscht.");
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "delete") {

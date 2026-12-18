@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 use crate::domain::offering::{Derivation, GeneratedKind, OfferingSpec, render};
 use crate::storage::instances::{Sealed, SecretSealer};
 
+pub use crate::storage::instances::DeleteGrace;
+
 /// `instance_secrets: {active: k2, keys: {k1: path, k2: path}}`. Each file
 /// holds 32 random raw bytes. Rotation: add a key, switch `active`, keep the
 /// old ID readable until its ciphertexts are rewritten.

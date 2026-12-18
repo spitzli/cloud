@@ -11,6 +11,74 @@
     }
   ],
   "paths": {
+    "/v1/operator/offerings": {
+      "get": {
+        "operationId": "listOfferings",
+        "summary": "List offerings and their immutable revisions",
+        "responses": {
+          "200": {
+            "description": "Revisions include the effective deletion grace in seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["offerings"],
+                  "properties": {
+                    "offerings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "revisions"],
+                        "properties": {
+                          "id": { "type": "string" },
+                          "revisions": {
+                            "type": "array",
+                            "items": { "$ref": "#/components/schemas/OfferingRevision" }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      }
+    },
+    "/v1/operator/offerings/{offering}/revisions": {
+      "post": {
+        "operationId": "addOfferingRevision",
+        "summary": "Add a revision as a named staff member",
+        "parameters": [
+          {
+            "name": "offering",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["spec"],
+                "properties": { "spec": { "$ref": "#/components/schemas/OfferingSpec" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Created a draft. Returns the offering ID and revision number." },
+          "400": { "description": "Invalid specification, including a deletion grace outside the configured installation bounds." },
+          "default": { "$ref": "#/components/responses/Failure" }
+        }
+      }
+    },
     "/v1/operator/config": {
       "get": {
         "operationId": "getInstallationConfiguration",
@@ -791,6 +859,44 @@
       }
     },
     "schemas": {
+      "OfferingRevision": {
+        "type": "object",
+        "required": ["revision", "spec", "deleteGraceSeconds"],
+        "properties": {
+          "revision": { "type": "integer" },
+          "spec": { "$ref": "#/components/schemas/OfferingSpec" },
+          "deleteGraceSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2592000,
+            "description": "Revision override or installation default, clamped to current installation limits."
+          }
+        }
+      },
+      "OfferingSpec": {
+        "type": "object",
+        "required": ["schema", "fields", "deploy", "target"],
+        "properties": {
+          "schema": { "type": "integer", "const": 1 },
+          "fields": { "type": "array", "items": { "type": "object" } },
+          "deploy": { "type": "object" },
+          "target": { "type": "object" },
+          "lifecycle": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["delete_grace"],
+            "properties": {
+              "delete_grace": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2592000,
+                "examples": [604800],
+                "description": "Whole seconds before teardown. Installation bounds default to 3600–2592000. Zero requires a minimum of zero. Omit lifecycle to inherit the installation default at deletion time."
+              }
+            }
+          }
+        }
+      },
       "RevisionTag": {
         "type": "string",
         "pattern": "^\"[0-9]+\"$",

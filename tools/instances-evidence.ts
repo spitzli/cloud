@@ -83,6 +83,9 @@ export async function testInstances(ctx: Context) {
     saas: { engine: 'compose', artifact: 'compose.yml', sha256: createHash('sha256').update(bundle).digest('hex'),
       endpoint: runner.url.origin, token_file: 'runner.secret' },
     organization_only: true,
+    instance_delete_grace_seconds: 43200,
+    instance_delete_grace_min_seconds: 7200,
+    instance_delete_grace_max_seconds: 172800,
     organization_onboarding_identity: { audience: portalAudience, client_id: portalClient, userinfo_url: `${issuer.origin}/userinfo` },
     organization_onboarding_token_file: 'onboarding.secret',
     // Home organization accounts, plus accounts of linked or invited provider organizations.
@@ -142,17 +145,25 @@ export async function testInstances(ctx: Context) {
   assert.match(refused([server, '--config', operatorConfig, 'config-serve'], { ...operatorEnv,
     CLOUD_CONFIG_LISTEN: `127.0.0.1:${await port()}`, CLOUD_OPERATOR_REVEAL_DSN: revealDsn }),
     /restricted spitzli_operator_reveal database login/);
+  const invalidConfig = resolve(dir, 'invalid-grace.yml');
+  writeFileSync(invalidConfig, JSON.stringify({ ...settings, instance_delete_grace_max_seconds: 3600 }));
+  assert.match(refused([server, '--config', invalidConfig, 'api'], { ...base, CLOUD_GRPC_DISABLED: '1',
+    CLOUD_HTTP_LISTEN: `127.0.0.1:${await port()}`, CLOUD_REVEAL_DSN: revealDsn }), /instance_delete_grace_max_seconds/);
+  assert.match(refused([server, '--config', invalidConfig, 'config-serve'], { ...operatorEnv,
+    CLOUD_CONFIG_LISTEN: `127.0.0.1:${await port()}`, CLOUD_CONFIG_TOKEN_FILE: resolve(dir, 'service.secret') }),
+  /instance_delete_grace_max_seconds/);
   const staff = issuer.userInfoToken(staffSubject, staffAudience, { azp: staffClient },
     { email_verified: true, [homeClaim]: 'staff' });
   const now = () => Math.floor(Date.now() / 1000);
   const stepUp = (claims: Record<string, unknown> = {}, subject = staffSubject) =>
     issuer.token(subject, staffClient, undefined, 300, { azp: staffClient, auth_time: now() - 30, amr: ['pwd', 'mfa'], ...claims });
-  const operator = (path: string, body?: unknown, token = staff, headers: Record<string, string> = {}) =>
-    fetch(`http://${operatorAddress}/v1/operator${path}`, {
+  const operatorAt = (address: string) => (path: string, body?: unknown, token = staff, headers: Record<string, string> = {}) =>
+    fetch(`http://${address}/v1/operator${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  const operator = operatorAt(operatorAddress);
   const service = (path: string, body?: unknown) => fetch(`http://${serviceAddress}/v1/operator${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: `Bearer ${serviceToken}`, 'content-type': 'application/json' },
@@ -228,6 +239,9 @@ export async function testInstances(ctx: Context) {
   assert.equal(created.status, 201);
   const offering = String(asRecord(await created.json()).id);
   assert.equal((await operator('/offerings', { slug: 'other', name: 'Other', visibility: 'catalog', saasMode: true })).status, 409);
+  for (const delete_grace of [0, 7199, 172801, '24h']) {
+    assert.equal((await operator(`/offerings/${offering}/revisions`, { spec: { ...spec, lifecycle: { delete_grace } } })).status, 400);
+  }
   for (const bad of [{ ...spec, script: 'x' }, { ...spec, deploy: { engine: 'helm', plan: pin } },
     { ...spec, target: { ...spec.target, runner: 'unknown' } },
     { ...spec, derived: [{ target: 'env.X', value: '{field:client_secret}' }] },
@@ -275,6 +289,7 @@ export async function testInstances(ctx: Context) {
   const catalog = (org: string, token: string) => fetch(`${publicOrigin}/v1/account/organizations/${org}/offerings`,
     { tls: { ca }, headers: { authorization: `Bearer ${token}` } });
   const offered = asRecord(await (await catalog(a.org, a.token)).json()).offerings as Record<string, unknown>[];
+  assert.equal(offered[0]?.deleteGraceSeconds, 43200);
   assert.deepEqual(offered.map(item => [item.slug, item.name, item.revision]), [['pachtify', 'Pachtify', 1]]);
   const customerSpec = asRecord(offered[0]?.spec);
   assert.deepEqual(Object.keys(customerSpec).sort(), ['branding', 'fields', 'generated', 'schema', 'tools']);
@@ -316,6 +331,7 @@ export async function testInstances(ctx: Context) {
   assert.equal(receipt.desiredGeneration, 1);
   const instance = asRecord(await (await instancesOf(a.org, a.token, `/${id}`)).json());
   assert.equal(instance.organization, a.org);
+  assert.equal(instance.deleteGraceSeconds, 43200);
   assert.equal(instance.address, 'acme-prod.apps.example.invalid');
   assert.deepEqual(instance.values, { tenant });
   assert.deepEqual(Object.keys(asRecord(instance.spec)).sort(), ['branding', 'fields', 'generated', 'schema', 'tools']);
@@ -548,7 +564,10 @@ export async function testInstances(ctx: Context) {
   // Console and operator panel in Chromium against this Core.
   sql(`UPDATE instances SET state='ready',observed_generation=desired_generation WHERE id=${id}`);
   await instancesBrowserEvidence({ issuer: issuer.origin, core: publicOrigin, ca, operatorOrigin: `http://${operatorAddress}`,
-    staff, staffIdToken: stepUp({ auth_time: now() }), staffClient, org: a.org, customer: a.token, spec, sql });
+    staff, staffIdToken: stepUp({ auth_time: now() }), staffClient, org: a.org, customer: a.token, spec: { ...spec, lifecycle: { delete_grace: 7200 } }, sql });
+  const offerings = asRecord(await (await operator('/offerings')).json()).offerings as Record<string, unknown>[];
+  const revisions = offerings[0]?.revisions as Record<string, unknown>[];
+  assert.deepEqual(revisions.map(item => item.deleteGraceSeconds), [43200, 7200]);
 
   // Database viewer: grants, tickets, sessions and the SaaS ban.
   const memberToken = (name: string) => issuer.accountToken(`instances-member-${name}`, true, {}, `instances-member-${name}@example.invalid`, home);
@@ -579,7 +598,23 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(`SELECT state||':'||slug||':'||project FROM instances WHERE organization=${c.org}`), `provisioning:gamma:${c.project}`);
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${c.org}`), '0');
   assert.equal(sql(`SELECT count(*) FROM instance_jobs j JOIN instances i ON i.id=j.instance WHERE i.organization=${c.org} AND j.kind='apply'`), '1');
-  assert.equal((await post(a.org, a.token, '', { ...input, slug: 'delta', revision: 2 })).status, 201);
+  const delta = await post(a.org, a.token, '', { ...input, slug: 'delta', revision: 2 });
+  assert.equal(delta.status, 201);
+  const deltaId = String(asRecord(await delta.json()).id);
+  assert.equal(asRecord(await (await operator(`/instances/${deltaId}`)).json()).deleteGraceSeconds, 7200);
+  assert.equal((await post(a.org, a.token, `/${deltaId}`, { confirm: 'delta', deleteGraceSeconds: 0 }, 'DELETE')).status, 422);
+  const deleteStart = now();
+  const scheduled = await post(a.org, a.token, `/${deltaId}`, { confirm: 'delta' }, 'DELETE');
+  assert.equal(scheduled.status, 202);
+  const deleteEnd = now();
+  const deltaDetail = asRecord(await (await instancesOf(a.org, a.token, `/${deltaId}`)).json());
+  assert.equal(deltaDetail.deleteGraceSeconds, 7200);
+  assert(Number(deltaDetail.deleteAfter) >= deleteStart + 7200 && Number(deltaDetail.deleteAfter) <= deleteEnd + 7201);
+  assert.equal(sql(`SELECT delete_grace_seconds || ':' || extract(epoch FROM due_at)::bigint || ':' || request_id
+    FROM instance_jobs WHERE instance=${deltaId} AND kind='delete'`), `7200:${Number(deltaDetail.deleteAfter)}:${scheduled.headers.get('x-request-id')}`);
+  assert.equal((await post(a.org, a.token, `/${deltaId}/cancel-delete`, {})).status, 200);
+  assert.equal(asRecord(await (await instancesOf(a.org, a.token, `/${deltaId}`)).json()).deleteAfter, undefined);
+  assert.equal(sql(`SELECT delete_grace_seconds FROM instance_jobs WHERE instance=${deltaId} AND outcome='superseded' AND kind='delete'`), '7200');
   const d = await onboard('instances-owner-d', 'delta');
   assert.match(sql(`SELECT slug FROM instances WHERE organization=${d.org}`), /^i[0-9]+$/);
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${d.org}`), '0');
@@ -595,8 +630,8 @@ export async function testInstances(ctx: Context) {
   const deleting = await post(a.org, a.token, `/${id}`, { confirm: 'acme-prod' }, 'DELETE');
   assert.equal(deleting.status, 202);
   assert.deepEqual(asRecord(await deleting.json()), { id, state: 'deleting', desiredGeneration: 4 });
-  assert.equal(sql(`SELECT delete_after BETWEEN now()+interval '23 hours' AND now()+interval '25 hours' FROM instances WHERE id=${id}`), 't');
-  assert.equal(sql(`SELECT due_at=i.delete_after FROM instance_jobs j JOIN instances i ON i.id=j.instance
+  assert.equal(sql(`SELECT abs(extract(epoch FROM delete_after-now())-43200)<10 FROM instances WHERE id=${id}`), 't');
+  assert.equal(sql(`SELECT j.delete_grace_seconds=43200 AND due_at=i.delete_after FROM instance_jobs j JOIN instances i ON i.id=j.instance
     WHERE j.instance=${id} AND j.kind='delete'`), 't');
   assert.equal(jobs(id), 'apply:1:superseded,apply:2:superseded,apply:3:superseded,delete:4:-');
   assert.equal((await post(a.org, a.token, `/${id}/secrets/breakglass/regenerate`, { expectedGeneration: 4 })).status, 409);
@@ -612,6 +647,44 @@ export async function testInstances(ctx: Context) {
   assert.equal(jobs(id), 'apply:1:superseded,apply:2:superseded,apply:3:superseded,delete:4:superseded,apply:5:-');
   assert.equal((await post(a.org, a.token, `/${id}/cancel-delete`, {})).status, 409, 'nothing to cancel');
   assert.equal((await post(a.org, a.token, `/${id}`, { confirm: 'acme-prod' }, 'DELETE')).status, 202);
+
+  // Create revisions under the former limits, then schedule through the API with tighter limits.
+  const formerConfig = resolve(dir, 'former-limits.yml');
+  writeFileSync(formerConfig, JSON.stringify({ ...asRecord(JSON.parse(readFileSync(operatorConfig, 'utf8'))),
+    instance_delete_grace_min_seconds: 0, instance_delete_grace_max_seconds: 604800 }));
+  const formerAddress = `127.0.0.1:${await port()}`;
+  await launch(logged([server, '--config', formerConfig, 'config-serve']), { ...operatorEnv,
+    CLOUD_CONFIG_LISTEN: formerAddress, CLOUD_OPERATOR_REVEAL_DSN: operatorRevealDsn, SPITZLI_EVIDENCE_LOG: operatorLog });
+  const former = operatorAt(formerAddress);
+  await until('former limits', async () => (await former('/offerings')).ok);
+  for (const [delete_grace, expected] of [[0, 7200], [604800, 172800]] as const) {
+    const added = await former(`/offerings/${offering}/revisions`, { spec: { ...spec, lifecycle: { delete_grace } } });
+    assert.equal(added.status, 201);
+    const revision = Number(asRecord(await added.json()).revision);
+    assert.equal((await former(`/offerings/${offering}/revisions/${revision}/activate`, {})).status, 200);
+    const items = asRecord(await (await catalog(a.org, a.token)).json()).offerings as Record<string, unknown>[];
+    assert.equal(items[0]?.deleteGraceSeconds, expected);
+    const slug = `limits-${expected}`;
+    const result = await post(a.org, a.token, '', { ...input, slug, revision });
+    assert.equal(result.status, 201);
+    const instance = String(asRecord(await result.json()).id);
+    const detail = async () => asRecord(await (await instancesOf(a.org, a.token, `/${instance}`)).json());
+    assert.equal((await detail()).deleteGraceSeconds, expected);
+    assert.equal(asRecord(await (await operator(`/instances/${instance}`)).json()).deleteGraceSeconds, expected);
+    assert.equal((await post(a.org, a.token, `/${instance}`, { confirm: slug }, 'DELETE')).status, 202);
+    const scheduledDetail = await detail();
+    assert.equal(scheduledDetail.deleteGraceSeconds, expected);
+    assert(Math.abs(Number(scheduledDetail.deleteAfter) - now() - expected) < 10);
+    // Simulate a job scheduled under the previous limits, then a pre-migration job.
+    sql(`UPDATE instance_jobs SET delete_grace_seconds=${delete_grace} WHERE instance=${instance} AND kind='delete'`);
+    assert.equal((await detail()).deleteGraceSeconds, delete_grace);
+    assert.equal(asRecord(await (await operator(`/instances/${instance}`)).json()).deleteGraceSeconds, delete_grace);
+    sql(`UPDATE instance_jobs SET delete_grace_seconds=NULL WHERE instance=${instance} AND kind='delete'`);
+    const legacy = await detail();
+    assert.equal(legacy.deleteAfter, scheduledDetail.deleteAfter);
+    assert.equal(legacy.deleteGraceSeconds, undefined);
+    assert.equal(asRecord(await (await operator(`/instances/${instance}`)).json()).deleteGraceSeconds, undefined);
+  }
 
   // Archive stays blocked until every instance is deleted, also through the customer API.
   const rid = (n: number) => n.toString(16).padStart(32, '0');

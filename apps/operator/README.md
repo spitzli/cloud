@@ -429,6 +429,33 @@ secret event trail. A secret whose field policy is `reveal_with_reason` can
 be shown once a reason is entered; the customer sees the reason and the staff
 identity in the instance's secret log.
 
+To set the cancellation window for a revision, include this optional section
+in the schema-1 specification sent as `spec` to
+`POST /v1/operator/offerings/{offering}/revisions`:
+
+```yaml
+lifecycle:
+  delete_grace: 604800
+```
+
+Use whole seconds (604800 is seven days). The operator API returns 400 for
+values outside the inclusive installation limits. Configure both `api` and
+`config-serve` identically in the installation YAML. The required order is
+`0 <= instance_delete_grace_min_seconds` (default 3600) <=
+`instance_delete_grace_seconds` (default 86400) <=
+`instance_delete_grace_max_seconds` (default and hard limit 2592000).
+Before upgrading an installation with a default below one hour, explicitly
+lower the minimum. A minimum of zero permits irreversible immediate deletion.
+
+Each instance keeps its own revision. At deletion time Core clamps its
+duration to the current installation limits, using the current default if
+the revision omits `lifecycle`. Later changes leave scheduled deletions untouched.
+`GET /v1/operator/offerings` returns `deleteGraceSeconds` on each revision.
+Instance reads include the effective seconds and, once scheduled, the
+`deleteAfter` Unix timestamp. The delete job records the applied seconds and
+request ID even after cancellation. Older jobs retain their existing deadline
+and omit `deleteGraceSeconds` when no duration was recorded.
+
 Creating an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
 but gets 403 for these changes and for reveals, so every approval records the

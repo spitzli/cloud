@@ -6,6 +6,21 @@ use crate::workspaces::AccountPage;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+#[derive(Clone, Copy)]
+pub struct DeleteGrace {
+    pub default_seconds: i32,
+    pub min_seconds: i32,
+    pub max_seconds: i32,
+}
+
+impl DeleteGrace {
+    pub fn effective(self, revision: Option<i32>) -> i32 {
+        revision
+            .unwrap_or(self.default_seconds)
+            .clamp(self.min_seconds, self.max_seconds)
+    }
+}
+
 /// AES-256-GCM output of the instance secret keyring.
 pub struct Sealed {
     pub key_id: String,
@@ -37,6 +52,8 @@ pub struct Instance {
     pub address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delete_after: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_grace_seconds: Option<i32>,
     pub created_at: i64,
 }
 
@@ -151,8 +168,15 @@ pub trait InstanceStore: Send + Sync {
         actor: &AccountActor,
         org: i64,
         after: i64,
+        grace: DeleteGrace,
     ) -> Result<AccountPage<Instance>>;
-    async fn instance(&self, actor: &AccountActor, org: i64, id: i64) -> Result<InstanceDetail>;
+    async fn instance(
+        &self,
+        actor: &AccountActor,
+        org: i64,
+        id: i64,
+        grace: DeleteGrace,
+    ) -> Result<InstanceDetail>;
     async fn create_instance(
         &self,
         actor: &AccountActor,
@@ -181,14 +205,14 @@ pub trait InstanceStore: Send + Sync {
         sealer: &dyn SecretSealer,
         request_id: &str,
     ) -> Result<String>;
-    /// The runner starts after `grace_seconds`; until then it can be cancelled.
+    /// Apply current installation limits when scheduling the deletion.
     async fn delete_instance(
         &self,
         actor: &AccountActor,
         org: i64,
         id: i64,
         confirm_slug: &str,
-        grace_seconds: i32,
+        grace: DeleteGrace,
         request_id: &str,
     ) -> Result<InstanceReceipt>;
     async fn cancel_instance_delete(
