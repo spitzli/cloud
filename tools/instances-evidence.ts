@@ -223,6 +223,7 @@ export async function testInstances(ctx: Context) {
     { headers: { authorization: `Bearer ${staff}` } })).json()).active);
   const spec = {
     schema: 1,
+    branding: { display_name: 'Team Portal' },
     fields: [
       { id: 'tenant', label: 'Mandanten-ID', type: 'uuid', edit: ['org_admin', 'operator'], target: 'env.ENTRA_TENANT_ID' },
       { id: 'client_secret', type: 'text', secret: true, edit: ['org_admin', 'operator_with_reason'],
@@ -360,6 +361,8 @@ export async function testInstances(ctx: Context) {
   // Cross-organization reads and writes are invisible, also to a member of both organizations on the wrong path.
   const list = asRecord(await (await instancesOf(a.org, a.token)).json());
   assert.deepEqual((list.items as unknown[]).map(item => asRecord(item).id), [id]);
+  assert.equal(asRecord((list.items as unknown[])[0]).offeringName, 'Team Portal');
+  assert.equal(instance.offeringName, 'Team Portal');
   assert.equal((await instancesOf(a.org, b.token)).status, 404);
   assert.deepEqual(asRecord(await (await instancesOf(b.org, b.token)).json()).items, []);
   sql(`INSERT INTO organization_memberships(organization,principal,role) VALUES (${b.org},${a.principal},'member')`);

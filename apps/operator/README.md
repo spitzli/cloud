@@ -637,3 +637,8 @@ as fallback text. Labels are public to customers who can read the offering.
 
 Apply migration 0071 and upgrade processes that deserialize offering specs
 before publishing labeled revisions. Older readers reject unknown keys.
+
+Apply migration 0072 after 0071 for instance display names. The operator
+list resolves the name from the instance revision in the authorized catalog.
+The customer API returns it with the list and detail data. Both retain slugs
+as identifiers.

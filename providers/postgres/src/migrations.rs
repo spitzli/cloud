@@ -360,6 +360,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "offering_field_labels",
         sql: include_str!("../migrations/0071_offering_field_labels.sql"),
     },
+    Migration {
+        version: 72,
+        name: "instance_offering_name",
+        sql: include_str!("../migrations/0072_instance_offering_name.sql"),
+    },
 ];
 
 impl Migration {

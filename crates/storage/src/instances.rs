@@ -42,6 +42,7 @@ pub struct Instance {
     pub organization: String,
     pub project: String,
     pub offering: String,
+    pub offering_name: String,
     pub revision: i32,
     pub slug: String,
     pub state: String,

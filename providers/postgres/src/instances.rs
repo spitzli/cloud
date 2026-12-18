@@ -31,6 +31,7 @@ fn instance(row: &Row, org: i64, grace: DeleteGrace) -> Result<Instance> {
         organization: org.to_string(),
         project: get(1)?.to_string(),
         offering: row.try_get(2).map_err(sql_error)?,
+        offering_name: row.try_get("offering_name").map_err(sql_error)?,
         revision: row.try_get(3).map_err(sql_error)?,
         slug: row.try_get(4).map_err(sql_error)?,
         state: row.try_get(5).map_err(sql_error)?,
@@ -235,7 +236,7 @@ impl PostgresStore {
     ) -> Result<InstanceDetail> {
         let row = tx
             .query_opt(
-                &format!("SELECT {COLUMNS},spec,entries,secrets,delete_grace_seconds FROM public.read_instance($1)"),
+                &format!("SELECT {COLUMNS},spec,entries,secrets,delete_grace_seconds,offering_name FROM public.read_instance($1)"),
                 &[&id],
             )
             .await
@@ -300,7 +301,7 @@ impl InstanceStore for PostgresStore {
         let rows = tx
             .query(
                 &format!(
-                    "SELECT {COLUMNS},delete_grace_seconds FROM public.list_instances($1,$2,$3)"
+                    "SELECT {COLUMNS},delete_grace_seconds,offering_name FROM public.list_instances($1,$2,$3)"
                 ),
                 &[&org, &visible, &after],
             )
@@ -575,7 +576,7 @@ impl InstanceStore for PostgresStore {
         }
         let row = tx
             .query_one(
-                "SELECT state,desired_generation,delete_grace_seconds FROM public.read_instance($1)",
+                "SELECT state,desired_generation,delete_grace_seconds,offering_name FROM public.read_instance($1)",
                 &[&id],
             )
             .await
