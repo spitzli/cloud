@@ -17,7 +17,7 @@ use crate::{
     identity::IdentityBinding,
     instances::{DeleteGrace, Keyring},
     storage::instances::{
-        Activation, NewOffering, OperatorReveal, OperatorSecretReveal, OperatorViewer,
+        Activation, NewOffering, OperatorReveal, OperatorSecretReveal, OperatorViewer, ResumeDelete,
     },
     transport::viewer,
 };
@@ -38,6 +38,7 @@ pub(super) fn router() -> Router<Admin> {
         )
         .route("/v1/operator/instances", get(instances))
         .route("/v1/operator/instances/{instance}", get(instance))
+        .route("/v1/operator/instances/{instance}/resume", post(resume))
         .route(
             "/v1/operator/instances/{instance}/secrets/{field}/reveal",
             post(reveal),
@@ -223,6 +224,47 @@ async fn instance(
             ([("cache-control", "no-store")], Json(detail)).into_response()
         }
         Ok(None) => reply(StatusCode::NOT_FOUND, "unknown instance"),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn resume(
+    State(admin): State<Admin>,
+    headers: HeaderMap,
+    Path(instance): Path<String>,
+) -> Response {
+    let staff = match named_staff(&admin, &headers).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    let Some(instance) = wire::id::parse(&instance) else {
+        return reply(StatusCode::NOT_FOUND, "unknown instance");
+    };
+    let Ok(request_id) = super::accounts::request_id() else {
+        return unavailable();
+    };
+    match admin
+        .settings
+        .resume_instance_delete(instance, staff, &request_id)
+        .await
+    {
+        Ok(ResumeDelete::Resumed) => {
+            tracing::info!(instance, request_id, "operator resumed instance deletion");
+            written(
+                StatusCode::ACCEPTED,
+                request_id,
+                json!({ "id": instance.to_string() }),
+            )
+        }
+        Ok(ResumeDelete::NotPaused) => reply(StatusCode::CONFLICT, "no paused deletion to resume"),
+        Ok(ResumeDelete::Missing) => reply(StatusCode::NOT_FOUND, "unknown instance"),
+        Ok(ResumeDelete::PermissionDenied) => {
+            tracing::warn!(instance, request_id, "instance resume permission denied");
+            reply(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "resume unavailable: check config-service EXECUTE grant on operator_resume_instance_delete",
+            )
+        }
         Err(_) => unavailable(),
     }
 }

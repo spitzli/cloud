@@ -350,6 +350,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "instance_delete_grace",
         sql: include_str!("../migrations/0069_instance_delete_grace.sql"),
     },
+    Migration {
+        version: 70,
+        name: "instance_slug_prefixes_and_resume",
+        sql: include_str!("../migrations/0070_instance_slug_prefixes_and_resume.sql"),
+    },
 ];
 
 impl Migration {
