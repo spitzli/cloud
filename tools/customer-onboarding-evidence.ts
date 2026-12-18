@@ -453,8 +453,14 @@ export async function testCustomerOnboarding(ctx: Context) {
   const started = await page('/account/customer-setup/start', 'POST');
   assert.equal(started.status, 303);
   assert.equal(started.headers.get('location'), `/account/organizations/${org}/instances`);
+  const setupOffering = sql(`SELECT offering FROM instances WHERE organization=${org}`);
+  const switchMode = (saasMode: boolean) => operator(`/offerings/${setupOffering}`, 'PATCH', {
+    expectedVersion: Number(sql(`SELECT version FROM offerings WHERE id=${setupOffering}`)), saasMode,
+  });
+  assert.equal((await switchMode(false)).status, 200);
   const replayed = await api('/v1/account/customer-setup/start', customer, 'POST');
   assert.equal(replayed.status, 200);
+  assert.equal((await switchMode(true)).status, 200);
   assert.deepEqual(asRecord(await replayed.json()), { name: 'Kappa GmbH', slug: 'kappa', state: 'started', role: 'owner',
     organization: org, project: sql(`SELECT project FROM organization_onboardings WHERE organization=${org}`), provisioning: 'provisioning' });
   assert.equal(sql(`SELECT string_agg(slug||':'||state||':'||address,',') FROM instances WHERE organization=${org}`),

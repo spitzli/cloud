@@ -118,6 +118,7 @@ export async function testInstances(ctx: Context) {
     GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
       save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations(),
       operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
+      operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text,boolean),
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
       operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text,boolean),
@@ -164,8 +165,8 @@ export async function testInstances(ctx: Context) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   const operator = operatorAt(operatorAddress);
-  const service = (path: string, body?: unknown) => fetch(`http://${serviceAddress}/v1/operator${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+  const service = (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => fetch(`http://${serviceAddress}/v1/operator${path}`, {
+    method,
     headers: { authorization: `Bearer ${serviceToken}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -289,6 +290,22 @@ export async function testInstances(ctx: Context) {
     FROM offering_events WHERE offering=${offering}`), `1 activate ${issuer.origin} ${staffSubject} ${activated.headers.get('x-request-id')}`);
   assert(sqlFails(`UPDATE offering_revisions SET spec=spec||'{"x":1}' WHERE offering=${offering}`).exitCode !== 0);
   assert.equal((await service('/offerings')).status, 200, 'the service token still reads');
+
+  const editPath = `/offerings/${offering}`;
+  assert.equal((await service(editPath, { expectedVersion: 2, saasMode: false }, 'PATCH')).status, 403);
+  const editMode = (expectedVersion: number, saasMode: boolean) =>
+    fetch(`http://${operatorAddress}/v1/operator${editPath}`, {
+      method: 'PATCH', headers: { authorization: `Bearer ${staff}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedVersion, saasMode }),
+    });
+  const edits = await Promise.all([editMode(2, false), editMode(2, false)]);
+  assert.deepEqual(edits.map(r => r.status).sort(), [200, 409]);
+  assert.equal(asRecord(await edits.find(r => r.status === 409)!.json()).code, 'offeringVersion');
+  const enabled = await editMode(3, true);
+  assert.equal(enabled.status, 200);
+  assert.equal(asRecord(await enabled.json()).version, 4);
+  assert.equal(sql(`SELECT request_id FROM offering_events WHERE offering=${offering} AND changes->'saasMode'->>'new'='true'`),
+    enabled.headers.get('x-request-id'));
 
   // Customer catalog: fields, generated IDs with the customer reveal policy, tools and branding only.
   const catalog = (org: string, token: string) => fetch(`${publicOrigin}/v1/account/organizations/${org}/offerings`,
@@ -763,6 +780,20 @@ export async function testInstances(ctx: Context) {
   const e = await onboarding;
   assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${e.org}`), '0');
+
+  // The inverse transition holds the same fence. The waiting onboarding
+  // gets just the legacy job, and the previous instance survives unchanged.
+  const disable = holding([`SELECT set_config('cloud.config_staff_issuer','${issuer.origin}',true),
+      set_config('cloud.config_staff_subject','${staffSubject}',true)`,
+    `SELECT operator_edit_offering(id,version,NULL,NULL,false,true,md5('disable')) FROM offerings WHERE id=${offering}`]);
+  await disable.held;
+  const waiting = onboard('instances-owner-f', 'zeta');
+  await waitingOnLock('sandbox_api', 'onboarding waits for SaaS disable');
+  assert.equal(await disable.exited, 0);
+  const f = await waiting;
+  assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${f.org}`), '1');
+  assert.equal(sql(`SELECT count(*) FROM instances WHERE organization=${f.org}`), '0');
+  assert.equal(sql(`SELECT state||':'||slug FROM instances WHERE organization=${e.org}`), 'provisioning:epsilon');
 
   // No plaintext secret in API or Operator API output.
   const output = readFileSync(apiLog, 'utf8') + readFileSync(operatorLog, 'utf8');

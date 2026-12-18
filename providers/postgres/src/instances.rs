@@ -1279,6 +1279,54 @@ impl OfferingStore for InstallationConfig {
         Ok(id)
     }
 
+    async fn edit_offering(
+        &self,
+        offering: i64,
+        edit: &OfferingEdit<'_>,
+        staff: IdentityBinding<'_>,
+        keyring: bool,
+        request_id: &str,
+    ) -> anyhow::Result<EditOutcome> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let status: i32 = tx
+            .query_one(
+                "SELECT public.operator_edit_offering($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &offering,
+                    &edit.expected_version,
+                    &edit.name,
+                    &edit.visibility,
+                    &edit.saas_mode,
+                    &keyring,
+                    &request_id,
+                ],
+            )
+            .await?
+            .try_get(0)?;
+        let outcome = match status {
+            1.. => EditOutcome::Updated(status),
+            0 => EditOutcome::Unknown,
+            -1 => EditOutcome::PlanMismatch,
+            -2 => EditOutcome::KeyringMissing,
+            -3 => EditOutcome::SaasViewer,
+            -4 => EditOutcome::Stale,
+            -5 => EditOutcome::SaasTaken,
+            -6 => EditOutcome::PlanMissing,
+            _ => anyhow::bail!("unexpected offering edit status {status}"),
+        };
+        tx.commit().await?;
+        tracing::info!(
+            offering,
+            expected_version = edit.expected_version,
+            ?outcome,
+            request_id,
+            "offering edit"
+        );
+        Ok(outcome)
+    }
+
     async fn add_offering_revision(
         &self,
         offering: i64,

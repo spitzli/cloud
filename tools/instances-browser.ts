@@ -125,6 +125,11 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await heading(staff, 'Installation einrichten');
     await staff.getByRole('link', { name: 'Angebote' }).click();
     await heading(staff, 'Angebote');
+    await staff.getByRole('button', { name: 'Angebot bearbeiten' }).click();
+    const drawer = staff.getByRole('dialog', { name: 'Angebot bearbeiten' });
+    assert.equal(await drawer.getAttribute('data-mode'), 'drawer');
+    assert.equal(await drawer.getByLabel('SaaS-Modus', { exact: false }).isChecked(), true);
+    await drawer.getByRole('button', { name: 'Abbrechen' }).click();
     await staff.getByRole('button', { name: 'Revision hinzufügen', exact: true }).click();
     const editor = staff.getByRole('textbox', { name: 'Spezifikation (YAML oder JSON)' });
     await editor.click();

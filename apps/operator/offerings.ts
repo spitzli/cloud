@@ -9,7 +9,7 @@ type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
 export type StepUpState = { idToken?: string; issued: number; problem?: "missing" | "oversized" };
 type Revision = { revision: number; deleteGraceSeconds: number; plan: string; approved: boolean; spec: Spec };
-type Offering = { id: string; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
+type Offering = { id: string; version: number; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
   revision: number; slug: string; state: string; desiredGeneration: number; observedGeneration: number; progress?: string | null;
@@ -86,7 +86,33 @@ function csrfField(session: Session): string {
   return `<input type="hidden" name="csrf" value="${e(session.csrf)}">`;
 }
 
-function offeringsView(offerings: Offering[], session: Session, draft?: { offering: string; spec: string; error: string }): Response {
+type EditDraft = Pick<Offering, "id" | "version" | "name" | "visibility" | "saasMode"> & { code: string };
+const editErrors: Record<string, string> = {
+  offeringVersion: "Das Angebot wurde inzwischen geändert. Prüfe die aktuellen Werte und speichere erneut.",
+  saasOfferingExists: "Ein anderes Angebot verwendet bereits den SaaS-Modus. Deaktiviere ihn dort zuerst.",
+  saasPlan: "Aktiviere zuerst einen SaaS-Plan.",
+  saasPlanMismatch: "Aktiviere zuerst eine Revision, die den aktiven SaaS-Plan verwendet.",
+  instanceSecrets: "Im Konfigurationsdienst fehlt der Schlüsselbund für Instanzgeheimnisse (instance_secrets).",
+  saasViewer: "Die aktive Revision enthält den Datenbank-Viewer. Aktiviere zuerst eine Revision ohne Viewer.",
+};
+
+function editDrawer(offering: Offering, session: Session, draft?: EditDraft): string {
+  const values = draft && draft.version === offering.version ? draft : offering;
+  const code = draft && draft.version !== offering.version ? "offeringVersion" : draft?.code;
+  return `<details${draft ? " open" : ""}><summary>Angebot bearbeiten</summary>
+    <form method="post" action="/offerings/${e(offering.id)}/edit">${csrfField(session)}
+      <input type="hidden" name="expectedVersion" value="${e(offering.version)}">
+      ${code ? `<p role="alert">${e(editErrors[code] ?? "Das Angebot konnte nicht gespeichert werden.")}</p>` : ""}
+      <p class="notice">Kurzname: <code>${e(offering.slug)}</code> · Bestehende Instanzen bleiben unverändert.</p>
+      <label>Name<input name="name" required maxlength="100" value="${e(values.name)}"></label>
+      <label>Sichtbarkeit<select name="visibility">${Object.entries(visibilities).map(([value, text]) =>
+        `<option value="${value}"${values.visibility === value ? " selected" : ""}>${e(text)}</option>`).join("")}</select></label>
+      <label class="check"><input type="checkbox" name="saasMode" value="true"${values.saasMode ? " checked" : ""}> SaaS-Modus für neue Organisationen</label>
+      <button type="submit">Änderungen speichern</button>
+    </form></details>`;
+}
+
+function offeringsView(offerings: Offering[], session: Session, draft?: { offering: string; spec: string; error: string }, edit?: EditDraft): Response {
   const cards = offerings.map(offering => {
     const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
       revision.revision === offering.activeRevision ? '<span class="sz-badge" data-status="live" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
@@ -98,6 +124,7 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
     const failed = draft?.offering === offering.id ? draft : undefined;
     return `<section>${helpHeading(offering.name, "Hier verwaltest du die Versionen des Angebots. Die aktive Revision gilt für neue Instanzen, bestehende behalten ihre bisherige Revision.")}<dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
+      ${editDrawer(offering, session, edit?.id === offering.id ? edit : undefined)}
       ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
       <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">Instanzen dieses Angebots</a></p>
       <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
@@ -271,6 +298,20 @@ export async function offeringsPanel(
     return done(await core("/offerings", { name, slug, visibility, saasMode: form.get("saasMode") === "true" }), "/offerings");
   }
   const offering = parts[1] ?? "";
+  if (parts.length === 3 && parts[0] === "offerings" && ID.test(offering) && parts[2] === "edit") {
+    const name = form.get("name"), visibility = form.get("visibility");
+    const expectedVersion = Number(form.get("expectedVersion"));
+    const saasMode = form.get("saasMode") === "true";
+    if (typeof name !== "string" || typeof visibility !== "string" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return result(400, back);
+    const response = await core(`/offerings/${offering}`, { expectedVersion, name, visibility, saasMode }, {}, "PATCH");
+    if (response.status !== 409) return done(response, back);
+    const { code } = await response.json() as { code: string };
+    const offerings = await list();
+    if (offerings instanceof Response) return offerings;
+    const view = offeringsView(offerings, session, undefined,
+      { id: offering, version: expectedVersion, name, visibility, saasMode, code });
+    return new Response(view.body, { status: 409, headers: view.headers });
+  }
   if (parts[0] === "offerings" && ID.test(offering) && parts[2] === "revisions") {
     if (parts.length === 3) {
       const file = form.get("file");

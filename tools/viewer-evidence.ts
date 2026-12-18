@@ -73,9 +73,9 @@ export async function viewerEvidence(ctx: ViewerContext) {
   const selfhosted = String(asRecord(await created.json()).id);
   assert.equal((await operator(`/offerings/${selfhosted}/revisions`, 'POST', { spec: viewerSpec })).status, 201);
   assert.equal((await operator(`/offerings/${selfhosted}/revisions/1/activate`, 'POST', {})).status, 200);
-  // The mode of an offering never changes, in either direction.
-  assert.match(sqlError(`UPDATE offerings SET saas_mode=true WHERE id=${selfhosted}`), /SaaS mode of an offering cannot change/);
-  assert.match(sqlError(`UPDATE offerings SET saas_mode=false WHERE id=${ctx.saasOffering}`), /SaaS mode of an offering cannot change/);
+  const switchMode = await operator(`/offerings/${selfhosted}`, 'PATCH', { expectedVersion: 2, saasMode: true });
+  assert.equal(switchMode.status, 409);
+  assert.equal(asRecord(await switchMode.json()).code, 'saasViewer');
   // A SaaS-mode revision with the viewer from before the ban is never activated.
   sql(`SET session_replication_role=replica;
     INSERT INTO offering_revisions(offering,revision,schema_version,spec,plan,request_id)

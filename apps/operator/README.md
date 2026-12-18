@@ -501,7 +501,25 @@ Instance reads include the effective seconds and, once scheduled, the
 request ID even after cancellation. Older jobs retain their existing deadline
 and omit `deleteGraceSeconds` when no duration was recorded.
 
-Creating an offering, adding a revision and activating one need a named staff
+Use **Angebot bearbeiten** in the list to change the name, visibility or
+SaaS mode. Send `PATCH /v1/operator/offerings/{offering}` with the listing's
+`version` as `expectedVersion` and at least one of `name`, `visibility` and
+`saasMode`. The slug stays fixed. Each edit and activation advances the version.
+An edit records old and new values for changed fields in `offering_events.changes`
+alongside the staff issuer, subject and request ID. Existing instances keep
+their revisions and values. A repeated customer setup still recognizes its
+previous offering after SaaS mode is switched off.
+
+| HTTP 409 code | Resolution |
+| --- | --- |
+| `offeringVersion` | Reload and review concurrent changes. |
+| `saasOfferingExists` | Disable SaaS mode on the other offering first. |
+| `saasPlan` | Activate a managed SaaS plan. |
+| `saasPlanMismatch` | Activate a revision pinned to that plan. |
+| `instanceSecrets` | Configure `instance_secrets` in config-serve. |
+| `saasViewer` | Activate a revision without the database viewer. |
+
+Creating or editing an offering, adding a revision and activating one need a named staff
 identity. The shared service credential (`CLOUD_CONFIG_TOKEN_FILE`) can read
 but gets 403 for these changes and for reveals, so every approval records the
 staff issuer and subject; every activation also writes an `offering_events`
@@ -606,6 +624,18 @@ to the job, attempt, staff issuer and subject.
 Both direct instance creation and new SaaS instance onboarding return 400
 with field `reservedSlugPrefix` for a matching slug.
 
+### Deployment checklist for migration 0073
+
+Apply migration 0073 and grant the config-service role access before enabling
+editing in the panel. A missing grant returns 503 to named staff.
+
+```sql
+GRANT EXECUTE ON FUNCTION public.operator_edit_offering(bigint,integer,text,text,boolean,boolean,text)
+  TO your_config_service_role;
+```
+
+The internal revision check needs no runtime grant.
+
 ### Database grants
 
 Grant the config database role the operator catalog and views:
@@ -613,6 +643,7 @@ Grant the config database role the operator catalog and views:
 ```sql
 GRANT EXECUTE ON FUNCTION
   operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
+  operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
   operator_add_offering_revision(bigint,jsonb,text),
   operator_activate_offering_revision(bigint,integer,text,boolean),
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),

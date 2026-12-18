@@ -214,3 +214,46 @@ test("revision drawers keep a native spec field and load one local editor at eit
     if (basePath) expect((await app(request("/editor.js"))).status).toBe(404);
   }
 });
+
+test("offering drawer posts a versioned edit and reopens with Core conflicts under /operator", async () => {
+  const item = { id: "123", slug: "portal", name: "Team & Co", version: 3, visibility: "catalog", saasMode: false, revisions: [] };
+  let conflict = "";
+  const app = createOperator(mounted, async (url, init) => {
+    if (url === config.coreOrigin + "/v1/operator/offerings") return Response.json({ offerings: [item] });
+    expect(url).toBe(config.coreOrigin + "/v1/operator/offerings/123");
+    expect(init?.method).toBe("PATCH");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer staff");
+    expect(JSON.parse(String(init?.body))).toEqual({ expectedVersion: 3, name: "Neu", visibility: "operator_invite", saasMode: true });
+    return conflict ? Response.json({ code: conflict }, { status: 409 }) : Response.json({ id: item.id, version: 4 });
+  });
+  const cookie = pair(sealCookie(config, "__Secure-spitzli-operator-session", { accessToken: "staff", csrf: "test" }, now() + 60, "/operator"));
+  const html = await (await app(request("/operator/offerings", cookie))).text();
+  expect(html).toContain("<details><summary>Angebot bearbeiten</summary>");
+  expect(html).toContain('action="/operator/offerings/123/edit"');
+  expect(html).toContain('name="expectedVersion" value="3"');
+  expect(html).toContain('value="Team &amp; Co"');
+  expect(html).toContain('value="catalog" selected');
+  const save = () => app(new Request(origin + "/operator/offerings/123/edit", {
+    method: "POST", headers: { cookie, origin },
+    body: new URLSearchParams({ csrf: "test", expectedVersion: "3", name: "Neu", visibility: "operator_invite", saasMode: "true" }),
+  }));
+  const saved = await save();
+  expect(saved.status).toBe(303);
+  expect(saved.headers.get("location")).toBe("/operator/offerings");
+  for (const [code, reason] of Object.entries({
+    saasOfferingExists: "Ein anderes Angebot", saasPlan: "Aktiviere zuerst einen SaaS-Plan",
+    saasPlanMismatch: "den aktiven SaaS-Plan", instanceSecrets: "Schlüsselbund", saasViewer: "Datenbank-Viewer",
+    offeringVersion: "inzwischen geändert",
+  })) {
+    conflict = code;
+    if (code === "offeringVersion") item.version++;
+    const response = await save();
+    expect(response.status).toBe(409);
+    const body = await response.text();
+    expect(body).toContain("<details open><summary>Angebot bearbeiten</summary>");
+    expect(body).toContain('role="alert"');
+    expect(body).toContain(reason);
+    expect(body).toContain(`name="expectedVersion" value="${item.version}"`);
+    expect(body).toContain(item.version === 3 ? 'value="Neu"' : 'value="Team &amp; Co"');
+  }
+});

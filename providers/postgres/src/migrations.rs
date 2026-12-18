@@ -365,6 +365,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "instance_offering_name",
         sql: include_str!("../migrations/0072_instance_offering_name.sql"),
     },
+    Migration {
+        version: 73,
+        name: "edit_offering",
+        sql: include_str!("../migrations/0073_edit_offering.sql"),
+    },
 ];
 
 impl Migration {
@@ -580,6 +585,90 @@ mod tests {
             db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
             before
         );
+        check_offering_edits(&pool).await?;
+        assert_eq!(
+            db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
+            before
+        );
+        Ok(())
+    }
+
+    // Exercise 0073 on the populated upgrade fixture, including an existing
+    // instance whose revision, values and lifecycle must remain unchanged.
+    async fn check_offering_edits(pool: &Pool) -> anyhow::Result<()> {
+        let db = pool.get().await?;
+        db.batch_execute(
+            r#"SET cloud.config_staff_issuer='https://staff.example';
+               SET cloud.config_staff_subject='alice';
+               INSERT INTO saas_plan_versions (pin,specification,artifact)
+                   SELECT repeat('b',64),specification,artifact FROM saas_plan_versions;
+               INSERT INTO offerings (id,slug,name,visibility,request_id)
+                   VALUES (15,'other','Other','catalog',md5('other'));
+               INSERT INTO offering_revisions (offering,revision,schema_version,spec,plan,request_id)
+                   SELECT 13,2,1,spec||'{"tools":[{"id":"database-viewer"}]}'::jsonb,plan,md5('viewer')
+                   FROM offering_revisions WHERE offering=13 AND revision=1;
+               SELECT operator_activate_offering_revision(13,1,md5('activate'),true);"#,
+        ).await?;
+        let enable =
+            "SELECT operator_edit_offering(13,$1,'New','operator_invite',true,$2,md5('edit'))";
+        let attempt = async |version: i32, keyring: bool| -> anyhow::Result<i32> {
+            Ok(db
+                .query_one(enable, &[&version, &keyring])
+                .await?
+                .try_get(0)?)
+        };
+        assert_eq!(attempt(1, true).await?, -4); // activation invalidated the form
+        assert_eq!(attempt(2, false).await?, -2);
+        assert_eq!(attempt(2, true).await?, -6);
+        db.batch_execute("UPDATE saas_control SET managed=true,active=repeat('b',64)")
+            .await?;
+        assert_eq!(attempt(2, true).await?, -1);
+        db.batch_execute(
+            "UPDATE saas_control SET active=repeat('a',64);
+            SELECT operator_activate_offering_revision(13,2,md5('viewer'),true)",
+        )
+        .await?;
+        assert_eq!(attempt(3, true).await?, -3);
+        db.batch_execute(
+            "SELECT operator_activate_offering_revision(13,1,md5('restore'),true);
+            UPDATE offerings SET saas_mode=true WHERE id=15",
+        )
+        .await?;
+        assert_eq!(attempt(4, true).await?, -5);
+        db.batch_execute("UPDATE offerings SET saas_mode=false WHERE id=15")
+            .await?;
+        assert_eq!(attempt(4, true).await?, 5);
+        assert_eq!(attempt(4, true).await?, -4);
+        let audit: serde_json::Value = db.query_one(
+            "SELECT changes FROM offering_events WHERE action='edit' AND offering=13 AND revision=1
+             AND staff_issuer='https://staff.example' AND staff_subject='alice' AND request_id=md5('edit')",
+            &[]).await?.try_get(0)?;
+        assert_eq!(
+            audit,
+            serde_json::json!({
+                "name":{"old":"Portal","new":"New"},
+                "visibility":{"old":"catalog","new":"operator_invite"},
+                "saasMode":{"old":false,"new":true}
+            })
+        );
+        let disabled: i32 = db
+            .query_one(
+                "SELECT operator_edit_offering(13,5,NULL,NULL,false,false,md5('disable'))",
+                &[],
+            )
+            .await?
+            .try_get(0)?;
+        assert_eq!(disabled, 6);
+        let row = db
+            .query_one(
+                "SELECT name,visibility,slug,saas_mode FROM offerings WHERE id=13",
+                &[],
+            )
+            .await?;
+        assert_eq!(row.get::<_, String>(0), "New");
+        assert_eq!(row.get::<_, String>(1), "operator_invite");
+        assert_eq!(row.get::<_, String>(2), "portal");
+        assert!(!row.get::<_, bool>(3));
         Ok(())
     }
 
