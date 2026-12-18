@@ -1,5 +1,6 @@
 // Offerings and instances in the operator panel. Core authorizes the staff
 // identity on every call; reveals need a reason the customer can read.
+import { randomBytes } from "node:crypto";
 import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
 import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, help, helpHeading, helpLabel, instanceStates, page, stateBadge, transitional } from "../console/view.js";
@@ -102,18 +103,20 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
       <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
         ${failed ? `<p role="alert"><strong>Core hat die Spezifikation abgelehnt:</strong> <code>${e(failed.error)}</code></p>` : ""}
         ${helpLabel("spec-" + offering.id, "Spezifikation (YAML oder JSON)", "Beschreibe die neue Revision mit ihrem Plan, den Eingabefeldern und optionalen Regeln wie der Löschfrist.")}<textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
-        ${helpLabel("file-" + offering.id, "Oder Datei hochladen", "Eine nicht leere YAML- oder JSON-Datei hat Vorrang vor dem eingefügten Text.")}<input id="file-${e(offering.id)}" type="file" name="file" accept=".yml,.yaml,.json,application/json,application/yaml">
+        ${helpLabel("file-" + offering.id, "Oder Datei hochladen", "Eine nicht leere YAML- oder JSON-Datei hat Vorrang vor dem eingefügten Text.")}<input id="file-${e(offering.id)}" type="file" name="file" accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml">
         <p class="notice">Mit <code>lifecycle: { delete_grace: 86400 }</code> legst du die Löschfrist in Sekunden fest. Ohne Angabe gilt der Standard der Installation.</p>
         <p class="notice">Neue Revisionen sind erst nach der Freigabe für neue Instanzen sichtbar. Bestehende Instanzen behalten ihre Revision.</p>
         <button type="submit">Revision prüfen und speichern</button></form></details></section>`;
   }).join("");
+  const styleNonce = cards ? randomBytes(16).toString("base64") : undefined;
+  const editor = styleNonce ? `<script src="/editor.js" nonce="${styleNonce}" defer></script>` : "";
   return page("Angebote", `<div class="wide-page">${cards || empty("Es gibt noch keine Angebote.")}
     <details data-primary><summary>Angebot erstellen</summary><form method="post" action="/offerings">${csrfField(session)}
       ${helpLabel("offering-name", "Name", "Gib dem Angebot einen verständlichen Namen. Die Instanz kann je nach Revision einen eigenen Anzeigenamen haben.")}<input id="offering-name" name="name" required maxlength="100">
       ${helpLabel("offering-slug", "Kurzname", "Der Kurzname kennzeichnet das Angebot zum Beispiel im Instanzfilter. Verwende Kleinbuchstaben, Ziffern und Bindestriche.")}<input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
       ${helpLabel("offering-visibility", "Sichtbarkeit", "Lege fest, ob Kunden selbst Instanzen aus dem Katalog erstellen können oder eine Einladung brauchen.")}<select id="offering-visibility" name="visibility">${Object.entries(visibilities).map(([value, text]) => `<option value="${value}">${e(text)}</option>`).join("")}</select>
       <div class="help-label"><label class="check"><input type="checkbox" name="saasMode" value="true"> SaaS-Modus: jede neue Organisation erhält eine Instanz (höchstens ein Angebot)</label>${help("SaaS-Modus", "Dieses Angebot liefert die Instanz für neue Organisationen. Eingeladene Kunden starten die Einrichtung nach der Anmeldung selbst.")}</div>
-      <button type="submit">Angebot erstellen</button></form></details></div>`, 200, { primary: true });
+      <button type="submit">Angebot erstellen</button></form></details></div>${editor}`, 200, { primary: true, styleNonce });
 }
 
 const unboundBadge = ' <span class="sz-badge" data-status="failed" data-state="paused">Zuordnung unterbrochen</span>';

@@ -3,6 +3,7 @@ import {
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
 } from "../console/auth.js";
 import { copyScript, escaping as e, help, helpHeading, helpLabel, page, withShell } from "../console/view.js";
+import { editorBundle } from "./editor-bundle.js" with { type: "macro" };
 import { isOfferingsPath, offeringsPanel, type StepUpState } from "./offerings.js";
 import { customersPanel } from "./customers.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
@@ -364,6 +365,9 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
             : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`, config.branding, basePath);
         }
+        if (path === "/editor.js") return new Response(editorBundle(), { headers: {
+          "Content-Type": "text/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600",
+        } });
         if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/") {
           return session ? redirect("/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} Betrieb`,

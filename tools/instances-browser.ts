@@ -126,12 +126,15 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByRole('link', { name: 'Angebote' }).click();
     await heading(staff, 'Angebote');
     await staff.getByRole('button', { name: 'Revision hinzufügen', exact: true }).click();
-    await staff.getByLabel('Spezifikation (YAML oder JSON)').fill('schema: 1\nfields: []\n');
+    const editor = staff.getByRole('textbox', { name: 'Spezifikation (YAML oder JSON)' });
+    await editor.click();
+    await staff.keyboard.insertText('schema: 1\nfields: []\n');
     await staff.getByRole('button', { name: 'Revision prüfen und speichern' }).click();
     await staff.getByText('Core hat die Spezifikation abgelehnt').waitFor();
-    assert.equal(await staff.getByLabel('Spezifikation (YAML oder JSON)').inputValue(), 'schema: 1\nfields: []\n');
+    assert.equal(await staff.locator('dialog[open] textarea[name="spec"]').inputValue(), 'schema: 1\nfields: []\n');
     await shot(staff, 'operator-revision-rejected');
-    await staff.getByLabel('Spezifikation (YAML oder JSON)').fill(Bun.YAML.stringify(ctx.spec, null, 2));
+    await editor.press('ControlOrMeta+a');
+    await staff.keyboard.insertText(Bun.YAML.stringify(ctx.spec, null, 2));
     await staff.getByRole('button', { name: 'Revision prüfen und speichern' }).click();
     await staff.getByRole('row', { name: /^2 .*Entwurf/ }).getByRole('button', { name: 'Freigeben und aktivieren' }).click();
     assert.equal(await staff.getByRole('dialog').getAttribute('data-mode'), 'confirm');

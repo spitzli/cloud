@@ -186,3 +186,31 @@ test("mounted identity fields explain known policies and escape provider labels"
   expect(html).toContain("Hilfe zu „Eigene &lt;Dauer&gt;“");
   expect(html).toContain("3600s für eine Stunde");
 });
+
+test("revision drawers keep a native spec field and load one local editor at either mount", async () => {
+  for (const basePath of ["", "/operator"]) {
+    const app = createOperator({ ...config, basePath }, async () => Response.json({
+      offerings: ["1", "2"].map(id => ({ id, slug: "demo", name: "Demo", visibility: "catalog", revisions: [] })),
+    }));
+    const name = basePath ? "__Secure-spitzli-operator-session" : "__Host-spitzli-operator-session";
+    const cookie = pair(sealCookie(config, name, { accessToken: "staff", csrf: "test" }, now() + 60, basePath || "/"));
+    const response = await app(request(basePath + "/offerings", cookie));
+    const html = await response.text();
+    expect(html).toContain('<textarea id="spec-1" name="spec"');
+    expect(html).toContain('accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml"');
+    expect(html.match(/editor\.js/g)).toHaveLength(1);
+    expect(html).toContain(`src="${basePath}/editor.js"`);
+    const nonce = html.match(/editor\.js" nonce="([^"]+)"/)?.[1];
+    expect(nonce).toBeTruthy();
+    const policy = response.headers.get("content-security-policy");
+    expect(policy).toContain(`style-src 'self' 'nonce-${nonce}'`);
+    expect(policy).toContain("script-src 'self';");
+    expect(policy).not.toContain("unsafe-");
+    const asset = await app(request(basePath + "/editor.js"));
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(asset.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await asset.text()).toContain("cm-editor");
+    if (basePath) expect((await app(request("/editor.js"))).status).toBe(404);
+  }
+});
