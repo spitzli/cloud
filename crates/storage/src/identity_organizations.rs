@@ -129,6 +129,8 @@ pub struct AccountAudit<'a> {
     pub key: &'a str,
     /// `requested`, `applied` or `failed`.
     pub outcome: &'static str,
+    pub allow_verified_accounts: bool,
+    pub result_code: Option<&'a str>,
     pub external_id: Option<&'a str>,
 }
 

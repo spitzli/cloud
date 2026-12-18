@@ -246,7 +246,8 @@ unknown outcome (`uncertain`, `unavailable`, a Core timeout of 30 s) answers
 502 and keeps the claim; retry after two minutes. A claim that lapses without
 a result counts as ambiguous: the call may have created the organization.
 
-Core and the plugin validate the same way: names (company, given, family) of
+Core, the panel and SQL trim surrounding Unicode White_Space from names and
+emails before validation. Core and the plugin validate the same way: names (company, given, family) of
 at most 100 bytes, an ASCII email of at most 200 bytes with a local part of at
 most 64 characters and a dotted domain, normalized to lower case, and no
 control characters in names. The provider organization name `<name> · <slug>`
@@ -268,8 +269,11 @@ calls `CheckOrganizationAccountInvitations` and requires
 delete every account of the organization. Core also compares the
 invitation's provider instance and issuer with the configured plugin
 (`provider_changed`) and refuses while another Core organization that is not
-archived is linked to the provider organization (`linked_elsewhere`); these
-calls never happen then. The plugin decides about accounts, and Core sends
+archived is linked to the provider organization (`linked_elsewhere`). If the
+provider returned an organization or account already bound elsewhere, Core
+retains the conflicting external ID separately. Revocation and expiry then
+block removal with `linked_elsewhere`, even with staff confirmation.
+The plugin decides about accounts, and Core sends
 `allow_verified_accounts: false` unless staff confirmed:
 
 | Plugin answer | Core |
@@ -284,13 +288,14 @@ A held cleanup is never retried by the sweep; a staff retry (the same
 `DELETE`) lifts it once the plugin no longer refuses. The confirmation is
 audited (`verified_account_confirmed`) and stays until the removal succeeds,
 also across a blocked or failed attempt; the sweep then removes with it. A
-hold records an event only when it begins or changes.
+repeated identical hold counts on the previous event within ten minutes.
 
 The answer is 200 once the removal is confirmed and 202 while it is pending
 (`cleanupPending`, `failure`, and `code` for a hold). Every "nothing there"
 (`removed: false`) is only a snapshot, whatever the invitation call answered
 (also after a conflict, a lapsed claim or a late success), so Core confirms it
-once more five minutes later (`cleanup_recheck_at`). A removal does not end
+once more five minutes later (`cleanup_recheck_at`). A refusal or unknown
+result restarts that two-observation requirement. A removal does not end
 the cleanup while an invitation call may still run (a claim younger than two
 minutes). A failed removal backs off (`next_cleanup_at`: 1, 2, 4 … minutes,
 at most one hour). A pending row shows **Bereinigung wiederholen** (the same
@@ -326,7 +331,8 @@ account, not the inviting staff member. The raw routes
 `DELETE .../invitations/{key}` use the key space `organization-invite-<key>`
 (32 hex digits), which never reaches a customer invitation, and write
 `identity_account_audit` before and after the provider call, with the same
-validation as customer invitations.
+validation as customer invitations. Raw DELETE records `allow_verified_accounts`
+with `requested` before calling the provider and adds `result_code` on completion.
 
 The link of a joined organization records the invitation's provisioning key
 as provenance. The identity plugin manages that provider organization and
@@ -378,7 +384,7 @@ GRANT EXECUTE ON FUNCTION
   operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
   operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
   operator_customer_invitation_cleanups(text,text),
-  operator_audit_identity_account(text,text,text,text,text,text,text,text,text),
+  operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text),
   expire_customer_invitations(text)
 TO your_config_service_role;
 ```

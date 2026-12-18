@@ -220,7 +220,7 @@ impl IdentityOrganizationStore for InstallationConfig {
             .get()
             .await?
             .execute(
-                "SELECT public.operator_audit_identity_account($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                "SELECT public.operator_audit_identity_account($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
                 &[
                     &audit.request_id,
                     &audit.instance,
@@ -231,6 +231,8 @@ impl IdentityOrganizationStore for InstallationConfig {
                     &audit.key,
                     &audit.outcome,
                     &audit.external_id,
+                    &audit.allow_verified_accounts,
+                    &audit.result_code,
                 ],
             )
             .await?;

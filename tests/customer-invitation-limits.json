@@ -1,5 +1,12 @@
 {
   "_comment": "Shared boundary cases of the identity plugin input rules (customer invitations and raw account invitations). Read by the Core unit test, the operator panel test and the sandbox evidence (API routes and table checks).",
+  "normalization": {
+    "rule": "Trim Unicode White_Space at both ends before validation. Preserve internal spaces and lowercase ASCII A-Z in emails only.",
+    "name": "\u0085\u00a0 Kappa  GmbH\t\u3000",
+    "expectedName": "Kappa  GmbH",
+    "email": "\u2002\tOWNER@Kappa.Example\r\n\u0085",
+    "expectedEmail": "owner@kappa.example"
+  },
   "names": {
     "valid": [
       "Kappa GmbH",
@@ -8,6 +15,8 @@
     ],
     "invalid": [
       "",
+      " \u00a0\t\u0085",
+      "a\u0085b",
       "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "äääääääääääääääääääääääääääääääääääääääääääääääääää",
       "a\u0007b"
@@ -22,6 +31,8 @@
     ],
     "invalid": [
       "no-at-sign",
+      "\ufeffowner@kappa.example",
+      "\u212a@kappa.example",
       "a@b",
       "@kappa.example",
       "a@@kappa.example",

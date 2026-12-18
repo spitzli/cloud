@@ -49,7 +49,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
     operator_customer_invitation_removed(bigint,text,boolean,text,text,text,text,text,text),
     operator_customer_invitation_cleanups(text,text),
-    operator_audit_identity_account(text,text,text,text,text,text,text,text,text), expire_customer_invitations(text),
+    operator_audit_identity_account(text,text,text,text,text,text,text,text,text,boolean,text), expire_customer_invitations(text),
     read_identity_organization_binding(bigint), finish_identity_organization_binding(bigint,text,text,text,text),
     begin_scoped_identity_organization_binding(bigint,bigint,text,text,text,text,text,text,text,text,text[],boolean),
     detach_identity_organization_binding(bigint,bigint,text,text,text,text,text)
@@ -108,6 +108,38 @@ export async function testCustomerOnboarding(ctx: Context) {
   const row = async (key: string) => ((await list()).items as Record<string, unknown>[]).find(item => item.id === idOf(key));
   await until('customer invitation operator API', async () => (await operator('/customer-invitations')).ok);
 
+  // The sandbox sweep cannot race these uncommitted observations. Advance only
+  // the recheck timestamp to model the elapsed five minutes.
+  const testKey = hex();
+  const seed = `BEGIN; INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
+    staff_issuer,staff_subject,request_id,provider_cleanup)
+    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','test/','revoked','staff','tester','${hex()}',true);`;
+  const target = `WHERE operation_key='${testKey}'`;
+  const observe = (failure?: string) => `SELECT operator_customer_invitation_removed(
+    (SELECT id FROM customer_invitations ${target}),${failure ? `NULL,NULL,'${failure}'` : "'org',false,NULL"},
+    '${hex()}','staff','tester','test','test/');`;
+  const elapsed = `UPDATE customer_invitations SET cleanup_recheck_at=clock_timestamp()-interval '1 second'
+    ${target} AND cleanup_recheck_at IS NOT NULL;`;
+  assert.equal(sql(`${seed} ${observe()} ${observe()} ${elapsed} ${observe()} ROLLBACK`), 't\nt\nf');
+  for (const failure of ['verified_account', 'foreign_account', 'provider_uncertain', 'provider_unavailable', 'removal_unguarded']) {
+    assert.equal(sql(`${seed} ${observe()} ${observe(failure)} ${elapsed} ${observe()}
+      SELECT cleanup_recheck_at>clock_timestamp()+interval '4 minutes' FROM customer_invitations ${target};
+      ${elapsed} ${observe()} ROLLBACK`), 't\nt\nt\nt\nf', failure);
+  }
+  // A blocker appearing during a provider call must not hide a contradictory result.
+  assert.equal(sql(`${seed} ${observe()}
+    UPDATE customer_invitations SET conflict_external_id='org' ${target};
+    ${observe('provider_uncertain')}
+    SELECT cleanup_recheck_at IS NULL FROM customer_invitations ${target}; ROLLBACK`), 't\nt\nt');
+  // Twenty-one fresh requests must not displace an overdue retry.
+  assert.equal(sql(`${seed} UPDATE customer_invitations SET cleanup_attempts=1,next_cleanup_at=now()-interval '1 hour' ${target};
+    INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
+      staff_issuer,staff_subject,request_id,provider_cleanup)
+    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','test/','revoked','staff','tester','${hex()}',true
+      FROM generate_series(1,21) i;
+    SELECT count(*),min(ordinality) FILTER (WHERE operation_key='${testKey}')
+      FROM operator_customer_invitation_cleanups('test','test/') WITH ORDINALITY; ROLLBACK`), '20|1');
+
   // Operator: staff only, reserved and taken slugs refused, invalid emails are 400,
   // a provider failure leaves a pending invitation that "retry" finishes with its stored key.
   const key = hex();
@@ -152,6 +184,13 @@ export async function testCustomerOnboarding(ctx: Context) {
   }
   for (const email of limits.emails.valid) sql(insert({ email }));
   for (const name of limits.names.valid) sql(insert({ name, given: name }));
+  const { name, email: paddedEmail, expectedName, expectedEmail } = limits.normalization;
+  const normalized = `SELECT name,given_name,family_name,email FROM customer_invitations WHERE slug='normalize-ag'`;
+  const expected = [expectedName, expectedName, expectedName, expectedEmail].join('|');
+  assert.equal(sql(`BEGIN; SELECT status FROM operator_begin_customer_invitation('${hex()}',${literal(name)},'normalize-ag',
+    ${literal(paddedEmail)},${literal(name)},${literal(name)},'test','test/','${hex()}','staff','tester');
+    ${normalized}; ROLLBACK`), `pending\n${expected}`);
+  assert.throws(() => sql(insert({ name })), Error, 'only canonical names may be stored');
   assert.equal((await invite({ ...company, operationKey: 'not-a-key' })).status, 400);
   const invitation = () => sql(`SELECT state||':'||coalesce(external_id,'-')||':'||coalesce(subject,'-') FROM customer_invitations WHERE operation_key='${key}'`);
   assert.equal((await invite(company)).status, 502, 'provider refused');
@@ -205,6 +244,40 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT string_agg(operation||':'||outcome||':'||provisioning_key||':'||staff_subject,',' ORDER BY started_at)
     FROM identity_account_audit WHERE provisioning_key='organization-invite-${raw}'`),
   `invite:failed:organization-invite-${raw}:${staffSubject},remove:failed:organization-invite-${raw}:${staffSubject}`);
+
+  const padded = { name, email: paddedEmail, givenName: name, familyName: name };
+  const paddedKey = hex();
+  assert.equal((await rawInvite(paddedKey, { organizationName: name, givenName: name, familyName: name, email: paddedEmail })).status, 400);
+  assert.equal(rawAudits(paddedKey), '1', 'raw route normalizes before validation');
+  assert.equal((await invite({ ...padded, operationKey: paddedKey, slug: 'normalize-ag' })).status, 200);
+  assert.equal(sql(normalized), expected);
+  assert.equal((await operator(`/customer-invitations/${idOf(paddedKey)}`, 'DELETE')).status, 200);
+
+  // Observe the committed override while the provider is still processing it.
+  const overrideKey = hex();
+  const delay = resolve(fixtureControl, 'delay-raw-failure');
+  writeFileSync(delay, '');
+  const failedOverride = operator(`/identity-organizations/invitations/${overrideKey}?confirm=verified-account`, 'DELETE');
+  const auditWhere = `FROM identity_account_audit WHERE provisioning_key='organization-invite-${overrideKey}'`;
+  await until('raw override recorded before failure', () => sql(`SELECT outcome,allow_verified_accounts,finished_at IS NULL
+    ${auditWhere}`) === 'requested|t|t');
+  const overrideResponse = await failedOverride;
+  rmSync(delay);
+  assert.equal(overrideResponse.status, 502);
+  assert.equal(sql(`SELECT request_id,outcome,allow_verified_accounts,result_code,finished_at IS NOT NULL ${auditWhere}`),
+    `${overrideResponse.headers.get('x-request-id')}|failed|t|provider_unavailable|t`);
+
+  // A conflict with another invitation cannot use its unique binding fields.
+  const boundKey = hex();
+  assert.equal(sql(`BEGIN; SELECT status FROM operator_begin_customer_invitation('${boundKey}','Bound','bound-ag',
+    'owner@bound.example','B','Ag','fixture-identity','${issuer.origin}/','${boundKey}','staff','tester');
+    SELECT operator_finish_customer_invitation('${boundKey}','org-${key}','other-subject','${boundKey}','staff','tester',NULL);
+    SELECT cleanup,blocker FROM operator_revoke_customer_invitation(
+      (SELECT id FROM customer_invitations WHERE operation_key='${boundKey}'),'${hex()}','staff','tester',
+      'fixture-identity','${issuer.origin}/',true);
+    SELECT conflict_external_id FROM customer_invitations WHERE operation_key='${boundKey}';
+    SELECT count(*) FROM operator_customer_invitation_cleanups('fixture-identity','${issuer.origin}/')
+      WHERE operation_key='${boundKey}'; ROLLBACK`), `pending\nconflict\nt|linked_elsewhere\norg-${key}\n0`);
 
   // Core API: invited accounts carry their provider organization in the admission claim.
   const email = company.email;
@@ -763,6 +836,8 @@ export async function testCustomerOnboarding(ctx: Context) {
   const again = await operator(`/customer-invitations/${idOf(verifiedKey)}`, 'DELETE');
   assert.equal(again.status, 202, 'still verified');
   assert.equal(asRecord(await again.json()).code, 'accountVerified');
+  assert.equal(sql(`SELECT repeats,last_request_id FROM customer_invitation_events
+    WHERE invitation=${idOf(verifiedKey)} AND detail='verified_account'`), `2|${again.headers.get('x-request-id')}`);
   assert.equal((await operator(`/customer-invitations/${idOf(verifiedKey)}?confirm=other`, 'DELETE')).status, 400);
   // Recorded even when the removal cannot run now (here: another identity provider).
   sql(`UPDATE customer_invitations SET provider_instance='previous-identity' WHERE operation_key='${verifiedKey}'`);

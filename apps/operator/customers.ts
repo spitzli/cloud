@@ -12,9 +12,12 @@ type Invitation = { id: string; name: string; slug: string; email?: string | nul
 
 const ID = /^[1-9][0-9]{0,18}$/;
 
+// JavaScript trim also strips BOM and misses U+0085. Match Rust str::trim.
+const trimInvitation = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+
 /** The identity plugin's input rules, as Core and the database check them. */
 export function validInvitationInput(input: { name: string; email: string; givenName: string; familyName: string }): boolean {
-  const text = (value: string) => value !== "" && Buffer.byteLength(value) <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
+  const text = (value: string) => value !== "" && value === trimInvitation(value) && Buffer.byteLength(value) <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
   const [local, domain, ...more] = input.email.split("@");
   return [input.name, input.givenName, input.familyName].every(text)
     && input.email.length <= 200 && /^[!-~]+$/.test(input.email) && more.length === 0
@@ -130,13 +133,14 @@ export async function customersPanel(
   if (request.headers.get("origin") !== config.origin) return result(403);
   if (request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return result(400);
   const form = await request.formData();
-  const text = (name: string) => { const value = form.get(name); return typeof value === "string" ? value.trim() : ""; };
+  const text = (name: string) => { const value = form.get(name); return typeof value === "string" ? trimInvitation(value) : ""; };
   const csrf = form.get("csrf");
   if (typeof csrf !== "string" || !checkCsrf(csrf, session.csrf)) return result(403);
   let response: Response;
   if (id === undefined) {
-    const input = { name: text("name"), email: text("email").toLowerCase(), givenName: text("givenName"), familyName: text("familyName") };
+    const input = { name: text("name"), email: text("email"), givenName: text("givenName"), familyName: text("familyName") };
     if (!validInvitationInput(input)) return result(400);
+    input.email = input.email.toLowerCase();
     response = await core("", "POST", { operationKey: text("operationKey"), slug: text("slug"), ...input });
   } else if (ID.test(id) && rest.length === 0 && (verb === "retry" || verb === "revoke" || verb === "remove")) {
     response = await core(verb === "retry" ? `/${id}/retry` : verb === "remove" ? `/${id}?confirm=verified-account` : `/${id}`,

@@ -9,7 +9,9 @@ const same = (given: string, expected: string) => given === expected;
 
 test("Customer invitations page, retry with the stored key and revoke", async () => {
   const calls: string[] = [];
+  let submitted: unknown;
   const fetcher: Fetch = (url, init) => {
+    if (typeof init?.body === "string") submitted = JSON.parse(init.body);
     calls.push(`${init?.method} ${url}`);
     if (init?.method === "GET") {
       return Promise.resolve(Response.json({ next: "40", items: [
@@ -95,6 +97,10 @@ test("Customer invitations page, retry with the stored key and revoke", async ()
     `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/41`,
     `DELETE ${config.coreOrigin}/v1/operator/customer-invitations/40`,
   ]);
+  const { name, email, expectedName, expectedEmail } = limits.normalization;
+  expect((await invite({ name, givenName: name, familyName: name, email })).status).toBe(303);
+  expect(submitted).toMatchObject({ name: expectedName, givenName: expectedName, familyName: expectedName, email: expectedEmail });
+  for (const invalid of limits.emails.invalid) expect((await invite({ email: invalid })).status).toBe(400);
 });
 
 test("Panel validation follows the shared plugin limits", () => {

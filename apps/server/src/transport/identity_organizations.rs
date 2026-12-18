@@ -315,13 +315,12 @@ async fn invite_account(
     let key = &input.provisioning_key;
     invitation_key(key)?;
     let email = input.email.trim().to_ascii_lowercase();
-    if ![
-        &input.organization_name,
-        &input.given_name,
-        &input.family_name,
-    ]
-    .iter()
-    .all(|value| valid_text(value, 100))
+    let organization_name = input.organization_name.trim();
+    let given_name = input.given_name.trim();
+    let family_name = input.family_name.trim();
+    if ![organization_name, given_name, family_name]
+        .iter()
+        .all(|value| valid_text(value, 100))
         || !valid_email(&email)
     {
         return Err(reply(StatusCode::BAD_REQUEST, "invalid invitation input"));
@@ -335,6 +334,8 @@ async fn invite_account(
         issuer: &connector.issuer,
         actor: &actor,
         operation: "invite",
+        allow_verified_accounts: false,
+        result_code: None,
         key: &provisioning_key,
         outcome,
         external_id,
@@ -344,10 +345,10 @@ async fn invite_account(
         .provider
         .invite_organization_account(InviteOrganizationAccountRequest {
             provisioning_key: provisioning_key.clone(),
-            organization_name: input.organization_name,
+            organization_name: organization_name.to_owned(),
             email,
-            given_name: input.given_name,
-            family_name: input.family_name,
+            given_name: given_name.to_owned(),
+            family_name: family_name.to_owned(),
             context: Some(RequestContext {
                 request_id: request_id.clone(),
             }),
@@ -563,8 +564,7 @@ async fn invite(
                         .await
                         .map_err(log_database_error)?;
                     if state == "closed" {
-                        // Closed while the provider call ran, and another live
-                        // organization is linked to the result: the sweep removes it later.
+                        // Closed while the provider call ran, with a binding conflict.
                         Err(invitation_closed())
                     } else if state == "revoked" {
                         // Closed while the provider call ran: remove what it
@@ -1028,25 +1028,36 @@ async fn remove_account(
     let request_id =
         request_id().map_err(|_| reply(StatusCode::SERVICE_UNAVAILABLE, "no request ID"))?;
     let provisioning_key = format!("{RAW_INVITE_PREFIX}{key}");
-    let audit = |outcome, external_id| AccountAudit {
+    let audit = |outcome, external_id, result_code| AccountAudit {
         request_id: &request_id,
         instance: &connector.instance,
         issuer: &connector.issuer,
         actor: &actor,
         operation: "remove",
+        allow_verified_accounts: confirmed,
+        result_code,
         key: &provisioning_key,
         outcome,
         external_id,
     };
-    record_account_audit(&admin, &audit("requested", None)).await?;
+    record_account_audit(&admin, &audit("requested", None, None)).await?;
     let result = guarded_removal(connector, provisioning_key.clone(), &request_id, confirmed).await;
+    let code = match &result {
+        Ok(removal) if removal.removed => "removed".to_owned(),
+        Ok(_) => "absent".to_owned(),
+        Err(error) => removal_code(*error),
+    };
     let external = result
         .as_ref()
         .ok()
         .map(|r| r.external_organization_id.as_str());
     record_account_audit(
         &admin,
-        &audit(if result.is_ok() { "applied" } else { "failed" }, external),
+        &audit(
+            if result.is_ok() { "applied" } else { "failed" },
+            external,
+            Some(&code),
+        ),
     )
     .await?;
     tracing::info!(
@@ -1068,11 +1079,7 @@ async fn remove_account(
             "organizationId": removal.external_organization_id,
             "removed": removal.removed,
         })),
-        Err(
-            refusal @ (None
-            | Some(identity::Error::VerifiedAccount | identity::Error::ForeignAccount)),
-        ) => {
-            let code = removal_code(refusal);
+        Err(None | Some(identity::Error::VerifiedAccount | identity::Error::ForeignAccount)) => {
             let error = match code.as_str() {
                 "removal_unguarded" => {
                     "the identity plugin does not guard removals; upgrade it first"
@@ -1751,6 +1758,19 @@ mod tests {
             "../../../../tests/customer-invitation-limits.json"
         ))
         .unwrap();
+        let normalization = &limits["normalization"];
+        assert_eq!(
+            normalization["name"].as_str().unwrap().trim(),
+            normalization["expectedName"]
+        );
+        assert_eq!(
+            normalization["email"]
+                .as_str()
+                .unwrap()
+                .trim()
+                .to_ascii_lowercase(),
+            normalization["expectedEmail"]
+        );
         let cases = |kind: &str, verdict: &str| {
             limits[kind][verdict]
                 .as_array()
