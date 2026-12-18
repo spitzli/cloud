@@ -521,6 +521,70 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires the disposable PostgreSQL sandbox"]
+    async fn upgrades_populated_offerings_from_0070_to_0071() -> anyhow::Result<()> {
+        let pool = open_pool(&std::env::var("CLOUD_OFFERING_MIGRATIONS_DSN")?)?;
+        let through = |version| &MIGRATIONS[..MIGRATIONS.partition_point(|m| m.version <= version)];
+        run_plan(&pool, through(70)).await?;
+        let db = pool.get().await?;
+        db.batch_execute(
+            r#"INSERT INTO organizations (id) VALUES (10);
+               INSERT INTO cloud_organizations (id,slug,name) VALUES (11,'team','Team');
+               INSERT INTO workspace_ownership (workspace,name,organization) VALUES (10,'Team',11);
+               INSERT INTO projects (id,organization,quota) VALUES (12,10,1);
+               INSERT INTO saas_plan_versions (pin,specification,artifact)
+                 SELECT repeat('a',64),jsonb_build_object('sha256',encode(sha256(data),'hex')),data
+                 FROM (VALUES ('fixture'::bytea)) AS artifact(data);
+               INSERT INTO offerings (id,slug,name,visibility,request_id)
+                 VALUES (13,'portal','Portal','catalog',md5('create'));
+               INSERT INTO offering_revisions (offering,revision,schema_version,spec,plan,request_id)
+                 SELECT 13,1,1,jsonb_build_object(
+                   'schema',1,'deploy',jsonb_build_object('engine','compose','plan',pin),
+                   'target','{"runner":"demo","vm_profile":"small","address_domain":"apps.example.test"}'::jsonb,
+                   'fields','[{"id":"region","type":"text","edit":["org_admin"],"target":"env.REGION"}]'::jsonb,
+                   'generated','[{"id":"password","kind":"password(18)","deliver":"plain -> env.PASSWORD"}]'::jsonb
+                 ),pin,md5('revision') FROM saas_plan_versions;
+               INSERT INTO instances (id,organization,project,offering,revision,slug,state,address)
+                 VALUES (14,11,12,13,1,'demo','ready','demo.apps.example.test');
+               INSERT INTO instance_values (instance,field,value,revision) VALUES (14,'region','"eu"',1);"#,
+        ).await?;
+
+        let snapshot = "SELECT jsonb_build_array(r.spec,customer_offering_spec(r.spec),i,v)::text
+            FROM instances i JOIN offering_revisions r ON (r.offering,r.revision)=(i.offering,i.revision)
+            JOIN instance_values v ON v.instance=i.id WHERE i.id=14";
+        let before: String = db.query_one(snapshot, &[]).await?.try_get(0)?;
+        run_plan(&pool, through(71)).await?;
+        assert_eq!(
+            db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
+            before
+        );
+        let projection = db
+            .query_one(
+                r#"SELECT customer_offering_spec(
+                   jsonb_set(jsonb_set(spec,'{fields,0,label}','"Region"'),
+                     '{generated,0,label}','"Start password"')),
+                 (SELECT max(version) FROM cloud_schema),
+                 instance_slug_reserved_prefix('spitzli-demo')
+               FROM offering_revisions WHERE offering=13 AND revision=1"#,
+                &[],
+            )
+            .await?;
+        let visible: serde_json::Value = projection.try_get(0)?;
+        assert_eq!(visible["fields"][0]["label"], "Region");
+        assert_eq!(visible["generated"][0]["label"], "Start password");
+        assert!(visible["fields"][0].get("target").is_none());
+        assert!(visible["generated"][0].get("deliver").is_none());
+        assert_eq!(projection.try_get::<_, i32>(1)?, 71);
+        assert!(projection.try_get::<_, bool>(2)?);
+        run(&pool).await?;
+        assert_eq!(
+            db.query_one(snapshot, &[]).await?.try_get::<_, String>(0)?,
+            before
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL sandbox"]
     async fn iam_catalog_matches_release_and_constrains_db_role_writes() -> anyhow::Result<()> {
         use super::super::workspace_roles::verify_iam_catalog;
         use tokio_postgres::error::SqlState;
