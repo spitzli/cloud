@@ -18,6 +18,13 @@ const request = (path: string, cookie = "") => new Request(origin + path, { head
 const pair = (cookie: string) => cookie.split(";")[0]!;
 const attributes = "; Path=/operator; Secure; HttpOnly; SameSite=Lax; Max-Age=";
 
+function expectHelpLinks(html: string, count: number) {
+  const ids = [...html.matchAll(/<button type="button" aria-describedby="(help-[^"]+)"/g)].map(match => match[1]);
+  expect(ids).toHaveLength(count);
+  expect(new Set(ids).size).toBe(count);
+  for (const id of ids) expect(html).toContain(`id="${id}" role="tooltip" popover="manual"`);
+}
+
 test("operator configuration accepts one optional path segment and preserves the root deployment", async () => {
   const dir = mkdtempSync(join(tmpdir(), "operator-"));
   try {
@@ -64,6 +71,9 @@ test("mount boundary covers the shell, branded icons, nested panels and Scalar a
   expect(customers).toContain('href="/operator/customers" aria-current="page"');
   expect(customers).toContain('action="/operator/customers"');
   expect(customers).toContain('src="/operator/copy.js"');
+  expect(customers).toContain("Hilfe zu „Einladungen“");
+  expect(customers).toContain("Hilfe zu „E-Mail der Ansprechperson“");
+  expectHelpLinks(customers, 6);
   const docs = await (await get("/operator/docs")).text();
   expect(docs).toContain('src="/operator/docs/scalar.js"');
   expect(docs).toContain('href="/operator/docs/openapi.json"');
@@ -115,6 +125,11 @@ test("staff OIDC, step-up, viewer navigation and logout use the mounted routes a
   const setup = await (await app(request("/operator/setup", all))).text();
   expect(setup).toContain('action="/operator/logout"');
   expect(setup).toContain('action="/operator/setup"');
+  expect(setup).toContain('src="/operator/copy.js"');
+  expect(setup).toContain('href="/operator/console.css"');
+  expect(setup).toContain("Hilfe zu „Konfigurationsrevision“");
+  expect(setup).toContain("Hilfe zu „Gleichzeitige Aufträge“");
+  expectHelpLinks(setup, 13);
   const csrf = setup.match(/name="csrf" value="([^"]+)"/)![1]!;
   const post = (path: string, cookie = all, from = origin) => app(new Request(origin + "/operator" + path, {
     method: "POST", headers: { origin: from, cookie }, body: new URLSearchParams({ csrf }),
@@ -151,4 +166,23 @@ test("neither panel accepts the other session, even renamed with a shared test k
     expect((await customer(request("/account", cookie))).headers.get("location")).toBe("/account/sign-in");
   }
   expect((await staff(request("/operator/", consoleCookie + "; " + staffCookie))).headers.get("location")).toBe("/operator/setup");
+});
+
+test("mounted identity fields explain known policies and escape provider labels", async () => {
+  const revision = "a".repeat(64);
+  const app = createOperator(mounted, async url => url.endsWith("/identity")
+    ? Response.json({ instanceSettings: true, organizations: [], groups: [{ id: "login", title: "Anmeldung", variants: [] }] })
+    : Response.json({
+      revision, label: "Anmeldung", settings: {}, fields: [
+        { key: "forceMfa", label: "MFA verlangen", kind: "boolean" },
+        { key: "custom", label: "Eigene <Dauer>", kind: "duration" },
+      ],
+    }, { headers: { etag: `"${revision}"` } }));
+  const cookie = pair(sealCookie(config, "__Secure-spitzli-operator-session", { accessToken: "staff", csrf: "test" }, now() + 60, "/operator"));
+  const html = await (await app(request("/operator/identity", cookie))).text();
+  expectHelpLinks(html, 4);
+  expect(html).toContain('action="/operator/identity?scope=instance&amp;group=login"');
+  expect(html).toContain("weiteren Nachweis der Identität");
+  expect(html).toContain("Hilfe zu „Eigene &lt;Dauer&gt;“");
+  expect(html).toContain("3600s für eine Stunde");
 });

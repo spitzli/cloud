@@ -2,7 +2,7 @@
 // identity on every call; reveals need a reason the customer can read.
 import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
-import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, instanceStates, page, stateBadge, transitional } from "../console/view.js";
+import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, help, helpHeading, helpLabel, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
@@ -41,12 +41,12 @@ function viewerSection(detail: Detail, viewer: Viewer | undefined, session: Sess
   const actions = usable ? `<form method="post" action="${base}/open">${csrfField(session)}<button type="submit">Datenbank öffnen</button></form>
     <details><summary>Zugriff mit Begründung beantragen</summary><form method="post" action="${base}/grant">${csrfField(session)}
       <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Viewer-Protokoll der Instanz. Der Zugriff endet nach acht Stunden; jedes Öffnen verlangt eine frische Anmeldung mit zweitem Faktor.</p>
-      <label for="viewer-reason">Begründung</label><textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
+      ${helpLabel("viewer-reason", "Begründung", "Beschreibe, wofür du den Datenbankzugriff brauchst. Die Kundenorganisation sieht die Begründung im Viewer-Protokoll.")}<textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
       <button type="submit">Zugriff erteilen</button></form></details>
     ${confirmation("Eigenen Zugriff zurückgeben", "Dein Zugriff auf die Datenbank endet.", `<form method="post" action="${base}/revoke">${csrfField(session)}<button type="submit" class="secondary">Eigenen Zugriff zurückgeben</button></form>`)}`
     : `<p class="notice">${viewer.enabled ? "Die Kundenorganisation hat keinen Betreiberzugriff erlaubt." : "Für diese Instanz ist kein Viewer verfügbar."}</p>`;
   const events = viewer.events.map(event => `<tr><td>${singleLine(date(event.at ?? 0))}</td><td>${e(viewerActions[event.action ?? ""] ?? event.action ?? "")}</td><td>${who(event)}</td><td><code>${e(event.requestId ?? "")}</code></td></tr>`).join("");
-  return `<section><h2>Datenbank-Viewer</h2><p class="notice">Nur lesend, auf der eigenen Adresse der Instanz, mit einmaligem Zugang. Nie für SaaS-Angebote.</p>${actions}
+  return `<section>${helpHeading("Datenbank-Viewer", "Hat die Kundenorganisation den Zugriff erlaubt, kannst du mit Begründung bis zu acht Stunden lesend auf die Datenbank zugreifen.")}<p class="notice">Nur lesend, auf der eigenen Adresse der Instanz, mit einmaligem Zugang. Nie für SaaS-Angebote.</p>${actions}
     <h3>Offene Zugriffe</h3>${viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)}</li>`).join("")}</ul>` : "<p>Keine.</p>"}
     <h3>Viewer-Protokoll</h3>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>`;
 }
@@ -95,24 +95,24 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
         `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`,
       )}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
-    return `<section><h2>${e(offering.name)}</h2><dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
+    return `<section>${helpHeading(offering.name, "Hier verwaltest du die Versionen des Angebots. Die aktive Revision gilt für neue Instanzen, bestehende behalten ihre bisherige Revision.")}<dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
       ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
       <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">Instanzen dieses Angebots</a></p>
       <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
         ${failed ? `<p role="alert"><strong>Core hat die Spezifikation abgelehnt:</strong> <code>${e(failed.error)}</code></p>` : ""}
-        <label for="spec-${e(offering.id)}">Spezifikation (YAML oder JSON)</label><textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
-        <label for="file-${e(offering.id)}">Oder Datei hochladen</label><input id="file-${e(offering.id)}" type="file" name="file" accept=".yml,.yaml,.json,application/json,application/yaml">
+        ${helpLabel("spec-" + offering.id, "Spezifikation (YAML oder JSON)", "Beschreibe die neue Revision mit ihrem Plan, den Eingabefeldern und optionalen Regeln wie der Löschfrist.")}<textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
+        ${helpLabel("file-" + offering.id, "Oder Datei hochladen", "Eine nicht leere YAML- oder JSON-Datei hat Vorrang vor dem eingefügten Text.")}<input id="file-${e(offering.id)}" type="file" name="file" accept=".yml,.yaml,.json,application/json,application/yaml">
         <p class="notice">Mit <code>lifecycle: { delete_grace: 86400 }</code> legst du die Löschfrist in Sekunden fest. Ohne Angabe gilt der Standard der Installation.</p>
         <p class="notice">Neue Revisionen sind erst nach der Freigabe für neue Instanzen sichtbar. Bestehende Instanzen behalten ihre Revision.</p>
         <button type="submit">Revision prüfen und speichern</button></form></details></section>`;
   }).join("");
   return page("Angebote", `<div class="wide-page">${cards || empty("Es gibt noch keine Angebote.")}
     <details data-primary><summary>Angebot erstellen</summary><form method="post" action="/offerings">${csrfField(session)}
-      <label for="offering-name">Name</label><input id="offering-name" name="name" required maxlength="100">
-      <label for="offering-slug">Kurzname</label><input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
-      <label for="offering-visibility">Sichtbarkeit</label><select id="offering-visibility" name="visibility">${Object.entries(visibilities).map(([value, text]) => `<option value="${value}">${e(text)}</option>`).join("")}</select>
-      <label class="check"><input type="checkbox" name="saasMode" value="true"> SaaS-Modus: jede neue Organisation erhält eine Instanz (höchstens ein Angebot)</label>
+      ${helpLabel("offering-name", "Name", "Gib dem Angebot einen verständlichen Namen. Die Instanz kann je nach Revision einen eigenen Anzeigenamen haben.")}<input id="offering-name" name="name" required maxlength="100">
+      ${helpLabel("offering-slug", "Kurzname", "Der Kurzname kennzeichnet das Angebot zum Beispiel im Instanzfilter. Verwende Kleinbuchstaben, Ziffern und Bindestriche.")}<input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
+      ${helpLabel("offering-visibility", "Sichtbarkeit", "Lege fest, ob Kunden selbst Instanzen aus dem Katalog erstellen können oder eine Einladung brauchen.")}<select id="offering-visibility" name="visibility">${Object.entries(visibilities).map(([value, text]) => `<option value="${value}">${e(text)}</option>`).join("")}</select>
+      <div class="help-label"><label class="check"><input type="checkbox" name="saasMode" value="true"> SaaS-Modus: jede neue Organisation erhält eine Instanz (höchstens ein Angebot)</label>${help("SaaS-Modus", "Dieses Angebot liefert die Instanz für neue Organisationen. Eingeladene Kunden starten die Einrichtung nach der Anmeldung selbst.")}</div>
       <button type="submit">Angebot erstellen</button></form></details></div>`, 200, { primary: true });
 }
 
@@ -121,8 +121,8 @@ const unboundBadge = ' <span class="sz-badge" data-status="failed" data-state="p
 function instancesView(items: Instance[], next: string | undefined, offerings: Offering[], query: URLSearchParams): Response {
   const selected = (name: string, value: string) => query.get(name) === value ? " selected" : "";
   const filters = `<form method="get" action="/instances" class="actions">
-    <label>Status<select name="state"><option value="">Alle</option>${Object.entries(instanceStates).map(([value, text]) => `<option value="${value}"${selected("state", value)}>${e(text)}</option>`).join("")}</select></label>
-    <label>Angebot<select name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></label>
+    <div class="filter">${helpLabel("filter-state", "Status", "Zeige nur Instanzen im gewählten Betriebszustand an, etwa während der Bereitstellung.")}<select id="filter-state" name="state"><option value="">Alle</option>${Object.entries(instanceStates).map(([value, text]) => `<option value="${value}"${selected("state", value)}>${e(text)}</option>`).join("")}</select></div>
+    <div class="filter">${helpLabel("filter-offering", "Angebot", "Zeige nur Instanzen des gewählten Angebots an, unabhängig von ihrer Revision.")}<select id="filter-offering" name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></div>
     ${query.get("organization") ? `<input type="hidden" name="organization" value="${e(query.get("organization") ?? "")}">` : ""}
     <button type="submit" class="secondary">Filtern</button></form>${query.get("organization") ? `<p>Gefiltert nach Organisation <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">Filter entfernen</a></p>` : ""}`;
   const bySlug = new Map(offerings.map(offering => [offering.slug, offering]));
@@ -138,7 +138,8 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
     e(item.progress ?? "–"), `${e(item.observedGeneration)}/${e(item.desiredGeneration)}`,
   ]);
   const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">Weitere anzeigen</a></p>`; })() : "";
-  return page("Instanzen", `<div class="wide-page"><section>${filters}</section><section>${rows.length
+  return page("Instanzen", `<div class="wide-page"><section>${helpHeading("Filter", "Kombiniere Status und Angebot, um die Liste einzugrenzen. Ein vorhandener Organisationsfilter bleibt dabei aktiv.")}${filters}</section>
+    <section>${helpHeading("Instanzübersicht", "Öffne über den Kurznamen die Details. Die Spalte „Generation“ zeigt den angewendeten und den angeforderten Stand.")}${rows.length
     ? resourceTable(["Kurzname", "Organisation", "Angebot · Revision", "Status", "Fortschritt", "Generation"], rows)
     : empty("Keine Instanzen für diese Auswahl.", true)}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
 }
@@ -153,24 +154,24 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
     return `<div class="iam-row"><strong>${nameOf(secret.field)}</strong> <span class="notice">${secret.origin === "generated" ? "Erzeugt" : "Vom Kunden gesetzt"} · Revision ${e(secret.revision)}${secret.revealed ? " · vom Kunden angezeigt" : ""}</span>${
       allowed ? `<details><summary>Mit Begründung anzeigen</summary><form method="post" action="/instances/${e(detail.id)}/secrets/${e(secret.field)}/reveal">${csrfField(session)}
         <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Geheimnis-Protokoll der Instanz.</p>
-        <label for="reason-${e(secret.field)}">Begründung</label><textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
+        ${helpLabel("reason-" + secret.field, "Begründung", "Erkläre, wofür du diesen Wert benötigst. Der Kunde sieht deine Begründung und dein Staff-Konto im Protokoll.")}<textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
         <button type="submit">Wert anzeigen</button></form></details>` : `<p class="notice">${detail.bound ? "Die Feldrichtlinie erlaubt dem Betreiber keine Anzeige." : "Anzeigen sind gesperrt, solange die Zuordnung unterbrochen ist."}</p>`}</div>`;
   }).join("");
   const events = detail.events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${
     event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
   return page(detail.slug, `<div class="wide-page">
     ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>Zuordnung unterbrochen.</strong> Das Projekt liegt nicht mehr in einem Arbeitsbereich dieser Organisation. Kunde, Runner und Anzeigen erreichen die Instanz nicht, bis die Zuordnung wiederhergestellt ist.</p></section>`}
-    <section><h2>Status</h2><dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
-      <dt>Generation</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
+    <section>${helpHeading("Status", "Hier siehst du, wie weit die Bereitstellung oder Löschung ist und zu welchem Projekt die Instanz gehört.")}<dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
+      <dt>Generation ${help("Generation", "Die erste Zahl zeigt den bereits angewendeten Stand, die zweite den angeforderten. Stimmen sie überein, ist der angeforderte Stand erreicht.")}</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
       <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
       <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.spec.branding?.display_name || detail.offeringName)} · Revision ${e(detail.revision)}</dd>
-      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
-      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
+      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist ${help("Löschfrist", "So lange lässt sich eine angeforderte Löschung noch abbrechen.")}</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
+      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab ${help("Löschung ab", "Ab diesem Zeitpunkt kann die endgültige Löschung beginnen.")}</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
       <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
       ${transitional(detail.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
-    <section><h2>Werte</h2>${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
-    <section><h2>Geheimnisse</h2>${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
-    <section><h2>Geheimnis-Protokoll</h2>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
+    <section>${helpHeading("Werte", "Hier siehst du die Einstellungen der Instanz, die das Angebot nicht als geheim kennzeichnet.")}${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
+    <section>${helpHeading("Geheimnisse", "Hier prüfst du, welche vertraulichen Werte gespeichert sind und woher sie stammen. Die Feldrichtlinie bestimmt, ob du einen Wert anzeigen darfst.")}${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
+    <section>${helpHeading("Geheimnis-Protokoll", "Hier siehst du, wer wann ein Geheimnis gesetzt, erzeugt oder angezeigt hat. Über die Anfrage-ID kannst du den Vorgang zuordnen.")}${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
     ${viewerSection(detail, viewer, session)}</div>`,
   200, { parent: { href: "/instances", label: "Zu den Instanzen" }, refresh: transitional(detail.state) ? 10 : undefined });
 }
@@ -198,7 +199,7 @@ function reauthenticate(instance: string): Response {
 
 function revealedView(instance: string, field: string, value: string): Response {
   return page("Geheimnis anzeigen", `<section class="warning" role="alert"><p><strong>Der Zugriff ist protokolliert und für den Kunden sichtbar.</strong> Verwende den Wert nur für den angegebenen Zweck und speichere ihn nicht.</p>
-    <label for="secret"><code>${e(field)}</code></label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
+    ${helpLabel("secret", field, "Hier siehst du den vertraulichen Wert für den angegebenen Zweck. Du kannst ihn in dieser Ansicht nur lesen.")}<input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
     <button type="button" data-copy="secret">Kopieren</button></section>`, 200, { copy: true, parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
 }
 

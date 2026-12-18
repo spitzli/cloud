@@ -88,4 +88,51 @@ function installDialogs(enhance: typeof enhanceDialog) {
   }
 }
 
-export const dialogScript = `(${installDialogs.toString()})(${enhanceDialog.toString()});`;
+// A manual popover stays above scrolling drawers. Escape dismisses help
+// before the browser gets a chance to cancel the surrounding dialog.
+function installHelp() {
+  const wrappers = document.querySelectorAll<HTMLElement>(".help");
+  if (!wrappers.length) return;
+  let active: HTMLElement | undefined;
+  let pinned = false;
+  function close() {
+    active?.hidePopover();
+    active = undefined;
+    pinned = false;
+  }
+  for (const wrapper of wrappers) {
+    const button = wrapper.querySelector("button")!;
+    const tip = wrapper.querySelector<HTMLElement>('[role="tooltip"]')!;
+    function show() {
+      if (active === tip) return;
+      close();
+      tip.showPopover();
+      active = tip;
+    }
+    wrapper.addEventListener("pointerenter", event => {
+      if (event.pointerType === "mouse") show();
+    });
+    wrapper.addEventListener("pointerleave", () => {
+      if (active === tip && !pinned && !button.matches(":focus-visible")) close();
+    });
+    button.addEventListener("focus", show);
+    button.addEventListener("blur", () => { if (active === tip) close(); });
+    button.addEventListener("click", () => {
+      if (active === tip && pinned) return close();
+      show();
+      pinned = true;
+    });
+  }
+  document.addEventListener("pointerdown", event => {
+    if (active && !active.parentElement?.contains(event.target as Node)) close();
+  });
+  document.addEventListener("keydown", event => {
+    if (active && event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  });
+  document.addEventListener("close", close, true);
+}
+
+export const dialogScript = `(${installHelp.toString()})();(${installDialogs.toString()})(${enhanceDialog.toString()});`;

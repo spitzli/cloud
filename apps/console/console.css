@@ -70,7 +70,7 @@ main nav a:hover { color: var(--text); text-decoration: underline }
 main > a + a, section > a + a { margin-left: 12px }
 main > a + p,.account-page > a + p { margin-top: 16px }
 .actions { align-items: end; gap: 12px }
-.actions > label { flex: 1 1 11rem; min-width: 0 }
+.actions > :is(label,.filter) { flex: 1 1 11rem; min-width: 0 }
 
 .actions button { min-height: 36px }
 label,dt,.notice,small,#plugin-status,caption { font: var(--sz-small); color: var(--muted) }
@@ -148,7 +148,7 @@ tr:hover td { background: var(--bg) }
   .entry main { padding: 24px; min-height: 70dvh }
   main nav { gap: 8px 14px }
   button,.sz-nav-item,summary { min-height: 36px }
-  .actions > label { flex-basis: 100% }
+  .actions > :is(label,.filter) { flex-basis: 100% }
   .sz-empty { padding: 20px 4px }
 }
 .invite-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 0 16px }
@@ -240,4 +240,29 @@ main details + .sz-dialog-trigger { display: flex; width: fit-content; margin-to
 @container (max-width: 999px) {
   .customers td:last-child:has(form) { display: block }
   .customers td:last-child:has(form) .mobile-label { margin-bottom: 6px }
+}
+
+.help-heading,.help-label { display: flex; align-items: center; gap: 4px }
+.help-heading { margin-bottom: 16px }
+.help-heading h2,.help-label label { margin: 0 }
+.help { display: inline-flex; vertical-align: middle; anchor-scope: --help; flex: none }
+.help button {
+  anchor-name: --help; display: grid; place-items: center; width: 24px; height: 24px;
+  min-height: 24px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted)
+}
+.help button:is(:hover,:focus-visible) { background: var(--bg); color: var(--accent); box-shadow: none }
+.help-name { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+.help [aria-hidden] { width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 50%; font: bold 13px/13px serif }
+.help [role=tooltip] {
+  --width: min(20rem, 100vw - 24px);
+  width: var(--width); padding: 10px 12px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+  font: var(--sz-body); letter-spacing: normal; text-align: left; white-space: normal
+}
+@supports (anchor-scope: --help) {
+  .help [role=tooltip] {
+    position-anchor: --help; margin: 0; inset: auto; top: anchor(bottom);
+    left: clamp(12px, anchor(center) - var(--width) / 2, 100% - var(--width) - 12px);
+    position-try-fallbacks: flip-block
+  }
 }
