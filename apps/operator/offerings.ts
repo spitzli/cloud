@@ -9,7 +9,7 @@ type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
 export type StepUpState = { idToken?: string; issued: number; problem?: "missing" | "oversized" };
 type Revision = { revision: number; deleteGraceSeconds: number; plan: string; approved: boolean; spec: Spec };
-type Offering = { id: string; version: number; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
+export type Offering = { id: string; version: number; slug: string; name: string; visibility: string; saasMode: boolean; activeRevision: number | null; revisions: Revision[] };
 type Instance = {
   id: string; organization: string; organizationName: string; organizationSlug: string; project: string; offering: string;
   revision: number; slug: string; state: string; desiredGeneration: number; observedGeneration: number; progress?: string | null;
@@ -123,7 +123,7 @@ function offeringsView(offerings: Offering[], session: Session, draft?: { offeri
         `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`,
       )}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
-    return `<section>${helpHeading(offering.name, "Hier verwaltest du die Versionen des Angebots. Die aktive Revision gilt für neue Instanzen, bestehende behalten ihre bisherige Revision.")}<dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
+    return `<section id="offering-${e(offering.id)}">${helpHeading(offering.name, "Hier verwaltest du die Versionen des Angebots. Die aktive Revision gilt für neue Instanzen, bestehende behalten ihre bisherige Revision.")}<dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
       <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
       ${editDrawer(offering, session, edit?.id === offering.id ? edit : undefined)}
       ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}

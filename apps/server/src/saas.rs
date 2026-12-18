@@ -193,6 +193,7 @@ pub fn prepare(config: &mut crate::config::Config, root: &Path) -> anyhow::Resul
             runner: None,
         };
         config.saas_catalog.fallback = Some(spec.pin());
+        config.saas_catalog.fallback_spec = Some(spec.clone());
         config.saas_plan = Some(Plan { spec, bundle });
     }
     Ok(())

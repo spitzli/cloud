@@ -220,8 +220,10 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql('SELECT count(*) FROM instances'), '0', 'no SaaS offering yet');
 
   // Operator catalog: a named staff member creates, adds and activates; the service token cannot.
-  const pin = String(asRecord(await (await fetch(`http://${operatorAddress}/v1/operator/saas`,
-    { headers: { authorization: `Bearer ${staff}` } })).json()).active);
+  const saasSnapshot = asRecord(await (await operator('/saas')).json());
+  assert.equal(saasSnapshot.namedStaff, true);
+  assert.equal(asRecord(await (await service('/saas')).json()).namedStaff, false);
+  const pin = String(saasSnapshot.active);
   const spec = {
     schema: 1,
     branding: { display_name: 'Team Portal' },
