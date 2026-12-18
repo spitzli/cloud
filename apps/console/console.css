@@ -28,7 +28,6 @@ a:hover { text-decoration: underline }
 .shell { display: grid; grid-template-columns: 216px minmax(0,1fr); grid-template-rows: auto 1fr; column-gap: 12px; padding: 0 12px 12px; min-height: 100dvh }
 .shell header { grid-column: 1/-1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 64px }
 .brand { display: flex; align-items: center; padding: 10px; font: 600 16px/20px 'Stack Sans Headline', sans-serif; letter-spacing: -.05em; text-decoration: none; color: var(--text) }
-.brand .sz-icon { margin-right: 6px }
 .brand span, .entry header p span { color: var(--accent) }
 .area { display: flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; padding: 6px; justify-self: start }
 .sidebar { display: grid; gap: 4px; align-content: start; position: sticky; top: 12px; align-self: start }
@@ -39,7 +38,7 @@ h3 { margin: 20px 0 12px; font: var(--sz-body-strong) }
 p,dl,ul { margin: 0 0 16px }
 ul { padding-left: 18px }
 section { margin-top: 24px; padding: 18px; border: 1px solid var(--border); border-radius: 12px }
-section > :last-child { margin-bottom: 0 }
+section > :last-child:not(dialog) { margin-bottom: 0 }
 main nav,.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px }
 main nav a:not(.sz-button,.sz-tab) { color: var(--muted); text-decoration: none; font: var(--sz-body-strong); padding-block: 6px }
 main nav a:hover { color: var(--text); text-decoration: underline }
@@ -72,10 +71,10 @@ button.secondary { border: 1px solid var(--border); background: var(--panel); co
 button:hover,.sz-button:hover { box-shadow: inset 0 0 0 2px var(--accent) }
 button:disabled { opacity: .6; cursor: not-allowed }
 a.sz-button { text-decoration: none }
-form:is([action$="/delete"],[action$="/remove"],[action$="/archive"]) button { background: var(--sz-danger-50); color: var(--sz-danger); border: 1px solid currentColor }
+form:is([action$="/delete"],[action$="/remove"],[action$="/archive"]) button[type=submit] { background: var(--sz-danger-50); color: var(--sz-danger); border: 1px solid currentColor }
 .warning,.error section { border-color: var(--sz-warning) }
 [role=alert],.error h1 { color: var(--sz-danger) }
-.table-scroll { overflow: auto; border-radius: 8px }
+.table-scroll { container-type: inline-size; overflow: auto; border-radius: 8px }
 table { width: 100%; border-collapse: collapse; font: var(--sz-small) }
 th,td { text-align: left; vertical-align: middle; padding: 12px; border-bottom: 1px solid var(--border); overflow-wrap: normal }
 td { max-width: 28rem; overflow-wrap: anywhere; min-width: 92px }
@@ -130,22 +129,77 @@ tr:hover td { background: var(--bg) }
 @media (min-width: 961px) {
   dl { display: grid; grid-template-columns: minmax(140px,22%) 1fr; gap: 12px 24px; align-items: baseline }
   dd { margin: 0; min-width: 0 }
-  .wide-page > nav:has(.sz-button) { justify-content: space-between }
 }
 .entry.custom { display: flex; flex-direction: column; justify-content: center; max-width: 500px; margin: auto }
 .custom header { padding: 24px 0; align-items: center }
 .custom main { min-height: auto }
 .mobile-label { display: none }
-@media (max-width: 760px) {
+@container (max-width: 999px) {
+  .responsive td .single-line { max-width: 100% }
   .responsive,.responsive tbody,.responsive tr { display: block }
   .responsive thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .responsive caption { display: block }
-  .responsive td { display: grid; grid-template-columns: 32% minmax(0,1fr); gap: 12px; max-width: none; padding: 6px 0; border: 0 }
+  .responsive td { overflow-wrap: anywhere; display: grid; grid-template-columns: 32% minmax(0,1fr); gap: 12px; max-width: none; padding: 6px 0; border: 0 }
   .responsive td small { min-width: 0 }
   .responsive tr + tr { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border) }
   .mobile-label { display: block; color: var(--muted) }
   td button { max-width: 100%; overflow-wrap: anywhere }
 }
 .error .sz-empty > .sz-icon { width: 16px; height: 16px; color: var(--sz-danger); margin-bottom: 12px }
-[data-refresh] { margin: 0 0 16px }
 section:has(.table-scroll) { min-width: 0 }
+
+.brand-logo {
+  display: block;
+  width: 120px;
+  height: 24px;
+  background: var(--brand-logo) left center / contain no-repeat;
+}
+.entry .brand-logo { width: 150px; height: 32px }
+.area.back { gap: 4px; font: var(--sz-body-strong) }
+.area.back .sz-icon { transform: rotate(90deg); color: var(--muted) }
+main a.back-link { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); font: var(--sz-body-strong); text-decoration: none }
+main a.back-link::before { content: "‹"; font-size: 18px }
+main a.back-link:hover { text-decoration: underline }
+.page-heading,.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.page-heading { justify-content: space-between; margin-bottom: 24px }
+.page-heading h1 { margin: 0 }
+.page-actions button { font: var(--sz-body-strong) }
+.single-line {
+  display: inline-block;
+  max-width: min(100%, 22rem);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+td .single-line { max-width: 9.5rem }
+td code .single-line { max-width: 7rem }
+@container (min-width: 1000px) {
+  .responsive :is(th,td) { padding-inline: 8px }
+  .responsive td:has(.sz-badge + small) { min-width: 205px }
+}
+@media (max-width: 760px) {
+  .page-actions { width: 100%; gap: 8px }
+  .page-actions :is(button,a.sz-button) { padding-inline: 8px; font: var(--sz-small-strong); min-height: 36px }
+  .area.back { min-width: 0 }
+}
+.sz-dialog-trigger[hidden],details[hidden] { display: none }
+.sz-dialog-trigger { max-width: 100%; height: auto; min-height: 32px; white-space: normal }
+.sz-dialog-trigger + dialog + details + .sz-dialog-trigger { margin-top: 8px }
+.sz-dialog-body .actions { display: block }
+.sz-dialog-body .actions label + label { margin-top: 14px }
+.sz-dialog-body :where(section,.account-page) { background: transparent; padding: 0; border: 0; margin: 0 }
+.sz-dialog-body .account-page section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border) }
+.sz-dialog-body .actions > button { margin-top: 12px }
+.sz-dialog-body .sz-dialog-actions { margin-bottom: -20px }
+.sz-dialog-body .sz-dialog-actions .sz-button { min-height: 32px }
+.sz-dialog .sz-dialog-header h2 { margin: 0 }
+.sz-dialog .sz-dialog-body p { font: var(--sz-small); color: var(--muted) }
+.sz-dialog .sz-dialog-body .sz-dialog-warning { color: var(--sz-danger) }
+.sz-dialog-body form + details + .sz-dialog-trigger { margin-top: 32px }
+
+.sz-dialog[data-mode='confirm'] { margin: auto }
+.sz-dialog-trigger + .sz-dialog + .sz-dialog-trigger { margin-top: 8px }
+.sz-dialog .sz-dialog-close { min-height: 32px }
+.sz-dialog-body form.actions > label { margin-bottom: 14px }
+.sz-dialog-body .sz-dialog-actions button { min-height: 32px; font: var(--sz-body-strong) }

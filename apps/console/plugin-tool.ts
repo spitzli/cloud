@@ -55,7 +55,7 @@ export function declaredValues(view: ProjectView, result: Record<string, unknown
 }
 
 export function toolView(project: string, tool: Tool, result?: Record<string, unknown>): Response {
-  const back = `<a href="/projects/${project}/tools">Zu den Projekt-Tools</a>`;
+  const back = `<a class="back-link" href="/projects/${project}/tools">Zu den Projekt-Tools</a>`;
   const path = `/projects/${project}/tools/${e(tool.namespace)}`;
   if (tool.view) {
     const values = result ? declaredValues(tool.view, result) : [];

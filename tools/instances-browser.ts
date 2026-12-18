@@ -93,13 +93,14 @@ export async function instancesBrowserEvidence(ctx: Context) {
     settle('acme-browser');
     await owner.reload();
     assert.equal(await owner.locator('[data-refresh]').count(), 0, 'ready pages do not poll');
+    await owner.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
     await owner.getByLabel('tenant').fill('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
     await owner.getByRole('button', { name: 'Änderungen anwenden' }).click();
     await owner.getByText('1 von 2 angewendet').waitFor();
     settle('acme-browser');
     await owner.reload();
     assert.equal(await owner.getByLabel('tenant').inputValue(), 'aaaaaaaa-4f89-11d3-9a0c-0305e82c3301');
-    await owner.getByText('Wert anzeigen').click();
+    await owner.getByRole('button', { name: 'Wert anzeigen', exact: true }).click();
     await owner.getByRole('button', { name: 'Jetzt anzeigen' }).click();
     await heading(owner, 'Geheimnis anzeigen');
     const revealed = await owner.getByLabel('breakglass').inputValue();
@@ -111,8 +112,8 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.goto(detail);
     await owner.getByText('bereits angezeigt').waitFor();
     assert.equal(await owner.getByText('Wert anzeigen').count(), 0, 'reveal-once is consumed');
-    await owner.getByText('Neu erzeugen', { exact: true }).first().click();
-    await owner.getByRole('button', { name: 'Neu erzeugen' }).click();
+    await owner.getByRole('button', { name: 'Neu erzeugen', exact: true }).first().click();
+    await owner.getByRole('dialog').getByRole('button', { name: 'Neu erzeugen' }).click();
     await owner.getByRole('cell', { name: 'Neu erzeugt' }).waitFor();
     await owner.getByText('Noch nicht verfügbar').waitFor();
     settle('acme-browser');
@@ -123,7 +124,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await heading(staff, 'Installation einrichten');
     await staff.getByRole('link', { name: 'Angebote' }).click();
     await heading(staff, 'Angebote');
-    await staff.getByText('Revision hinzufügen').click();
+    await staff.getByRole('button', { name: 'Revision hinzufügen', exact: true }).click();
     await staff.getByLabel('Spezifikation (YAML oder JSON)').fill('schema: 1\nfields: []\n');
     await staff.getByRole('button', { name: 'Revision prüfen und speichern' }).click();
     await staff.getByText('Core hat die Spezifikation abgelehnt').waitFor();
@@ -132,6 +133,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByLabel('Spezifikation (YAML oder JSON)').fill(Bun.YAML.stringify(ctx.spec, null, 2));
     await staff.getByRole('button', { name: 'Revision prüfen und speichern' }).click();
     await staff.getByRole('row', { name: /^2 .*Entwurf/ }).getByRole('button', { name: 'Freigeben und aktivieren' }).click();
+    await staff.getByRole('dialog').getByRole('button', { name: 'Freigeben und aktivieren' }).click();
     await staff.getByRole('row', { name: /^2 .*Aktiv/ }).waitFor();
     await staff.getByText('Ja – neue Organisationen').waitFor();
     await staff.getByRole('cell', { name: '2 Stunden', exact: true }).waitFor();
@@ -144,9 +146,9 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await heading(staff, 'acme-browser');
     await staff.getByText('aaaaaaaa-4f89-11d3-9a0c-0305e82c3301').waitFor();
     assert(!(await staff.content()).includes('browser-client-secret'));
-    await staff.getByText('Mit Begründung anzeigen').click();
+    await staff.getByRole('button', { name: 'Mit Begründung anzeigen', exact: true }).click();
     await staff.getByText('Der Kunde sieht diesen Zugriff.').waitFor();
-    await staff.getByLabel('Begründung').fill('browser support check');
+    await staff.getByRole('textbox', { name: 'Begründung', exact: true }).fill('browser support check');
     await shot(staff, 'operator-reveal-reason');
     await staff.getByRole('button', { name: 'Wert anzeigen' }).click();
     await heading(staff, 'Geheimnis anzeigen');
@@ -158,7 +160,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await owner.goto(detail);
     await owner.getByRole('cell', { name: 'Betreiber · Grund: browser support check' }).waitFor();
     await shot(owner, 'console-instance-detail');
-    await owner.getByText('Instanz löschen', { exact: true }).last().click();
+    await owner.getByRole('button', { name: 'Instanz löschen', exact: true }).click();
     await owner.getByText(/Die Löschfrist beträgt 12 Stunden/).waitFor();
     await owner.getByLabel(/Zur Bestätigung/).fill('acme-browser');
     await owner.getByRole('button', { name: 'Endgültig löschen' }).click();

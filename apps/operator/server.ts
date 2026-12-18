@@ -54,7 +54,7 @@ function pluginList(value: unknown): Response {
       ? [`<li><a href="${e(path)}">${e(title)}</a> · ${e(instance)} · ${e(version)}</li>`]
       : [];
   });
-  return page("Plugins", `<nav><a href="/setup">Zur Installation</a></nav><section>${
+  return page("Plugins", `<nav><a class="back-link" href="/setup">Zur Installation</a></nav><section>${
     links.length ? `<ul>${links.join("")}</ul>` : "<p>Es sind keine Plugin-Einstellungen freigegeben.</p>"
   }</section>`);
 }
@@ -103,7 +103,7 @@ function statusPage(status: number): Response {
     : status === 400 ? "Prüfe die Eingaben und öffne den Wizard erneut."
     : status === 404 ? "Für diese Provider-Instanz gibt es keine freigegebenen Plugin-Einstellungen."
     : "Die Konfigurations-API ist gerade nicht verfügbar.";
-  return page("Installation konfigurieren", `<section><p>${text}</p><a href="/setup">Zum Wizard</a></section>`, status);
+  return page("Installation konfigurieren", `<section><p>${text}</p><a class="back-link" href="/setup">Zum Wizard</a></section>`, status);
 }
 
 // ponytail: renders the scalar fields of the approved Protobuf-derived schema; nested messages,
@@ -162,9 +162,9 @@ function input(field: Field, value: unknown): string {
 function pluginView(target: PluginTarget, plugin: Plugin, session: Session): Response {
   const { instance } = target;
   return page(plugin.title, `
-    <nav><a href="/plugins">Zu den Plugins</a></nav>
+    <nav><a class="back-link" href="/plugins">Zu den Plugins</a></nav>
     <section><dl><dt>Provider-Instanz</dt><dd><code>${e(instance)}</code></dd><dt>Revision</dt><dd>${plugin.revision}</dd></dl>
-    <form method="post" action="${e(pluginPath(target))}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">${target.namespace ? `<input type="hidden" name="etag" value="${e(plugin.etag)}">` : ""}
+    <form data-drawer="Plugin bearbeiten" method="post" action="${e(pluginPath(target))}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">${target.namespace ? `<input type="hidden" name="etag" value="${e(plugin.etag)}">` : ""}
       ${plugin.fields.map(field => input(field, plugin.configuration[field.name])).join("")}
       <p class="notice">Nur nicht geheime Einstellungen. Zugangsdaten bleiben in der Deployment-Konfiguration.</p>
       <button type="submit">Einstellungen speichern</button>
@@ -217,7 +217,7 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
       const rule = record(data);
       return `<li>${e(purpose)} – ${e(typeof rule.default === "string" ? rule.default : "Nur Workspace-Regeln")}</li>`;
     }).join("")}</ul>
-    <form method="post" action="/setup">${fields}
+    <form data-drawer="Speicherzuordnung bearbeiten" method="post" action="/setup">${fields}
       <label for="purpose">Speicherzweck</label><select required name="purpose" id="purpose">${policies.map(([name]) => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
       <label for="backend">Neues Standard-Backend</label><select required name="backend" id="backend"><option value="">Bitte auswählen</option>${instances.map(name => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
       <button name="action" value="placement">Speicherregel speichern</button>
@@ -225,12 +225,12 @@ function wizard(current: Configuration, session: Session, plugin?: string): Resp
   return page("Installation einrichten", `
     ${plugin ? `<a href="/plugins/default">${e(plugin)}</a>` : ""}
     <section><h2>Installation</h2><dl><dt>Datenbank</dt><dd>Verbunden</dd><dt>Konfigurationsrevision</dt><dd>${current.revision}</dd></dl></section>
-    <section><h2>Provisionierungs-Worker</h2><form method="post" action="/setup">${fields}
+    <section><h2>Provisionierungs-Worker</h2><form data-drawer="Worker bearbeiten" method="post" action="/setup">${fields}
       <label for="worker-concurrency">Gleichzeitige Aufträge</label><input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
       <p class="notice">Der Worker übernimmt die Einstellung beim Neustart.</p>
       <button name="action" value="workers">Worker-Einstellung speichern</button>
     </form></section>
-    <section><h2>E-Mail-Versand</h2><form method="post" action="/setup">${fields}
+    <section><h2>E-Mail-Versand</h2><form data-drawer="E-Mail-Versand bearbeiten" method="post" action="/setup">${fields}
       <label for="smtp-host">SMTP-Host</label><input id="smtp-host" name="host" value="${e(fieldValue(smtp.host))}" required maxlength="253">
       <label for="smtp-port">Port</label><input id="smtp-port" name="port" type="number" min="1" max="65535" value="${e(fieldValue(smtp.port, '587'))}" required>
       <label for="smtp-tls">Verschlüsselung</label><select id="smtp-tls" name="tls"><option value="starttls">STARTTLS</option><option value="implicit" ${smtp.tls === 'implicit' ? 'selected' : ''}>Implizites TLS</option></select>
@@ -250,7 +250,7 @@ function updateView(snapshot: UpdateSnapshot, session: Session) {
     <h2>Verfügbares Update</h2>
     <ul>${candidate.changes.map(change => `<li>${e(change.title)} · ${e(change.installed ?? 'Neu')} → ${e(change.available)}</li>`).join("")}</ul>
     <p>Freigegebener Deployment-Commit <code>${e(candidate.revision)}</code></p>
-    <form method="post" action="/updates">
+    <form data-drawer="Update prüfen" method="post" action="/updates">
       <input type="hidden" name="csrf" value="${e(session.csrf)}">
       <input type="hidden" name="current" value="${e(snapshot.installed ?? '')}">
       <input type="hidden" name="target" value="${e(candidate.revision)}">
@@ -261,7 +261,7 @@ function updateView(snapshot: UpdateSnapshot, session: Session) {
   const state = snapshot.phase === "rolling" ? "Fleet hat den Rollout noch nicht bestätigt."
     : snapshot.phase === "blocked" ? "Fleet oder der Release-Katalog meldet einen Stand, der geprüft werden muss."
     : snapshot.candidates.length ? "Ein freigegebener Rollout ist verfügbar." : "Für diese Installation gibt es kein freigegebenes Update.";
-  return page("Updates", `<nav><a href="/setup">Zur Installation</a><a href="/updates">Status prüfen</a></nav>
+  return page("Updates", `<nav><a class="back-link" href="/setup">Zur Installation</a><a href="/updates">Status prüfen</a></nav>
     <section><h2>Installierte Versionen</h2><p>${e(state)}</p>${snapshot.installed ? `<p>Von Fleet bestätigter Commit <code>${e(snapshot.installed)}</code></p>` : ''}${versions ? `<dl>${versions}</dl>` : ''}</section>${cards}`);
 }
 
@@ -346,7 +346,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`);
+            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`, config.branding);
         }
         if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/") {
@@ -472,7 +472,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const saved = await configuration(session, settings, current.revision);
         return saved.ok ? redirect("/setup") : statusPage(saved.status);
       }
-      return page("Seite nicht gefunden", '<a href="/">Zum Betriebspanel</a>', 404);
+      return page("Seite nicht gefunden", '<a class="back-link" href="/">Zum Betriebspanel</a>', 404);
     } catch {
       return statusPage(503);
     }

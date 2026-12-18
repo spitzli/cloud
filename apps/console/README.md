@@ -284,6 +284,13 @@ restart them after editing the files.
 
 The product name (1–64 characters) replaces the default mark and wordmark
 with text. The optional suffix must end the name and gets the accent color.
+For an image wordmark, set `branding.logo` to a PNG data URL
+(`data:image/png;base64,...`, at most 131072 characters including the prefix).
+Optionally supply `branding.darkLogo` in the same format. Both are served
+in the stylesheet without network requests to another origin. The product
+name remains the accessible label. Without a dark variant both modes use
+the same image. Omit branding to use the bundled Cloud logo.
+
 The browser's color preference selects the palette. Each palette accepts
 six-digit hex colors for `canvas`, `background`, `surface`, `border`, `text`,
 `muted`, `primary`, `onPrimary`, `accent` and `selection`. Omitted tokens keep
@@ -295,3 +302,12 @@ or the separately managed hosted login.
 Bun embeds the UI assets when bundling from the repository root. Serve
 `/console.css` on the same origin as the app and preserve the HTML response's
 Content Security Policy. The stylesheet includes local fonts and illustrations.
+
+Use the same PNG format for `favicon` and optional `darkFavicon`. On the
+operator server, `docsLogo` and optional `darkDocsLogo` set the logo above
+the private API reference. A dark variant requires its default counterpart.
+
+Forms use native disclosures or ordinary routes without JavaScript. With
+JavaScript enabled, the existing same-origin `/copy.js` asset enhances
+editing and creation into side sheets, and destructive actions into
+confirmation dialogs. Detail URLs and POST targets stay unchanged.

@@ -4,7 +4,13 @@ const tokens = {
   accent: "teal-700", selection: "teal-50",
 };
 type Palette = Partial<Record<keyof typeof tokens, string>>;
-export type Branding = { productName: string; accentSuffix?: string; light?: Palette; dark?: Palette };
+export type Branding = {
+  productName: string; accentSuffix?: string;
+  logo?: string; darkLogo?: string;
+  favicon?: string; darkFavicon?: string;
+  docsLogo?: string; darkDocsLogo?: string;
+  light?: Palette; dark?: Palette;
+};
 
 export function parseBranding(value: unknown): Branding | undefined {
   if (value === undefined) return;
@@ -12,6 +18,14 @@ export function parseBranding(value: unknown): Branding | undefined {
   if (!brand || typeof brand.productName !== "string" || !brand.productName.trim() || brand.productName.length > 64 ||
     (brand.accentSuffix !== undefined && (typeof brand.accentSuffix !== "string" || !brand.productName.endsWith(brand.accentSuffix)))) {
     throw new Error("Invalid branding product name or suffix");
+  }
+  if ((brand.darkLogo !== undefined && !brand.logo) || (brand.darkDocsLogo !== undefined && !brand.docsLogo)
+    || (brand.darkFavicon !== undefined && !brand.favicon)) throw new Error("Missing default branding image");
+  for (const logo of [brand.logo, brand.darkLogo, brand.docsLogo, brand.darkDocsLogo, brand.favicon, brand.darkFavicon]) {
+    if (logo === undefined) continue;
+    if (typeof logo !== "string" || logo.length > 131072 || !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(logo)) {
+      throw new Error("Expected an embedded PNG branding logo");
+    }
   }
   for (const palette of [brand.light, brand.dark]) {
     if (palette === undefined) continue;
@@ -30,5 +44,17 @@ export function brandStyles(brand?: Branding): string {
       return color ? `--sz-${token}:${color};` : "";
     }).join("");
   }
-  return brand ? `:root{${rules(brand.light)}}@media(prefers-color-scheme:dark){:root{${rules(brand.dark)}}}` : "";
+  if (!brand) return "";
+  const image = (logo?: string) => logo ? `--brand-logo:url('${logo}');` : "";
+  return `:root{${rules(brand.light)}${image(brand.logo)}}
+    @media(prefers-color-scheme:dark){:root{${rules(brand.dark)}${image(brand.darkLogo)}}}`;
+}
+
+
+// Only parsed PNG data URLs are accepted. No external image hosts are needed.
+export function faviconLinks(brand?: Branding) {
+  if (!brand?.favicon) return "";
+  const icon = `<link rel="icon" type="image/png" href="${brand.favicon}">`;
+  return brand.darkFavicon
+    ? icon + `<link rel="icon" type="image/png" media="(prefers-color-scheme: dark)" href="${brand.darkFavicon}">` : icon;
 }

@@ -66,6 +66,7 @@ export async function pluginBrowserEvidence(ctx: Context) {
     await heading(staff.page, 'Installation einrichten');
     await staff.page.getByRole('link', { name: 'Project status' }).click();
     await heading(staff.page, 'Project status');
+    await staff.page.getByRole('button', { name: 'Plugin bearbeiten' }).click();
     const field = staff.page.getByLabel('statusLabel');
     assert.equal(await field.inputValue(), 'operator-panel');
     const stale = await staff.context.newPage();
@@ -75,6 +76,7 @@ export async function pluginBrowserEvidence(ctx: Context) {
     await heading(staff.page, 'Project status');
     assert.equal(await staff.page.getByLabel('statusLabel').inputValue(), 'browser-label');
     await shot(staff.page, 'operator-plugin-settings');
+    await stale.getByRole('button', { name: 'Plugin bearbeiten' }).click();
     await stale.getByLabel('statusLabel').fill('stale-browser');
     await stale.getByRole('button', { name: 'Einstellungen speichern' }).click();
     await stale.getByText('Die Konfiguration wurde bereits geändert.', { exact: false }).waitFor();
@@ -84,17 +86,23 @@ export async function pluginBrowserEvidence(ctx: Context) {
       const identityUrl = `${operator.origin}/identity?scope=${ctx.identityOrganization}`;
       await staff.page.goto(identityUrl);
       await heading(staff.page, 'Identität verwalten');
+      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
       const mfa = staff.page.getByRole('checkbox', { name: 'MFA verlangen', exact: true });
       assert.equal(await mfa.isChecked(), false);
       await stale.goto(identityUrl);
+      await stale.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
       await mfa.check();
       await staff.page.getByRole('button', { name: 'Speichern', exact: true }).click();
       await heading(staff.page, 'Identität verwalten');
+      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
       assert.equal(await mfa.isChecked(), true);
+      await staff.page.keyboard.press('Escape');
       await stale.getByRole('button', { name: 'Speichern', exact: true }).click();
       await stale.getByText('Die Einstellung wurde inzwischen geändert.', { exact: false }).waitFor();
       await staff.page.getByRole('button', { name: 'Standardeinstellung wiederherstellen' }).click();
+      await staff.page.getByRole('dialog').getByRole('button', { name: 'Standardeinstellung wiederherstellen' }).click();
       await heading(staff.page, 'Identität verwalten');
+      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
       assert.equal(await mfa.isChecked(), false);
     }
 

@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { date } from "../console/account-view.js";
 import type { ConsoleConfig, Fetch } from "../console/auth.js";
-import { empty, resourceTable, escaping as e, page } from "../console/view.js";
+import { confirmation, empty, resourceTable, singleLine, escaping as e, page } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 type Invitation = { id: string; name: string; slug: string; email?: string | null; state: string; organization?: string | null; createdAt: number; expiresAt: number;
@@ -44,7 +44,7 @@ function result(status: number, detail?: string): Response {
     500: "Die Operator-API hat einen internen Fehler gemeldet. Es wurde nichts geändert, was nicht in der Liste steht; versuche es später erneut.",
   };
   return page("Kunden", `<section><p>${e(copy[status] ?? "Der Identitätsanbieter oder die Operator-API ist gerade nicht verfügbar. Die Einladung steht als offen in der Liste; versuche sie dort erneut.")}</p>${
-    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}<a href="/customers">Zur Liste</a></section>`, status);
+    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}<a class="back-link" href="/customers">Zur Liste</a></section>`, status);
 }
 
 // A held provider removal: Core already revoked the invitation; the identity plugin removed nothing.
@@ -58,7 +58,7 @@ function heldRemoval(code: string, id: string, session: Session): Response {
     <p>Kläre die Zuordnung manuell in ZITADEL und prüfe die Entfernung danach erneut.</p>`
       : `<p>Das Identitäts-Plugin meldet keinen Entfernungsschutz (ältere Version). Core lässt es deshalb nichts entfernen; die Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
     <p>Aktualisiere das Plugin und prüfe die Entfernung danach erneut.</p>`;
-  return page("Kunden", `<section>${body}<a href="/customers">Zur Liste</a></section>`, 409);
+  return page("Kunden", `<section>${body}<a class="back-link" href="/customers">Zur Liste</a></section>`, 409);
 }
 
 const unknownIdNote = "Anbieter-ID unbekannt – manueller Abgleich in ZITADEL erforderlich";
@@ -70,8 +70,16 @@ const holdNotes: Record<string, string> = {
   removal_unguarded: "Identitäts-Plugin ohne Entfernungsschutz – erst aktualisieren, dann erneut prüfen",
 };
 
-function action(path: string, label: string, session: Session, secondary = false): string {
-  return `<form method="post" action="${e(path)}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><button type="submit"${secondary ? ' class="secondary"' : ""}>${e(label)}</button></form>`;
+function action(path: string, label: string, session: Session, secondary = false, customer?: string): string {
+  const form = `<form method="post" action="${e(path)}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><button type="submit"${secondary ? ' class="secondary"' : ""}>${e(label)}</button></form>`;
+  const target = customer ? ` für ${customer}` : "";
+  if (path.endsWith("/reconcile")) return `<details><summary>${e(label)}</summary>
+    <p>Bestätige nur, wenn das eingeladene Konto beim Identitätsanbieter nicht mehr vorhanden ist.</p>${form}</details>`;
+  if (path.endsWith("/remove")) return confirmation(label,
+    `Das eingeladene Konto${target} wird beim Identitätsanbieter entfernt. Die Organisation und andere Konten bleiben erhalten.`, form);
+  if (path.endsWith("/revoke") && label !== "Erneut prüfen") return confirmation(label,
+    `Die Einladung${target} wird widerrufen. Das zugehörige Konto kann beim Anbieter entfernt werden.`, form);
+  return form;
 }
 
 function view(items: Invitation[], next: string | undefined, session: Session): Response {
@@ -82,13 +90,13 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
       && item.providerRemoved !== true;
     const actions = [
       item.state === "pending" ? action(`/customers/${item.id}/retry`, "Erneut versuchen", session) : "",
-      ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true) : "",
+      ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true, item.name) : "",
       // Not confirmed removed yet: revoking again repeats the removal (the sweep also retries).
-      cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session) : "",
+      cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session, false, item.name) : "",
       held && item.holdReason === "provider_id_unknown" ? action(`/customers/${item.id}/reconcile`, "Manuellen Abgleich bestätigen", session, true)
-        : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true)
-        : held ? action(`/customers/${item.id}/revoke`, "Erneut prüfen", session, true) : "",
-      archived ? action(`/customers/${item.id}/revoke`, "Konto beim Anbieter entfernen", session, true) : "",
+        : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true, item.name)
+        : held ? action(`/customers/${item.id}/revoke`, "Erneut prüfen", session, true, item.name) : "",
+      archived ? action(`/customers/${item.id}/revoke`, "Konto beim Anbieter entfernen", session, true, item.name) : "",
     ].join("");
     const note = held ? holdNotes[item.holdReason ?? ""] ?? holdNotes.verified_account
       : cleanup && item.cleanupConfirmed === true ? "Bewusste Entfernung bestätigt – noch nicht abgeschlossen"
@@ -99,10 +107,10 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
     const status = `<span class="sz-badge" data-status="${tone}">${e(states[item.state] ?? item.state)}</span>`;
     const warning = held ? "<strong>Bereinigung angehalten</strong><br>" : "";
     return [
-      e(item.name), `<code>${e(item.slug)}</code>`, e(item.email ?? "–"),
+      e(item.name), `<code>${singleLine(item.slug)}</code>`, singleLine(item.email ?? "–"),
       status + (note ? `<small>${warning}${e(note)}</small>` : ""),
       item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–",
-      e(date(item.createdAt)), actions || "–",
+      singleLine(date(item.createdAt)), actions || "–",
     ];
   });
   // A fresh key per rendered form. A form that failed stays as an open invitation in the list,
@@ -110,7 +118,7 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
   const key = randomBytes(16).toString("hex");
   const older = next && ID.test(next) ? `<p><a href="/customers?before=${e(next)}">Ältere Einladungen</a></p>` : "";
   return page("Kunden", `<div class="wide-page">
-    <section><h2>Kunden einladen</h2><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
+    <details data-primary><summary>Kunden einladen</summary><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
       <div class="invite-fields"><div><label for="customer-name">Firmenname</label><input id="customer-name" name="name" required maxlength="100">
       </div><div><label for="customer-slug">Kurzname (Adresse der Instanz)</label><input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
       </div><div><label for="customer-email">E-Mail der Ansprechperson</label><input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
@@ -118,10 +126,10 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
       </div><div><label for="customer-family">Nachname</label><input id="customer-family" name="familyName" required maxlength="100">
       </div></div>
       <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet. Nicht angenommene Einladungen laufen nach 30 Tagen ab.</p>
-      <button type="submit">Einladen</button></form></section>
+      <button type="submit">Einladen</button></form></details>
     <section><h2>Einladungen</h2>${rows.length
       ? resourceTable(["Firma", "Kurzname", "E-Mail", "Status", "Organisation", "Erstellt", "Aktionen"], rows)
-      : empty("Keine Einladungen.")}${older}</section></div>`);
+      : empty("Keine Einladungen.")}${older}</section></div>`, 200, { primary: true });
 }
 
 export async function customersPanel(
@@ -169,7 +177,7 @@ export async function customersPanel(
   if (failure.failure === "provider_id_unknown") {
     return page("Kunden", `<section><p role="alert">${e(unknownIdNote)} (provider_id_unknown).</p>
       <p>Prüfe das eingeladene Konto in ZITADEL. Bestätige den Abgleich erst, wenn dieses Konto nicht mehr vorhanden ist.
-      Die Organisation und andere Konten bleiben erhalten. Die Bestätigung selbst löscht nichts.</p><a href="/customers">Zur Liste</a></section>`, 409);
+      Die Organisation und andere Konten bleiben erhalten. Die Bestätigung selbst löscht nichts.</p><a class="back-link" href="/customers">Zur Liste</a></section>`, 409);
   }
   // A verified or foreign account, or a plugin without the removal guard, holds the provider removal.
   if (id && ["accountVerified", "foreignAccount", "removalUnguarded"].includes(failure.code ?? "")) {

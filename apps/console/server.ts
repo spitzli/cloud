@@ -69,7 +69,7 @@ function toolsView(project: string, tools: Tool[], contributions: string): Respo
 function githubView(target: Target, link: { linked: boolean; repositoryId: string }): Response {
   const path = appPath(target);
   const action = link.linked ? "disconnect" : "connect";
-  return page("GitHub-Verbindung", `<a href="${path}">Zur App</a><section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`);
+  return page("GitHub-Verbindung", `<a class="back-link" href="${path}">Zur App</a><section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`);
 }
 
 function buildView(target: Target, build: AppBuild): Response {
@@ -86,7 +86,7 @@ function buildView(target: Target, build: AppBuild): Response {
     ["Rollout-Vorgang", build.operation?.value],
     ["Fehler", build.failure && FailureCodeSchema.value[build.failure.code]?.name],
   ].filter((row): row is [string, string] => typeof row[1] === "string");
-  return page("Build", `<a href="${appPath(target)}">Zur App</a><section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`);
+  return page("Build", `<a class="back-link" href="${appPath(target)}">Zur App</a><section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`);
 }
 
 function rpcFailure(error: unknown, path?: string): Response {
@@ -424,7 +424,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
         const result = url.searchParams.get("result");
         if (result === "denied" || result === "failed") {
-          return page("Verifizierung fehlgeschlagen", `<section><p>${result === "denied" ? "GitHub hat den benötigten Repository-Zugriff nicht bestätigt." : "Die Verifizierung konnte nicht abgeschlossen werden."}</p><a href="${path}">Zur GitHub-Verbindung</a></section>`, result === "denied" ? 403 : 503);
+          return page("Verifizierung fehlgeschlagen", `<section><p>${result === "denied" ? "GitHub hat den benötigten Repository-Zugriff nicht bestätigt." : "Die Verifizierung konnte nicht abgeschlossen werden."}</p><a class="back-link" href="${path}">Zur GitHub-Verbindung</a></section>`, result === "denied" ? 403 : 503);
         }
         return githubView(target, await response.json() as { linked: boolean; repositoryId: string });
       }

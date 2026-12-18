@@ -30,7 +30,7 @@ export function pluginPage(
   src.searchParams.set("parent", consoleOrigin);
   src.searchParams.set("channel", random());
   return page(contribution.title,
-    `<a href="/projects/${project}/tools">Zu den Projekt-Tools</a>
+    `<a class="back-link" href="/projects/${project}/tools">Zu den Projekt-Tools</a>
 <p id="plugin-status" role="status">Plugin wird geladen …</p>
 <iframe id="plugin-frame" class="plugin-frame" title="${e(contribution.title)}" data-src="${e(src.href)}" data-context="${e(path)}/context?release=${e(contribution.releaseDigest)}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>`,
     200, { frameOrigin });

@@ -34,11 +34,50 @@ test("concurrent panels scope the wordmark, navigation, error pages and CSS to t
   expect(html).not.toContain("Spitzli Cloud");
   expect(html).toContain("Keine Einladungen.");
   expect((await error.text())).toContain("A &amp; B&lt;Cloud&gt;");
-  expect(await entry.text()).toContain('data-icon="mark"');
+  expect(await entry.text()).toContain('class="brand-logo" role="img" aria-label="Spitzli Cloud"');
   const styles = await css.text();
   expect(styles).toContain("--sz-teal-700:#345678");
   expect(styles).toContain("--sz-teal-700:#cdefab");
   expect(styles).toContain("data:font/woff2;base64,");
   expect(styles).not.toContain("./assets/");
   expect(await defaults.text()).not.toContain("#345678");
+});
+
+test("logos are bounded local PNG data and both variants go into the stylesheet", async () => {
+  const logo = "data:image/png;base64,iVBORw0KGgoAAAAB";
+  const darkLogo = "data:image/png;base64,iVBORw0KGgoAAAAC";
+  for (const invalid of [{ darkLogo }, { logo: "https://example.test/a.png" }, { logo: logo + "')" },
+    { logo: logo + "x".repeat(131072) }, { logo: "data:image/svg+xml;base64,abcd" }]) {
+    expect(() => parseBranding({ ...branding, ...invalid })).toThrow();
+  }
+  const app = createConsole({ ...config, branding: { ...branding, logo, darkLogo, favicon: logo, darkFavicon: darkLogo } });
+  const html = await (await app(new Request(config.origin))).text();
+  expect(html).toContain(`rel="icon" type="image/png" href="${logo}"`);
+  expect(html).toContain(`media="(prefers-color-scheme: dark)" href="${darkLogo}"`);
+  expect(html).toContain('role="img" aria-label="A &amp; B&lt;Cloud&gt;"');
+  const css = await (await app(new Request(config.origin + "/console.css"))).text();
+  expect(css).toContain(logo);
+  expect(css).toContain(darkLogo);
+});
+
+test("customer navigation distinguishes account actions, organization and instance pages", async () => {
+  const app = createConsole({ ...config, accounts: { clientId: "account", scopes: "openid email" } }, async url => {
+    if (url.endsWith("/organizations/15")) return Response.json({ id: "15", name: "Team & Co", role: "member" });
+    if (url.endsWith("/instances")) return Response.json({ items: [{ id: "33", slug: "demo", state: "pending", offering: "demo", address: "demo.test" }] });
+    if (url.endsWith("/offerings")) return Response.json({ offerings: [] });
+    return Response.json({ items: [] });
+  });
+  const cookie = sealCookie(config, "__Host-spitzli-account-session", { accessToken: "fixture" }, now() + 60).split(";")[0]!;
+  const open = async (path: string) => (await app(new Request(config.origin + path, { headers: { cookie } }))).text();
+  const base = "/account/organizations/15/instances";
+  const account = await open("/account");
+  expect(account).toContain('href="/account" aria-current="page"');
+  expect(account.indexOf('href="/account/iam-projects"')).toBeGreaterThan(account.indexOf("<main"));
+  const list = await open(base);
+  expect(list).toContain(`href="${base}" aria-current="page"`);
+  expect(list).not.toContain('href="/account" aria-current');
+  expect(list).not.toContain("workspace-invitations");
+  expect(list).toContain("Team &amp; Co");
+  expect(list).toMatch(/class="page-actions">.*data-refresh="5".*Instanz erstellen/);
+  expect(await open(base + "/new")).toContain(`href="${base}" aria-current="location"`);
 });
