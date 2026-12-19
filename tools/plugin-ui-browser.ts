@@ -52,7 +52,7 @@ export async function pluginBrowserEvidence(ctx: Context) {
   try {
     browser = await chromium.launch({ args: ['--no-sandbox'] });
     const session = async () => {
-      const context = await browser!.newContext();
+      const context = await browser!.newContext({ locale: 'de-DE' });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
       return { context, page };
@@ -203,7 +203,7 @@ export async function projectToolRollbackEvidence(ctx: {
   let browser: Browser | undefined;
   try {
     browser = await chromium.launch({ args: ['--no-sandbox'] });
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'de-DE' });
     page.setDefaultTimeout(7500);
     await page.goto(`${customer.origin}/projects/${ctx.project}/tools/example.projectstatus.v1`);
     await page.getByText('0.1.2', { exact: true }).waitFor();
@@ -259,7 +259,7 @@ export async function pluginMicrofrontendEvidence(ctx: Pick<Context, 'issuer' | 
     const suffix = '/tools/ui/example.release-checklist/release-checklist';
     const target = `${customer.origin}/projects/${ctx.project}${suffix}`;
     const signIn = async () => {
-      const session = await browser!.newContext();
+      const session = await browser!.newContext({ locale: 'de-DE' });
       const page = await session.newPage();
       page.setDefaultTimeout(7500);
       await page.goto(`${customer.origin}/projects/${ctx.project}/tools`);

@@ -1,3 +1,4 @@
+import { t } from "../console/i18n.js";
 // Customer invitations in the operator panel. Core creates the provider
 // organization and account; the Core organization follows the customer's first
 // sign-in, the SaaS instance the customer's "Einrichtung starten".
@@ -24,61 +25,65 @@ export function validInvitationInput(input: { name: string; email: string; given
     && local !== undefined && local.length >= 1 && local.length <= 64 && domain !== undefined && domain.includes(".");
 }
 
-const states: Record<string, string> = {
-  pending: "Identitätsanbieter unbestätigt – erneut versuchen",
-  invited: "Eingeladen",
-  joined: "Angemeldet, Einrichtung offen",
-  started: "Einrichtung gestartet",
-  revoked: "Widerrufen",
-  expired: "Abgelaufen",
-};
+function states(): Record<string, string> {
+  return {
+    pending: t("awaitingProvider"),
+    invited: t("invited"),
+    joined: t("signedInSetupPending"),
+    started: t("setupStarted"),
+    revoked: t("revoked"),
+    expired: t("expired"),
+  };
+}
 
 function result(status: number, detail?: string): Response {
   const copy: Record<number, string> = {
-    400: "Prüfe die Eingaben.",
-    401: "Melde dich erneut mit deinem Staff-Konto an.",
-    403: "Dieses Konto darf keine Kunden einladen.",
-    404: "Die Einladung oder Kundeneinladungen für diese Installation gibt es nicht.",
-    405: "Diese Aktion gibt es hier nicht.",
-    409: "Die Einladung steht im Konflikt mit einer bestehenden, ein Aufruf beim Identitätsanbieter läuft noch, oder der Kunde ist angemeldet und seine Organisation noch nicht archiviert. Prüfe den Eintrag in der Liste.",
-    500: "Die Operator-API hat einen internen Fehler gemeldet. Es wurde nichts geändert, was nicht in der Liste steht; versuche es später erneut.",
+    400: t("checkYourEntries"),
+    401: t("staffSignInRequired"),
+    403: t("customerInvitationDenied"),
+    404: t("invitationNotFound"),
+    405: t("invitationActionUnavailable"),
+    409: t("invitationConflict"),
+    500: t("invitationInternalError"),
   };
-  return page("Kunden", `<section><p>${e(copy[status] ?? "Der Identitätsanbieter oder die Operator-API ist gerade nicht verfügbar. Die Einladung steht als offen in der Liste; versuche sie dort erneut.")}</p>${
-    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}</section>`, status, { parent: { href: "/customers", label: "Zur Liste" } });
+  return page(t("customers"), `<section><p>${e(copy[status] ?? t("invitationServiceUnavailable"))}</p>${
+    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}</section>`, status, { parent: { href: "/customers", label: t("backToList") } });
 }
 
 // A held provider removal: Core already revoked the invitation; the identity plugin removed nothing.
 function heldRemoval(code: string, id: string, session: Session): Response {
   const body = code === "accountVerified"
-    ? `<p>Beim eingeladenen Konto gibt es Hinweise auf eine Verifizierung oder die Einrichtung der Anmeldung. Die automatische Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
-    <p>Bestätige die Entfernung nur, wenn das eingeladene Konto gelöscht werden soll. Die Organisation und andere Konten bleiben erhalten. Die Bestätigung gilt, bis die Entfernung gelungen ist.</p>
-    ${action(`/customers/${id}/remove`, "Bewusst entfernen", session, true)}`
+    ? `<p>${t("cleanupPausedVerified")}</p>
+    <p>${t("confirmRemovalHint")}</p>
+    ${action(`/customers/${id}/remove`, t("confirmRemoval"), session, true)}`
     : code === "foreignAccount"
-      ? `<p>In der Organisation beim Identitätsanbieter gibt es ein weiteres Konto. Das blockiert die Entfernung des eingeladenen Kontos auch mit Bestätigung. In Core ist die Einladung bereits widerrufen.</p>
-    <p>Kläre die Zuordnung manuell in ZITADEL und prüfe die Entfernung danach erneut.</p>`
-      : `<p>Das Identitäts-Plugin meldet keinen Entfernungsschutz (ältere Version). Core lässt es deshalb nichts entfernen; die Bereinigung ist angehalten. In Core ist die Einladung bereits widerrufen.</p>
-    <p>Aktualisiere das Plugin und prüfe die Entfernung danach erneut.</p>`;
-  return page("Kunden", `<section>${body}</section>`, 409, { parent: { href: "/customers", label: "Zur Liste" } });
+      ? `<p>${t("cleanupPausedOtherAccount")}</p>
+    <p>${t("resolveAssignmentHint")}</p>`
+      : `<p>${t("cleanupPausedPlugin")}</p>
+    <p>${t("updatePluginHint")}</p>`;
+  return page(t("customers"), `<section>${body}</section>`, 409, { parent: { href: "/customers", label: t("backToList") } });
 }
 
-const unknownIdNote = "Anbieter-ID unbekannt – manueller Abgleich in ZITADEL erforderlich";
-const holdNotes: Record<string, string> = {
-  provider_id_unknown: unknownIdNote,
-  linked_elsewhere: "Organisation oder Konto anderweitig verknüpft – Zuordnung prüfen",
-  verified_account: "Verifizierung oder Anmeldeeinrichtung erkannt – nur bewusste Entfernung",
-  foreign_account: "Weiteres Konto in der Organisation – manuell in ZITADEL klären, dann erneut prüfen",
-  removal_unguarded: "Identitäts-Plugin ohne Entfernungsschutz – erst aktualisieren, dann erneut prüfen",
-};
+function unknownIdNote() { return t("unknownProviderID"); }
+function holdNotes(): Record<string, string> {
+  return {
+    provider_id_unknown: unknownIdNote(),
+    linked_elsewhere: t("linkedElsewhere"),
+    verified_account: t("verifiedAccount"),
+    foreign_account: t("otherAccount"),
+    removal_unguarded: t("outdatedPlugin"),
+  };
+}
 
 function action(path: string, label: string, session: Session, secondary = false, customer?: string): string {
   const form = `<form method="post" action="${e(path)}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><button type="submit"${secondary ? ' class="secondary"' : ""}>${e(label)}</button></form>`;
-  const target = customer ? ` für ${customer}` : "";
+  const target = customer ? ` ${t("for")} ${customer}` : "";
   if (path.endsWith("/reconcile")) return confirmation(label,
-    `Bestätige nur, wenn das eingeladene Konto${target} beim Identitätsanbieter nicht mehr vorhanden ist.`, form);
+    t("confirmReconciliation", { target }), form);
   if (path.endsWith("/remove")) return confirmation(label,
-    `Das eingeladene Konto${target} wird beim Identitätsanbieter entfernt. Die Organisation und andere Konten bleiben erhalten.`, form);
-  if (path.endsWith("/revoke") && label !== "Erneut prüfen") return confirmation(label,
-    `Die Einladung${target} wird widerrufen. Das zugehörige Konto kann beim Anbieter entfernt werden.`, form);
+    t("confirmProviderRemoval", { target }), form);
+  if (path.endsWith("/revoke") && label !== t("checkAgain")) return confirmation(label,
+    t("confirmRevocation", { target }), form);
   return form;
 }
 
@@ -89,47 +94,47 @@ function view(items: Invitation[], next: string | undefined, session: Session): 
     const archived = ["joined", "started"].includes(item.state) && item.organizationArchived === true && !item.providerCleanup
       && item.providerRemoved !== true;
     const actions = [
-      item.state === "pending" ? action(`/customers/${item.id}/retry`, "Erneut versuchen", session) : "",
-      ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, "Widerrufen", session, true, item.name) : "",
+      item.state === "pending" ? action(`/customers/${item.id}/retry`, t("retry"), session) : "",
+      ["pending", "invited"].includes(item.state) ? action(`/customers/${item.id}/revoke`, t("revoke"), session, true, item.name) : "",
       // Not confirmed removed yet: revoking again repeats the removal (the sweep also retries).
-      cleanup ? action(`/customers/${item.id}/revoke`, "Bereinigung wiederholen", session, false, item.name) : "",
-      held && item.holdReason === "provider_id_unknown" ? action(`/customers/${item.id}/reconcile`, "Manuellen Abgleich bestätigen", session, true, item.name)
-        : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, "Bewusst entfernen", session, true, item.name)
-        : held ? action(`/customers/${item.id}/revoke`, "Erneut prüfen", session, true, item.name) : "",
-      archived ? action(`/customers/${item.id}/revoke`, "Konto beim Anbieter entfernen", session, true, item.name) : "",
+      cleanup ? action(`/customers/${item.id}/revoke`, t("retryCleanup"), session, false, item.name) : "",
+      held && item.holdReason === "provider_id_unknown" ? action(`/customers/${item.id}/reconcile`, t("confirmManualReconciliation"), session, true, item.name)
+        : held && item.holdReason === "verified_account" ? action(`/customers/${item.id}/remove`, t("confirmRemoval"), session, true, item.name)
+        : held ? action(`/customers/${item.id}/revoke`, t("checkAgain"), session, true, item.name) : "",
+      archived ? action(`/customers/${item.id}/revoke`, t("removeAccountFromProvider"), session, true, item.name) : "",
     ].join("");
-    const note = held ? holdNotes[item.holdReason ?? ""] ?? holdNotes.verified_account
-      : cleanup && item.cleanupConfirmed === true ? "Bewusste Entfernung bestätigt – noch nicht abgeschlossen"
-      : cleanup ? "Eingeladenes Konto beim Identitätsanbieter noch nicht entfernt"
-      : item.providerRemoved === true ? "Eingeladenes Konto beim Identitätsanbieter nicht mehr vorhanden" : "";
+    const note = held ? holdNotes()[item.holdReason ?? ""] ?? holdNotes().verified_account
+      : cleanup && item.cleanupConfirmed === true ? t("removalConfirmedStillPending")
+      : cleanup ? t("providerRemovalPending")
+      : item.providerRemoved === true ? t("providerRemovalComplete") : "";
     const tone = held || ["revoked", "expired"].includes(item.state) ? "failed"
       : item.state === "started" ? "live" : "building";
-    const status = `<span class="sz-badge" data-status="${tone}">${e(states[item.state] ?? item.state)}</span>`;
-    const warning = held ? "<strong>Bereinigung angehalten</strong><br>" : "";
+    const status = `<span class="sz-badge" data-status="${tone}">${e(states()[item.state] ?? item.state)}</span>`;
+    const warning = held ? `<strong>${t("cleanupPaused")}</strong><br>` : "";
     return [
       e(item.name), `<code>${singleLine(item.slug)}</code>`, singleLine(item.email ?? "–"),
       status + (note ? `<small>${warning}${e(note)}</small>` : ""),
-      item.organization ? `<a href="/instances?organization=${e(item.organization)}">Instanzen</a>` : "–",
+      item.organization ? `<a href="/instances?organization=${e(item.organization)}">${t("instances")}</a>` : "–",
       singleLine(date(item.createdAt)), actions || "–",
     ];
   });
   // A fresh key per rendered form. A form that failed stays as an open invitation in the list,
   // where "Erneut versuchen" reuses its stored key, so a reloaded form never strands the slug.
   const key = randomBytes(16).toString("hex");
-  const older = next && ID.test(next) ? `<p><a href="/customers?before=${e(next)}">Ältere Einladungen</a></p>` : "";
-  return page("Kunden", `<div class="wide-page customers">
-    <details data-primary><summary>Kunden einladen</summary><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
-      <div class="invite-fields"><div>${helpLabel("customer-name", "Firmenname", "Unter diesem Namen wird die Organisation des Kunden angelegt.")}<input id="customer-name" name="name" required maxlength="100">
-      </div><div>${helpLabel("customer-slug", "Kurzname (Adresse der Instanz)", "Der Kurzname wird für die Organisation und die Instanzadresse reserviert. Verwende 3 bis 40 Kleinbuchstaben, Ziffern oder Bindestriche und beginne mit einem Buchstaben.")}<input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
-      </div><div>${helpLabel("customer-email", "E-Mail der Ansprechperson", "An diese Adresse sendet der Identitätsanbieter die Einladung. Bei der ersten Anmeldung übernimmt die Person die Inhaberrolle.")}<input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="ASCII-Adresse, Teil vor dem @ höchstens 64 Zeichen">
-      </div><div>${helpLabel("customer-given", "Vorname", "Trage den Vornamen für das Benutzerkonto der eingeladenen Person ein.")}<input id="customer-given" name="givenName" required maxlength="100">
-      </div><div>${helpLabel("customer-family", "Nachname", "Trage den Familiennamen für dasselbe Benutzerkonto ein.")}<input id="customer-family" name="familyName" required maxlength="100">
+  const older = next && ID.test(next) ? `<p><a href="/customers?before=${e(next)}">${t("olderInvitations")}</a></p>` : "";
+  return page(t("customers"), `<div class="wide-page customers">
+    <details data-primary><summary>${t("inviteCustomers")}</summary><form method="post" action="/customers"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="operationKey" value="${key}">
+      <div class="invite-fields"><div>${helpLabel("customer-name", t("companyName"), t("companyNameHelp"))}<input id="customer-name" name="name" required maxlength="100">
+      </div><div>${helpLabel("customer-slug", t("slugInstanceAddress"), t("customerSlugHelp"))}<input id="customer-slug" name="slug" required maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false">
+      </div><div>${helpLabel("customer-email", t("contactEmail"), t("contactEmailHelp"))}<input id="customer-email" name="email" type="email" required maxlength="200" pattern="[!-?A-~]{1,64}@[!-?A-~]*[.][!-?A-~]*" title="${t("asciiEmailHint")}">
+      </div><div>${helpLabel("customer-given", t("firstName"), t("firstNameHelp"))}<input id="customer-given" name="givenName" required maxlength="100">
+      </div><div>${helpLabel("customer-family", t("lastName"), t("lastNameHelp"))}<input id="customer-family" name="familyName" required maxlength="100">
       </div></div>
-      <p class="notice">Die Ansprechperson erhält eine Einladung des Identitätsanbieters. Bei der ersten Anmeldung wird sie Inhaberin der Organisation; die Instanz entsteht erst, wenn sie die Einrichtung startet. Nicht angenommene Einladungen laufen nach 30 Tagen ab.</p>
-      <button type="submit">Einladen</button></form></details>
-    <section>${helpHeading("Einladungen", "Hier prüfst du, wer die Einladung angenommen hat und ob die Einrichtung der Instanz schon gestartet wurde.")}${rows.length
-      ? resourceTable(["Firma", "Kurzname", "E-Mail", "Status", "Organisation", "Erstellt", "Aktionen"], rows)
-      : empty("Keine Einladungen.")}${older}</section></div>`, 200, { primary: true });
+      <p class="notice">${t("customerInvitationHint")}</p>
+      <button type="submit">${t("invite")}</button></form></details>
+    <section>${helpHeading(t("invitations"), t("invitationListHelp"))}${rows.length
+      ? resourceTable([t("company"), t("slug"), t("email"), "Status", t("organization"), t("created"), t("actions")], rows)
+      : empty(t("noInvitations"))}${older}</section></div>`, 200, { primary: true });
 }
 
 export async function customersPanel(
@@ -175,9 +180,8 @@ export async function customersPanel(
   const failure = [202, 409].includes(response.status)
     ? await response.json().catch(() => ({})) as { error?: string; code?: string; failure?: string } : {};
   if (failure.failure === "provider_id_unknown") {
-    return page("Kunden", `<section><p role="alert">${e(unknownIdNote)} (provider_id_unknown).</p>
-      <p>Prüfe das eingeladene Konto in ZITADEL. Bestätige den Abgleich erst, wenn dieses Konto nicht mehr vorhanden ist.
-      Die Organisation und andere Konten bleiben erhalten. Die Bestätigung selbst löscht nichts.</p></section>`, 409, { parent: { href: "/customers", label: "Zur Liste" } });
+    return page(t("customers"), `<section><p role="alert">${e(unknownIdNote())} (provider_id_unknown).</p>
+      <p>${t("reconcileAccountHint")}</p></section>`, 409, { parent: { href: "/customers", label: t("backToList") } });
   }
   // A verified or foreign account, or a plugin without the removal guard, holds the provider removal.
   if (id && ["accountVerified", "foreignAccount", "removalUnguarded"].includes(failure.code ?? "")) {

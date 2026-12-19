@@ -1,3 +1,4 @@
+import { t } from "../console/i18n.js";
 import { identityHelp } from "./identity-help.js";
 import { escaping as e, help, helpHeading, helpLabel, page } from "../console/view.js";
 import type { ConsoleConfig, Fetch } from "../console/auth.js";
@@ -28,16 +29,16 @@ const revisionFormat = /^[0-9a-f]{64}$/;
 
 function result(status: number): Response {
   const details: Record<number, string> = {
-    400: "Prüfe die Eingaben und öffne die Einstellungen erneut.",
-    401: "Melde dich erneut mit deinem Staff-Konto an.",
-    403: "Dieses Konto darf keine Identitätseinstellungen verwalten.",
-    404: "Für diesen Bereich ist keine Identitätsverwaltung eingerichtet.",
-    409: "Diese Einstellung wird gerade geändert. Lade die Seite anschließend neu.",
-    412: "Die Einstellung wurde inzwischen geändert. Lade den aktuellen Stand und prüfe deine Änderung.",
-    422: "Der Identitätsanbieter hat die Einstellung zurückgewiesen.",
-    502: "Der Identitätsanbieter hat die Änderung noch nicht bestätigt. Lade den aktuellen Stand, bevor du erneut speicherst.",
+    400: t("invalidIdentityInput"),
+    401: t("staffSignInRequired"),
+    403: t("identityDenied"),
+    404: t("identityNotConfigured"),
+    409: t("identityBusy"),
+    412: t("identityChanged"),
+    422: t("identityRejected"),
+    502: t("identityUnconfirmed"),
   };
-  return page("Identität verwalten", `<section><p>${e(details[status] ?? "Die Identitätsverwaltung ist gerade nicht erreichbar.")}</p></section>`, status, { parent: { href: route, label: "Zu den Identitätseinstellungen" } });
+  return page(t("manageIdentity"), `<section><p>${e(details[status] ?? t("identityUnavailable"))}</p></section>`, status, { parent: { href: route, label: t("backToIdentitySettings") } });
 }
 
 function selected(catalog: Catalog, input: URLSearchParams): Select | undefined {
@@ -94,7 +95,7 @@ function input(catalog: Catalog, field: Field, value: unknown): string {
   if (field.kind === "translations" || field.kind === "list" || field.key === "text") {
     const text = field.kind === "translations" ? JSON.stringify(value ?? {}, null, 2)
       : field.kind === "list" ? (Array.isArray(value) ? value.join("\n") : "") : textValue;
-    const hint = field.kind === "list" ? '<p class="notice">Ein Eintrag pro Zeile.</p>' : "";
+    const hint = field.kind === "list" ? `<p class="notice">${t("oneEntryPerLine")}</p>` : "";
     return `${label}<textarea ${name} rows="${field.kind === "translations" ? 14 : 4}">${e(text)}</textarea>${hint}`;
   }
   const attributes = field.kind === "number" ? 'type="number" step="1" min="0"'
@@ -133,35 +134,35 @@ function submitted(snapshot: Snapshot, form: FormData): Record<string, unknown> 
 }
 
 function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: Session): Response {
-  const options = [...(catalog.instanceSettings ? [{ id: "instance", label: "Instanz" }] : []),
+  const options = [...(catalog.instanceSettings ? [{ id: "instance", label: t("instance") }] : []),
     ...catalog.organizations.map(org => ({ id: org.id, label: org.name }))];
-  const scope = select("scope", "Bereich", options, selection.scope, "Wähle die gesamte Identitätsinstanz oder eine einzelne Organisation als Geltungsbereich.");
-  const scopes = `<form method="get" action="${route}">${scope}<button type="submit" class="secondary">Bereich öffnen</button></form>`;
+  const scope = select("scope", t("scope"), options, selection.scope, t("scopeHelp"));
+  const scopes = `<form method="get" action="${route}">${scope}<button type="submit" class="secondary">${t("openScope")}</button></form>`;
   const groups = catalog.groups.filter(group => selection.scope === "instance" || !group.instance_only).map(group => {
     const location = new URLSearchParams({ scope: selection.scope, group: group.id });
     return `<a href="${route}?${e(location.toString())}"${group.id === selection.group.id ? ' aria-current="page"' : ""}>${e(group.title)}</a>`;
   }).join("");
   const groupOptions = selection.locale || selection.variant ? `<form method="get" action="${route}" class="identity-filters">
     <input type="hidden" name="scope" value="${e(selection.scope)}"><input type="hidden" name="group" value="${e(selection.group.id)}">
-    ${selection.locale ? select("locale", "Sprache", catalog.languages.map(id => ({ id, label: id })), selection.locale, "Wähle die Sprachfassung, deren Texte du bearbeiten möchtest.") : ""}
-    ${selection.variant ? select("variant", "Typ", selection.group.variants, selection.variant, "Wähle die Variante, für die du die Einstellungen öffnen möchtest.") : ""}
-    <button class="secondary" type="submit">Auswahl öffnen</button></form>` : "";
+    ${selection.locale ? select("locale", t("language"), catalog.languages.map(id => ({ id, label: id })), selection.locale, t("languageHelp")) : ""}
+    ${selection.variant ? select("variant", t("variantType"), selection.group.variants, selection.variant, t("variantHelp")) : ""}
+    <button class="secondary" type="submit">${t("openSelection")}</button></form>` : "";
   const formFields = snapshot.fields.map(field => input(catalog, field, snapshot.settings[field.key])).join("");
   const hidden = `<input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${e(snapshot.revision)}">`;
   const inherited = snapshot.inherited && selection.scope !== "instance"
-    ? '<p class="notice">Diese Einstellungen werden geerbt. Änderungen werden als eigene Einstellungen gespeichert.</p>' : "";
+    ? `<p class="notice">${t("inheritedSettingsHint")}</p>` : "";
   const providerLink = catalog.providerConsole && /^https?:\/\//.test(catalog.providerConsole)
-    ? ` <a href="${e(catalog.providerConsole)}">Zitadel-Admin</a>` : "";
-  return page("Identität verwalten", `${providerLink ? `<nav>${providerLink}</nav>` : ""}
-    <div class="identity-layout"><aside class="identity-nav">${scopes}<nav aria-label="Identitätseinstellungen">${groups}</nav></aside>
+    ? ` <a href="${e(catalog.providerConsole)}">${t("zitadelAdmin")}</a>` : "";
+  return page(t("manageIdentity"), `${providerLink ? `<nav>${providerLink}</nav>` : ""}
+    <div class="identity-layout"><aside class="identity-nav">${scopes}<nav aria-label="${t("identitySettings")}">${groups}</nav></aside>
     <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p>${helpHeading(snapshot.label, selection.scope === "instance"
-      ? "Du bearbeitest die zentralen Einstellungen des Identitätsanbieters. Organisationen können je nach Einstellung eigene Regeln haben."
-      : "Du bearbeitest die Einstellungen für die ausgewählte Organisation. Eigene Regeln ersetzen hier die geerbten Vorgaben.")}
+      ? t("instanceSettingsHelp")
+      : t("organizationSettingsHelp"))}
       ${groupOptions}${inherited}
-      <form data-drawer="Einstellungen bearbeiten" method="post" action="${e(viewUrl(selection))}">${hidden}${formFields}<button type="submit">Speichern</button></form>
+      <form data-drawer="${t("editSettings")}" method="post" action="${e(viewUrl(selection))}">${hidden}${formFields}<button type="submit">${t("save")}</button></form>
       ${snapshot.can_reset && !snapshot.inherited
-      ? `<details data-confirm><summary>Standardeinstellung wiederherstellen</summary><p>Die eigene Einstellung wird entfernt.</p><form method="post" action="${e(viewUrl(selection))}">${hidden}<button class="secondary" type="submit" name="reset" value="true">Standardeinstellung wiederherstellen</button></form></details>` : ""}
-    </section></div>`, 200, { parent: { href: "/setup", label: "Zur Installation" } });
+      ? `<details data-confirm><summary>${t("restoreDefault")}</summary><p>${t("thisWillRemoveYourOverride")}</p><form method="post" action="${e(viewUrl(selection))}">${hidden}<button class="secondary" type="submit" name="reset" value="true">${t("restoreDefault")}</button></form></details>` : ""}
+    </section></div>`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
 }
 
 export async function identitySettings(

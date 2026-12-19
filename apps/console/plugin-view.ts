@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { random } from "./auth.js";
 import type { UiContribution } from "./plugin-registry.js";
 import { escaping as e, id, page } from "./view.js";
@@ -30,9 +31,9 @@ export function pluginPage(
   src.searchParams.set("parent", consoleOrigin);
   src.searchParams.set("channel", random());
   return page(contribution.title,
-    `<p id="plugin-status" role="status">Plugin wird geladen …</p>
+    `<p id="plugin-status" role="status">${t("loadingPlugin")}</p>
 <iframe id="plugin-frame" class="plugin-frame" title="${e(contribution.title)}" data-src="${e(src.href)}" data-context="${e(path)}/context?release=${e(contribution.releaseDigest)}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>`,
-    200, { frameOrigin, parent: { href: `/projects/${project}/tools`, label: "Zu den Projekt-Tools" } });
+    200, { frameOrigin, parent: { href: `/projects/${project}/tools`, label: t("backToProjectTools") } });
 }
 
 export const browserBridge = `
@@ -46,7 +47,7 @@ if (frame instanceof HTMLIFrameElement && status && frame.dataset.src && frame.d
       admitted = true;
       window.removeEventListener("message", receive);
       frame.remove();
-      status.textContent = "Plugin konnte nicht geladen werden.";
+      status.textContent = document.documentElement.lang === "en" ? "Couldn’t load the plugin." : "Plugin konnte nicht geladen werden.";
     }
   }, 10000);
   const receive = async event => {
@@ -68,7 +69,7 @@ if (frame instanceof HTMLIFrameElement && status && frame.dataset.src && frame.d
       status.hidden = true;
     } catch {
       frame.remove();
-      status.textContent = "Plugin-Zugriff konnte nicht bestätigt werden.";
+      status.textContent = document.documentElement.lang === "en" ? "Couldn’t verify plugin access." : "Plugin-Zugriff konnte nicht bestätigt werden.";
     } finally {
       port.close();
     }

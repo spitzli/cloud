@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import {
   iamGroupsView, iamProjectTagsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
   type CustomerSetup, type Invitation, type IssuedInvitation, type Member, type Organization, type Page, type Project,
@@ -50,13 +51,15 @@ function roleDefinition(form: FormData): { name: string; permissions: string[] }
 }
 
 // Why Core refused "Einrichtung starten"; nothing was ordered in either case.
-const failureCopy: Record<string, string> = {
-  saasPlan: "Für diese Installation ist noch kein SaaS-Angebot aktiv. Der Betreiber muss es zuerst freischalten; versuche es danach erneut.",
-  onboardingRecovery: "Dein Konto ist nicht mehr Inhaber oder Admin dieser Organisation. Wende dich an den Betreiber.",
-  slug: "Die reservierte Adresse dieser Einladung ist nicht mehr frei. Wende dich an den Betreiber.",
-  instanceDeleting: "Die bisherige Instanz wird gerade gelöscht. Versuche es nach Abschluss der Löschung erneut.",
-  saasPlanMismatch: "Das SaaS-Angebot passt gerade nicht zum aktiven SaaS-Plan dieser Installation. Der Betreiber muss das korrigieren; versuche es danach erneut.",
-};
+function failureCopy(): Record<string, string> {
+  return {
+    saasPlan: t("setupNoOffering"),
+    onboardingRecovery: t("setupPermissionLost"),
+    slug: t("setupSlugTaken"),
+    instanceDeleting: t("setupDeleting"),
+    saasPlanMismatch: t("setupPlanMismatch"),
+  };
+}
 
 function routeId(value: string | undefined): string {
   if (!id(value)) throw new AccountFailure(fail(404, true));
@@ -390,8 +393,8 @@ export async function accountManagement(
       const attempt = await core(API + "/customer-setup/start", "POST");
       if (!attempt.ok && attempt.status !== 401) {
         const failure = (await attempt.json().catch(() => ({})) as { failure?: { field?: string } }).failure;
-        const reason = failureCopy[failure?.field ?? ""];
-        if (reason) return page("Einrichtung nicht gestartet", `<section><p>${reason}</p></section>`, attempt.status, { parent: { href: "/account", label: "Zum Konto" } });
+        const reason = failureCopy()[failure?.field ?? ""];
+        if (reason) return page(t("setupDidntStart"), `<section><p>${reason}</p></section>`, attempt.status, { parent: { href: "/account", label: t("backToAccount") } });
       }
       const response = check(attempt);
       const started = await response.json() as CustomerSetup;

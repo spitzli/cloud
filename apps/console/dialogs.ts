@@ -5,6 +5,7 @@ import { enhanceDialog } from "@spitzli/ui/dialog";
 function installDialogs(enhance: typeof enhanceDialog) {
   if (typeof HTMLDialogElement === "undefined" || !HTMLDialogElement.prototype.showModal) return;
 
+  const english = document.documentElement.lang === "en";
   function disclosure(title: string) {
     const details = document.createElement("details");
     const summary = document.createElement("summary");
@@ -20,7 +21,7 @@ function installDialogs(enhance: typeof enhanceDialog) {
   }
   for (const details of document.querySelectorAll("main details")) {
     if (!(details instanceof HTMLDetailsElement) || !details.querySelector("form")) continue;
-    const result = enhance(details, "Abbrechen", "Schließen");
+    const result = enhance(details, english ? "Cancel" : "Abbrechen", english ? "Close" : "Schließen");
     if (result && details.hasAttribute("data-primary")) {
       const plus = document.createElement("span");
       plus.className = "sz-icon";
@@ -67,7 +68,7 @@ function installDialogs(enhance: typeof enhanceDialog) {
           }
           previous = details;
           link.after(details);
-          active = enhance(details, "Abbrechen", "Schließen");
+          active = enhance(details, english ? "Cancel" : "Abbrechen", english ? "Close" : "Schließen");
           if (!active) throw new Error();
           active.trigger.hidden = true;
           active.dialog.onclose = () => {

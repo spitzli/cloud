@@ -16,7 +16,7 @@ test("the mounted editor lints, imports files and submits the edited text under 
   })));
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ colorScheme: "dark" });
+    const page = await browser.newPage({ locale: "de-DE", colorScheme: "dark" });
     page.setDefaultTimeout(5000);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));

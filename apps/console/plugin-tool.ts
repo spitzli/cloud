@@ -1,3 +1,4 @@
+import { formatNumber, t } from "./i18n.js";
 import { escaping as e, page } from "./view.js";
 
 type Field = { field: string; label: string };
@@ -47,15 +48,15 @@ export function declaredValues(view: ProjectView, result: Record<string, unknown
     const value = Object.hasOwn(result, field) ? result[field] : undefined;
     switch (typeof value) {
       case "string": return Array.from(value).slice(0, 4096).join("") || "—";
-      case "boolean": return value ? "Ja" : "Nein";
-      case "number": return String(value);
+      case "boolean": return value ? t("yes") : t("no");
+      case "number": return formatNumber(value);
       default: return "—";
     }
   });
 }
 
 export function toolView(project: string, tool: Tool, result?: Record<string, unknown>): Response {
-  const parent = { href: `/projects/${project}/tools`, label: "Zu den Projekt-Tools" };
+  const parent = { href: `/projects/${project}/tools`, label: t("backToProjectTools") };
   const path = `/projects/${project}/tools/${e(tool.namespace)}`;
   if (tool.view) {
     const values = result ? declaredValues(tool.view, result) : [];
@@ -63,7 +64,7 @@ export function toolView(project: string, tool: Tool, result?: Record<string, un
       `<dt>${e(label)}</dt><dd data-tool-value>${e(values[index] ?? "")}</dd>`).join("");
     return page(tool.title, `
       <section>
-        <dl><dt>Projekt</dt><dd><code>${project}</code></dd><dt>Release</dt><dd>${e(tool.release.version)}</dd></dl>
+        <dl><dt>${t("project")}</dt><dd><code>${project}</code></dd><dt>Release</dt><dd>${e(tool.release.version)}</dd></dl>
         <dl data-tool-result${result ? "" : " hidden"}>${rows}</dl>
         <form data-project-tool method="post" action="${path}?release=${tool.release.manifestSha256}">
           <button type="submit">${e(tool.view.actionLabel)}</button>
@@ -73,7 +74,7 @@ export function toolView(project: string, tool: Tool, result?: Record<string, un
   }
   const rows = result ? `<dl>${Object.entries(result).map(([key, value]) =>
     `<dt>${e(key)}</dt><dd><code>${e(typeof value === "string" ? value : JSON.stringify(value))}</code></dd>`).join("")}</dl>` : "";
-  return page(tool.title, `<section><dl><dt>Projekt</dt><dd><code>${project}</code></dd><dt>Erweiterung</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="${path}"><button type="submit">${result ? "Erneut abfragen" : "Abfragen"}</button></form></section>`, 200, { parent });
+  return page(tool.title, `<section><dl><dt>${t("project")}</dt><dd><code>${project}</code></dd><dt>${t("extension")}</dt><dd><code>${e(tool.namespace)}</code></dd></dl>${rows}<form method="post" action="${path}"><button type="submit">${result ? t("runAgain") : t("run")}</button></form></section>`, 200, { parent });
 }
 
 export const projectToolScript = `
@@ -95,7 +96,7 @@ if (form && button && result && status) {
     request = pending;
     button.disabled = true;
     clearResult();
-    status.textContent = "Status wird abgefragt.";
+    status.textContent = document.documentElement.lang === "en" ? "Checking status…" : "Status wird abgefragt.";
     let refresh = false;
     try {
       const response = await fetch(form.action, {
@@ -105,7 +106,7 @@ if (form && button && result && status) {
       if (pending.signal.aborted) return;
       if ([401, 403, 404, 409].includes(response.status)) {
         refresh = true;
-        status.textContent = "Zugriff oder Release hat sich geändert. Lade die Seite neu.";
+        status.textContent = document.documentElement.lang === "en" ? "Access or release changed. Reload the page." : "Zugriff oder Release hat sich geändert. Lade die Seite neu.";
         return;
       }
       if (!response.ok) throw new Error("Status read failed");
@@ -117,7 +118,7 @@ if (form && button && result && status) {
       result.hidden = false;
       status.textContent = "";
     } catch {
-      if (!pending.signal.aborted) status.textContent = "Status konnte nicht abgefragt werden.";
+      if (!pending.signal.aborted) status.textContent = document.documentElement.lang === "en" ? "Couldn’t retrieve the status." : "Status konnte nicht abgefragt werden.";
     } finally {
       if (!pending.signal.aborted && !refresh) button.disabled = false;
       if (request === pending) request = undefined;

@@ -1,8 +1,9 @@
 import { cookieValue, now, setCookie } from "./auth.js";
 import type { Branding } from "./branding.js";
 
-export const themes = { system: "System", light: "Hell", dark: "Dunkel" };
-export const locales = { de: "Deutsch", en: "English", auto: "Browser" };
+// Labels live in the catalogs; these maps only allowlist cookie values.
+const themes = { system: 1, light: 1, dark: 1 };
+const locales = { de: 1, en: 1, auto: 1 };
 
 function choice<T extends object>(options: T, value: unknown): value is keyof T {
   return typeof value === "string" && Object.hasOwn(options, value);

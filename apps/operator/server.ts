@@ -1,5 +1,6 @@
 import { preferenceCookies } from "../console/preferences.js";
 import { settingsPage } from "../console/settings.js";
+import { formatNumber, t } from "../console/i18n.js";
 import {
   authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, operatorBasePath, now, openCookie, openValue, random, sameSecret,
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
@@ -65,9 +66,9 @@ function pluginList(value: unknown): Response {
       ? [`<li><a href="${e(path)}">${e(title)}</a> · ${e(instance)} · ${e(version)}</li>`]
       : [];
   });
-  return page("Plugins", `<section>${helpHeading("Freigegebene Plugins", "Öffne eine Provider-Instanz, um die Einstellungen der angezeigten Plugin-Version zu bearbeiten.")}${
-    links.length ? `<ul>${links.join("")}</ul>` : "<p>Es sind keine Plugin-Einstellungen freigegeben.</p>"
-  }</section>`, 200, { parent: { href: "/setup", label: "Zur Installation" } });
+  return page("Plugins", `<section>${helpHeading(t("approvedPlugins"), t("pluginListHelp"))}${
+    links.length ? `<ul>${links.join("")}</ul>` : `<p>${t("noPluginSettings")}</p>`
+  }</section>`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
 }
 
 
@@ -110,13 +111,13 @@ function redirect(location: string, ...cookies: string[]): Response {
 }
 
 function statusPage(status: number): Response {
-  const text = status === 401 || status === 403 ? "Dieses Konto hat keinen Zugriff auf die Installation."
-    : status === 412 ? "Die Konfiguration wurde bereits geändert. Öffne den Wizard erneut und prüfe die aktuelle Revision."
-    : status === 409 ? "Die Änderung betrifft einen bestehenden Dateibereich."
-    : status === 400 ? "Prüfe die Eingaben und öffne den Wizard erneut."
-    : status === 404 ? "Für diese Provider-Instanz gibt es keine freigegebenen Plugin-Einstellungen."
-    : "Die Konfigurations-API ist gerade nicht verfügbar.";
-  return page("Installation konfigurieren", `<section><p>${text}</p></section>`, status, { parent: { href: "/setup", label: "Zum Wizard" } });
+  const text = status === 401 || status === 403 ? t("installationDenied")
+    : status === 412 ? t("configurationChanged")
+    : status === 409 ? t("existingFilesConflict")
+    : status === 400 ? t("invalidConfiguration")
+    : status === 404 ? t("pluginSettingsUnavailable")
+    : t("configurationUnavailable");
+  return page(t("configureInstallation"), `<section><p>${text}</p></section>`, status, { parent: { href: "/setup", label: t("backToWizard") } });
 }
 
 // ponytail: renders the scalar fields of the approved Protobuf-derived schema; nested messages,
@@ -155,22 +156,22 @@ function pluginOf(data: Record<string, unknown>, etag: string | null, target: Pl
 function input(field: Field, value: unknown): string {
   const id = `field-${e(field.name)}`;
   const label = helpLabel("field-" + field.name, field.name, {
-    boolean: "Setze das Häkchen, um diese Option für die Provider-Instanz zu aktivieren.",
-    enum: "Wähle einen vom Plugin vorgegebenen Wert. Mit „Standard“ entfernst du die eigene Auswahl.",
-    integer: "Gib eine ganze Zahl ein. Ein leeres Feld entfernt den eigenen Wert.",
-    number: "Gib eine Zahl mit Punkt als Dezimalzeichen ein. Ein leeres Feld entfernt den eigenen Wert.",
-    string: "Trage den Text für diese Plugin-Einstellung ein. Ein leeres Feld entfernt den eigenen Wert.",
-    other: "Diese strukturierte Einstellung bleibt beim Speichern unverändert. Du kannst sie über die Operator-API bearbeiten.",
+    boolean: t("pluginBooleanHelp"),
+    enum: t("pluginChoiceHelp"),
+    integer: t("pluginIntegerHelp"),
+    number: t("pluginNumberHelp"),
+    string: t("pluginTextHelp"),
+    other: t("pluginStructuredHelp"),
   }[field.kind]);
   const name = `name="field.${e(field.name)}" id="${id}"`;
   switch (field.kind) {
     case "boolean":
       return `${label}<input type="checkbox" ${name} value="true"${value === true ? " checked" : ""}>`;
     case "enum":
-      return `${label}<select ${name}><option value="">Standard</option>${(field.options ?? []).map(option =>
+      return `${label}<select ${name}><option value="">${t("default")}</option>${(field.options ?? []).map(option =>
         `<option value="${e(option)}"${option === value ? " selected" : ""}>${e(option)}</option>`).join("")}</select>`;
     case "other":
-      return `${label}<p class="notice" id="${id}">Nur über die Operator-API bearbeitbar: <code>${e(JSON.stringify(value ?? null))}</code></p>`;
+      return `${label}<p class="notice" id="${id}">${t("editableOnlyThroughTheOperatorAPI")} <code>${e(JSON.stringify(value ?? null))}</code></p>`;
     default: {
       const type = field.kind === "integer" ? ' type="number" step="1"' : field.kind === "number" ? ' inputmode="decimal"' : "";
       const shown = typeof value === "string" || typeof value === "number" ? String(value) : "";
@@ -182,12 +183,12 @@ function input(field: Field, value: unknown): string {
 function pluginView(target: PluginTarget, plugin: Plugin, session: Session): Response {
   const { instance } = target;
   return page(plugin.title, `
-    <section>${helpHeading("Plugin-Einstellungen", "Deine Änderungen gelten für diese Provider-Instanz. Zugangsdaten verwaltest du getrennt in der Deployment-Konfiguration.")}<dl><dt>Provider-Instanz ${help("Provider-Instanz", "Der Name zeigt dir, für welche Instanz des Plugins du die Einstellungen änderst.")}</dt><dd><code>${e(instance)}</code></dd><dt>Revision ${help("Revision", "Diese Nummer kennzeichnet den gespeicherten Stand der Plugin-Einstellungen und schützt vor dem Überschreiben neuerer Änderungen.")}</dt><dd>${plugin.revision}</dd></dl>
-    <form data-drawer="Plugin bearbeiten" method="post" action="${e(pluginPath(target))}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">${target.namespace ? `<input type="hidden" name="etag" value="${e(plugin.etag)}">` : ""}
+    <section>${helpHeading(t("pluginSettings"), t("pluginSettingsHelp"))}<dl><dt>${t("providerInstance")} ${help(t("providerInstance"), t("pluginInstanceHelp"))}</dt><dd><code>${e(instance)}</code></dd><dt>Revision ${help("Revision", t("pluginRevisionHelp"))}</dt><dd>${formatNumber(plugin.revision)}</dd></dl>
+    <form data-drawer="${t("editPlugin")}" method="post" action="${e(pluginPath(target))}"><input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${plugin.revision}">${target.namespace ? `<input type="hidden" name="etag" value="${e(plugin.etag)}">` : ""}
       ${plugin.fields.map(field => input(field, plugin.configuration[field.name])).join("")}
-      <p class="notice">Nur nicht geheime Einstellungen. Zugangsdaten bleiben in der Deployment-Konfiguration.</p>
-      <button type="submit">Einstellungen speichern</button>
-    </form></section>`, 200, { parent: { href: "/plugins", label: "Zu den Plugins" } });
+      <p class="notice">${t("pluginCredentialsHint")}</p>
+      <button type="submit">${t("saveSettings")}</button>
+    </form></section>`, 200, { parent: { href: "/plugins", label: t("backToPlugins") } });
 }
 
 // Core validates the result against the pinned descriptor; this only maps form controls to Protobuf JSON.
@@ -231,57 +232,57 @@ function wizard(current: Configuration, session: Session, saas: string, plugin?:
   const lanes = current.settings.worker_concurrency;
   const saved = typeof lanes === "number" && Number.isInteger(lanes) && lanes >= 1 && lanes <= 8 ? lanes : 1;
   const purposes = policies.length === 0
-    ? '<p>Es sind noch keine Speicherzwecke eingerichtet.</p>'
+    ? `<p>${t("noStoragePurposesConfiguredYet")}</p>`
     : `<ul>${policies.map(([purpose, data]) => {
       const rule = record(data);
-      return `<li>${e(purpose)} – ${e(typeof rule.default === "string" ? rule.default : "Nur Workspace-Regeln")}</li>`;
+      return `<li>${e(purpose)} – ${e(typeof rule.default === "string" ? rule.default : t("workspaceRulesOnly"))}</li>`;
     }).join("")}</ul>
-    <form data-drawer="Speicherzuordnung bearbeiten" method="post" action="/setup">${fields}
-      ${helpLabel("purpose", "Speicherzweck", "Wähle die Art von Daten aus, für die du den Standardspeicher ändern möchtest.")}<select required name="purpose" id="purpose">${policies.map(([name]) => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
-      ${helpLabel("backend", "Neues Standard-Backend", "Wähle den eingerichteten Speicher, der für diesen Zweck gilt, wenn der Arbeitsbereich keine eigene Regel hat.")}<select required name="backend" id="backend"><option value="">Bitte auswählen</option>${instances.map(name => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
-      <button name="action" value="placement">Speicherregel speichern</button>
+    <form data-drawer="${t("editStorageAssignments")}" method="post" action="/setup">${fields}
+      ${helpLabel("purpose", t("storagePurpose"), t("storagePurposeHelp"))}<select required name="purpose" id="purpose">${policies.map(([name]) => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
+      ${helpLabel("backend", t("newDefaultBackend"), t("storageBackendHelp"))}<select required name="backend" id="backend"><option value="">${t("selectAnOption")}</option>${instances.map(name => `<option value="${e(name)}">${e(name)}</option>`).join("")}</select>
+      <button name="action" value="placement">${t("saveStorageRule")}</button>
     </form>`;
-  return page("Installation einrichten", `
-    <section>${helpHeading("Installation", "Hier siehst du, ob die Datenbank erreichbar ist und welchen Stand die gespeicherten Einstellungen haben.")}<dl><dt>Datenbank ${help("Datenbank", "Die Konfiguration liegt in der Datenbank. „Verbunden“ bedeutet, dass die Installation sie abrufen konnte.")}</dt><dd>Verbunden</dd><dt>Konfigurationsrevision ${help("Konfigurationsrevision", "Die Nummer steigt bei jedem Speichern. Sie verhindert, dass du mit einem älteren Formular neuere Änderungen überschreibst.")}</dt><dd>${current.revision}</dd>
-      ${plugin ? `<dt>Plugin-Einstellungen ${help("Plugin-Einstellungen", "Über diesen Link öffnest du die Einstellungen der Standardinstanz des Plugins.")}</dt><dd><a href="/plugins/default">${e(plugin)}</a></dd>` : ""}</dl></section>
+  return page(t("setUpInstallation"), `
+    <section>${helpHeading("Installation", t("installationHelp"))}<dl><dt>${t("database")} ${help(t("database"), t("databaseHelp"))}</dt><dd>${t("connected")}</dd><dt>${t("configurationRevision")} ${help(t("configurationRevision"), t("configurationRevisionHelp"))}</dt><dd>${formatNumber(current.revision)}</dd>
+      ${plugin ? `<dt>${t("pluginSettings")} ${help(t("pluginSettings"), t("defaultPluginHelp"))}</dt><dd><a href="/plugins/default">${e(plugin)}</a></dd>` : ""}</dl></section>
     ${saas}
-    <section>${helpHeading("Provisionierungs-Worker", "Dieser Hintergrunddienst arbeitet Aufträge aus der Warteschlange ab, etwa zum Bereitstellen oder Löschen von Apps.")}<form data-drawer="Worker bearbeiten" method="post" action="/setup">${fields}
-      ${helpLabel("worker-concurrency", "Gleichzeitige Aufträge", "Wähle, wie viele Aufträge zum Bereitstellen oder Löschen der Worker parallel bearbeitet (1 bis 8). Die Änderung gilt nach dem Worker-Neustart.")}<input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
-      <p class="notice">Der Worker übernimmt die Einstellung beim Neustart.</p>
-      <button name="action" value="workers">Worker-Einstellung speichern</button>
+    <section>${helpHeading(t("provisioningWorker"), t("workerHelp"))}<form data-drawer="${t("editWorker")}" method="post" action="/setup">${fields}
+      ${helpLabel("worker-concurrency", t("concurrentJobs"), t("concurrencyHelp"))}<input id="worker-concurrency" name="lanes" type="number" min="1" max="8" value="${saved}" required>
+      <p class="notice">${t("workerRestartHint")}</p>
+      <button name="action" value="workers">${t("saveWorkerSetting")}</button>
     </form></section>
-    <section>${helpHeading("E-Mail-Versand", "Hier legst du fest, über welchen SMTP-Server und mit welchem Absender die Installation E-Mails verschickt.")}<form data-drawer="E-Mail-Versand bearbeiten" method="post" action="/setup">${fields}
-      ${helpLabel("smtp-host", "SMTP-Host", "Gib den Hostnamen des freigegebenen Mailservers ohne Protokoll und Port ein.")}<input id="smtp-host" name="host" value="${e(fieldValue(smtp.host))}" required maxlength="253">
-      ${helpLabel("smtp-port", "Port", "Trage die Portnummer ein, die dein Mailserver für die gewählte Verschlüsselung vorgibt.")}<input id="smtp-port" name="port" type="number" min="1" max="65535" value="${e(fieldValue(smtp.port, '587'))}" required>
-      ${helpLabel("smtp-tls", "Verschlüsselung", "Bei STARTTLS wechselt die Verbindung nach dem ersten Kontakt zu TLS. Bei implizitem TLS ist sie von Anfang an verschlüsselt.")}<select id="smtp-tls" name="tls"><option value="starttls">STARTTLS</option><option value="implicit" ${smtp.tls === 'implicit' ? 'selected' : ''}>Implizites TLS</option></select>
-      ${helpLabel("smtp-from", "Absenderadresse", "Diese E-Mail-Adresse sehen Empfänger im Absenderfeld.")}<input id="smtp-from" name="sender_address" type="email" value="${e(fieldValue(smtp.sender_address))}" required>
-      ${helpLabel("smtp-name", "Absendername", "Dieser Name erscheint neben der Absenderadresse im Posteingang.")}<input id="smtp-name" name="sender_name" value="${e(fieldValue(smtp.sender_name))}" required maxlength="100">
-      ${helpLabel("smtp-ref", "Secret-Referenz", "Gib den freigegebenen Namen der hinterlegten SMTP-Zugangsdaten ein. Lass das Feld bei Versand ohne Anmeldung leer und trage hier nie ein Passwort ein.")}<input id="smtp-ref" name="credential_ref" value="${e(fieldValue(smtp.credential_ref))}" maxlength="64">
-      <button name="action" value="smtp">SMTP-Profil speichern</button>
+    <section>${helpHeading(t("outgoingEmail"), t("emailHelp"))}<form data-drawer="${t("editOutgoingEmail")}" method="post" action="/setup">${fields}
+      ${helpLabel("smtp-host", t("smtpHost"), t("smtpHostHelp"))}<input id="smtp-host" name="host" value="${e(fieldValue(smtp.host))}" required maxlength="253">
+      ${helpLabel("smtp-port", "Port", t("smtpPortHelp"))}<input id="smtp-port" name="port" type="number" min="1" max="65535" value="${e(fieldValue(smtp.port, '587'))}" required>
+      ${helpLabel("smtp-tls", t("encryption"), t("encryptionHelp"))}<select id="smtp-tls" name="tls"><option value="starttls">STARTTLS</option><option value="implicit" ${smtp.tls === 'implicit' ? 'selected' : ''}>${t("implicitTLS")}</option></select>
+      ${helpLabel("smtp-from", t("senderEmailAddress"), t("senderAddressHelp"))}<input id="smtp-from" name="sender_address" type="email" value="${e(fieldValue(smtp.sender_address))}" required>
+      ${helpLabel("smtp-name", t("senderName"), t("senderNameHelp"))}<input id="smtp-name" name="sender_name" value="${e(fieldValue(smtp.sender_name))}" required maxlength="100">
+      ${helpLabel("smtp-ref", t("secretReference"), t("secretReferenceHelp"))}<input id="smtp-ref" name="credential_ref" value="${e(fieldValue(smtp.credential_ref))}" maxlength="64">
+      <button name="action" value="smtp">${t("saveSMTPProfile")}</button>
     </form></section>
-    <section>${helpHeading("Speicherzuordnung", "Hier ordnest du jedem Speicherzweck einen Standardspeicher zu. Eigene Regeln für einzelne Arbeitsbereiche bleiben erhalten.")}${purposes}</section>
+    <section>${helpHeading(t("storageAssignments"), t("storageHelp"))}${purposes}</section>
   `, status, { logout: { csrf: session.csrf } });
 }
 
 function updateView(snapshot: UpdateSnapshot, session: Session) {
   const versions = snapshot.components.map(component => `<dt>${e(component.title)}</dt><dd>${e(component.version)}</dd>`).join("");
   const cards = snapshot.candidates.map(candidate => `<section>
-    ${helpHeading("Verfügbares Update", "Vergleiche die Versionen deiner Installation mit dem freigegebenen Update. Der Rollout umfasst das gesamte Paket.")}
-    <ul>${candidate.changes.map(change => `<li>${e(change.title)} · ${e(change.installed ?? 'Neu')} → ${e(change.available)}</li>`).join("")}</ul>
-    <p>Freigegebener Deployment-Commit <code>${e(candidate.revision)}</code></p>
-    <form data-drawer="Update prüfen" method="post" action="/updates">
+    ${helpHeading(t("availableUpdate"), t("availableUpdateHelp"))}
+    <ul>${candidate.changes.map(change => `<li>${e(change.title)} · ${e(change.installed ?? t("new"))} → ${e(change.available)}</li>`).join("")}</ul>
+    <p>${t("approvedDeploymentCommit")} <code>${e(candidate.revision)}</code></p>
+    <form data-drawer="${t("reviewUpdate")}" method="post" action="/updates">
       <input type="hidden" name="csrf" value="${e(session.csrf)}">
       <input type="hidden" name="current" value="${e(snapshot.installed ?? '')}">
       <input type="hidden" name="target" value="${e(candidate.revision)}">
       <input type="hidden" name="approval" value="${e(candidate.approval)}">
-      <div class="help-label"><label class="identity-check"><input type="checkbox" name="confirm" value="${e(candidate.revision)}" required> Rollout bestätigen</label>${help("Rollout bestätigen", "Mit „Update starten“ veranlasst du den Wechsel auf den angezeigten Commit. Dabei können Dienste neu starten.")}</div>
-      <button type="submit">Update starten</button>
+      <div class="help-label"><label class="identity-check"><input type="checkbox" name="confirm" value="${e(candidate.revision)}" required> ${t("confirmRollout")}</label>${help(t("confirmRollout"), t("rolloutHelp"))}</div>
+      <button type="submit">${t("startUpdate")}</button>
     </form></section>`).join("");
-  const state = snapshot.phase === "rolling" ? "Fleet hat den Rollout noch nicht bestätigt."
-    : snapshot.phase === "blocked" ? "Fleet oder der Release-Katalog meldet einen Stand, der geprüft werden muss."
-    : snapshot.candidates.length ? "Ein freigegebener Rollout ist verfügbar." : "Für diese Installation gibt es kein freigegebenes Update.";
-  return page("Updates", `<nav><a href="/updates">Status prüfen</a></nav>
-    <section>${helpHeading("Installierte Versionen", "Hier siehst du die Komponentenversionen des zuletzt von Fleet bestätigten Stands.")}<p>${e(state)}</p>${snapshot.installed ? `<p>Von Fleet bestätigter Commit <code>${e(snapshot.installed)}</code></p>` : ''}${versions ? `<dl>${versions}</dl>` : ''}</section>${cards}`, 200, { parent: { href: "/setup", label: "Zur Installation" } });
+  const state = snapshot.phase === "rolling" ? t("rolloutPending")
+    : snapshot.phase === "blocked" ? t("rolloutNeedsReview")
+    : snapshot.candidates.length ? t("rolloutAvailable") : t("noUpdates");
+  return page("Updates", `<nav><a href="/updates">${t("checkStatus")}</a></nav>
+    <section>${helpHeading(t("installedVersions"), t("installedVersionsHelp"))}<p>${e(state)}</p>${snapshot.installed ? `<p>${t("commitConfirmedByFleet")} <code>${e(snapshot.installed)}</code></p>` : ''}${versions ? `<dl>${versions}</dl>` : ''}</section>${cards}`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
 }
 
 export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, updates?: OperatorUpdates) {
@@ -378,15 +379,15 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} Operator API`, config.branding, basePath);
+            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operatorAPI")}`, config.branding, basePath);
         }
         if (path === "/editor.js") return new Response(editorBundle(), { headers: {
-          "Content-Type": "text/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600",
+          "Content-Type": "text/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600", Vary: "Cookie, Accept-Language",
         } });
-        if (path === "/copy.js") return new Response(copyScript, { headers: { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
+        if (path === "/copy.js") return new Response(copyScript, { headers: { Vary: "Cookie, Accept-Language", "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/") {
-          return session ? redirect("/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} Betrieb`,
-            '<section><p>Melde dich mit deinem Staff-Konto an, um die Installation einzurichten.</p><a class="sz-button" data-variant="primary" href="/login">Anmelden</a></section>');
+          return session ? redirect("/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operations")}`,
+            `<section><p>${t("operatorSignInHint")}</p><a class="sz-button" data-variant="primary" href="/login">${t("signIn")}</a></section>`);
         }
         if (path === "/login") {
           // Every staff login is a fresh one (prompt=login, max_age=0), so its ID token can prove step-up.
@@ -420,7 +421,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         }
         if (path === "/updates") {
           if (!session) return redirect("/");
-          if (!updates) return page("Updates", '<p>Die Update-Steuerung ist für diese Installation noch nicht eingerichtet.</p>', 404);
+          if (!updates) return page("Updates", `<p>${t("updatesNotConfigured")}</p>`, 404);
           const status = await updates.snapshot(session.accessToken);
           return typeof status === "number" ? statusPage(status) : updateView(status, session);
         }
@@ -464,7 +465,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||
             !/^[0-9a-f]{40}$/.test(target) || !/^[0-9a-f]{40}$/.test(current) || typeof approval !== "string" || !/^[0-9a-f]{64}$/.test(approval)) return statusPage(400);
           const status = await updates.apply(session.accessToken, current, target, approval);
-          return status === 202 ? redirect("/updates") : status === 412 ? page("Update erneut prüfen", '<p>Der Rollout-Stand hat sich geändert.</p><a href="/updates">Status prüfen</a>', 412) : statusPage(status);
+          return status === 202 ? redirect("/updates") : status === 412 ? page(t("checkUpdateAgain"), `<p>${t("theRolloutStatusHasChanged")}</p><a href="/updates">${t("checkStatus")}</a>`, 412) : statusPage(status);
         }
         const displayedRevision = form.get("revision");
         if (typeof displayedRevision !== "string" || !/^[0-9]{1,16}$/.test(displayedRevision)
@@ -517,7 +518,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const saved = await configuration(session, settings, current.revision);
         return saved.ok ? redirect("/setup") : statusPage(saved.status);
       }
-      return page("Seite nicht gefunden", "<p>Prüfe die Adresse.</p>", 404, { parent: { href: "/", label: "Zum Betriebspanel" } });
+      return page(t("pageNotFound"), `<p>${t("checkTheAddress")}</p>`, 404, { parent: { href: "/", label: t("backToOperatorPanel") } });
     } catch {
       return statusPage(503);
     }
