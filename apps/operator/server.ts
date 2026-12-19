@@ -1,3 +1,5 @@
+import { preferenceCookies } from "../console/preferences.js";
+import { settingsPage } from "../console/settings.js";
 import {
   authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, operatorBasePath, now, openCookie, openValue, random, sameSecret,
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
@@ -412,6 +414,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           return redirect(next, clearCookie(cookies.login, cookies.path), sealCookie(config, cookies.session, { ...session, csrf: random() }, token.expires, cookies.path),
             ...stepUpCookies(config, idToken));
         }
+        if (path === "/settings") {
+          if (!session) return redirect("/");
+          return await settingsPage(request, config, fetcher, session);
+        }
         if (path === "/updates") {
           if (!session) return redirect("/");
           if (!updates) return page("Updates", '<p>Die Update-Steuerung ist für diese Installation noch nicht eingerichtet.</p>', 404);
@@ -438,7 +444,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         }
       }
       const pluginInstance = request.method === "POST" ? pluginTarget(path) : undefined;
-      if (request.method === "POST" && (path === "/setup" || path === "/logout" || path === "/updates" || pluginInstance)) {
+      if (request.method === "POST" && (path === "/settings" || path === "/setup" || path === "/logout" || path === "/updates" || pluginInstance)) {
         if (!session || request.headers.get("origin") !== config.origin) return statusPage(403);
         const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
         if (contentType !== "application/x-www-form-urlencoded") return statusPage(400);
@@ -447,6 +453,10 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
+        if (path === "/settings") {
+          const values = preferenceCookies(form, config.branding);
+          return values ? redirect(path, ...values) : statusPage(400);
+        }
         if (path === "/logout") return redirect("/", clearCookie(cookies.session, cookies.path), clearCookie(cookies.login, cookies.path),
           ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${cookies.stepUp}-${index}`, cookies.path)));
         if (path === "/updates") {

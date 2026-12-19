@@ -257,3 +257,30 @@ test("offering drawer posts a versioned edit and reopens with Core conflicts und
     expect(body).toContain(item.version === 3 ? 'value="Neu"' : 'value="Team &amp; Co"');
   }
 });
+
+test.each(["", "/operator"])("staff settings respect mount '%s', session, origin and CSRF", async basePath => {
+  const app = createOperator({ ...config, basePath }, async () => Response.json({ email: "staff@example.eu" }));
+  const name = basePath ? "__Secure-spitzli-operator-session" : "__Host-spitzli-operator-session";
+  const cookie = pair(sealCookie(config, name, { accessToken: "staff", csrf: "test" }, now() + 60, basePath || "/"));
+  const path = basePath + "/settings";
+  expect((await app(request(path))).headers.get("location")).toBe(basePath + "/");
+  const html = await (await app(request(path, cookie))).text();
+  expect(html).toContain(`href="${path}" aria-current="page"`);
+  expect(html).toContain(`action="${path}"`);
+  expect(html).toContain(`action="${basePath}/logout"`);
+  expect(html).toContain(`href="${issuer}/ui/console/users/me"`);
+  expect(html).toContain("staff@example.eu");
+  expect(html.match(/name="csrf" value="test"/g)).toHaveLength(2);
+  const post = (csrf: string, source = origin) => app(new Request(origin + path, {
+    method: "POST", headers: { cookie, origin: source }, body: new URLSearchParams({ csrf, theme: "light", locale: "de" }),
+  }));
+  expect((await post("wrong")).status).toBe(403);
+  expect((await post("test", issuer)).status).toBe(403);
+  const saved = await post("test");
+  expect(saved.status).toBe(303);
+  expect(saved.headers.get("location")).toBe(path);
+  expect(saved.headers.getSetCookie().map(pair)).toEqual(["spitzli-theme=light", "spitzli-locale=de"]);
+  const preferences = saved.headers.getSetCookie().map(pair).join("; ");
+  expect(await (await app(request(path, cookie + "; " + preferences))).text()).toContain('data-spitzli-theme="light"');
+  expect(await (await app(request(basePath + "/", "spitzli-theme=dark"))).text()).toContain('data-spitzli-theme="dark"');
+});

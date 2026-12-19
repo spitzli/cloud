@@ -9,8 +9,13 @@ export function designStyles(): string {
     const mime = path.endsWith(".woff2") ? "font/woff2" : path.endsWith(".png") ? "image/png" : "image/svg+xml";
     return `url('data:${mime};base64,${readFileSync(join(dirname(file), path)).toString("base64")}')`;
   });
-  const dark = css.match(/\[data-spitzli-theme="dark"\]\s*({[^}]+})/)?.[1];
-  if (!dark) throw new Error("Missing UI dark theme");
+  const consoleCss = readFileSync(join(import.meta.dir, "console.css"), "utf8");
+  // Mirror the explicit dark rules for browsers following the system setting.
+  function dark(styles: string) {
+    const rules = styles.match(/\[data-spitzli-theme="dark"\]\s*({[^}]+})/)?.[1];
+    if (!rules) throw new Error("Missing UI dark theme");
+    return rules;
+  }
   const hub = readFileSync(join(import.meta.dir, "../login/brand/public/spitzli/hub.svg")).toString("base64");
   const logo = readFileSync(join(import.meta.dir, "../login/brand/public/spitzli/logo.svg"), "utf8");
   const asset = (svg: string) => `url('data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}')`;
@@ -23,10 +28,10 @@ export function designStyles(): string {
   --brand-logo: ${asset(logo.replace('fill="white"', 'fill="#1a1a20"'))};
   --sidebar-logo: ${asset(logo)};
 }
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-spitzli-theme="light"])) ${dark}
-  :root:where(:not([data-spitzli-theme="light"])) { --brand-logo:var(--sidebar-logo) }
-}
 .hub { background: url('data:image/svg+xml;base64,${hub}') center / contain no-repeat }
-${readFileSync(join(import.meta.dir, "console.css"), "utf8")}`;
+${consoleCss}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-spitzli-theme])) ${dark(css)}
+  :root:where(:not([data-spitzli-theme])) ${dark(consoleCss)}
+}`;
 }

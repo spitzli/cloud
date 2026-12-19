@@ -1,3 +1,5 @@
+import { preferenceCookies } from "./preferences.js";
+import { settingsPage } from "./settings.js";
 import { Code, ConnectError, connectClient } from "@spitzli/cloud";
 import { BuildState, BuildStateSchema, FailureCodeSchema, type AppBuild } from "@spitzli/cloud/proto";
 import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
@@ -381,6 +383,17 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (path === "/register" || path === "/account/sign-in") return await beginAccount(path === "/register");
         if (path === "/api/account/callback") return await finishAccount(request, url);
         if (path === "/api/github/callback") return await finishGithub(request, url, session);
+      }
+      if (path === "/account/settings") {
+        const account = accountFlow ? openCookie<AccountSession>(config, request, ACCOUNT_SESSION) : session;
+        if (!account) return go(accountFlow ? "/account/sign-in" : "/");
+        if (request.method === "GET") return await settingsPage(request, config, fetcher, account);
+        if (request.method !== "POST") return fail(405, true);
+        if (request.headers.get("origin") !== config.origin) return fail(403, true);
+        if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return fail(400, true);
+        const form = await request.formData().catch(() => undefined);
+        const values = form && preferenceCookies(form, config.branding);
+        return values ? go(path, ...values) : fail(400, true);
       }
       if (path === "/account" || path.startsWith("/account/")) {
         if (!accountFlow) return fail(404, true);

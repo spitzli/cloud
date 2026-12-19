@@ -73,7 +73,10 @@ The mounted panel sets host-only `__Secure-spitzli-operator-*` cookies with
 `Path=/operator; Secure; HttpOnly; SameSite=Lax`. The default deployment keeps
 `__Host-spitzli-operator-*` because `__Host-` requires `Path=/`. Browsers also
 send root-scoped Console cookies to the panel. Each app reads only its own
-cookie names and binds sealed values to those names. Both apps share a browser
+session cookies and binds sealed values to their names. The settings page
+at `/settings` shares the host's `spitzli-theme` and `spitzli-locale` preference
+cookies with the Console. Include `profile` and `email` in the staff scopes
+to display both fields from ZITADEL UserInfo. Both apps share a browser
 origin, so only use this deployment when you trust scripts on that origin
 with staff access.
 

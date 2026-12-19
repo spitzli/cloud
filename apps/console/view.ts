@@ -1,3 +1,4 @@
+import { preferences } from "./preferences.js";
 import { dialogScript } from "./dialogs.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { designStyles } from "./design.js" with { type: "macro" };
@@ -49,12 +50,12 @@ export function fail(status: number, account = false): Response {
 }
 
 const styles = designStyles();
-type Shell = { path: string; icons: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
+type Shell = { theme: string; path: string; icons: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
 const context = new AsyncLocalStorage<Shell>();
 
 // Keep the active route and deployment scoped to this request, including
 // nested error views and concurrent Console/operator handlers.
-export function withShell(settings: Omit<Shell, "path" | "icons">, handle: (request: Request) => Promise<Response>) {
+export function withShell(settings: Omit<Shell, "path" | "icons" | "theme">, handle: (request: Request) => Promise<Response>) {
   const branding = parseBranding(settings.branding);
   const css = styles + brandStyles(branding);
   const icons = faviconAssets(branding);
@@ -69,7 +70,7 @@ export function withShell(settings: Omit<Shell, "path" | "icons">, handle: (requ
         }));
       }
     }
-    return context.run({ ...settings, branding, path, icons: icons.links }, handle, request);
+    return context.run({ ...settings, branding, path, theme: preferences(request, branding).theme, icons: icons.links }, handle, request);
   };
 }
 
@@ -150,6 +151,7 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
   ] : customerLinks(path, !!accounts, !!branding);
   if (operator && updates) links.push(["/updates", "usage", "Updates"]);
   if (operator) links.push(["/docs", "docs", "Operator-API"]);
+  links.push([operator ? "/settings" : "/account/settings", "profile", "Kontoeinstellungen"]);
   const nav = links.map(([href, glyph, label]) => {
     const section = href !== "/account" && path.startsWith(href + "/") &&
       !links.some(([other]) => other.length > href.length && (path === other || path.startsWith(other + "/")));
@@ -237,7 +239,8 @@ export function page(title: string, html: string, status = 200,
     ? `<div class="page-heading">${heading}<div class="page-actions">${refresh}${action}</div></div>` : heading;
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
-  const theme = context.getStore()?.branding?.colorScheme === "light" ? ' data-spitzli-theme="light"' : "";
+  const selected = context.getStore()?.theme ?? "system";
+  const theme = selected === "system" ? "" : ` data-spitzli-theme="${selected}"`;
   return new Response(`<!doctype html><html lang="de"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
     status,
     headers: {
