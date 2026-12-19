@@ -54,7 +54,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
   try {
     browser = await chromium.launch({ args: ['--no-sandbox'] });
     const session = async (origin: string) => {
-      const context = await browser!.newContext();
+      const context = await browser!.newContext({ locale: 'de-DE' });
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
       const page = await context.newPage();
       page.setDefaultTimeout(7500);

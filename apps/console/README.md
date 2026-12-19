@@ -284,11 +284,19 @@ restart them after editing the files.
   "branding": {
     "productName": "Example Cloud",
     "accentSuffix": "Cloud",
+    "defaultLocale": "de",
     "light": { "primary": "#19395c", "onPrimary": "#ffffff", "accent": "#204c78" },
     "dark": { "primary": "#abcdfa", "onPrimary": "#102134", "accent": "#abcdfa" }
   }
 }
 ```
+
+The Console and operator panel support German (`de`) and English (`en`).
+The `spitzli-locale` cookie selects the language for each request. When it
+is missing, invalid or set to `auto`, the panels use the browser’s highest
+priority supported language from `Accept-Language`. If none matches, they use
+`branding.defaultLocale` (optional, `de` or `en`), then German. Dates stay in UTC.
+This preference does not change the hosted sign-in page or provider content.
 
 The product name (1–64 characters) replaces the default mark and wordmark
 with text. The optional suffix must end the name and gets the accent color.

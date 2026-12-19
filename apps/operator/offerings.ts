@@ -1,9 +1,10 @@
+import { formatNumber, t } from "../console/i18n.js";
 // Offerings and instances in the operator panel. Core authorizes the staff
 // identity on every call; reveals need a reason the customer can read.
 import { randomBytes } from "node:crypto";
 import { date, deletionGrace } from "../console/account-view.js";
 import { now, type ConsoleConfig, type Fetch } from "../console/auth.js";
-import { fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, help, helpHeading, helpLabel, instanceStates, page, stateBadge, transitional } from "../console/view.js";
+import { eventLabel, fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, help, helpHeading, helpLabel, instanceStates, page, stateBadge, transitional } from "../console/view.js";
 
 type Session = { accessToken: string; csrf: string };
 /** Step-up evidence of the latest login, or why there is none. */
@@ -29,27 +30,29 @@ type Detail = Instance & {
 
 const ID = /^[1-9][0-9]{0,18}$/;
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
-const visibilities: Record<string, string> = { catalog: "Katalog (Kunden können selbst erstellen)", operator_invite: "Nur auf Einladung des Betreibers" };
-const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
-const viewerActions: Record<string, string> = { approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
+function visibilities(): Record<string, string> {
+  return {
+    catalog: t("catalogVisibility"), operator_invite: t("invitationVisibility")
+  };
+}
 
 function viewerSection(detail: Detail, viewer: Viewer | undefined, session: Session): string {
   if (!viewer) return "";
-  const who = (item: ViewerEntry) => item.operator ? `Staff <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` · Grund: ${e(item.reason)}` : ""}${item.expiresAt ? ` · bis ${e(date(item.expiresAt))}` : ""}`
-    : `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>`;
+  const who = (item: ViewerEntry) => item.operator ? `Staff <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` ${t("reason")} ${e(item.reason)}` : ""}${item.expiresAt ? ` ${t("until")} ${e(date(item.expiresAt))}` : ""}`
+    : `${t("account")} <code>${e(item.actor ?? item.principal ?? "")}</code>`;
   const base = `/instances/${e(detail.id)}/viewer`;
   const usable = viewer.enabled && viewer.operatorAccess;
-  const actions = usable ? `<form method="post" action="${base}/open">${csrfField(session)}<button type="submit">Datenbank öffnen</button></form>
-    <details><summary>Zugriff mit Begründung beantragen</summary><form method="post" action="${base}/grant">${csrfField(session)}
-      <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Viewer-Protokoll der Instanz. Der Zugriff endet nach acht Stunden; jedes Öffnen verlangt eine frische Anmeldung mit zweitem Faktor.</p>
-      ${helpLabel("viewer-reason", "Begründung", "Beschreibe, wofür du den Datenbankzugriff brauchst. Die Kundenorganisation sieht die Begründung im Viewer-Protokoll.")}<textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
-      <button type="submit">Zugriff erteilen</button></form></details>
-    ${confirmation("Eigenen Zugriff zurückgeben", "Dein Zugriff auf die Datenbank endet.", `<form method="post" action="${base}/revoke">${csrfField(session)}<button type="submit" class="secondary">Eigenen Zugriff zurückgeben</button></form>`)}`
-    : `<p class="notice">${viewer.enabled ? "Die Kundenorganisation hat keinen Betreiberzugriff erlaubt." : "Für diese Instanz ist kein Viewer verfügbar."}</p>`;
-  const events = viewer.events.map(event => `<tr><td>${singleLine(date(event.at ?? 0))}</td><td>${e(viewerActions[event.action ?? ""] ?? event.action ?? "")}</td><td>${who(event)}</td><td><code>${e(event.requestId ?? "")}</code></td></tr>`).join("");
-  return `<section>${helpHeading("Datenbank-Viewer", "Hat die Kundenorganisation den Zugriff erlaubt, kannst du mit Begründung bis zu acht Stunden lesend auf die Datenbank zugreifen.")}<p class="notice">Nur lesend, auf der eigenen Adresse der Instanz, mit einmaligem Zugang. Nie für SaaS-Angebote.</p>${actions}
-    <h3>Offene Zugriffe</h3>${viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)}</li>`).join("")}</ul>` : "<p>Keine.</p>"}
-    <h3>Viewer-Protokoll</h3>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>`;
+  const actions = usable ? `<form method="post" action="${base}/open">${csrfField(session)}<button type="submit">${t("openDatabase")}</button></form>
+    <details><summary>${t("requestAccessWithAReason")}</summary><form method="post" action="${base}/grant">${csrfField(session)}
+      <p class="warning" role="note"><strong>${t("theCustomerCanSeeThisAccess")}</strong> ${t("viewerAuditHint")}</p>
+      ${helpLabel("viewer-reason", t("reasonLabel"), t("viewerReasonHelp"))}<textarea id="viewer-reason" name="reason" required maxlength="500" rows="3"></textarea>
+      <button type="submit">${t("grantAccess")}</button></form></details>
+    ${confirmation(t("giveUpMyAccess"), t("confirmEndAccess"), `<form method="post" action="${base}/revoke">${csrfField(session)}<button type="submit" class="secondary">${t("giveUpMyAccess")}</button></form>`)}`
+    : `<p class="notice">${viewer.enabled ? t("operatorAccessDisabled") : t("viewerMissing")}</p>`;
+  const events = viewer.events.map(event => `<tr><td>${singleLine(date(event.at ?? 0))}</td><td>${e(eventLabel(event.action ?? ""))}</td><td>${who(event)}</td><td><code>${e(event.requestId ?? "")}</code></td></tr>`).join("");
+  return `<section>${helpHeading(t("databaseViewer"), t("viewerHelp"))}<p class="notice">${t("viewerScope")}</p>${actions}
+    <h3>${t("activeGrants")}</h3>${viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)}</li>`).join("")}</ul>` : `<p>${t("none")}</p>`}
+    <h3>${t("viewerLog")}</h3>${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">${t("time")}</th><th scope="col">${t("action")}</th><th scope="col">${t("by")}</th><th scope="col">${t("requestID")}</th></tr></thead><tbody>${events}</tbody></table></div>` : `<p>${t("noEventsYet")}</p>`}</section>`;
 }
 
 export function isOfferingsPath(path: string): boolean {
@@ -58,15 +61,15 @@ export function isOfferingsPath(path: string): boolean {
 
 function result(status: number, back: string, detail?: string): Response {
   const copy: Record<number, string> = {
-    400: "Prüfe die Eingaben.",
-    401: "Melde dich erneut mit deinem Staff-Konto an.",
-    403: "Dieses Konto oder die Feldrichtlinie erlaubt den Vorgang nicht.",
-    404: "Der Eintrag wurde nicht gefunden.",
-    409: "Der Vorgang steht im Konflikt mit dem aktuellen Zustand.",
-    413: "Die Spezifikation ist zu groß.",
+    400: t("checkYourEntries"),
+    401: t("staffSignInRequired"),
+    403: t("fieldPermissionDenied"),
+    404: t("entryNotFound"),
+    409: t("stateConflict"),
+    413: t("specificationTooLarge"),
   };
-  return page("Angebote und Instanzen", `<section><p>${e(copy[status] ?? "Die Operator-API ist gerade nicht verfügbar.")}</p>${
-    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}</section>`, status, { parent: { href: back, label: "Zurück" } });
+  return page(t("offeringsAndInstances"), `<section><p>${e(copy[status] ?? t("operatorUnavailable"))}</p>${
+    detail ? `<p role="alert"><code>${e(detail)}</code></p>` : ""}</section>`, status, { parent: { href: back, label: t("back") } });
 }
 
 /** YAML or JSON text to a JSON value; `undefined` when neither parses. */
@@ -87,75 +90,77 @@ function csrfField(session: Session): string {
 }
 
 type EditDraft = Pick<Offering, "id" | "version" | "name" | "visibility" | "saasMode"> & { code: string };
-const editErrors: Record<string, string> = {
-  offeringVersion: "Das Angebot wurde inzwischen geändert. Prüfe die aktuellen Werte und speichere erneut.",
-  saasPlanActive: "Deaktiviere zuerst den SaaS-Plan oder aktiviere den SaaS-Modus beim neuen Angebot.",
-  saasPlan: "Aktiviere zuerst einen SaaS-Plan.",
-  saasPlanMismatch: "Aktiviere zuerst eine Revision, die den aktiven SaaS-Plan verwendet.",
-  instanceSecrets: "Im Konfigurationsdienst fehlt der Schlüsselbund für Instanzgeheimnisse (instance_secrets).",
-  saasViewer: "Eine Revision enthält den Datenbank-Viewer. Wähle ein Angebot ohne Viewer in allen Revisionen.",
-};
+function editErrors(): Record<string, string> {
+  return {
+    offeringVersion: t("offeringChanged"),
+    saasPlanActive: t("disablePlanFirst"),
+    saasPlan: t("activatePlanFirst"),
+    saasPlanMismatch: t("activateMatchingRevision"),
+    instanceSecrets: t("missingSecretKeyring"),
+    saasViewer: t("incompatibleViewer"),
+  };
+}
 
 function editDrawer(offering: Offering, session: Session, draft?: EditDraft): string {
   const values = draft && draft.version === offering.version ? draft : offering;
   const code = draft && draft.version !== offering.version ? "offeringVersion" : draft?.code;
-  return `<details${draft ? " open" : ""}><summary>Angebot bearbeiten</summary>
+  return `<details${draft ? " open" : ""}><summary>${t("editOffering")}</summary>
     <form method="post" action="/offerings/${e(offering.id)}/edit">${csrfField(session)}
       <input type="hidden" name="expectedVersion" value="${e(offering.version)}">
-      ${code ? `<p role="alert">${e(editErrors[code] ?? "Das Angebot konnte nicht gespeichert werden.")}</p>` : ""}
-      <p class="notice">Kurzname: <code>${e(offering.slug)}</code> · Bestehende Instanzen bleiben unverändert.</p>
+      ${code ? `<p role="alert">${e(editErrors()[code] ?? t("couldntSaveTheOffering"))}</p>` : ""}
+      <p class="notice">${t("slugLabel")} <code>${e(offering.slug)}</code> ${t("existingInstancesWontChange")}</p>
       <label>Name<input name="name" required maxlength="100" value="${e(values.name)}"></label>
-      <label>Sichtbarkeit<select name="visibility">${Object.entries(visibilities).map(([value, text]) =>
+      <label>${t("visibility")}<select name="visibility">${Object.entries(visibilities()).map(([value, text]) =>
         `<option value="${value}"${values.visibility === value ? " selected" : ""}>${e(text)}</option>`).join("")}</select></label>
-      <label class="check"><input type="checkbox" name="saasMode" value="true"${values.saasMode ? " checked" : ""}> SaaS-Modus für neue Organisationen</label>
-      <p class="notice">Beim Aktivieren ersetzt dieses Angebot das bisherige SaaS-Angebot. Keine Revision darf den Datenbank-Viewer enthalten. Deaktiviere vor dem Abschalten ohne Ersatz zuerst den SaaS-Plan.</p>
-      <button type="submit">Änderungen speichern</button>
+      <label class="check"><input type="checkbox" name="saasMode" value="true"${values.saasMode ? " checked" : ""}> ${t("saasModeForNewOrganizations")}</label>
+      <p class="notice">${t("switchOfferingHint")}</p>
+      <button type="submit">${t("saveChanges")}</button>
     </form></details>`;
 }
 
 function offeringsView(offerings: Offering[], session: Session, draft?: { offering: string; spec: string; error: string }, edit?: EditDraft): Response {
   const cards = offerings.map(offering => {
-    const revisions = offering.revisions.map(revision => `<tr><td>${e(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
-      revision.revision === offering.activeRevision ? '<span class="sz-badge" data-status="live" data-state="ready">Aktiv</span>' : revision.approved ? "Freigegeben" : "Entwurf"}</td><td>${
+    const revisions = offering.revisions.map(revision => `<tr><td>${formatNumber(revision.revision)}</td><td><code>${e(revision.plan)}</code></td><td>${e(deletionGrace(revision.deleteGraceSeconds))}</td><td>${
+      revision.revision === offering.activeRevision ? `<span class="sz-badge" data-status="live" data-state="ready">${t("active")}</span>` : revision.approved ? t("approved") : t("draft")}</td><td>${
       revision.revision === offering.activeRevision ? "" : confirmation(
-        revision.approved ? "Aktivieren" : "Freigeben und aktivieren",
-        `${offering.name} · Revision ${revision.revision} wird für neue Instanzen verwendet.`,
-        `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit">${revision.approved ? "Aktivieren" : "Freigeben und aktivieren"}</button></form>`,
+        revision.approved ? t("activate") : t("approveAndActivate"),
+        `${offering.name} · Revision ${formatNumber(revision.revision)} ${t("activateRevisionHint")}`,
+        `<form method="post" action="/offerings/${e(offering.id)}/revisions/${e(revision.revision)}/activate">${csrfField(session)}<button type="submit">${revision.approved ? t("activate") : t("approveAndActivate")}</button></form>`,
       )}</td></tr>`).join("");
     const failed = draft?.offering === offering.id ? draft : undefined;
-    return `<section id="offering-${e(offering.id)}">${helpHeading(offering.name, "Hier verwaltest du die Versionen des Angebots. Die aktive Revision gilt für neue Instanzen, bestehende behalten ihre bisherige Revision.")}<dl><dt>Kurzname</dt><dd><code>${e(offering.slug)}</code></dd><dt>Sichtbarkeit</dt><dd>${e(visibilities[offering.visibility] ?? offering.visibility)}</dd>
-      <dt>SaaS-Modus</dt><dd>${offering.saasMode ? "Ja – neue Organisationen erhalten automatisch eine Instanz" : "Nein"}</dd><dt>Angebots-ID</dt><dd><code>${e(offering.id)}</code></dd></dl>
+    return `<section id="offering-${e(offering.id)}">${helpHeading(offering.name, t("offeringVersionsHelp"))}<dl><dt>${t("slug")}</dt><dd><code>${e(offering.slug)}</code></dd><dt>${t("visibility")}</dt><dd>${e(visibilities()[offering.visibility] ?? offering.visibility)}</dd>
+      <dt>${t("saasMode")}</dt><dd>${offering.saasMode ? t("automaticInstance") : t("no")}</dd><dt>${t("offeringID")}</dt><dd><code>${e(offering.id)}</code></dd></dl>
       ${editDrawer(offering, session, edit?.id === offering.id ? edit : undefined)}
-      ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">Revisionen</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">Löschfrist</th><th scope="col">Status</th><th scope="col"><span class="notice">Aktion</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : "<p>Noch keine Revision.</p>"}
-      <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">Instanzen dieses Angebots</a></p>
-      <details${failed ? " open" : ""}><summary>Revision hinzufügen</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
-        ${failed ? `<p role="alert"><strong>Core hat die Spezifikation abgelehnt:</strong> <code>${e(failed.error)}</code></p>` : ""}
-        ${helpLabel("spec-" + offering.id, "Spezifikation (YAML oder JSON)", "Beschreibe die neue Revision mit ihrem Plan, den Eingabefeldern und optionalen Regeln wie der Löschfrist.")}<textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
-        ${helpLabel("file-" + offering.id, "Oder Datei hochladen", "Eine nicht leere YAML- oder JSON-Datei hat Vorrang vor dem eingefügten Text.")}<input id="file-${e(offering.id)}" type="file" name="file" accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml">
-        <p class="notice">Mit <code>lifecycle: { delete_grace: 86400 }</code> legst du die Löschfrist in Sekunden fest. Ohne Angabe gilt der Standard der Installation.</p>
-        <p class="notice">Neue Revisionen sind erst nach der Freigabe für neue Instanzen sichtbar. Bestehende Instanzen behalten ihre Revision.</p>
-        <button type="submit">Revision prüfen und speichern</button></form></details></section>`;
+      ${revisions ? `<div class="table-scroll" tabindex="0"><table><caption class="notice">${t("revisions")}</caption><thead><tr><th scope="col">Revision</th><th scope="col">Plan</th><th scope="col">${t("gracePeriodLabel")}</th><th scope="col">Status</th><th scope="col"><span class="notice">${t("action")}</span></th></tr></thead><tbody>${revisions}</tbody></table></div>` : `<p>${t("noRevisionsYet")}</p>`}
+      <p><a href="/instances?offering=${encodeURIComponent(offering.slug)}">${t("instancesOfThisOffering")}</a></p>
+      <details${failed ? " open" : ""}><summary>${t("addRevision")}</summary><form method="post" action="/offerings/${e(offering.id)}/revisions" enctype="multipart/form-data">${csrfField(session)}
+        ${failed ? `<p role="alert"><strong>${t("coreRejectedTheSpecification")}</strong> <code>${e(failed.error)}</code></p>` : ""}
+        ${helpLabel("spec-" + offering.id, t("specificationYAMLOrJSON"), t("specificationHelp"))}<textarea id="spec-${e(offering.id)}" name="spec" rows="14" spellcheck="false">${e(failed?.spec ?? "")}</textarea>
+        ${helpLabel("file-" + offering.id, t("orUploadAFile"), t("uploadPrecedence"))}<input id="file-${e(offering.id)}" type="file" name="file" accept=".yaml,.yml,.json,application/json,application/yaml,text/yaml">
+        <p class="notice">${t("use")} <code>lifecycle: { delete_grace: 86400 }</code> ${t("gracePeriodHint")}</p>
+        <p class="notice">${t("revisionApprovalHint")}</p>
+        <button type="submit">${t("validateAndSaveRevision")}</button></form></details></section>`;
   }).join("");
   const styleNonce = cards ? randomBytes(16).toString("base64") : undefined;
   const editor = styleNonce ? `<script src="/editor.js" nonce="${styleNonce}" defer></script>` : "";
-  return page("Angebote", `<div class="wide-page">${cards || empty("Es gibt noch keine Angebote.")}
-    <details data-primary><summary>Angebot erstellen</summary><form method="post" action="/offerings">${csrfField(session)}
-      ${helpLabel("offering-name", "Name", "Gib dem Angebot einen verständlichen Namen. Die Instanz kann je nach Revision einen eigenen Anzeigenamen haben.")}<input id="offering-name" name="name" required maxlength="100">
-      ${helpLabel("offering-slug", "Kurzname", "Der Kurzname kennzeichnet das Angebot zum Beispiel im Instanzfilter. Verwende Kleinbuchstaben, Ziffern und Bindestriche.")}<input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
-      ${helpLabel("offering-visibility", "Sichtbarkeit", "Lege fest, ob Kunden selbst Instanzen aus dem Katalog erstellen können oder eine Einladung brauchen.")}<select id="offering-visibility" name="visibility">${Object.entries(visibilities).map(([value, text]) => `<option value="${value}">${e(text)}</option>`).join("")}</select>
-      <div class="help-label"><label class="check"><input type="checkbox" name="saasMode" value="true"> SaaS-Modus: jede neue Organisation erhält eine Instanz (höchstens ein Angebot)</label>${help("SaaS-Modus", "Dieses Angebot liefert die Instanz für neue Organisationen. Eingeladene Kunden starten die Einrichtung nach der Anmeldung selbst.")}</div>
-      <button type="submit">Angebot erstellen</button></form></details></div>${editor}`, 200, { primary: true, styleNonce });
+  return page(t("offerings"), `<div class="wide-page">${cards || empty(t("noOfferingsYet"))}
+    <details data-primary><summary>${t("createOffering")}</summary><form method="post" action="/offerings">${csrfField(session)}
+      ${helpLabel("offering-name", "Name", t("offeringNameHelp"))}<input id="offering-name" name="name" required maxlength="100">
+      ${helpLabel("offering-slug", t("slug"), t("offeringSlugHelp"))}<input id="offering-slug" name="slug" required maxlength="48" pattern="[a-z0-9](?:[a-z0-9\\-]{0,46}[a-z0-9])?" spellcheck="false">
+      ${helpLabel("offering-visibility", t("visibility"), t("visibilityHelp"))}<select id="offering-visibility" name="visibility">${Object.entries(visibilities()).map(([value, text]) => `<option value="${value}">${e(text)}</option>`).join("")}</select>
+      <div class="help-label"><label class="check"><input type="checkbox" name="saasMode" value="true"> ${t("saasModeLabel")}</label>${help(t("saasMode"), t("saasModeHelp"))}</div>
+      <button type="submit">${t("createOffering")}</button></form></details></div>${editor}`, 200, { primary: true, styleNonce });
 }
 
-const unboundBadge = ' <span class="sz-badge" data-status="failed" data-state="paused">Zuordnung unterbrochen</span>';
+function unboundBadge() { return ` <span class="sz-badge" data-status="failed" data-state="paused">${t("projectDisconnected")}</span>`; }
 
 function instancesView(items: Instance[], next: string | undefined, offerings: Offering[], query: URLSearchParams): Response {
   const selected = (name: string, value: string) => query.get(name) === value ? " selected" : "";
   const filters = `<form method="get" action="/instances" class="actions">
-    <div class="filter">${helpLabel("filter-state", "Status", "Zeige nur Instanzen im gewählten Betriebszustand an, etwa während der Bereitstellung.")}<select id="filter-state" name="state"><option value="">Alle</option>${Object.entries(instanceStates).map(([value, text]) => `<option value="${value}"${selected("state", value)}>${e(text)}</option>`).join("")}</select></div>
-    <div class="filter">${helpLabel("filter-offering", "Angebot", "Zeige nur Instanzen des gewählten Angebots an, unabhängig von ihrer Revision.")}<select id="filter-offering" name="offering"><option value="">Alle</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></div>
+    <div class="filter">${helpLabel("filter-state", "Status", t("stateFilterHelp"))}<select id="filter-state" name="state"><option value="">${t("all")}</option>${Object.entries(instanceStates()).map(([value, text]) => `<option value="${value}"${selected("state", value)}>${e(text)}</option>`).join("")}</select></div>
+    <div class="filter">${helpLabel("filter-offering", t("offering"), t("offeringFilterHelp"))}<select id="filter-offering" name="offering"><option value="">${t("all")}</option>${offerings.map(item => `<option value="${e(item.slug)}"${selected("offering", item.slug)}>${e(item.name)}</option>`).join("")}</select></div>
     ${query.get("organization") ? `<input type="hidden" name="organization" value="${e(query.get("organization") ?? "")}">` : ""}
-    <button type="submit" class="secondary">Filtern</button></form>${query.get("organization") ? `<p>Gefiltert nach Organisation <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">Filter entfernen</a></p>` : ""}`;
+    <button type="submit" class="secondary">${t("applyFilters")}</button></form>${query.get("organization") ? `<p>${t("filteredByOrganization")} <code>${e(query.get("organization") ?? "")}</code> · <a href="/instances">${t("removeFilter")}</a></p>` : ""}`;
   const bySlug = new Map(offerings.map(offering => [offering.slug, offering]));
   const displayName = (item: Instance) => {
     const offering = bySlug.get(item.offering);
@@ -165,14 +170,14 @@ function instancesView(items: Instance[], next: string | undefined, offerings: O
   const rows = items.map(item => [
     `<a href="/instances/${e(item.id)}">${singleLine(item.slug)}</a>`,
     `<a href="/instances?organization=${e(item.organization)}">${e(item.organizationName)}</a>`,
-    `${singleLine(displayName(item))} · ${e(item.revision)}`, stateBadge(item.state) + (item.bound ? "" : unboundBadge),
-    e(item.progress ?? "–"), `${e(item.observedGeneration)}/${e(item.desiredGeneration)}`,
+    `${singleLine(displayName(item))} · ${formatNumber(item.revision)}`, stateBadge(item.state) + (item.bound ? "" : unboundBadge()),
+    e(item.progress ?? "–"), `${formatNumber(item.observedGeneration)}/${formatNumber(item.desiredGeneration)}`,
   ]);
-  const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">Weitere anzeigen</a></p>`; })() : "";
-  return page("Instanzen", `<div class="wide-page"><section>${helpHeading("Filter", "Kombiniere Status und Angebot, um die Liste einzugrenzen. Ein vorhandener Organisationsfilter bleibt dabei aktiv.")}${filters}</section>
-    <section>${helpHeading("Instanzübersicht", "Öffne über den Kurznamen die Details. Die Spalte „Generation“ zeigt den angewendeten und den angeforderten Stand.")}${rows.length
-    ? resourceTable(["Kurzname", "Organisation", "Angebot · Revision", "Status", "Fortschritt", "Generation"], rows)
-    : empty("Keine Instanzen für diese Auswahl.", true)}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
+  const more = next && ID.test(next) ? (() => { const q = new URLSearchParams(query); q.set("after", next); return `<p><a href="/instances?${e(q.toString())}">${t("showMore")}</a></p>`; })() : "";
+  return page(t("instances"), `<div class="wide-page"><section>${helpHeading("Filter", t("filtersHelp"))}${filters}</section>
+    <section>${helpHeading(t("instanceOverview"), t("instanceOverviewHelp"))}${rows.length
+    ? resourceTable([t("slug"), t("organization"), t("offeringRevision"), "Status", t("progress"), "Generation"], rows)
+    : empty(t("noInstancesMatchTheseFilters"), true)}${more}</section></div>`, 200, items.some(item => transitional(item.state)) ? { refresh: 10 } : {});
 }
 
 function detailView(detail: Detail, session: Session, viewer?: Viewer): Response {
@@ -182,29 +187,29 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
   const values = Object.entries(detail.values);
   const secrets = detail.secrets.map(secret => {
     const allowed = operatorPolicy(secret.field) === "reveal_with_reason" && detail.state !== "deleted" && detail.bound;
-    return `<div class="iam-row"><strong>${nameOf(secret.field)}</strong> <span class="notice">${secret.origin === "generated" ? "Erzeugt" : "Vom Kunden gesetzt"} · Revision ${e(secret.revision)}${secret.revealed ? " · vom Kunden angezeigt" : ""}</span>${
-      allowed ? `<details><summary>Mit Begründung anzeigen</summary><form method="post" action="/instances/${e(detail.id)}/secrets/${e(secret.field)}/reveal">${csrfField(session)}
-        <p class="warning" role="note"><strong>Der Kunde sieht diesen Zugriff.</strong> Begründung, Zeitpunkt und dein Staff-Konto erscheinen im Geheimnis-Protokoll der Instanz.</p>
-        ${helpLabel("reason-" + secret.field, "Begründung", "Erkläre, wofür du diesen Wert benötigst. Der Kunde sieht deine Begründung und dein Staff-Konto im Protokoll.")}<textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
-        <button type="submit">Wert anzeigen</button></form></details>` : `<p class="notice">${detail.bound ? "Die Feldrichtlinie erlaubt dem Betreiber keine Anzeige." : "Anzeigen sind gesperrt, solange die Zuordnung unterbrochen ist."}</p>`}</div>`;
+    return `<div class="iam-row"><strong>${nameOf(secret.field)}</strong> <span class="notice">${secret.origin === "generated" ? t("generated") : t("setByCustomer")} · Revision ${formatNumber(secret.revision)}${secret.revealed ? ` ${t("revealedByCustomer")}` : ""}</span>${
+      allowed ? `<details><summary>${t("revealWithAReason")}</summary><form method="post" action="/instances/${e(detail.id)}/secrets/${e(secret.field)}/reveal">${csrfField(session)}
+        <p class="warning" role="note"><strong>${t("theCustomerCanSeeThisAccess")}</strong> ${t("revealAuditHint")}</p>
+        ${helpLabel("reason-" + secret.field, t("reasonLabel"), t("revealReasonHelp"))}<textarea id="reason-${e(secret.field)}" name="reason" required maxlength="500" rows="3"></textarea>
+        <button type="submit">${t("revealValue")}</button></form></details>` : `<p class="notice">${detail.bound ? t("revealForbidden") : t("revealDisconnected")}</p>`}</div>`;
   }).join("");
-  const events = detail.events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${
-    event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
+  const events = detail.events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(eventLabel(event.action))}</td><td>${
+    event.operator ? `Staff <code>${e(event.staffSubject ?? "")}</code> ${t("reason")} ${e(event.reason ?? "")}` : event.actor ? `${t("account")} <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("");
   return page(detail.slug, `<div class="wide-page">
-    ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>Zuordnung unterbrochen.</strong> Das Projekt liegt nicht mehr in einem Arbeitsbereich dieser Organisation. Kunde, Runner und Anzeigen erreichen die Instanz nicht, bis die Zuordnung wiederhergestellt ist.</p></section>`}
-    <section>${helpHeading("Status", "Hier siehst du, wie weit die Bereitstellung oder Löschung ist und zu welchem Projekt die Instanz gehört.")}<dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge}</dd><dt>Fortschritt</dt><dd>${e(detail.progress ?? "–")}</dd>
-      <dt>Generation ${help("Generation", "Die erste Zahl zeigt den bereits angewendeten Stand, die zweite den angeforderten. Stimmen sie überein, ist der angeforderte Stand erreicht.")}</dt><dd>${e(detail.observedGeneration)} von ${e(detail.desiredGeneration)} angewendet</dd><dt>Adresse</dt><dd>${e(detail.address)}</dd>
-      <dt>Organisation</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
-      <dt>Projekt</dt><dd><code>${e(detail.project)}</code></dd><dt>Angebot</dt><dd>${e(detail.spec.branding?.display_name || detail.offeringName)} · Revision ${e(detail.revision)}</dd>
-      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>Löschfrist ${help("Löschfrist", "So lange lässt sich eine angeforderte Löschung noch abbrechen.")}</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
-      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>Löschung ab ${help("Löschung ab", "Ab diesem Zeitpunkt kann die endgültige Löschung beginnen.")}</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
-      <dt>Instanz-ID</dt><dd><code>${e(detail.id)}</code></dd><dt>Erstellt</dt><dd>${e(date(detail.createdAt))}</dd></dl>
-      ${transitional(detail.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 10 Sekunden.</p>' : ""}</section>
-    <section>${helpHeading("Werte", "Hier siehst du die Einstellungen der Instanz, die das Angebot nicht als geheim kennzeichnet.")}${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : "<p>Keine nicht geheimen Werte gesetzt.</p>"}</section>
-    <section>${helpHeading("Geheimnisse", "Hier prüfst du, welche vertraulichen Werte gespeichert sind und woher sie stammen. Die Feldrichtlinie bestimmt, ob du einen Wert anzeigen darfst.")}${secrets || "<p>Keine Geheimnisse gespeichert.</p>"}</section>
-    <section>${helpHeading("Geheimnis-Protokoll", "Hier siehst du, wer wann ein Geheimnis gesetzt, erzeugt oder angezeigt hat. Über die Anfrage-ID kannst du den Vorgang zuordnen.")}${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${events}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>"}</section>
+    ${detail.bound ? "" : `<section class="warning" role="alert"><p><strong>${t("disconnectedWarning")}</strong> ${t("disconnectedExplanation")}</p></section>`}
+    <section>${helpHeading("Status", t("instanceStatusHelp"))}<dl><dt>Status</dt><dd>${stateBadge(detail.state)}${detail.bound ? "" : unboundBadge()}</dd><dt>${t("progress")}</dt><dd>${e(detail.progress ?? "–")}</dd>
+      <dt>Generation ${help("Generation", t("generationHelp"))}</dt><dd>${formatNumber(detail.observedGeneration)} ${t("of")} ${formatNumber(detail.desiredGeneration)} ${t("applied")}</dd><dt>${t("address")}</dt><dd>${e(detail.address)}</dd>
+      <dt>${t("organization")}</dt><dd><a href="/instances?organization=${e(detail.organization)}">${e(detail.organizationName)}</a> · <code>${e(detail.organizationSlug)}</code> · <code>${e(detail.organization)}</code></dd>
+      <dt>${t("project")}</dt><dd><code>${e(detail.project)}</code></dd><dt>${t("offering")}</dt><dd>${e(detail.spec.branding?.display_name || detail.offeringName)} · Revision ${formatNumber(detail.revision)}</dd>
+      ${detail.deleteGraceSeconds === undefined ? "" : `<dt>${t("gracePeriodLabel")} ${help(t("gracePeriodLabel"), t("gracePeriodHelp"))}</dt><dd>${e(deletionGrace(detail.deleteGraceSeconds))}</dd>`}
+      ${detail.state === "deleting" && typeof detail.deleteAfter === "number" ? `<dt>${t("deletionCanStartOn")} ${help(t("deletionCanStartOn"), t("deletionDateHelp"))}</dt><dd>${e(date(detail.deleteAfter))}</dd>` : ""}
+      <dt>${t("instanceID")}</dt><dd><code>${e(detail.id)}</code></dd><dt>${t("created")}</dt><dd>${e(date(detail.createdAt))}</dd></dl>
+      ${transitional(detail.state) ? `<p class="notice" role="status" hidden data-refresh-status>${t("refreshesAutomaticallyEvery10Seconds")}</p>` : ""}</section>
+    <section>${helpHeading(t("values"), t("instanceValuesHelp"))}${values.length ? `<dl>${values.map(([key, value]) => `<dt>${nameOf(key)}</dt><dd>${e(String(value))}</dd>`).join("")}</dl>` : `<p>${t("noNonsecretValuesSet")}</p>`}</section>
+    <section>${helpHeading(t("secrets"), t("secretsHelp"))}${secrets || `<p>${t("noSecretsStored")}</p>`}</section>
+    <section>${helpHeading(t("secretLog"), t("secretLogHelp"))}${events ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">${t("time")}</th><th scope="col">${t("field")}</th><th scope="col">${t("action")}</th><th scope="col">${t("by")}</th><th scope="col">${t("requestID")}</th></tr></thead><tbody>${events}</tbody></table></div>` : `<p>${t("noEventsYet")}</p>`}</section>
     ${viewerSection(detail, viewer, session)}</div>`,
-  200, { parent: { href: "/instances", label: "Zu den Instanzen" }, refresh: transitional(detail.state) ? 10 : undefined });
+  200, { parent: { href: "/instances", label: t("viewInstances") }, refresh: transitional(detail.state) ? 10 : undefined });
 }
 
 // A login that just happened and still has no usable evidence would only repeat:
@@ -212,26 +217,28 @@ function detailView(detail: Detail, session: Session, viewer?: Viewer): Response
 const STEP_UP_FRESH_SECONDS = 120;
 
 function stepUpUnavailable(instance: string, cause: string): Response {
-  return page("Anzeige nicht möglich", `<section class="warning" role="alert"><p><strong>Die Anmeldung kann die Anzeige nicht bestätigen.</strong> ${cause}</p>
-    <p>Eine weitere Anmeldung ändert daran nichts. Wende dich an die Verwaltung des Identitätsanbieters.</p></section>`, 403, { parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
+  return page(t("cantRevealValue"), `<section class="warning" role="alert"><p><strong>${t("stepUpFailed")}</strong> ${cause}</p>
+    <p>${t("stepUpContactAdmin")}</p></section>`, 403, { parent: { href: `/instances/${instance}`, label: t("backToInstance") } });
 }
 
-const stepUpCauses = {
-  missing: "Der Identitätsanbieter hat bei der Anmeldung kein ID-Token geliefert (Scope <code>openid</code> fehlt?).",
-  oversized: "Das ID-Token des Identitätsanbieters ist zu groß, um es als Bestätigung zu speichern (höchstens etwa 5,6 KB). Reduziere die Claims im ID-Token des Operator-Clients.",
-  rejected: "Core hat die frische Anmeldung nicht akzeptiert. Nötig sind ein ID-Token des Operator-Clients (<code>azp</code>) und ein zweiter Faktor (<code>amr</code>, etwa <code>mfa</code>). Prüfe die MFA-Einrichtung deines Staff-Kontos.",
-} as const;
+function stepUpCauses() {
+  return {
+    missing: `${t("missingTokenHint")} <code>openid</code> ${t("scopeMissing")}`,
+    oversized: t("oversizedTokenHint"),
+    rejected: `${t("rejectedTokenHint")}<code>azp</code>${t("andASecondFactor")}<code>amr</code>${t("forExample")} <code>mfa</code>${t("checkStaffMFA")}`,
+  } as const;
+}
 
 // Break-glass reveals need a fresh multi-factor login; its ID token is the evidence Core checks.
 function reauthenticate(instance: string): Response {
-  return page("Erneut anmelden", `<section class="warning" role="alert"><p><strong>Für die Anzeige ist eine frische Anmeldung mit zweitem Faktor nötig.</strong> Die Bestätigung gilt zehn Minuten.</p>
-    <a href="/login?next=${e(encodeURIComponent(`/instances/${instance}`))}">Erneut anmelden</a></section>`, 403, { parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
+  return page(t("reauthenticate"), `<section class="warning" role="alert"><p><strong>${t("stepUpRequired")}</strong> ${t("stepUpDuration")}</p>
+    <a href="/login?next=${e(encodeURIComponent(`/instances/${instance}`))}">${t("reauthenticate")}</a></section>`, 403, { parent: { href: `/instances/${instance}`, label: t("backToInstance") } });
 }
 
 function revealedView(instance: string, field: string, value: string): Response {
-  return page("Geheimnis anzeigen", `<section class="warning" role="alert"><p><strong>Der Zugriff ist protokolliert und für den Kunden sichtbar.</strong> Verwende den Wert nur für den angegebenen Zweck und speichere ihn nicht.</p>
-    ${helpLabel("secret", field, "Hier siehst du den vertraulichen Wert für den angegebenen Zweck. Du kannst ihn in dieser Ansicht nur lesen.")}<input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
-    <button type="button" data-copy="secret">Kopieren</button></section>`, 200, { copy: true, parent: { href: `/instances/${instance}`, label: "Zur Instanz" } });
+  return page(t("revealSecret"), `<section class="warning" role="alert"><p><strong>${t("revealVisibleToCustomer")}</strong> ${t("confidentialValueWarning")}</p>
+    ${helpLabel("secret", field, t("confidentialValueHelp"))}<input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
+    <button type="button" data-copy="secret">${t("copy")}</button></section>`, 200, { copy: true, parent: { href: `/instances/${instance}`, label: t("backToInstance") } });
 }
 
 export async function offeringsPanel(
@@ -325,11 +332,11 @@ export async function offeringsPanel(
         const response = offeringsView(offerings, session, { offering, spec: text, error });
         return new Response(response.body, { status: 400, headers: response.headers });
       };
-      if (spec === undefined || spec === null || typeof spec !== "object") return rejected("Weder gültiges YAML noch JSON.");
+      if (spec === undefined || spec === null || typeof spec !== "object") return rejected(t("enterValidYAMLOrJSON"));
       const response = await core(`/offerings/${offering}/revisions`, { spec });
       if (response.status === 400) {
         const failure = await response.json().catch(() => ({})) as { error?: string; detail?: string };
-        return rejected([failure.error, failure.detail].filter(Boolean).join(": ") || "Ungültige Spezifikation.");
+        return rejected([failure.error, failure.detail].filter(Boolean).join(": ") || t("invalidSpecification"));
       }
       return done(response, "/offerings");
     }
@@ -343,22 +350,22 @@ export async function offeringsPanel(
     if (parts[3] === "grant") {
       const reason = form.get("reason");
       if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);
-      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses()[stepUp.problem]);
       if (!stepUp?.idToken) return reauthenticate(instance);
       const response = await core(`/instances/${instance}/viewer/grant`, { reason }, { "x-spitzli-step-up": stepUp.idToken });
       if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
-        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
+        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses().rejected) : reauthenticate(instance);
       }
       return done(response, back);
     }
     if (parts[3] === "revoke") return done(await core(`/instances/${instance}/viewer/grant`, undefined, {}, "DELETE"), back);
     if (parts[3] === "open") {
       // Top-level navigation to the view origin with a one-time ticket; never a frame here.
-      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+      if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses()[stepUp.problem]);
       if (!stepUp?.idToken) return reauthenticate(instance);
       const response = await core(`/instances/${instance}/viewer/ticket`, {}, { "x-spitzli-step-up": stepUp.idToken });
       if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
-        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
+        return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses().rejected) : reauthenticate(instance);
       }
       if (!response.ok) return result(response.status, back);
       const ticket = await response.json() as { url?: unknown };
@@ -370,11 +377,11 @@ export async function offeringsPanel(
   if (parts.length === 5 && parts[0] === "instances" && ID.test(instance) && parts[2] === "secrets" && FIELD.test(field) && parts[4] === "reveal") {
     const reason = form.get("reason");
     if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return result(400, back);
-    if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses[stepUp.problem]);
+    if (stepUp?.problem) return stepUpUnavailable(instance, stepUpCauses()[stepUp.problem]);
     if (!stepUp?.idToken) return reauthenticate(instance);
     const response = await core(`/instances/${instance}/secrets/${field}/reveal`, { reason }, { "x-spitzli-step-up": stepUp.idToken });
     if (response.status === 403 && (await response.clone().json().catch(() => ({})) as { code?: string }).code === "reauthenticate") {
-      return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses.rejected) : reauthenticate(instance);
+      return now() - stepUp.issued < STEP_UP_FRESH_SECONDS ? stepUpUnavailable(instance, stepUpCauses().rejected) : reauthenticate(instance);
     }
     if (!response.ok) return result(response.status, back);
     const revealed = await response.json() as { value?: unknown };

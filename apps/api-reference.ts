@@ -1,6 +1,7 @@
 import { faviconAssets, parseBranding, type Branding } from "./console/branding.js";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { locale } from "./console/i18n.js";
 import { escaping } from "./console/view.js";
 
 const resolve = createRequire(import.meta.url).resolve;
@@ -39,7 +40,7 @@ export function referencePage(title: string, branding?: Branding, basePath = "")
     <img height="24" src="${brand.docsLogo}" alt="${escaping(brand.productName)}">
   </picture></a>` : "";
   return new Response(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="${locale()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escaping(title)}</title>${faviconAssets(brand).links}
 ${logo ? "<style>body{margin:0}body>a{display:block;padding:16px 24px;background:white}@media(prefers-color-scheme:dark){body>a{background:#121215}}</style>" : ""}
 <script defer src="/docs/scalar.js"></script><script defer src="/docs/init.js"></script>
@@ -49,7 +50,7 @@ ${logo ? "<style>body{margin:0}body>a{display:block;padding:16px 24px;background
       "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      ...privateReferenceHeaders,
+      ...privateReferenceHeaders, Vary: "Cookie, Accept-Language",
     },
   });
 }

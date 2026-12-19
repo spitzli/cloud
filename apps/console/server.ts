@@ -1,5 +1,6 @@
 import { preferenceCookies } from "./preferences.js";
 import { settingsPage } from "./settings.js";
+import { t } from "./i18n.js";
 import { Code, ConnectError, connectClient } from "@spitzli/cloud";
 import { BuildState, BuildStateSchema, FailureCodeSchema, type AppBuild } from "@spitzli/cloud/proto";
 import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
@@ -58,37 +59,37 @@ function signIn(next: string): Response {
 }
 
 function appView(name: string, target: Target): Response {
-  return page(name, `<section><dl><dt>Projekt</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">GitHub-Verbindung</a><a href="/projects/${target.project}/tools">Projekt-Tools</a></nav></section>`, 200, { logout: true });
+  return page(name, `<section><dl><dt>${t("project")}</dt><dd><code>${e(target.project)}</code></dd><dt>App</dt><dd><code>${e(target.app)}</code></dd></dl><nav><a href="${appPath(target)}/github">${t("githubConnection")}</a><a href="/projects/${target.project}/tools">${t("projectTools")}</a></nav></section>`, 200, { logout: true });
 }
 
 function toolsView(project: string, tools: Tool[], contributions: string): Response {
   const list = tools.length === 0 && !contributions
-    ? "<p>Für dieses Projekt sind keine Tools für dein Konto freigegeben.</p>"
+    ? `<p>${t("noProjectTools")}</p>`
     : `<ul>${tools.map(tool => `<li><a href="/projects/${project}/tools/${e(tool.namespace)}">${e(tool.title)}</a></li>`).join("")}${contributions}</ul>`;
-  return page("Projekt-Tools", `<section><dl><dt>Projekt</dt><dd><code>${e(project)}</code></dd></dl>${list}</section>`);
+  return page(t("projectTools"), `<section><dl><dt>${t("project")}</dt><dd><code>${e(project)}</code></dd></dl>${list}</section>`);
 }
 
 function githubView(target: Target, link: { linked: boolean; repositoryId: string }): Response {
   const path = appPath(target);
   const action = link.linked ? "disconnect" : "connect";
-  return page("GitHub-Verbindung", `<section><dl><dt>GitHub-Repository</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? "Zugriff verifiziert" : "Zugriff noch nicht verifiziert"}</dd></dl><p class="notice">Die Verifizierung bestätigt den Zugriff auf das für diese App konfigurierte Repository.</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? "Verifizierung entfernen" : "Mit GitHub verifizieren"}</button></form></section>`, 200, { parent: { href: path, label: "Zur App" } });
+  return page(t("githubConnection"), `<section><dl><dt>${t("githubRepository")}</dt><dd><code>${e(link.repositoryId)}</code></dd><dt>Status</dt><dd>${link.linked ? t("accessVerified") : t("accessNotYetVerified")}</dd></dl><p class="notice">${t("verificationDescription")}</p><form method="post" action="${path}/github/${action}"><button type="submit">${link.linked ? t("removeVerification") : t("verifyWithGitHub")}</button></form></section>`, 200, { parent: { href: path, label: t("backToApp") } });
 }
 
 function buildView(target: Target, build: AppBuild): Response {
   const states: Partial<Record<BuildState, string>> = {
-    [BuildState.QUEUED]: "In der Warteschlange",
-    [BuildState.RUNNING]: "Läuft",
-    [BuildState.DEPLOYMENT_QUEUED]: "Image gebaut, Rollout eingeplant",
-    [BuildState.FAILED]: "Fehlgeschlagen",
+    [BuildState.QUEUED]: t("queued"),
+    [BuildState.RUNNING]: t("running"),
+    [BuildState.DEPLOYMENT_QUEUED]: t("imageBuiltRolloutScheduled"),
+    [BuildState.FAILED]: t("failed"),
   };
   const details = [
     ["Status", states[build.state] ?? BuildStateSchema.value[build.state]?.name],
     ["Commit", build.commit],
     ["Image", build.image],
-    ["Rollout-Vorgang", build.operation?.value],
-    ["Fehler", build.failure && FailureCodeSchema.value[build.failure.code]?.name],
+    [t("rolloutOperation"), build.operation?.value],
+    [t("error"), build.failure && FailureCodeSchema.value[build.failure.code]?.name],
   ].filter((row): row is [string, string] => typeof row[1] === "string");
-  return page("Build", `<section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`, 200, { parent: { href: appPath(target), label: "Zur App" } });
+  return page("Build", `<section><dl>${details.map(([label, value]) => `<dt>${label}</dt><dd><code>${e(value)}</code></dd>`).join("")}</dl></section>`, 200, { parent: { href: appPath(target), label: t("backToApp") } });
 }
 
 function rpcFailure(error: unknown, path?: string): Response {
@@ -281,7 +282,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     const assured = login.register ? await core(token, "/v1/account/register", "POST") : await signInAccount(token);
     if (!assured.ok) {
       const response = assured.status === 403
-        ? page("Konto noch nicht freigegeben", '<section><p>Bestätige deine E-Mail-Adresse und melde dich erneut an.</p><a href="/account/sign-in">Anmelden</a></section>', 403)
+        ? page(t("accountPendingApproval"), `<section><p>${t("verifyEmailHint")}</p><a href="/account/sign-in">${t("signIn")}</a></section>`, 403)
         : fail(assured.status);
       response.headers.append("Set-Cookie", clearCookie(ACCOUNT_LOGIN));
       return response;
@@ -370,9 +371,9 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
           headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
         });
         if (path === "/") {
-          const signUp = registration ? '<a href="/register">Konto erstellen</a>' : "";
-          const account = accountFlow ? '<a class="sz-button" data-variant="primary" href="/account">Zum Konto</a>' : "";
-          return page(accountFlow ? "Anmelden" : "App öffnen", `<nav>${account}${signUp}${config.branding ? "" : `<a href="${PUBLIC_DOCS}">API-Referenz</a>`}</nav><section><form action="/open"><label for="project">Projekt-ID</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">App-ID</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit"${accountFlow ? ' class="secondary"' : ""}>App öffnen</button></form></section>`);
+          const signUp = registration ? `<a href="/register">${t("createAccount")}</a>` : "";
+          const account = accountFlow ? `<a class="sz-button" data-variant="primary" href="/account">${t("backToAccount")}</a>` : "";
+          return page(accountFlow ? t("signIn") : t("openApp"), `<nav>${account}${signUp}${config.branding ? "" : `<a href="${PUBLIC_DOCS}">${t("apiReference")}</a>`}</nav><section><form action="/open"><label for="project">${t("projectID")}</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">${t("appID")}</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit"${accountFlow ? ' class="secondary"' : ""}>${t("openApp")}</button></form></section>`);
         }
         if (path === "/open") {
           const project = url.searchParams.get("project"), app = url.searchParams.get("app");
@@ -437,7 +438,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (!response.ok) return response.status === 401 ? signIn(path) : fail(response.status);
         const result = url.searchParams.get("result");
         if (result === "denied" || result === "failed") {
-          return page("Verifizierung fehlgeschlagen", `<section><p>${result === "denied" ? "GitHub hat den benötigten Repository-Zugriff nicht bestätigt." : "Die Verifizierung konnte nicht abgeschlossen werden."}</p></section>`, result === "denied" ? 403 : 503, { parent: { href: path, label: "Zur GitHub-Verbindung" } });
+          return page(t("verificationFailed"), `<section><p>${result === "denied" ? t("githubAccessDenied") : t("verificationIncomplete")}</p></section>`, result === "denied" ? 403 : 503, { parent: { href: path, label: t("backToGitHubConnection") } });
         }
         return githubView(target, await response.json() as { linked: boolean; repositoryId: string });
       }

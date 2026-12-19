@@ -123,16 +123,19 @@ test("Core failures appear inline without leaking the response body", async () =
   }
 });
 
-test("mounted dialogs allow cancellation and submit only the confirmed plan", async () => {
+test.each([
+  { locale: "de", disable: "Plan deaktivieren", cancel: "Abbrechen", activate: "Plan aktivieren" },
+  { locale: "en", disable: "Disable plan", cancel: "Cancel", activate: "Activate plan" },
+])("mounted dialogs cancel and submit the confirmed plan in $locale", async ({ locale, disable, cancel, activate }) => {
   const { app, cookie, writes } = panel();
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale });
     page.setDefaultTimeout(5000);
     await page.route(origin + "/**", async route => {
       const request = route.request();
       const response = await app(new Request(request.url(), {
-        method: request.method(), headers: { ...request.headers(), cookie }, body: request.postData(),
+        method: request.method(), headers: { ...request.headers(), cookie, "accept-language": locale }, body: request.postData(),
       }));
       // Playwright routes only the first URL in a redirect chain.
       // Keep the redirected GET off the network in this in-memory test.
@@ -140,15 +143,17 @@ test("mounted dialogs allow cancellation and submit only the confirmed plan", as
       await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
     });
     await page.goto(origin + "/operator/setup");
+    expect(await page.locator("html").getAttribute("lang")).toBe(locale);
     const dialog = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Plan deaktivieren" }).click();
+    await page.getByRole("button", { name: disable }).click();
     expect(await dialog.getAttribute("data-mode")).toBe("confirm");
-    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+    await dialog.getByRole("button", { name: cancel }).click();
     expect(writes).toHaveLength(0);
-    await page.getByRole("button", { name: "Plan aktivieren" }).click();
+    await page.getByRole("button", { name: activate }).click();
     expect(await dialog.getByRole("link").getAttribute("href")).toBe("/operator/offerings#offering-2");
+    expect(await dialog.getByRole("link").textContent()).toBe("<Neu>");
     const submitted = page.waitForResponse(response => response.request().method() === "POST");
-    await dialog.getByRole("button", { name: "Plan aktivieren" }).click();
+    await dialog.getByRole("button", { name: activate }).click();
     expect((await submitted).status()).toBe(204);
     expect(writes.map(item => item.body)).toEqual([{ action: "activate", pin }]);
   } finally {

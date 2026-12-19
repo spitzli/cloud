@@ -1,8 +1,8 @@
 import { preferences } from "./preferences.js";
+import { context, locale, requestLocale, t, type MessageKey, type Shell } from "./i18n.js";
 import { dialogScript } from "./dialogs.js";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { designStyles } from "./design.js" with { type: "macro" };
-import { faviconAssets, brandStyles, parseBranding, type Branding } from "./branding.js";
+import { faviconAssets, brandStyles, parseBranding } from "./branding.js";
 
 export function escaping(value: string | number): string {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -13,7 +13,7 @@ export function escaping(value: string | number): string {
 // Keep the button outside the label so tapping help never toggles a control.
 export function help(subject: string, description: string): string {
   const id = "help-" + crypto.randomUUID();
-  return `<span class="help"><button type="button" aria-describedby="${id}"><span class="help-name">Hilfe zu „${escaping(subject)}“</span><span aria-hidden="true">i</span></button><span id="${id}" role="tooltip" popover="manual">${escaping(description)}</span></span>`;
+  return `<span class="help"><button type="button" aria-describedby="${id}"><span class="help-name">${escaping(t("helpFor", { subject }))}</span><span aria-hidden="true">i</span></button><span id="${id}" role="tooltip" popover="manual">${escaping(description)}</span></span>`;
 }
 
 export function helpHeading(title: string, description: string): string {
@@ -36,26 +36,24 @@ export function go(location: string, ...cookies: string[]): Response {
 
 export function fail(status: number, account = false): Response {
   const copy: Record<number, [string, string]> = {
-    400: ["Anfrage ungültig", account ? "Prüfe die Eingaben und versuche es erneut." : "Öffne die App und starte den Vorgang erneut."],
-    401: ["Anmeldung erforderlich", account ? "Melde dich erneut an." : "Öffne die App und melde dich erneut an."],
-    403: ["Zugriff verweigert", "Dein Konto hat für diesen Vorgang keine Berechtigung."],
-    404: ["Seite nicht gefunden", account ? "Prüfe den Link oder den Einladungsnachweis." : "Prüfe den Link zur App."],
-    405: ["Aktion nicht unterstützt", "Öffne die Seite und verwende die Aktionen dort."],
-    409: ["Änderung nicht möglich", "Lade die Seite erneut und prüfe die aktuellen Rollen und Ressourcen."],
-    503: ["Dienst nicht verfügbar", "Der Vorgang kann gerade nicht abgeschlossen werden."],
+    400: [t("invalidRequest"), account ? t("invalidAccountInput") : t("invalidAppInput")],
+    401: [t("signInRequired"), account ? t("accountSignInRequired") : t("appSignInRequired")],
+    403: [t("accessDenied"), t("permissionDenied")],
+    404: [t("pageNotFound"), account ? t("checkInvitationLink") : t("checkAppLink")],
+    405: [t("actionNotSupported"), t("usePageActions")],
+    409: [t("changeUnavailable"), t("reloadRolesAndResources")],
+    503: [t("serviceUnavailable"), t("serviceUnavailableMessage")],
   };
   const [title, body] = copy[status] ?? copy[503]!;
-  const parent = account ? { href: "/account", label: "Zum Konto" } : { href: "/", label: "Eine App öffnen" };
+  const parent = account ? { href: "/account", label: t("backToAccount") } : { href: "/", label: t("openAnApp") };
   return page(title, `<section class="sz-empty">${icon("warning-dot")}<p>${body}</p></section>`, status in copy ? status : 503, { parent });
 }
 
 const styles = designStyles();
-type Shell = { theme: string; path: string; icons: string; operator: boolean; accounts: boolean; updates: boolean; branding?: Branding };
-const context = new AsyncLocalStorage<Shell>();
 
 // Keep the active route and deployment scoped to this request, including
 // nested error views and concurrent Console/operator handlers.
-export function withShell(settings: Omit<Shell, "path" | "icons" | "theme">, handle: (request: Request) => Promise<Response>) {
+export function withShell(settings: Omit<Shell, "path" | "icons" | "locale" | "theme">, handle: (request: Request) => Promise<Response>) {
   const branding = parseBranding(settings.branding);
   const css = styles + brandStyles(branding);
   const icons = faviconAssets(branding);
@@ -70,7 +68,7 @@ export function withShell(settings: Omit<Shell, "path" | "icons" | "theme">, han
         }));
       }
     }
-    return context.run({ ...settings, branding, path, theme: preferences(request, branding).theme, icons: icons.links }, handle, request);
+    return context.run({ ...settings, branding, path, icons: icons.links, theme: preferences(request, branding).theme, locale: requestLocale(request.headers, branding?.defaultLocale) }, handle, request);
   };
 }
 
@@ -81,27 +79,27 @@ function icon(name: string) {
 type NavItem = [href: string, icon: string, label: string];
 
 function customerLinks(path: string, accounts: boolean, branded: boolean): NavItem[] {
-  const links: NavItem[] = accounts ? [["/account", "profile", "Mein Konto"]] : [];
+  const links: NavItem[] = accounts ? [["/account", "profile", t("myAccount")]] : [];
   // Only derive links from canonical resource IDs. Permission-dependent
   // actions stay with the data returned for that account or resource.
   const scope = path.match(/^\/account\/(organizations|workspaces|projects)\/([0-9]+)(?:\/|$)/);
   if (scope && id(scope[2])) {
     const base = `/account/${scope[1]}/${scope[2]}`;
     if (scope[1] === "organizations") {
-      links.push([base, "members", "Organisation"], [base + "/instances", "app", "Instanzen"]);
+      links.push([base, "members", t("organization")], [base + "/instances", "app", t("instances")]);
     } else if (scope[1] === "workspaces") {
       links.push([base, "workspaces", "Workspace"]);
     } else if (path === base + "/iam") {
-      links.push([path, "security", "Projekt-IAM"]);
+      links.push([path, "security", t("projectIAM")]);
     }
   }
   const project = path.match(/^\/projects\/([0-9]+)\/(tools|apps)(?:\/([0-9]+))?/);
   if (project && id(project[1])) {
     const base = "/projects/" + project[1];
     if (project[2] === "apps" && id(project[3])) links.push([base + "/apps/" + project[3], "app", "App"]);
-    links.push([base + "/tools", "integrations", "Projekt-Tools"]);
+    links.push([base + "/tools", "integrations", t("projectTools")]);
   }
-  if (!branded || !accounts) links.push(["/", "app", "App öffnen"], ["/docs", "docs", "API-Referenz"]);
+  if (!branded || !accounts) links.push(["/", "app", t("openApp")], ["/docs", "docs", t("apiReference")]);
   return links;
 }
 
@@ -140,18 +138,18 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
     : escaping(name.slice(0, name.length - suffix.length)) + `<span>${escaping(suffix)}</span>`;
   const home = operator ? "/setup" : accounts ? "/account" : "/";
   const brand = `<a class="brand" href="${home}">${wordmark}</a>`;
-  const skip = '<a class="skip" href="#content">Zum Inhalt</a>';
+  const skip = `<a class="skip" href="#content">${t("skipToContent")}</a>`;
   if (path === "/" && !error) {
-    return `${skip}<div class="entry${branding ? " custom" : ""}"><header>${brand}${branding ? "" : '<div class="hub"></div><p>Eine Plattform.<br><span>Deine Cloud.</span></p>'}</header>
+    return `${skip}<div class="entry${branding ? " custom" : ""}"><header>${brand}${branding ? "" : `<div class="hub"></div><p>${t("onePlatform")}<br><span>${t("yourCloud")}</span></p>`}</header>
       <main id="content"><div>${content}</div></main></div>`;
   }
   const links: NavItem[] = operator ? [
-    ["/setup", "settings", "Installation"], ["/customers", "members", "Kunden"], ["/offerings", "projects", "Angebote"],
-    ["/instances", "app", "Instanzen"], ["/identity", "security", "Identität"], ["/plugins", "integrations", "Plugins"],
+    ["/setup", "settings", "Installation"], ["/customers", "members", t("customers")], ["/offerings", "projects", t("offerings")],
+    ["/instances", "app", t("instances")], ["/identity", "security", t("identity")], ["/plugins", "integrations", "Plugins"],
   ] : customerLinks(path, !!accounts, !!branding);
   if (operator && updates) links.push(["/updates", "usage", "Updates"]);
-  if (operator) links.push(["/docs", "docs", "Operator-API"]);
-  links.push([operator ? "/settings" : "/account/settings", "profile", "Kontoeinstellungen"]);
+  if (operator) links.push(["/docs", "docs", t("operatorAPI")]);
+  links.push([operator ? "/settings" : "/account/settings", "profile", t("accountSettings")]);
   const nav = links.map(([href, glyph, label]) => {
     const section = href !== "/account" && path.startsWith(href + "/") &&
       !links.some(([other]) => other.length > href.length && (path === other || path.startsWith(other + "/")));
@@ -160,11 +158,11 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
   }).join("");
   const area = parent
     ? `<a class="area back" href="${escaping(parent.href)}">${icon("chevron-row")}${escaping(parent.label)}</a>`
-    : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? "Betrieb" : "Konsole"}</a>`;
+    : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? t("operations") : t("console")}</a>`;
   const signOut = logout ? `<form method="post" action="/logout">${logout === true ? "" :
-    `<input type="hidden" name="csrf" value="${escaping(logout.csrf)}">`}<button type="submit" class="secondary">Abmelden</button></form>` : "";
+    `<input type="hidden" name="csrf" value="${escaping(logout.csrf)}">`}<button type="submit" class="secondary">${t("signOut")}</button></form>` : "";
   return `${skip}<div class="shell"><div class="rail">
-    <div class="rail-content">${brand}<nav class="sidebar" aria-label="Hauptnavigation">${nav}</nav></div>
+    <div class="rail-content">${brand}<nav class="sidebar" aria-label="${t("mainNavigation")}">${nav}</nav></div>
     </div><header>${area}${signOut}</header>
     <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
 }
@@ -185,15 +183,31 @@ export function empty(message: string, search = false) {
     `<div class="sz-illustration"${search ? ' data-empty="search"' : ""}></div>`}<h2>${escaping(message)}</h2></div>`;
 }
 
-/** Lifecycle badge shared by the Console and the operator panel. */
-export const instanceStates: Record<string, string> = {
-  pending: "Ausstehend", provisioning: "Wird bereitgestellt", ready: "Bereit", reconciling: "Wird aktualisiert",
-  deleting: "Wird gelöscht", deleted: "Gelöscht", paused: "Pausiert",
+// Both panels display the same secret and database viewer event codes.
+const eventLabels: Record<string, MessageKey> = {
+  write: "set", generate: "generated", reveal: "revealed", regenerate: "regenerated",
+  grant_no_mfa: "deniedRecentMFARequired", grant_not_approved: "deniedApprovalRequired",
+  grant_blocked: "deniedBlocked", ticket_expired: "deniedAccessExpired",
+  grant_invalid_reason: "deniedInvalidReason", grant_disabled: "deniedViewerDisabled",
+  approve: "operatorAccessAllowed", withdraw: "operatorAccessWithdrawn", grant: "accessGranted",
+  revoke: "accessRevoked", unblock: "blockLifted", open: "opened",
 };
+
+export function eventLabel(action: string) {
+  return Object.hasOwn(eventLabels, action) ? t(eventLabels[action]!) : action;
+}
+
+/** Lifecycle badge shared by the Console and the operator panel. */
+export function instanceStates(): Record<string, string> {
+  return {
+    pending: t("pending"), provisioning: t("provisioning"), ready: t("ready"), reconciling: t("updating"),
+    deleting: t("deleting"), deleted: t("deleted"), paused: t("paused"),
+  };
+}
 
 export function stateBadge(state: string): string {
   const tone = state === "ready" ? "live" : transitional(state) && state !== "deleting" ? "building" : "failed";
-  return `<span class="sz-badge" data-status="${tone}" data-state="${escaping(state)}">${escaping(instanceStates[state] ?? state)}</span>`;
+  return `<span class="sz-badge" data-status="${tone}" data-state="${escaping(state)}">${escaping(instanceStates()[state] ?? state)}</span>`;
 }
 
 /** States the runner is still working on; their pages reload themselves. */
@@ -202,7 +216,7 @@ export function transitional(state: string): boolean {
 }
 
 // Keep both enhancements on the existing edge-approved script path.
-export const copyScript = dialogScript + `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent="Kopiert"}catch{i.select()}});
+export const copyScript = dialogScript + `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent=document.documentElement.lang==="en"?"Copied":"Kopiert"}catch{i.select()}});
 const toggle = document.querySelector("[data-refresh]");
 if (toggle) {
   let timer;
@@ -211,7 +225,9 @@ if (toggle) {
     timer = enabled ? setTimeout(() => location.reload(), Number(toggle.dataset.refresh) * 1000) : undefined;
     const status = document.querySelector("[data-refresh-status]");
     if (status) status.hidden = !enabled;
-    toggle.textContent = enabled ? "Aktualisierung pausieren" : "Aktualisierung fortsetzen";
+    toggle.textContent = document.documentElement.lang === "en"
+      ? enabled ? "Pause refresh" : "Resume refresh"
+      : enabled ? "Aktualisierung pausieren" : "Aktualisierung fortsetzen";
   }
   toggle.hidden = false;
   toggle.addEventListener("click", () => setPolling(!timer));
@@ -241,9 +257,10 @@ export function page(title: string, html: string, status = 200,
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
   const selected = context.getStore()?.theme ?? "system";
   const theme = selected === "system" ? "" : ` data-spitzli-theme="${selected}"`;
-  return new Response(`<!doctype html><html lang="de"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
+  return new Response(`<!doctype html><html lang="${locale()}"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
     status,
     headers: {
+      Vary: "Cookie, Accept-Language",
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "Content-Security-Policy": `default-src 'none'; style-src 'self'${options.styleNonce ? ` 'nonce-${options.styleNonce}'` : ""}; font-src data:; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'${policy}`,

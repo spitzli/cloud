@@ -12,6 +12,7 @@ export type Branding = {
   logo?: string; darkLogo?: string;
   favicon?: string; darkFavicon?: string;
   docsLogo?: string; darkDocsLogo?: string;
+  defaultLocale?: "de" | "en";
   colorScheme?: "system" | "light";
   light?: Palette; dark?: Palette;
 };
@@ -22,6 +23,9 @@ export function parseBranding(value: unknown): Branding | undefined {
   if (!brand || typeof brand.productName !== "string" || !brand.productName.trim() || brand.productName.length > 64 ||
     (brand.accentSuffix !== undefined && (typeof brand.accentSuffix !== "string" || !brand.productName.endsWith(brand.accentSuffix)))) {
     throw new Error("Invalid branding product name or suffix");
+  }
+  if (brand.defaultLocale !== undefined && brand.defaultLocale !== "de" && brand.defaultLocale !== "en") {
+    throw new Error("Invalid branding default locale");
   }
   if (brand.colorScheme !== undefined && brand.colorScheme !== "system" && brand.colorScheme !== "light") {
     throw new Error("Invalid branding color scheme");

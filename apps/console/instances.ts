@@ -1,7 +1,8 @@
+import { formatNumber, t } from "./i18n.js";
 // Organization instances in the Console. Everything is driven by the offering
 // specification; Core enforces membership, project IAM and per-field policy.
 import { date, deletionGrace, more, type Organization, type Page, type Project, type Workspace } from "./account-view.js";
-import { fieldLabel, fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
+import { eventLabel, fieldLabel, fieldLabels, type OfferingField, confirmation, empty, resourceTable, singleLine, escaping as e, fail, go, id, page, stateBadge, transitional } from "./view.js";
 
 type Core = (path: string, method?: string, data?: object) => Promise<Response>;
 type FieldType = "uuid" | "text" | "url" | "email" | "bool" | "int";
@@ -25,13 +26,7 @@ type Viewer = { enabled: boolean; operatorAccess: boolean; grants: ViewerGrant[]
 
 const API = "/v1/account/organizations";
 const FIELD = /^[a-z][a-z0-9_]{0,62}$/;
-const actions: Record<string, string> = { write: "Gesetzt", generate: "Erzeugt", reveal: "Angezeigt", regenerate: "Neu erzeugt" };
 const DATABASE_VIEWER = "database-viewer";
-const viewerActions: Record<string, string> = {
-  grant_no_mfa: "Abgelehnt – aktuelle MFA fehlt", grant_not_approved: "Abgelehnt – Freigabe fehlt",
-  grant_blocked: "Abgelehnt – gesperrt", ticket_expired: "Abgelehnt – Zugriff abgelaufen",
-  grant_invalid_reason: "Abgelehnt – ungültiger Grund", grant_disabled: "Abgelehnt – Viewer deaktiviert",
-  approve: "Betreiberzugriff erlaubt", withdraw: "Betreiberzugriff entzogen", grant: "Zugriff erteilt", revoke: "Zugriff widerrufen", unblock: "Sperre aufgehoben", open: "Geöffnet" };
 
 class Problem extends Error {
   constructor(readonly response: Response) {
@@ -41,15 +36,15 @@ class Problem extends Error {
 
 function problem(status: number, back: string, conflict?: string): Response {
   const copy: Record<number, string> = {
-    400: "Prüfe die Eingaben. Jeder Wert muss zum Feldtyp des Angebots passen.",
-    403: "Dein Konto hat für diesen Vorgang an der Instanz keine Berechtigung.",
-    404: "Die Instanz oder das Angebot wurde nicht gefunden.",
-    409: conflict ?? "Die Änderung ist im aktuellen Zustand der Instanz nicht möglich.",
-    412: "Die Instanz oder das Angebot wurde inzwischen geändert. Lade die Seite neu und prüfe die aktuellen Werte.",
+    400: t("invalidFieldValues"),
+    403: t("instancePermissionDenied"),
+    404: t("instanceNotFound"),
+    409: conflict ?? t("instanceConflict"),
+    412: t("instanceChanged"),
   };
   const text = copy[status];
   if (!text) return fail(status, true);
-  return page("Instanz", `<div class="account-page"><section><p>${e(text)}</p></section></div>`, status, { parent: { href: back, label: "Zurück" } });
+  return page(t("instance"), `<div class="account-page"><section><p>${e(text)}</p></section></div>`, status, { parent: { href: back, label: t("back") } });
 }
 
 function reveals(policy: string | undefined): boolean {
@@ -63,14 +58,14 @@ function input(field: SpecField, value: unknown, create: boolean): string {
     return `<label class="check"><input type="checkbox" id="${e(control)}" name="${e(name)}" value="true"${value === true ? " checked" : ""}> ${fieldLabel(field.id, field.label)}</label>`;
   }
   const hint = field.secret ? `<p class="notice" id="${e(control)}-hint">${create
-    ? "Geheimer Wert. Er wird verschlüsselt gespeichert und hier nie wieder angezeigt."
-    : "Geheimer Wert. Leer lassen, um den gespeicherten Wert zu behalten; eine Eingabe ersetzt ihn."}</p>` : "";
+    ? t("newSecretHint")
+    : t("editSecretHint")}</p>` : "";
   const type = field.secret ? 'type="password" autocomplete="new-password"'
     : field.type === "int" ? 'type="number" step="1"'
     : field.type === "url" ? 'type="url"' : field.type === "email" ? 'type="email"'
     : field.type === "uuid" ? 'pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" spellcheck="false"' : "";
   const shown = !field.secret && (typeof value === "string" || typeof value === "number") ? String(value) : "";
-  return `<label for="${e(control)}">${fieldLabel(field.id, field.label)}${field.secret ? " (geheim)" : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
+  return `<label for="${e(control)}">${fieldLabel(field.id, field.label)}${field.secret ? ` ${t("secret")}` : ""}</label>${hint}<input id="${e(control)}" name="${e(name)}" ${type} maxlength="4096" value="${e(shown)}"${hint ? ` aria-describedby="${e(control)}-hint"` : ""}>`;
 }
 
 /** Map form controls to typed values; unchanged and empty entries are left out. */
@@ -97,35 +92,35 @@ export function submittedValues(fields: SpecField[], form: FormData, current: Re
 }
 
 function eventRows(events: SecretEvent[], nameOf: (id: string) => string): string {
-  if (!events.length) return "<p>Noch keine Ereignisse.</p>";
-  return `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Feld</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(actions[event.action] ?? event.action)}</td><td>${event.operator
-      ? `Betreiber · Grund: ${e(event.reason ?? "")}` : event.actor ? `Konto <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
+  if (!events.length) return `<p>${t("noEventsYet")}</p>`;
+  return `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">${t("time")}</th><th scope="col">${t("field")}</th><th scope="col">${t("action")}</th><th scope="col">${t("by")}</th><th scope="col">${t("requestID")}</th></tr></thead><tbody>${
+    events.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${nameOf(event.field)}</td><td>${e(eventLabel(event.action))}</td><td>${event.operator
+      ? `${t("operatorReason")} ${e(event.reason ?? "")}` : event.actor ? `${t("account")} <code>${e(event.actor)}</code>` : "System"}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")
   }</tbody></table></div>`;
 }
 
 function viewerSection(viewer: Viewer | undefined, events: Page<ViewerEvent> | undefined, path: string, manage: boolean, open: boolean, current: URLSearchParams): string {
   if (!viewer) return "";
   const who = (item: { operator: boolean; staffSubject?: string | null; reason?: string | null; actor?: string | null; principal?: string | null }) => item.operator
-    ? `Betreiber <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` · Grund: ${e(item.reason)}` : ""}`
-    : item.actor ?? item.principal ? `Konto <code>${e(item.actor ?? item.principal ?? "")}</code>` : "System";
-  const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} · seit ${e(date(grant.createdAt))}${grant.expiresAt ? ` · bis ${e(date(grant.expiresAt))}` : ""}${manage
-    ? confirmation("Widerrufen", "Dieser Datenbankzugriff wird widerrufen und gesperrt.", `<form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">Widerrufen</button></form>`) : ""}</li>`).join("")}</ul>` : "<p>Keine offenen Zugriffe.</p>";
-  const blocks = viewer.blocks.length ? `<h3>Gesperrt</h3><p class="notice">Von einem Owner oder Admin widerrufen. Ein neuer Zugriff ist erst nach dem Aufheben der Sperre möglich.</p><ul>${viewer.blocks.map(block => `<li>${who(block)} · seit ${e(date(block.revokedAt))}${manage
-    ? ` <form method="post" action="${path}/viewer/blocks/${e(block.id)}/lift" class="inline"><button type="submit" class="secondary">Sperre aufheben</button></form>` : ""}</li>`).join("")}</ul>` : "";
+    ? `${t("operator")} <code>${e(item.staffSubject ?? "")}</code>${item.reason ? ` ${t("reason")} ${e(item.reason)}` : ""}`
+    : item.actor ?? item.principal ? `${t("account")} <code>${e(item.actor ?? item.principal ?? "")}</code>` : "System";
+  const grants = viewer.grants.length ? `<ul>${viewer.grants.map(grant => `<li>${who(grant)} ${t("since")} ${e(date(grant.createdAt))}${grant.expiresAt ? ` ${t("until")} ${e(date(grant.expiresAt))}` : ""}${manage
+    ? confirmation(t("revoke"), t("confirmRevokeAccess"), `<form method="post" action="${path}/viewer/grants/${e(grant.id)}/revoke" class="inline"><button type="submit" class="secondary">${t("revoke")}</button></form>`) : ""}</li>`).join("")}</ul>` : `<p>${t("noActiveGrants")}</p>`;
+  const blocks = viewer.blocks.length ? `<h3>${t("blocked")}</h3><p class="notice">${t("blockExplanation")}</p><ul>${viewer.blocks.map(block => `<li>${who(block)} ${t("since")} ${e(date(block.revokedAt))}${manage
+    ? ` <form method="post" action="${path}/viewer/blocks/${e(block.id)}/lift" class="inline"><button type="submit" class="secondary">${t("liftBlock")}</button></form>` : ""}</li>`).join("")}</ul>` : "";
   const items = events?.items ?? [];
-  const trail = items.length ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Aktion</th><th scope="col">Durch</th><th scope="col">Anfrage-ID</th></tr></thead><tbody>${
-    items.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${e(viewerActions[event.action] ?? event.action)}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : "<p>Noch keine Ereignisse.</p>";
+  const trail = items.length ? `<div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">${t("time")}</th><th scope="col">${t("action")}</th><th scope="col">${t("by")}</th><th scope="col">${t("requestID")}</th></tr></thead><tbody>${
+    items.map(event => `<tr><td>${singleLine(date(event.at))}</td><td>${e(eventLabel(event.action))}</td><td>${who(event)}</td><td><code>${e(event.requestId)}</code></td></tr>`).join("")}</tbody></table></div>` : `<p>${t("noEventsYet")}</p>`;
   const accessForm = `<form method="post" action="${path}/viewer/operator-access"><input type="hidden" name="allowed" value="${viewer.operatorAccess ? "false" : "true"}">
-    <button type="submit" class="secondary">${viewer.operatorAccess ? "Betreiberzugriff entziehen" : "Betreiberzugriff erlauben"}</button></form>`;
+    <button type="submit" class="secondary">${viewer.operatorAccess ? t("withdrawOperatorAccess") : t("allowOperatorAccess")}</button></form>`;
   const access = !manage ? "" : viewer.operatorAccess
-    ? confirmation("Betreiberzugriff entziehen", "Der Betreiber verliert den Zugriff auf diese Datenbank.", accessForm)
-    : confirmation("Betreiberzugriff erlauben", "Betreiber können mit Begründung für höchstens acht Stunden zugreifen.", accessForm);
-  return `<section><h2>Datenbank-Viewer</h2>
-    <p class="notice">Öffnet sich auf der eigenen Adresse der Instanz mit einem einmaligen, 60 Sekunden gültigen Zugang. Eine Sitzung endet nach spätestens einer Stunde. Jeder Zugriff wird protokolliert.</p>
-    ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">Datenbank öffnen</button></form>` : `<p class="notice">Der Viewer ist verfügbar, sobald die Instanz bereit ist.</p>`}
-    <h3>Betreiberzugriff</h3><p>${viewer.operatorAccess ? "Erlaubt: Betreiber können mit Begründung für höchstens acht Stunden zugreifen." : "Nicht erlaubt: Betreiber haben keinen Zugriff auf diese Datenbank."}</p>${access}
-    <h3>Offene Zugriffe</h3>${grants}${blocks}<h3>Viewer-Protokoll</h3>${trail}${more(path, events?.nextCursor, "viewerAfter", current)}</section>`;
+    ? confirmation(t("withdrawOperatorAccess"), t("confirmWithdrawOperator"), accessForm)
+    : confirmation(t("allowOperatorAccess"), t("confirmAllowOperator"), accessForm);
+  return `<section><h2>${t("databaseViewer")}</h2>
+    <p class="notice">${t("viewerDescription")}</p>
+    ${viewer.enabled && open ? `<form method="post" action="${path}/viewer/open"><button type="submit">${t("openDatabase")}</button></form>` : `<p class="notice">${t("viewerPending")}</p>`}
+    <h3>${t("operatorAccess")}</h3><p>${viewer.operatorAccess ? t("accessAllowedHint") : t("accessDeniedHint")}</p>${access}
+    <h3>${t("activeGrants")}</h3>${grants}${blocks}<h3>${t("viewerLog")}</h3>${trail}${more(path, events?.nextCursor, "viewerAfter", current)}</section>`;
 }
 
 function link(address: string): string {
@@ -137,22 +132,22 @@ function listView(org: Organization, instances: Page<Instance>, base: string, cu
     `<a href="${base}/${item.id}">${singleLine(item.slug)}</a>`, singleLine(item.offeringName || item.offering), stateBadge(item.state),
     e(item.progress ?? "–"), item.state === "deleted" ? e(item.address) : link(item.address),
   ]);
-  const table = rows.length ? resourceTable(["Kurzname", "Angebot", "Status", "Fortschritt", "Adresse"], rows, `Instanzen von ${org.name}`)
-    : empty("Diese Organisation hat noch keine Instanzen.");
-  return page("Instanzen", `<section>${table}${more(base, instances.nextCursor, "after", current)}</section>`, 200, {
+  const table = rows.length ? resourceTable([t("slug"), t("offering"), "Status", t("progress"), t("address")], rows, `${t("instancesFor")} ${org.name}`)
+    : empty(t("noInstances"));
+  return page(t("instances"), `<section>${table}${more(base, instances.nextCursor, "after", current)}</section>`, 200, {
     parent: { href: `/account/organizations/${org.id}`, label: org.name },
-    action: { href: base + "/new", label: "Instanz erstellen" },
+    action: { href: base + "/new", label: t("createInstance") },
     refresh: instances.items.some(item => transitional(item.state)) ? 5 : undefined,
   });
 }
 
 function createView(org: Organization, base: string, offerings: Offering[], projects: { workspace: Workspace; projects: Project[] }[], chosen?: Offering): Response {
-  const parent = { href: base, label: "Zu den Instanzen" };
-  const picker = `<form method="get" action="${base}/new" class="actions offer-picker"><label>Angebot<select name="offering" required><option value="">Angebot auswählen</option>${
+  const parent = { href: base, label: t("viewInstances") };
+  const picker = `<form method="get" action="${base}/new" class="actions offer-picker"><label>${t("offering")}<select name="offering" required><option value="">${t("selectAnOffering")}</option>${
     offerings.map(item => `<option value="${e(item.slug)}"${item.slug === chosen?.slug ? " selected" : ""}>${e(item.spec.branding?.display_name || item.name)}</option>`).join("")
-  }</select></label><button type="submit" class="secondary">Felder anzeigen</button></form>`;
+  }</select></label><button type="submit" class="secondary">${t("showFields")}</button></form>`;
   if (!offerings.length) {
-    return page("Instanz erstellen", `<div class="account-page" data-drawer-content><section><p>Für diese Organisation sind keine Angebote freigegeben.</p></section></div>`, 200, { parent });
+    return page(t("createInstance"), `<div class="account-page" data-drawer-content><section><p>${t("noOfferingsForOrganization")}</p></section></div>`, 200, { parent });
   }
   let form = "";
   if (chosen) {
@@ -160,17 +155,17 @@ function createView(org: Organization, base: string, offerings: Offering[], proj
       group.projects.filter(project => id(project.id)).map(project => `<option value="${project.id}">${e(project.name || project.id)}</option>`).join("")}</optgroup>`).join("");
     const fields = chosen.spec.fields.filter(field => field.edit.includes("org_admin"));
     const generated = chosen.spec.generated ?? [];
-    form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${e(chosen.revision)}</h2>
-      ${chosen.deleteGraceSeconds === undefined ? "" : `<p>Löschfrist: ${e(deletionGrace(chosen.deleteGraceSeconds))}</p>`}
+    form = `<section><h2>${e(chosen.spec.branding?.display_name || chosen.name)} · Revision ${formatNumber(chosen.revision)}</h2>
+      ${chosen.deleteGraceSeconds === undefined ? "" : `<p>${t("deletionGracePeriod")} ${e(deletionGrace(chosen.deleteGraceSeconds))}</p>`}
       <form method="post" action="${base}/new"><input type="hidden" name="offering" value="${e(chosen.slug)}"><input type="hidden" name="revision" value="${e(chosen.revision)}">
-      <label for="project">Projekt</label><select id="project" name="project" required><option value="">Projekt auswählen</option>${options}</select>
-      <label for="slug">Kurzname</label><p class="notice" id="slug-hint">Bestimmt die Adresse der Instanz und kann später nicht geändert oder wiederverwendet werden.</p>
+      <label for="project">${t("project")}</label><select id="project" name="project" required><option value="">${t("selectAProject")}</option>${options}</select>
+      <label for="slug">${t("slug")}</label><p class="notice" id="slug-hint">${t("instanceSlugHint")}</p>
       <input id="slug" name="slug" required minlength="3" maxlength="40" pattern="[a-z][a-z0-9\\-]{1,38}[a-z0-9]" spellcheck="false" aria-describedby="slug-hint">
-      ${fields.length ? `<h3>Einstellungen</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
-      ${generated.length ? `<h3>Automatisch erzeugt</h3><ul>${generated.map(item => `<li>${fieldLabel(item.id, item.label)}</li>`).join("")}</ul>` : ""}
-      <button type="submit">Instanz erstellen</button></form></section>`;
+      ${fields.length ? `<h3>${t("settings")}</h3>${fields.map(field => input(field, undefined, true)).join("")}` : ""}
+      ${generated.length ? `<h3>${t("automaticallyGenerated")}</h3><ul>${generated.map(item => `<li>${fieldLabel(item.id, item.label)}</li>`).join("")}</ul>` : ""}
+      <button type="submit">${t("createInstance")}</button></form></section>`;
   }
-  return page("Instanz erstellen", `<div class="account-page" data-drawer-content><section>${picker}</section>${form}</div>`, 200, { parent });
+  return page(t("createInstance"), `<div class="account-page" data-drawer-content><section>${picker}</section>${form}</div>`, 200, { parent });
 }
 
 function detailView(org: Organization, instance: Detail, events: Page<SecretEvent>, base: string, current: URLSearchParams, viewer?: Viewer, viewerEvents?: Page<ViewerEvent>): Response {
@@ -180,53 +175,53 @@ function detailView(org: Organization, instance: Detail, events: Page<SecretEven
   const generation = `<input type="hidden" name="expectedGeneration" value="${e(instance.desiredGeneration)}">`;
   const status = `<section><h2>Status</h2><dl>
     <dt>Status</dt><dd>${stateBadge(instance.state)}</dd>
-    <dt>Fortschritt</dt><dd>${e(instance.progress ?? "–")}</dd>
-    <dt>Generation</dt><dd>${e(instance.observedGeneration)} von ${e(instance.desiredGeneration)} angewendet</dd>
-    <dt>Adresse</dt><dd>${open ? link(instance.address) : e(instance.address)}</dd>
-    <dt>Angebot</dt><dd>${e(instance.spec.branding?.display_name || instance.offeringName || instance.offering)} · Revision ${e(instance.revision)}</dd>
-    <dt>Projekt</dt><dd><code>${e(instance.project)}</code></dd>
-    <dt>Instanz-ID</dt><dd><code>${e(instance.id)}</code></dd>
-    ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>Löschung ab</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
-    <dt>Erstellt</dt><dd>${e(date(instance.createdAt))}</dd></dl>
-    ${transitional(instance.state) ? '<p class="notice" role="status" hidden data-refresh-status>Automatische Aktualisierung alle 5 Sekunden.</p>' : ""}</section>`;
+    <dt>${t("progress")}</dt><dd>${e(instance.progress ?? "–")}</dd>
+    <dt>Generation</dt><dd>${formatNumber(instance.observedGeneration)} ${t("of")} ${formatNumber(instance.desiredGeneration)} ${t("applied")}</dd>
+    <dt>${t("address")}</dt><dd>${open ? link(instance.address) : e(instance.address)}</dd>
+    <dt>${t("offering")}</dt><dd>${e(instance.spec.branding?.display_name || instance.offeringName || instance.offering)} · Revision ${formatNumber(instance.revision)}</dd>
+    <dt>${t("project")}</dt><dd><code>${e(instance.project)}</code></dd>
+    <dt>${t("instanceID")}</dt><dd><code>${e(instance.id)}</code></dd>
+    ${instance.state === "deleting" && instance.deleteAfter !== undefined ? `<dt>${t("deletionCanStartOn")}</dt><dd>${e(date(instance.deleteAfter))}</dd>` : ""}
+    <dt>${t("created")}</dt><dd>${e(date(instance.createdAt))}</dd></dl>
+    ${transitional(instance.state) ? `<p class="notice" role="status" hidden data-refresh-status>${t("refreshesAutomaticallyEvery5Seconds")}</p>` : ""}</section>`;
   const editable = instance.spec.fields.filter(field => field.edit.includes("org_admin"));
-  const settings = manage && open && editable.length ? `<section><h2>Einstellungen</h2><form data-drawer="Einstellungen bearbeiten" method="post" action="${path}/values">${generation}${
-    editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">Änderungen anwenden</button></form></section>` : "";
+  const settings = manage && open && editable.length ? `<section><h2>${t("settings")}</h2><form data-drawer="${t("editSettings")}" method="post" action="${path}/values">${generation}${
+    editable.map(field => input(field, instance.values[field.id], false)).join("")}<button type="submit">${t("applyChanges")}</button></form></section>` : "";
   const readonly = instance.spec.fields.filter(field => !field.secret && (!manage || !field.edit.includes("org_admin")));
-  const values = readonly.length ? `<section><h2>Werte</h2><dl>${readonly.map(field => `<dt>${fieldLabel(field.id, field.label)}</dt><dd>${
-    instance.values[field.id] === undefined ? "Nicht gesetzt" : e(String(instance.values[field.id]))}</dd>`).join("")}</dl></section>` : "";
+  const values = readonly.length ? `<section><h2>${t("values")}</h2><dl>${readonly.map(field => `<dt>${fieldLabel(field.id, field.label)}</dt><dd>${
+    instance.values[field.id] === undefined ? t("notSet") : e(String(instance.values[field.id]))}</dd>`).join("")}</dl></section>` : "";
   const declared = [
     ...instance.spec.fields.filter(field => field.secret).map(field => ({ id: field.id, label: field.label, reveal: field.reveal, generated: false })),
     ...(instance.spec.generated ?? []).map(item => ({ id: item.id, label: item.label, reveal: item.reveal, generated: true })),
   ];
-  const secrets = declared.length ? `<section><h2>Geheimnisse</h2>${declared.map(item => {
+  const secrets = declared.length ? `<section><h2>${t("secrets")}</h2>${declared.map(item => {
     const stored = instance.secrets.find(secret => secret.field === item.id);
     const once = item.reveal === "org_admin_once";
     const canReveal = manage && open && stored && reveals(item.reveal) && !(once && stored.revealed);
-    return `<div class="iam-row"><strong>${fieldLabel(item.id, item.label)}</strong> <span class="notice">${item.generated ? "Automatisch erzeugt" : "Eigener Wert"} · ${
-      stored ? `gespeichert, Revision ${e(stored.revision)}${stored.revealed ? " · bereits angezeigt" : ""}` : "nicht gesetzt"}</span>${
-      canReveal ? `<details><summary>Wert anzeigen</summary><p>${once ? "Der Wert wird genau einmal angezeigt. Danach kann er nur neu erzeugt werden." : "Die Anzeige wird im Protokoll festgehalten."}</p><form method="post" action="${path}/secrets/${e(item.id)}/reveal"><button type="submit">Jetzt anzeigen</button></form></details>` : ""}${
-      manage && open && item.generated ? `<details data-confirm><summary>Neu erzeugen</summary><p>Der bisherige Wert wird ersetzt und die Instanz neu angewendet.</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">Neu erzeugen</button></form></details>` : ""}</div>`;
+    return `<div class="iam-row"><strong>${fieldLabel(item.id, item.label)}</strong> <span class="notice">${item.generated ? t("automaticallyGenerated") : t("customValue")} · ${
+      stored ? `${t("storedRevision")} ${formatNumber(stored.revision)}${stored.revealed ? ` ${t("alreadyRevealed")}` : ""}` : t("secretNotSet")}</span>${
+      canReveal ? `<details><summary>${t("revealValue")}</summary><p>${once ? t("oneTimeReveal") : t("revealLogged")}</p><form method="post" action="${path}/secrets/${e(item.id)}/reveal"><button type="submit">${t("revealNow")}</button></form></details>` : ""}${
+      manage && open && item.generated ? `<details data-confirm><summary>${t("regenerate")}</summary><p>${t("confirmRegenerate")}</p><form method="post" action="${path}/secrets/${e(item.id)}/regenerate">${generation}<button type="submit" class="secondary">${t("regenerate")}</button></form></details>` : ""}</div>`;
   }).join("")}</section>` : "";
-  const audit = `<section><h2>Geheimnis-Protokoll</h2><p class="notice">Jedes Setzen, Erzeugen und Anzeigen, auch durch den Betreiber mit Begründung.</p>${eventRows(events.items, fieldLabels(instance.spec))}${more(path, events.nextCursor, "after", current)}</section>`;
+  const audit = `<section><h2>${t("secretLog")}</h2><p class="notice">${t("secretLogDescription")}</p>${eventRows(events.items, fieldLabels(instance.spec))}${more(path, events.nextCursor, "after", current)}</section>`;
   const others = (instance.spec.tools ?? []).filter(tool => tool.id !== DATABASE_VIEWER);
-  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>Werkzeuge</h2><ul>${others.map(tool => `<li>${fieldLabel(tool.id)} <span class="notice">Noch nicht verfügbar</span></li>`).join("")}</ul></section>` : "");
+  const tools = viewerSection(viewer, viewerEvents, path, manage, open, current) + (others.length ? `<section><h2>${t("tools")}</h2><ul>${others.map(tool => `<li>${fieldLabel(tool.id)} <span class="notice">${t("notAvailableYet")}</span></li>`).join("")}</ul></section>` : "");
   const grace = instance.deleteGraceSeconds === undefined ? "" : instance.deleteGraceSeconds === 0
-    ? "Die Löschung beginnt sofort und kann nicht abgebrochen werden."
-    : `Die Löschfrist beträgt ${e(deletionGrace(instance.deleteGraceSeconds))}. Bis zum Ablauf kannst du die Löschung abbrechen.`;
+    ? t("immediateDeletionWarning")
+    : e(t("deletionGraceWarning", { duration: deletionGrace(instance.deleteGraceSeconds) }));
   const cancel = manage && instance.state === "deleting"
-    && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>Löschung abbrechen</h2><p>Bis zum Ende der Löschfrist kann die Löschung abgebrochen werden. Die Instanz wird danach wieder angewendet.</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">Löschung abbrechen</button></form></section>` : "";
-  const remove = manage && open ? `<section><h2>Instanz löschen</h2><details data-confirm><summary>Instanz löschen</summary><p class="sz-dialog-warning">${grace} Bei der Löschung werden alle Daten und Geheimnisse der Instanz entfernt. Das Protokoll bleibt erhalten. Der Kurzname bleibt reserviert.</p><form method="post" action="${path}/delete">
-    <label for="confirm">Zur Bestätigung <code>${e(instance.slug)}</code> eingeben</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
-    <button type="submit">Endgültig löschen</button></form></details></section>` : "";
+    && instance.deleteAfter !== undefined && instance.deleteAfter * 1000 > Date.now() ? `<section><h2>${t("cancelDeletion")}</h2><p>${t("cancelDeletionHint")}</p><form method="post" action="${path}/cancel-delete"><button type="submit" class="secondary">${t("cancelDeletion")}</button></form></section>` : "";
+  const remove = manage && open ? `<section><h2>${t("deleteInstance")}</h2><details data-confirm><summary>${t("deleteInstance")}</summary><p class="sz-dialog-warning">${grace} ${t("deletionWarning")}</p><form method="post" action="${path}/delete">
+    <label for="confirm">${t("typeToConfirm")} <code>${e(instance.slug)}</code> ${t("toConfirm")}</label><input id="confirm" name="confirm" required autocomplete="off" spellcheck="false" pattern="${e(instance.slug)}">
+    <button type="submit">${t("deletePermanently")}</button></form></details></section>` : "";
   return page(instance.slug, `<div class="account-page wide-page">${status}${settings}${values}${secrets}${audit}${tools}${cancel}${remove}</div>`,
-    200, { parent: { href: base, label: "Zu den Instanzen" }, refresh: transitional(instance.state) ? 5 : undefined });
+    200, { parent: { href: base, label: t("viewInstances") }, refresh: transitional(instance.state) ? 5 : undefined });
 }
 
 function revealedView(path: string, field: string, value: string): Response {
-  return page("Geheimnis anzeigen", `<div class="account-page"><section class="warning" role="alert"><p><strong>Kopiere den Wert jetzt.</strong> Er wird nicht erneut angezeigt, wenn das Angebot eine einmalige Anzeige vorsieht. Gib ihn nur über einen sicheren Weg weiter.</p>
+  return page(t("revealSecret"), `<div class="account-page"><section class="warning" role="alert"><p><strong>${t("copyTheValueNow")}</strong> ${t("oneTimeSecretWarning")}</p>
     <label for="secret">${fieldLabel(field)}</label><input id="secret" value="${e(value)}" readonly autocomplete="off" spellcheck="false">
-    <button type="button" data-copy="secret">Kopieren</button></section></div>`, 200, { copy: true, parent: { href: path, label: "Zur Instanz" } });
+    <button type="button" data-copy="secret">${t("copy")}</button></section></div>`, 200, { copy: true, parent: { href: path, label: t("backToInstance") } });
 }
 
 /** `/account/organizations/{org}/instances[/…]`; `rest` is the path after `instances`. */
@@ -296,7 +291,7 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       const revision = text("revision", 9);
       if (!/^[1-9][0-9]{0,8}$/.test(revision)) return problem(400, base);
       const created = await (await call(api, "POST", { project, offering: slug, slug: text("slug", 40), revision: Number(revision), values },
-        "Der Kurzname ist bereits vergeben oder reserviert.")).json() as Receipt;
+        t("slugTaken"))).json() as Receipt;
       return id(created.id) ? go(`${base}/${created.id}`) : fail(503, true);
     }
     const instance = rest[0];
@@ -307,26 +302,26 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
       const values = submittedValues(detail.spec.fields.filter(field => field.edit.includes("org_admin")), form, detail.values);
       if (!values) return problem(400, back);
       if (!Object.keys(values).length) return go(back);
-      await call(path + "/values", "PATCH", { expectedGeneration: generation(), values }, "Die Instanz wird gerade gelöscht.");
+      await call(path + "/values", "PATCH", { expectedGeneration: generation(), values }, t("deletionInProgress"));
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "cancel-delete") {
-      await call(path + "/cancel-delete", "POST", undefined, "Die Löschfrist ist abgelaufen oder die Instanz wird nicht gelöscht.");
+      await call(path + "/cancel-delete", "POST", undefined, t("cancellationUnavailable"));
       return go(back);
     }
     if (rest.length === 2 && rest[1] === "delete") {
-      await call(path, "DELETE", { confirm: text("confirm", 40) }, "Die Instanz wird bereits gelöscht.");
+      await call(path, "DELETE", { confirm: text("confirm", 40) }, t("alreadyDeleting"));
       return go(back);
     }
     if (rest.length === 3 && rest[1] === "viewer" && rest[2] === "open") {
       // Top-level navigation to the view origin; never a frame on the Console origin.
-      const ticket = await (await call(`${path}/viewer/ticket`, "POST", {}, "Die Instanz bietet gerade keinen Datenbank-Viewer.")).json() as { url?: unknown };
+      const ticket = await (await call(`${path}/viewer/ticket`, "POST", {}, t("viewerUnavailable"))).json() as { url?: unknown };
       return typeof ticket.url === "string" && ticket.url.startsWith("https://") ? go(ticket.url) : fail(503, true);
     }
     if (rest.length === 3 && rest[1] === "viewer" && rest[2] === "operator-access") {
       const allowed = text("allowed", 5);
       if (allowed !== "true" && allowed !== "false") return problem(400, back);
-      await call(`${path}/viewer/operator-access`, "PUT", { allowed: allowed === "true" }, "Die Instanz bietet keinen Datenbank-Viewer.");
+      await call(`${path}/viewer/operator-access`, "PUT", { allowed: allowed === "true" }, t("viewerUnsupported"));
       return go(back);
     }
     if (rest.length === 5 && rest[1] === "viewer" && rest[2] === "grants" && id(rest[3] ?? "") && rest[4] === "revoke") {
@@ -340,12 +335,12 @@ export async function instancesPage(core: Core, expired: () => Response, org: st
     const field = rest[2];
     if (rest.length === 4 && rest[1] === "secrets" && field && FIELD.test(field)) {
       if (rest[3] === "regenerate") {
-        await call(`${path}/secrets/${field}/regenerate`, "POST", { expectedGeneration: generation() }, "Die Instanz wird gerade gelöscht.");
+        await call(`${path}/secrets/${field}/regenerate`, "POST", { expectedGeneration: generation() }, t("deletionInProgress"));
         return go(back);
       }
       if (rest[3] === "reveal") {
         const revealed = await (await call(`${path}/secrets/${field}/reveal`, "POST", undefined,
-          "Dieser Wert wurde bereits einmal angezeigt. Erzeuge ihn neu, um einen neuen Wert zu erhalten.")).json() as { value?: unknown };
+          t("alreadyRevealedError"))).json() as { value?: unknown };
         return typeof revealed.value === "string" ? revealedView(back, field, revealed.value) : fail(503, true);
       }
     }

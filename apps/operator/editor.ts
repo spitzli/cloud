@@ -31,6 +31,7 @@ const theme = EditorView.theme({
 function enhance(field: HTMLTextAreaElement, nonce: string) {
   const form = field.form!;
   const label = field.labels[0]!;
+  const locale = document.documentElement.lang || "de";
   const upload = form.querySelector<HTMLInputElement>('input[name="file"]')!;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -41,7 +42,7 @@ function enhance(field: HTMLTextAreaElement, nonce: string) {
   const hint = document.createElement("p");
   hint.className = "notice";
   hint.id = field.id + "-hint";
-  hint.textContent = "Tab zum Einrücken. Mit Escape und dann Tab zum nächsten Feld wechseln.";
+  hint.textContent = locale === "en" ? "Press Tab to indent. Press Escape, then Tab to move to the next field." : "Tab zum Einrücken. Mit Escape und dann Tab zum nächsten Feld wechseln.";
   status.after(hint);
   const language = new Compartment();
   const view = new EditorView({
@@ -54,12 +55,12 @@ function enhance(field: HTMLTextAreaElement, nonce: string) {
         { key: "Escape", run(editor) { editor.setTabFocusMode(2000); return true; } },
         indentWithTab, ...defaultKeymap, ...historyKeymap,
       ]),
-      language.of(languages[specSyntax(field.value).language]),
+      language.of(languages[specSyntax(field.value, locale).language]),
       EditorView.updateListener.of(update => {
         if (update.docChanged) field.value = update.state.doc.toString();
       }),
       linter(editor => {
-        const { language: name, error } = specSyntax(editor.state.doc.toString());
+        const { language: name, error } = specSyntax(editor.state.doc.toString(), locale);
         if (language.get(editor.state) !== languages[name]) {
           editor.dispatch({ effects: language.reconfigure(languages[name]) });
         }
@@ -71,7 +72,7 @@ function enhance(field: HTMLTextAreaElement, nonce: string) {
         }
         const to = Math.min(editor.state.doc.length, error.offset + 1);
         const from = Math.max(0, to - 1);
-        const message = `${name.toUpperCase()}, Zeile ${editor.state.doc.lineAt(from).number}: ${error.message}`;
+        const message = `${name.toUpperCase()}, ${locale === "en" ? "line" : "Zeile"} ${editor.state.doc.lineAt(from).number.toLocaleString(locale)}: ${error.message}`;
         status.textContent = message;
         return [{ from, to, severity: "error", message }];
       }, { delay: 250 }),
@@ -97,7 +98,7 @@ function enhance(field: HTMLTextAreaElement, nonce: string) {
     const typeAllowed = ["", "text/plain", "application/octet-stream", "application/json",
       "application/yaml", "text/yaml", "application/x-yaml", "text/x-yaml"].includes(file.type);
     if (!/\.(ya?ml|json)$/i.test(file.name) || !typeAllowed || file.size > 256 * 1024) {
-      fileError.textContent = "Bitte eine YAML- oder JSON-Datei (.yaml, .yml, .json) bis 256 KiB auswählen.";
+      fileError.textContent = locale === "en" ? "Choose a YAML or JSON file (.yaml, .yml, .json) up to 256 KiB." : "Bitte eine YAML- oder JSON-Datei (.yaml, .yml, .json) bis 256 KiB auswählen.";
       return;
     }
     upload.disabled = true;
@@ -107,7 +108,7 @@ function enhance(field: HTMLTextAreaElement, nonce: string) {
       const text = await file.text();
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     } catch {
-      fileError.textContent = "Die Datei konnte nicht gelesen werden.";
+      fileError.textContent = locale === "en" ? "Couldn’t read the file." : "Die Datei konnte nicht gelesen werden.";
     } finally {
       upload.disabled = submit.disabled = false;
     }
