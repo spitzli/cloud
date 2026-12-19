@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import issuers from "../../tests/customer-issuers.json";
-import { challenge, loadConfig, type ConsoleConfig, type Fetch } from "./auth.js";
+import { challenge, loadConfig, now, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
 import { createConsole } from "./server.js";
 import { declaredTool, declaredValues, toolView } from "./plugin-tool.js";
 
@@ -555,4 +555,58 @@ test.each(["reject", 500, 503])("account overview survives an unavailable custom
   const page = await accountManagement(new Request(home), home, origin, core, () => new Response(null, { status: 401 }));
   expect(page.status).toBe(200);
   expect(await page.text()).not.toContain("Einrichtung starten");
+});
+
+test("account settings use the account session and save strictly validated browser preferences", async () => {
+  const config: ConsoleConfig = {
+    origin: "https://console.example", issuer: "https://login.example", coreOrigin: "https://core.example",
+    clientId: "product", scopes: "openid", accounts: { clientId: "account", scopes: "openid profile email" },
+    bind: "127.0.0.1", port: 3000, key: Buffer.alloc(32),
+  };
+  const path = "/account/settings";
+  const url = config.origin + path;
+  const session = sealCookie(config, "__Host-spitzli-account-session", { accessToken: "account" }, now() + 60).split(";")[0]!;
+  const app = createConsole(config, async (endpoint, init) => {
+    if (endpoint !== config.issuer + "/oidc/v1/userinfo" || init?.redirect !== "error" ||
+      new Headers(init.headers).get("authorization") !== "Bearer account") return new Response(null, { status: 401 });
+    return Response.json({ name: "Lea <Test>", email: "lea@example.org" });
+  });
+  const get = (preferences = "") => new Request(url, { headers: { cookie: session + "; " + preferences } });
+  const post = (body: string, origin = config.origin) => new Request(url, {
+    method: "POST", headers: { origin, cookie: session }, body: new URLSearchParams(body),
+  });
+  expect((await app(new Request(url))).headers.get("location")).toBe("/account/sign-in");
+  const html = await (await app(get("spitzli-theme=constructor; spitzli-locale=fr"))).text();
+  expect(html).toContain('href="/account/settings" aria-current="page"');
+  expect(html).toContain('action="/logout"');
+  expect(html).toContain("Lea &lt;Test&gt; · lea@example.org");
+  expect(html).toContain('href="https://login.example/ui/console/users/me?id=security"');
+  expect(html).toContain('href="https://login.example/ui/v2/login/accounts"');
+  expect(html).not.toContain("data-spitzli-theme");
+  expect(html).toContain('value="system" checked');
+  expect(html).toContain('value="auto" checked');
+  expect((await app(post("theme=dark&locale=en", "https://other.example"))).status).toBe(403);
+  for (const body of ["theme=dark&locale=fr", "theme=constructor&locale=de", "theme=dark&theme=light&locale=en", "theme=system"]) {
+    const invalid = await app(post(body));
+    expect(invalid.status).toBe(400);
+    expect(invalid.headers.has("set-cookie")).toBe(false);
+  }
+  const saved = await app(post("theme=dark&locale=en"));
+  expect(saved.status).toBe(303);
+  expect(saved.headers.get("location")).toBe(path);
+  const cookies = saved.headers.getSetCookie();
+  for (const pair of ["spitzli-theme=dark", "spitzli-locale=en"]) {
+    expect(cookies).toContain(pair + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000");
+  }
+  const selected = await (await app(get(cookies.map(c => c.split(";")[0]).join("; ")))).text();
+  expect(selected).toContain('data-spitzli-theme="dark"');
+  expect(selected).toContain('value="dark" checked');
+  expect(selected).toContain('value="en" checked');
+  const forced = createConsole({ ...config, branding: { productName: "Example", colorScheme: "light" } },
+    async () => new Response(null, { status: 503 }));
+  const light = await (await forced(get("spitzli-theme=dark"))).text();
+  expect(light).toContain('data-spitzli-theme="light"');
+  expect(light).toContain('value="light" checked');
+  expect(light).not.toMatch(/value="(dark|system)"/);
+  expect((await forced(post("theme=dark&locale=de"))).status).toBe(400);
 });

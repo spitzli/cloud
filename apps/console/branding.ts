@@ -54,8 +54,10 @@ export function brandStyles(brand?: Branding): string {
   if (!brand) return "";
   const logo = brand.logo ? `--sidebar-logo-filter:none;--brand-logo:url('${brand.logo}');` : "";
   const inverse = brand.darkLogo ? `--sidebar-logo:url('${brand.darkLogo}');` : brand.logo ? "--sidebar-logo:var(--brand-logo);" : "";
-  return `:root{${rules(brand.light)}${logo}${inverse}}
-    @media(prefers-color-scheme:dark){:root:not([data-spitzli-theme="light"]){${rules(brand.dark)}${brand.darkLogo ? "--brand-logo:var(--sidebar-logo);" : ""}}}`;
+  const dark = rules(brand.dark) + (brand.darkLogo ? "--brand-logo:var(--sidebar-logo);" : "");
+  return `:root, :root[data-spitzli-theme]{${rules(brand.light)}${logo}${inverse}}
+    :root[data-spitzli-theme="dark"]{${dark}}
+    @media(prefers-color-scheme:dark){:root:not([data-spitzli-theme]){${dark}}}`;
 }
 
 

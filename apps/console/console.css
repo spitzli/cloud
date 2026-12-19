@@ -22,15 +22,14 @@
   --border: var(--sz-border);
   --accent: var(--sz-teal-700);
 }
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-spitzli-theme="light"])) {
-    color-scheme: dark;
-    --sz-canvas: #111113;
-    --sz-bg: #19191d;
-    --sz-surface: #222226;
-    --sz-border: #343439;
-    --sz-text-muted: #aaaab4;
-  }
+:root[data-spitzli-theme="dark"] {
+  color-scheme: dark;
+  --brand-logo: var(--sidebar-logo);
+  --sz-canvas: #111113;
+  --sz-bg: #19191d;
+  --sz-surface: #222226;
+  --sz-border: #343439;
+  --sz-text-muted: #aaaab4;
 }
 * { box-sizing: border-box }
 body { margin: 0; color: var(--text); background: var(--sz-canvas); font: var(--sz-body); overflow-wrap: anywhere }

@@ -37,6 +37,14 @@ issuer and keep the authorization and token endpoints on its origin.
 bun apps/console/server.ts /etc/spitzli/console.json
 ```
 
+## Account settings
+
+`/account/settings` saves appearance and language for one year in the host's
+`spitzli-theme` and `spitzli-locale` cookies. Language selection currently
+only stores the preference. Include `profile` and `email` in the OIDC scopes
+to show the name and email from ZITADEL UserInfo. Profile and security links
+use the issuer's Console and Login V2 routes.
+
 ## Project tools
 
 Signed-in users open `/projects/{project}/tools`. The Console lists the
