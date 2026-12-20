@@ -28,6 +28,7 @@ jobs:
           node-version: '22.22.3'
       - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
       - run: cargo install just --locked --version 1.50.0 --profile dev
+      - run: cargo install cargo-deny --locked --version 0.21.0 --profile dev
       - run: bun install --frozen-lockfile
       - run: bunx --no-install playwright install --with-deps --only-shell chromium
       - run: just check
