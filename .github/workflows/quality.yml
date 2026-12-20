@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+      - run: cargo +1.100.0 install cargo-deny --locked --version 0.21.0 --profile dev
       - run: bun install --frozen-lockfile
       - run: bunx --no-install playwright install --only-shell chromium
       - run: just check
