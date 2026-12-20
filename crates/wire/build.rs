@@ -1,6 +1,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env,
+    fmt::Write as _,
+    fs,
     path::PathBuf,
 };
 
@@ -250,7 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "examples must contain named fields"
         );
         let variant = method.name();
-        variants.push_str(&format!("{variant},\n"));
+        let _ = writeln!(variants, "{variant},");
         let Binding {
             method,
             action,
@@ -260,7 +262,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             description,
             ..
         } = binding;
-        bindings.push_str(&format!("Binding {{ method: Method::{variant}, rpc: {method:?}, action: {action:?}, http: {http:?}, path: {path:?}, http_body: {http_body}, socket: {socket:?}, tool: {tool:?}, key: {key}, description: {description:?} }},\n"));
+        let _ = writeln!(
+            bindings,
+            "Binding {{ method: Method::{variant}, rpc: {method:?}, action: {action:?}, http: {http:?}, path: {path:?}, http_body: {http_body}, socket: {socket:?}, tool: {tool:?}, key: {key}, description: {description:?} }},"
+        );
     }
     assert!(methods.is_empty(), "every public RPC must be bound");
     assert!(
