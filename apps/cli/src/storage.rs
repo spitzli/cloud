@@ -303,7 +303,7 @@ async fn download(path: &Path, metadata: &Metadata, request: RequestBuilder) -> 
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     let temp = tempfile::NamedTempFile::new_in(parent)?;
     let (writer, temp) = temp.into_parts();
     let mut writer = File::from_std(writer);
