@@ -41,6 +41,8 @@ const SOCKET_CAPACITY: u32 = 128;
 const RATE_LIMIT_MAX_REQUESTS: u32 = 600;
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_MAX_KEYS: usize = 65_536;
+const HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(75);
+const HTTP_MAX_HEADER_BYTES: usize = 64 * 1024;
 
 fn connect_extensions(
     config: &mut config::Config,
@@ -1244,10 +1246,17 @@ async fn run() -> anyhow::Result<()> {
 async fn serve_http(
     address: SocketAddr,
     router: Router,
-    stop: watch::Receiver<()>,
+    mut stop: watch::Receiver<()>,
 ) -> std::io::Result<()> {
+    use hyper_util::{
+        rt::{TokioExecutor, TokioIo},
+        server::{conn::auto::Builder as AutoBuilder, graceful::GracefulShutdown},
+        service::TowerToHyperService,
+    };
+    use tower::ServiceExt as _;
+
     let listener = tokio::net::TcpListener::bind(address).await?;
-    let limiter = Arc::new(server::security::RateLimiter::new(
+    let limiter = Arc::new(server::security::DistributedRateLimiter::local(
         RATE_LIMIT_MAX_REQUESTS,
         RATE_LIMIT_WINDOW,
         RATE_LIMIT_MAX_KEYS,
@@ -1255,22 +1264,49 @@ async fn serve_http(
     let router = router
         .layer(middleware::from_fn_with_state(limiter, rate_limit_http))
         .layer(middleware::from_fn(catch_panic_http));
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(wait_for_shutdown(stop))
-    .await
+    let mut builder = AutoBuilder::new(TokioExecutor::new());
+    builder
+        .http1()
+        .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
+        .max_buf_size(HTTP_MAX_HEADER_BYTES);
+    let graceful = GracefulShutdown::new();
+
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (stream, peer) = accepted?;
+                let _ = stream.set_nodelay(true);
+                let service = TowerToHyperService::new(
+                    router.clone().map_request(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                        req.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+                        req.map(axum::body::Body::new)
+                    }),
+                );
+                let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+                let fut = graceful.watch(conn.into_owned());
+                tokio::spawn(async move {
+                    let _ = fut.await;
+                });
+            }
+            _ = wait_for_shutdown(stop.clone()) => {
+                break;
+            }
+        }
+    }
+
+    let _ = &mut stop;
+    graceful.shutdown().await;
+    Ok(())
 }
 
 async fn rate_limit_http(
-    State(limiter): State<Arc<server::security::RateLimiter>>,
+    State(limiter): State<Arc<server::security::DistributedRateLimiter>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
     request: Request,
     next: Next,
 ) -> Response {
     let client_ip = server::security::extract_client_ip(peer, request.headers());
-    match limiter.check(&client_ip.to_string()) {
+    match limiter.check(&client_ip.to_string()).await {
         server::security::RateLimitDecision::Allowed => next.run(request).await,
         server::security::RateLimitDecision::Limited => {
             axum::http::StatusCode::TOO_MANY_REQUESTS.into_response()

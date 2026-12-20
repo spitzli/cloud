@@ -1,0 +1,19 @@
+[package]
+name = "spitzli-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+url = "2"
+
+[[bin]]
+name = "outbound_url"
+path = "fuzz_targets/outbound_url.rs"
+test = false
+doc = false
+bench = false

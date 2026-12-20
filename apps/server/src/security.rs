@@ -198,6 +198,68 @@ impl RateLimiter {
         );
         RateLimitDecision::Allowed
     }
+
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+
+    pub fn window(&self) -> Duration {
+        self.window
+    }
+}
+
+/// Distributed rate limiter that delegates to Dragonfly (atomic Lua `EVALSHA`)
+/// when configured, or uses the bounded local `RateLimiter` for single-node setups.
+pub enum DistributedRateLimiter {
+    Local(RateLimiter),
+    #[cfg(feature = "dragonfly")]
+    Dragonfly {
+        cache: std::sync::Arc<dragonfly_cache_provider::DragonflyCache>,
+        limit: u32,
+        window_ms: u64,
+        prefix: String,
+    },
+}
+
+impl DistributedRateLimiter {
+    pub fn local(limit: u32, window: Duration, max_keys: usize) -> Self {
+        Self::Local(RateLimiter::new(limit, window, max_keys))
+    }
+
+    #[cfg(feature = "dragonfly")]
+    pub fn dragonfly(
+        cache: std::sync::Arc<dragonfly_cache_provider::DragonflyCache>,
+        limit: u32,
+        window: Duration,
+        prefix: impl Into<String>,
+    ) -> Self {
+        Self::Dragonfly {
+            cache,
+            limit,
+            window_ms: window.as_millis().min(u128::from(u64::MAX)) as u64,
+            prefix: prefix.into(),
+        }
+    }
+
+    pub async fn check(&self, key: &str) -> RateLimitDecision {
+        match self {
+            Self::Local(limiter) => limiter.check(key),
+            #[cfg(feature = "dragonfly")]
+            Self::Dragonfly {
+                cache,
+                limit,
+                window_ms,
+                prefix,
+            } => {
+                let full_key = format!("{prefix}:{key}");
+                match cache.check_rate_limit(&full_key, *limit, *window_ms).await {
+                    Ok(true) => RateLimitDecision::Allowed,
+                    Ok(false) => RateLimitDecision::Limited,
+                    Err(_) => RateLimitDecision::Unavailable,
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
