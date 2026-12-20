@@ -82,6 +82,9 @@ lettre = { version = "=0.11.26", default-features = false, features = ["builder"
 ring = "0.17"
 plugin-server = { version = "0.1.0", path = "../../crates/plugin-server" }
 bcrypt.workspace = true
+mimalloc = "0.1.52"
+parking_lot = "0.12"
+zeroize = "1"
 
 [build-dependencies]
 connectrpc-build = "=0.9.0"

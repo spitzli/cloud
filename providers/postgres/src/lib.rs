@@ -82,6 +82,7 @@ fn pool_error(_: deadpool_postgres::PoolError) -> Error {
 #[derive(Clone)]
 pub struct PostgresStore {
     pool: Pool,
+    read_pool: Pool,
     iam: Arc<Evaluator>,
     offering: Option<String>,
     max_replicas: u32,
@@ -91,8 +92,11 @@ pub struct PostgresStore {
     reveal: Option<Arc<instances::InstanceReveal>>,
 }
 
+const OLTP_SESSION_OPTIONS: &str = "-c TimeZone=UTC -c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000 -c jit=off -c max_parallel_workers_per_gather=0";
+const DEFAULT_APPLICATION_NAME: &str = "spitzli-server";
+
 fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
-    let config: tokio_postgres::Config = dsn.parse()?;
+    let mut config: tokio_postgres::Config = dsn.parse()?;
     anyhow::ensure!(
         !config.get_hosts().is_empty()
             && config.get_hosts().iter().all(|host| match host {
@@ -103,6 +107,16 @@ fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
             }),
         "Core database requires a local connection"
     );
+    if config.get_application_name().is_none() {
+        config.application_name(DEFAULT_APPLICATION_NAME);
+    }
+    let merged_options = match config.get_options() {
+        Some(existing) if !existing.trim().is_empty() => {
+            format!("{OLTP_SESSION_OPTIONS} {existing}")
+        }
+        _ => OLTP_SESSION_OPTIONS.to_string(),
+    };
+    config.options(&merged_options);
     Ok(Pool::builder(Manager::new(config, NoTls))
         .runtime(Runtime::Tokio1)
         .wait_timeout(Some(Duration::from_secs(2)))
@@ -174,8 +188,22 @@ impl PostgresStore {
         Self::new(pool, None)
     }
 
+    pub async fn with_read_dsn(mut self, read_dsn: &str) -> anyhow::Result<Self> {
+        self.read_pool = runtime_pool(read_dsn, "spitzli_api").await?;
+        Ok(self)
+    }
+
+    pub fn write_pool(&self) -> &Pool {
+        &self.pool
+    }
+
+    pub fn read_pool(&self) -> &Pool {
+        &self.read_pool
+    }
+
     fn new(pool: Pool, offering: Option<String>) -> anyhow::Result<Self> {
         Ok(Self {
+            read_pool: pool.clone(),
             pool,
             iam: Arc::new(Evaluator::new()?),
             offering,

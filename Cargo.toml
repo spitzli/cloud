@@ -38,6 +38,23 @@ license = "Apache-2.0"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[workspace.lints.clippy]
+perf = "deny"
+format_push_string = "deny"
+mutex_atomic = "deny"
+needless_collect = "deny"
+or_fun_call = "deny"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"
+
 [workspace.dependencies]
 anyhow = "1"
 async-stream = "0.3"
@@ -60,7 +77,7 @@ redis = { version = "1.8", default-features = false, features = ["connection-man
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "client", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10.9"
 yaml_serde = "0.10"
 subtle = "2"

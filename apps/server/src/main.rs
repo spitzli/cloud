@@ -33,8 +33,14 @@ mod instance_worker;
 mod mail;
 mod saas;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const INSTANCE: &str = "reference-container-v1";
 const SOCKET_CAPACITY: u32 = 128;
+const RATE_LIMIT_MAX_REQUESTS: u32 = 600;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_MAX_KEYS: usize = 65_536;
 
 fn connect_extensions(
     config: &mut config::Config,
@@ -220,6 +226,7 @@ async fn run() -> anyhow::Result<()> {
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
+            let api = api.layer(middleware::from_fn(catch_panic_http));
             let outcome = axum::serve(listener, api)
                 .with_graceful_shutdown(async {
                     let _ = shutdown.await;
@@ -1240,9 +1247,53 @@ async fn serve_http(
     stop: watch::Receiver<()>,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(address).await?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(wait_for_shutdown(stop))
+    let limiter = Arc::new(server::security::RateLimiter::new(
+        RATE_LIMIT_MAX_REQUESTS,
+        RATE_LIMIT_WINDOW,
+        RATE_LIMIT_MAX_KEYS,
+    ));
+    let router = router
+        .layer(middleware::from_fn_with_state(limiter, rate_limit_http))
+        .layer(middleware::from_fn(catch_panic_http));
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(wait_for_shutdown(stop))
+    .await
+}
+
+async fn rate_limit_http(
+    State(limiter): State<Arc<server::security::RateLimiter>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let client_ip = server::security::extract_client_ip(peer, request.headers());
+    match limiter.check(&client_ip.to_string()) {
+        server::security::RateLimitDecision::Allowed => next.run(request).await,
+        server::security::RateLimitDecision::Limited => {
+            axum::http::StatusCode::TOO_MANY_REQUESTS.into_response()
+        }
+        server::security::RateLimitDecision::Unavailable => {
+            axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
+}
+
+async fn catch_panic_http(request: Request, next: Next) -> Response {
+    use futures_util::FutureExt as _;
+
+    match std::panic::AssertUnwindSafe(next.run(request))
+        .catch_unwind()
         .await
+    {
+        Ok(response) => response,
+        Err(_) => {
+            tracing::error!("HTTP handler panicked");
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 async fn admit_http(
@@ -1257,7 +1308,7 @@ async fn admit_http(
     };
     tokio::time::timeout(Duration::from_secs(8), next.run(request))
         .await
-        .unwrap_or_else(|_| unavailable())
+        .unwrap_or_else(|_| axum::http::StatusCode::REQUEST_TIMEOUT.into_response())
 }
 
 fn local_address(name: &str, fallback: &str) -> anyhow::Result<SocketAddr> {

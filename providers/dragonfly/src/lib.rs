@@ -22,20 +22,32 @@ impl DragonflyCache {
     pub fn new(url: &str) -> anyhow::Result<Self> {
         let endpoint =
             url::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid Dragonfly URL"))?;
+        let is_unix = matches!(endpoint.scheme(), "redis+unix" | "unix");
         let local = matches!(endpoint.host_str(), Some("127.0.0.1" | "[::1]"));
-        anyhow::ensure!(
-            (endpoint.scheme() == "rediss" || (endpoint.scheme() == "redis" && local))
-                && endpoint.host_str().is_some()
-                && endpoint.query().is_none()
-                && endpoint.fragment().is_none(),
-            "Dragonfly requires rediss:// or redis:// on a loopback IP"
-        );
-        anyhow::ensure!(
-            endpoint
-                .password()
-                .is_some_and(|password| !password.is_empty()),
-            "Dragonfly requires an authenticated connection"
-        );
+        if is_unix {
+            anyhow::ensure!(
+                endpoint.host_str().is_none()
+                    && endpoint.path().starts_with('/')
+                    && endpoint.path().len() > 1
+                    && endpoint.query().is_none()
+                    && endpoint.fragment().is_none(),
+                "Dragonfly Unix socket URL must use an absolute socket path"
+            );
+        } else {
+            anyhow::ensure!(
+                (endpoint.scheme() == "rediss" || (endpoint.scheme() == "redis" && local))
+                    && endpoint.host_str().is_some()
+                    && endpoint.query().is_none()
+                    && endpoint.fragment().is_none(),
+                "Dragonfly requires rediss://, redis:// on a loopback IP, or redis+unix://"
+            );
+            anyhow::ensure!(
+                endpoint
+                    .password()
+                    .is_some_and(|password| !password.is_empty()),
+                "Dragonfly requires an authenticated TCP connection"
+            );
+        }
         if endpoint.scheme() == "rediss" && rustls::crypto::CryptoProvider::get_default().is_none()
         {
             // The workspace enables more than one rustls provider via its HTTP and gRPC clients.
@@ -65,8 +77,8 @@ impl DragonflyCache {
         let config = AsyncConnectionConfig::new()
             .set_connection_timeout(Some(IO_TIMEOUT))
             .set_response_timeout(Some(IO_TIMEOUT))
-            .set_pipeline_buffer_size(1)
-            .set_concurrency_limit(1);
+            .set_pipeline_buffer_size(16)
+            .set_concurrency_limit(16);
         let connection = self
             .client
             .get_multiplexed_async_connection_with_config(&config)
@@ -98,6 +110,58 @@ impl DragonflyCache {
                 .map_err(|_| Error::Unavailable)?
                 .push(connection);
             Ok(reply)
+        })
+        .await
+        .map_err(|_| Error::Timeout)?
+    }
+
+    /// Atomically increments a fixed-window rate-limit counter via Lua (`EVALSHA` + `NOSCRIPT` fallback).
+    /// Returns `Ok(true)` if allowed, `Ok(false)` if the limit is exceeded, or `Err` (fail-closed).
+    pub async fn check_rate_limit(
+        &self,
+        key: &str,
+        limit: u32,
+        window_ms: u64,
+    ) -> Result<bool, Error> {
+        validate_key(key)?;
+        const SCRIPT: &str = "local c=redis.call('INCR',KEYS[1]) if c==1 then redis.call('PEXPIRE',KEYS[1],ARGV[2]) end if c>tonumber(ARGV[1]) then return 0 end return 1";
+        const SCRIPT_SHA1: &str = "4d4e5b7286cb40748e6f347eff6c5087afc0c6b6";
+        let _permit = self
+            .admission
+            .try_acquire()
+            .map_err(|_| Error::Overloaded)?;
+        timeout(IO_TIMEOUT, async {
+            let idle = self.idle.lock().map_err(|_| Error::Unavailable)?.pop();
+            let mut connection = match idle {
+                Some(connection) => connection,
+                None => self.connection().await?,
+            };
+            let reply: Result<i64, redis::RedisError> = redis::cmd("EVALSHA")
+                .arg(SCRIPT_SHA1)
+                .arg(1)
+                .arg(key)
+                .arg(limit)
+                .arg(window_ms)
+                .query_async(&mut connection)
+                .await;
+            let allowed = match reply {
+                Ok(value) => value,
+                Err(error) if error.code() == Some("NOSCRIPT") => redis::cmd("EVAL")
+                    .arg(SCRIPT)
+                    .arg(1)
+                    .arg(key)
+                    .arg(limit)
+                    .arg(window_ms)
+                    .query_async(&mut connection)
+                    .await
+                    .map_err(cache_error)?,
+                Err(error) => return Err(cache_error(error)),
+            };
+            self.idle
+                .lock()
+                .map_err(|_| Error::Unavailable)?
+                .push(connection);
+            Ok(allowed == 1)
         })
         .await
         .map_err(|_| Error::Timeout)?
@@ -236,6 +300,10 @@ mod tests {
         assert!(DragonflyCache::new("rediss://:test@cache.example:6379/0#insecure").is_err());
         assert!(DragonflyCache::new("redis://:test@127.0.0.1:6379/0").is_ok());
         assert!(DragonflyCache::new("rediss://:test@cache.example:6379/0").is_ok());
+        assert!(DragonflyCache::new("redis+unix://evil.example/tmp/dragonfly.sock").is_err());
+        assert!(DragonflyCache::new("redis+unix:///").is_err());
+        #[cfg(unix)]
+        assert!(DragonflyCache::new("redis+unix:///run/dragonfly/dragonfly.sock").is_ok());
     }
 }
 

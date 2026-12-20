@@ -428,6 +428,7 @@ async fn run_plan(pool: &Pool, plan: &[Migration]) -> anyhow::Result<()> {
     let tx = connection.transaction().await?;
     tx.batch_execute(
         "SELECT pg_advisory_xact_lock(3940505263);
+         SET LOCAL statement_timeout = 0;
          DO $$ BEGIN
              IF to_regnamespace('spitzli_plugin_admin') IS NOT NULL THEN
                  RAISE EXCEPTION 'Core migrations require a database separate from plugins';

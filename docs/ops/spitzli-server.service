@@ -1,0 +1,44 @@
+[Unit]
+Description=Spitzli Cloud Core Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spitzli
+Group=spitzli
+WorkingDirectory=/var/lib/spitzli
+EnvironmentFile=-/etc/spitzli/server.env
+ExecStart=/usr/local/bin/spitzli-server --config /etc/spitzli/cloud.yml
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+
+# Security hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadWritePaths=/var/lib/spitzli /run/spitzli
+UMask=0077
+
+# Resource limits
+LimitNOFILE=65536
+MemoryHigh=1536M
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

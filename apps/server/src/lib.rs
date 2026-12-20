@@ -5,6 +5,7 @@ pub mod identity;
 pub mod identity_management;
 pub mod instances;
 pub use provider::registry as plugin_registry;
+pub mod security;
 pub mod storage;
 pub mod telemetry;
 pub mod transport;

@@ -17,10 +17,16 @@ buf-public-push:
 docs-check:
     bun tools/docs-check.mjs
 
+layout-check:
+    bun tools/layout-check.mjs
+
+deny-check:
+    cargo deny check
+
 plugin-sources:
     bun tools/plugin-sources.ts
 
-check: plugin-sources contracts-check docs-check
+check: plugin-sources contracts-check docs-check layout-check deny-check
     cargo fmt --all -- --check
     cargo build --locked --workspace
     cargo clippy --locked --workspace --all-targets -- -D warnings
