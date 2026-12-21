@@ -6,6 +6,7 @@ import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 import assert from "node:assert/strict";
+import {checkOperations} from "./check-operations.mjs";
 import {chromium} from "playwright";
 import {createClients} from "@spitzli/hetzner/node";
 
@@ -100,6 +101,7 @@ try{
   await page.locator("#status a").waitFor();
   assert.ok(await page.locator("#search").isDisabled());
   console.log(entries.length,"panels checked,",ports.size,"isolated gRPC listeners");
+  await checkOperations(page,origin,entries);
   assert.deepEqual(errors,[]);
   assert.equal((await cli({action:"reset",plugin:"stripe",scenario:"payment-failed"})).scenario,"payment-failed");
   assert.equal((await cli({action:"reset",plugin:"stripe"})).scenario,"payment-failed");

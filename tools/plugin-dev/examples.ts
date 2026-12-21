@@ -41,7 +41,7 @@ export function example(m:DescMethod,project:string) {
     return {project,resource:"web",...(name==="observe"?{}:{generation:1,replicas:1,image:"local/demo:v1"})};
   if(m.parent.name==="Cache")return {key:"demo",...(name==="put"?{value:"SGVsbG8="}:{})};
   if(m.parent.name==="Databases"&&name==="ensure")return {change:{operationId:"demo"},databaseId:"demo",engine:"postgres",engineVersion:"17",region:"eu-central",storageBytes:"1073741824"};
-  const payment={billingAccount:"10001",sessionId:"cs_sandbox_1"};
+  const payment={billingAccount:"10001",attemptKey:"checkout-00000001",sessionId:"cs_sandbox_1"};
   const known:Record<string,object>={
     cancel:{...payment,operationId:"cancel-operation-001"},
     changePlan:{...payment,operationId:"change-operation-001",offer:"hosted",revision:1,expectedCurrency:"eur",expectedUnitAmount:"1200"},

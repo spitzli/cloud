@@ -196,3 +196,9 @@ Start the Svelte lab and the API workbench with `bun run dev` after installing t
 workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
 covers the local panel, Connect transport and optional native Rust provider.
 See [plugin clients](sdk/README.md) for Node, Rust, code generation and releases.
+
+Run `bun run plugins:test` to exercise the advertised RPCs and local actions in
+Chromium, test Node gRPC clients and check that unsupported methods return
+`UNIMPLEMENTED`. Run `bun run cli:check --all-labs` to open every SDK starter
+from a standalone CLI installation. Both checks use disposable fixtures.
+They require Playwright Chromium and make no live provider calls.
