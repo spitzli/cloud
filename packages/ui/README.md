@@ -12,6 +12,59 @@ See the [Svelte plugin example](https://github.com/spitzli/cloud/tree/main/examp
 Plugin artifacts pin the host's UI library version and shared stylesheet.
 Rebuild and approve the plugin when its installation upgrades either one.
 
+## Plugin pages
+
+Use `connectPlugin` for `project_tools`. For an `operator_pages` or
+`account_pages` contribution, import `connectPanelPlugin` from the same
+entry point. Supply an English `title` and optionally a German translation
+in the release manifest.
+
+```json
+{
+  "id": "overview",
+  "type": "page",
+  "slot": "account_pages",
+  "title": "Usage",
+  "translations": { "de": "Nutzung" },
+  "artifact": { "entry": "dist/index.html", "sha256": "<artifact SHA-256>" }
+}
+```
+
+Set `uiPlugins.origin` to a separate artifact origin. Each deployment pins
+a manifest and explicitly approves its panel slots in `uiPlugins.releases`.
+For example, an account release has the following approval.
+
+```json
+{
+  "manifest": "usage/plugin.json",
+  "sha256": "<manifest SHA-256>",
+  "slots": ["account_pages"]
+}
+```
+
+A mixed release requires all declared panel slots. The `projects` allowlist
+is mandatory whenever the release also includes `project_tools`. Project
+IDs stay decimal strings. Approval of one slot grants no other slot.
+
+```ts
+import { connectPanelPlugin, heading, mount } from '@spitzli/ui/plugin';
+
+const params = new URLSearchParams(location.search);
+const disconnect = connectPanelPlugin(
+  params.get('parent') ?? '',
+  params.get('channel') ?? '',
+  ({ scope, locale, plugin, contribution }) => {
+    if (scope !== 'account' || plugin !== 'example.usage' || contribution !== 'overview') return;
+    mount(heading(1, locale === 'de' ? 'Nutzung' : 'Usage'));
+  },
+);
+window.addEventListener('pagehide', disconnect, { once: true });
+```
+
+The host checks the session and release again before replying through the
+message channel. The callback receives display context only. It receives
+no bearer token, session cookie, personal data or tenant credentials.
+
 ## Design system
 
 Import `@spitzli/ui/design.css` once in the application layout. Import

@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package spitzli.provider.container_registry.v1;
+
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// OCI artifact lookup, verification and promotion by immutable digest.
+service ContainerRegistry {
+  // Inspect registry capabilities and replication regions.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Resolve a mutable tag once, or retrieve a previously pinned digest.
+  rpc Resolve(ImageQuery) returns (Image);
+  // Verify artifact policy and associated attestations for the digest.
+  rpc Verify(Verification) returns (Verdict);
+  // Copy a verified digest between approved repositories.
+  rpc Promote(Promotion) returns (spitzli.provider.runtime.v1.Receipt);
+  // Reconcile publication after a timeout.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message ImageQuery {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string repository_binding_id = 2;
+  oneof reference {
+    string tag = 3;
+    string digest = 4;
+  }
+}
+message Image {
+  string repository_binding_id = 1;
+  string digest = 2;
+  uint64 size_bytes = 3;
+  repeated string platforms = 4;
+  repeated string observed_regions = 5;
+}
+message Verification {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string repository_binding_id = 2;
+  string digest = 3;
+  string policy_id = 4;
+  uint64 policy_revision = 5;
+}
+message Verdict {
+  bool accepted = 1;
+  repeated string reason_codes = 2;
+  spitzli.provider.runtime.v1.Artifact attestation = 3;
+}
+message Promotion {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string source_repository_id = 2;
+  string target_repository_id = 3;
+  string digest = 4;
+  string policy_id = 5;
+  uint64 policy_revision = 6;
+  string target_region = 7;
+}

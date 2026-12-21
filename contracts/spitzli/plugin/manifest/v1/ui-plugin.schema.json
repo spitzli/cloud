@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin",
   "title": "Spitzli UI-only plugin release",
-  "description": "Closed profile accepted by the Console. Deployment configuration separately approves the manifest digest and authorizes individual projects.",
+  "description": "Closed profile accepted by the Console. Deployment configuration separately approves the manifest digest and authorizes individual projects and panel slots.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "version", "uiLibrary", "contributions"],
@@ -19,7 +19,7 @@
       "items": {
         "allOf": [
           { "$ref": "#/$defs/contribution" },
-          { "type": "object", "properties": { "slot": { "const": "project_tools" } } }
+          { "type": "object", "properties": { "slot": { "enum": ["project_tools", "operator_pages", "account_pages"] } } }
         ]
       }
     }
@@ -56,7 +56,14 @@
         "id": { "$ref": "#/$defs/id" },
         "slot": { "$ref": "#/$defs/slotId" },
         "type": { "enum": ["link", "page"] },
-        "title": { "$ref": "#/$defs/title" }
+        "title": { "$ref": "#/$defs/title" },
+        "translations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["de"],
+          "properties": { "de": { "$ref": "#/$defs/title" } },
+          "description": "German navigation and page title. The base title is the English fallback."
+        }
       },
       "oneOf": [
         {

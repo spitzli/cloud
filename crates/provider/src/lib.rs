@@ -20,6 +20,7 @@ pub mod identity;
 pub mod jobs;
 pub mod queue;
 pub mod registry;
+pub mod services;
 
 /// Release of the hosting client adapter. Remote capabilities are negotiated separately.
 pub const HOSTING_MANIFEST: &str = include_str!("../hosting.yml");

@@ -115,7 +115,7 @@ export async function testInstances(ctx: Context) {
     `CREATE ROLE sandbox_instances_config LOGIN PASSWORD '${configDsn.password}';
     GRANT USAGE ON SCHEMA public TO sandbox_instances_config;
     GRANT SELECT ON cloud_schema,installation_config TO sandbox_instances_config;
-    GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
+    GRANT EXECUTE ON FUNCTION read_plugin_control(),plugin_control_receipt(text,text),apply_plugin_control(bigint,text,text,text,text,text,jsonb),read_billing_policy(),change_billing_policy(bigint,jsonb,text),persist_billing_decision(bigint,bigint,text,jsonb),read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
       save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations(),
       operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
       operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
@@ -123,7 +123,7 @@ export async function testInstances(ctx: Context) {
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),
       operator_read_instance_viewer(bigint),operator_grant_instance_viewer(bigint,text,text,boolean),
       operator_revoke_instance_viewer(bigint,text),operator_instance_viewer_ticket(bigint,bytea,text,text),
-      operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`) });
+      read_operator_iam(),operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_instances_config;`) });
   assert.equal(configRole.exitCode, 0, 'create the configuration role');
   const operatorAddress = `127.0.0.1:${await port()}`;
   const serviceAddress = `127.0.0.1:${await port()}`;

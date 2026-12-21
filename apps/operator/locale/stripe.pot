@@ -1,0 +1,2793 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: ../../api-reference.ts:100
+msgid "Back to installation"
+msgstr ""
+
+#: ../../console/self-service.ts:49
+msgid "Your current session needs a second factor. Sign in again and complete multi-factor authentication to manage your account."
+msgstr ""
+
+#: ../../console/self-service.ts:50
+msgid "Sign in again to manage your account."
+msgstr ""
+
+#: ../../console/self-service.ts:51
+msgid "This session does not have permission to manage your account."
+msgstr ""
+
+#: ../../console/self-service.ts:52 ../billing.ts:49 ../operator-iam.ts:144
+#: ../operator-iam.ts:309 ../operator-iam.ts:439
+msgid "Sign in again"
+msgstr ""
+
+#: ../../console/self-service.ts:55
+msgid "Account settings are temporarily unavailable. Try again in a moment."
+msgstr ""
+
+#: ../../console/self-service.ts:65
+msgid "Authenticator setup QR code"
+msgstr ""
+
+#: ../../console/self-service.ts:83
+msgid "Remove"
+msgstr ""
+
+#: ../../console/self-service.ts:84 ../billing.ts:97 ../billing.ts:288
+msgid "Could not load this section."
+msgstr ""
+
+#: ../../console/self-service.ts:86 ../../console/self-service.ts:93
+#: ../../console/self-service.ts:139
+msgid "Verification code"
+msgstr ""
+
+#: ../../console/self-service.ts:86 ../../console/self-service.ts:93
+#: ../../console/self-service.ts:139
+msgid "Verify"
+msgstr ""
+
+#: ../../console/self-service.ts:87 ../operator-iam.ts:300
+#: ../infrastructure.ts:174
+msgid "Changes saved."
+msgstr ""
+
+#: ../../console/self-service.ts:89
+msgid "First name"
+msgstr ""
+
+#: ../../console/self-service.ts:90
+msgid "Last name"
+msgstr ""
+
+#: ../../console/self-service.ts:91
+msgid "Display name"
+msgstr ""
+
+#: ../../console/self-service.ts:92 ../operator-iam.ts:148
+msgid "Email address"
+msgstr ""
+
+#: ../../console/self-service.ts:92
+msgid "New email address"
+msgstr ""
+
+#: ../../console/self-service.ts:92
+msgid "Send verification code"
+msgstr ""
+
+#: ../../console/self-service.ts:94
+msgid "Resend code"
+msgstr ""
+
+#: ../../console/self-service.ts:95
+msgid "Change password"
+msgstr ""
+
+#: ../../console/self-service.ts:96
+msgid "Current password"
+msgstr ""
+
+#: ../../console/self-service.ts:96
+msgid "New password"
+msgstr ""
+
+#: ../../console/self-service.ts:97
+msgid "Repeat new password"
+msgstr ""
+
+#: ../../console/self-service.ts:98 ../../console/self-service.ts:135
+msgid "Authenticator app"
+msgstr ""
+
+#: ../../console/self-service.ts:98
+msgid "Disable authenticator app"
+msgstr ""
+
+#: ../../console/self-service.ts:98
+msgid "Cancel setup"
+msgstr ""
+
+#: ../../console/self-service.ts:98
+msgid "Set up authenticator app"
+msgstr ""
+
+#: ../../console/self-service.ts:99 ../../console/self-service.ts:148
+msgid "Passkeys"
+msgstr ""
+
+#: ../../console/self-service.ts:99
+msgid "Passkey"
+msgstr ""
+
+#: ../../console/self-service.ts:100
+msgid "Passkey name"
+msgstr ""
+
+#: ../../console/self-service.ts:100 ../../console/self-service.ts:149
+msgid "Add passkey"
+msgstr ""
+
+#: ../../console/self-service.ts:101
+msgid "Browser"
+msgstr ""
+
+#: ../../console/self-service.ts:101
+msgid "No browser sessions reported."
+msgstr ""
+
+#: ../../console/self-service.ts:102
+msgid "Authorized applications"
+msgstr ""
+
+#: ../../console/self-service.ts:102
+msgid "No refresh tokens."
+msgstr ""
+
+#: ../../console/self-service.ts:114
+msgid "The change could not be confirmed. Check your account before trying again."
+msgstr ""
+
+#: ../../console/self-service.ts:136
+msgid "Scan this QR code with your authenticator app, then enter the six-digit code."
+msgstr ""
+
+#: ../../console/self-service.ts:137
+msgid "Enter the setup key manually"
+msgstr ""
+
+#: ../../console/self-service.ts:138
+msgid "Enter this setup key in your authenticator app and confirm the six-digit code."
+msgstr ""
+
+#: ../../console/self-service.ts:150
+msgid "Passkey registration failed or was cancelled."
+msgstr ""
+
+#: ../stripe.ts:13 ../billing.ts:15 ../stripe-bootstrap.ts:24
+#: ../infrastructure.ts:184 ../infrastructure.ts:225
+#: ../cloudflare-settings.ts:68 ../cloudflare-view.ts:84 ../identity.ts:43
+#: ../identity.ts:202
+msgid "Back to plugins"
+msgstr ""
+
+#: ../stripe.ts:32 ../stripe-configuration.ts:89 ../native-panels.ts:101
+msgid "Direct API key"
+msgstr ""
+
+#: ../stripe.ts:32 ../native-panels.ts:102 ../infrastructure.ts:25
+#: ../infrastructure.ts:36
+msgid "Connected"
+msgstr ""
+
+#: ../stripe.ts:32
+msgid "Disconnected"
+msgstr ""
+
+#: ../stripe.ts:34
+msgid "Disconnect"
+msgstr ""
+
+#: ../stripe.ts:34
+msgid "Stripe Connect will revoke access to this test account. Checkout and the customer portal will become unavailable."
+msgstr ""
+
+#: ../stripe.ts:34
+msgid "Revoke access"
+msgstr ""
+
+#: ../stripe.ts:36 ../stripe.ts:149
+msgid "Connect Stripe"
+msgstr ""
+
+#: ../stripe.ts:37
+msgid "Configuration has changed. Check the current values before saving."
+msgstr ""
+
+#: ../stripe.ts:37
+msgid "Stripe could not confirm the change. Check the connection status and try again."
+msgstr ""
+
+#: ../stripe.ts:38 ../stripe.ts:104 ../stripe.ts:158 ../stripe-products.ts:102
+#: ../billing.ts:91 ../billing.ts:144 ../stripe-bootstrap.ts:151
+#: ../native-panels.ts:93
+msgid "Stripe sandbox"
+msgstr ""
+
+#: ../stripe.ts:40
+msgid "These settings apply to the entire installation. All payments use test mode."
+msgstr ""
+
+#: ../stripe.ts:41 ../stripe-bootstrap.ts:109
+msgid "Stripe account"
+msgstr ""
+
+#: ../stripe.ts:43
+msgid "Offer revisions"
+msgstr ""
+
+#: ../stripe.ts:44
+msgid "Mapped customers"
+msgstr ""
+
+#: ../stripe.ts:46
+msgid "Plugin settings"
+msgstr ""
+
+#: ../stripe.ts:47
+msgid "Stripe settings saved."
+msgstr ""
+
+#: ../stripe.ts:48 ../billing.ts:86 ../infrastructure.ts:180
+msgid "Save settings"
+msgstr ""
+
+#: ../stripe.ts:50
+msgid "Enable Checkout"
+msgstr ""
+
+#: ../stripe.ts:51
+msgid "Enable customer portal"
+msgstr ""
+
+#: ../stripe.ts:99 ../stripe.ts:105 ../native-panels.ts:100
+msgid "Setup required"
+msgstr ""
+
+#: ../stripe.ts:99 ../stripe-bootstrap.ts:104
+msgid "Test mode"
+msgstr ""
+
+#: ../stripe.ts:106
+msgid "Test payments are off. No Stripe account is connected."
+msgstr ""
+
+#: ../stripe.ts:107
+msgid "Prepare a sandbox profile"
+msgstr ""
+
+#: ../stripe.ts:107
+msgid "Mount a test API key and a webhook signing secret on the payment service. Never paste secrets into the portal."
+msgstr ""
+
+#: ../stripe.ts:108
+msgid "Choose your connection"
+msgstr ""
+
+#: ../stripe.ts:108
+msgid "Use a direct account for Managed Payments. For Connect, register this callback URL in Stripe."
+msgstr ""
+
+#: ../stripe.ts:110
+msgid "Verify the connection"
+msgstr ""
+
+#: ../stripe.ts:110
+msgid "After the profile is installed, reload this page to connect Stripe and enable the checkout or customer portal."
+msgstr ""
+
+#: ../stripe.ts:111
+msgid "Check connection"
+msgstr ""
+
+#: ../stripe.ts:112 ../billing.ts:16 ../native-panels.ts:74
+#: ../native-panels.ts:76 ../../console/account-panels.ts:48
+#: ../../console/billing.ts:43
+msgid "Billing"
+msgstr ""
+
+#: ../stripe.ts:149
+msgid "Approve read and write access at Stripe within ten minutes."
+msgstr ""
+
+#: ../stripe.ts:150 ../../console/billing.ts:58
+msgid "Continue to Stripe"
+msgstr ""
+
+#: ../stripe.ts:158 ../stripe-bootstrap.ts:153 ../stripe-bootstrap.ts:163
+#: ../stripe-bootstrap.ts:234
+msgid "The Stripe plugin is unavailable."
+msgstr ""
+
+#: ../stripe-products.ts:16 ../stripe-products.ts:53
+msgid "Direct sale"
+msgstr ""
+
+#: ../stripe-products.ts:16 ../stripe-products.ts:54
+msgid "Managed Payments (MoR)"
+msgstr ""
+
+#: ../stripe-products.ts:17 ../stripe-products.ts:57
+msgid "Hosted by Stripe"
+msgstr ""
+
+#: ../stripe-products.ts:28
+msgid "No products yet."
+msgstr ""
+
+#: ../stripe-products.ts:30 ../stripe-products.ts:45
+msgid "Product name"
+msgstr ""
+
+#: ../stripe-products.ts:30 ../stripe-products.ts:46
+msgid "Monthly price in EUR"
+msgstr ""
+
+#: ../stripe-products.ts:31 ../stripe-products.ts:52
+msgid "Sales model"
+msgstr ""
+
+#: ../stripe-products.ts:31 ../stripe-products.ts:56
+msgid "Checkout experience"
+msgstr ""
+
+#: ../stripe-products.ts:32 ../stripe-products.ts:49
+msgid "Stripe tax code"
+msgstr ""
+
+#: ../stripe-products.ts:44
+msgid "This creates a test product with a monthly price. No subscription will be started."
+msgstr ""
+
+#: ../stripe-products.ts:48
+msgid "Enter 0.50 to 999,999.99 EUR without thousands separators."
+msgstr ""
+
+#: ../stripe-products.ts:51
+msgid "Find the matching product category at Stripe and enter its code, starting with txcd_ followed by eight digits."
+msgstr ""
+
+#: ../stripe-products.ts:60
+msgid "Only direct sales are available here with Stripe Connect."
+msgstr ""
+
+#: ../stripe-products.ts:60
+msgid "Managed Payments requires hosted Checkout without Stripe Connect here. Stripe determines account eligibility."
+msgstr ""
+
+#: ../stripe-products.ts:61 ../stripe-products.ts:74 ../stripe-products.ts:100
+msgid "Create product"
+msgstr ""
+
+#: ../stripe-products.ts:66
+msgid "Products"
+msgstr ""
+
+#: ../stripe-products.ts:72
+msgid "Test product and monthly price saved."
+msgstr ""
+
+#: ../stripe-products.ts:75
+msgid "Connect the Stripe account before creating products."
+msgstr ""
+
+#: ../stripe-products.ts:77
+msgid "The product catalog could not be loaded."
+msgstr ""
+
+#: ../stripe-products.ts:101
+msgid "Check product catalog"
+msgstr ""
+
+#: ../stripe-products.ts:113
+msgid "This combination is unavailable. Check the sales model and Checkout experience."
+msgstr ""
+
+#: ../stripe-products.ts:113
+msgid "Check the product name, monthly price and tax code."
+msgstr ""
+
+#: ../stripe-products.ts:118
+msgid "This request is already in use. Check the catalog before creating another product."
+msgstr ""
+
+#: ../stripe-products.ts:129
+msgid "Product creation is unconfirmed. Retry this request with the same details. Starting a new request could create a second product."
+msgstr ""
+
+#: ../stripe-products.ts:133
+msgid "Retry this request"
+msgstr ""
+
+#: ../stripe-configuration.ts:83
+msgid "Stripe configuration is unavailable or has an unsupported format."
+msgstr ""
+
+#: ../stripe-configuration.ts:85 ../stripe-configuration.ts:104
+msgid "Stripe configuration"
+msgstr ""
+
+#: ../stripe-configuration.ts:86
+msgid "Configuration revision"
+msgstr ""
+
+#: ../stripe-configuration.ts:87
+msgid "Edit configuration"
+msgstr ""
+
+#: ../stripe-configuration.ts:88
+msgid "Select a server-side credential alias in credentials. Each alias fixes the account and connection type. Never enter secret keys or file paths."
+msgstr ""
+
+#: ../stripe-configuration.ts:90
+msgid "Replace the entire configuration. Keep existing offer revisions unchanged and disconnect OAuth before switching accounts."
+msgstr ""
+
+#: ../stripe-configuration.ts:94
+msgid "Configuration JSON"
+msgstr ""
+
+#: ../stripe-configuration.ts:95
+msgid "Replace all Stripe settings and customer mappings for this installation."
+msgstr ""
+
+#: ../stripe-configuration.ts:96
+msgid "Save configuration"
+msgstr ""
+
+#: ../stripe-configuration.ts:105
+msgid "Review configuration"
+msgstr ""
+
+#: ../stripe-configuration.ts:106
+msgid "Check the Stripe account, alias, URLs, offers and customer mappings."
+msgstr ""
+
+#: ../stripe-configuration.ts:107
+msgid "Configuration changed or conflicts with an existing binding. Reload before editing."
+msgstr ""
+
+#: ../stripe-configuration.ts:108 ../stripe-bootstrap.ts:226
+msgid "Stripe did not confirm the configuration. Check the current revision before retrying."
+msgstr ""
+
+#: ../billing.ts:44
+msgid "Review billing"
+msgstr ""
+
+#: ../billing.ts:48
+msgid "Sign in again with MFA before changing the billing policy."
+msgstr ""
+
+#: ../billing.ts:64
+msgid "Billing accounts"
+msgstr ""
+
+#: ../billing.ts:64
+msgid "Plans"
+msgstr ""
+
+#: ../billing.ts:65
+msgid "Subscriptions"
+msgstr ""
+
+#: ../billing.ts:65 ../billing.ts:107 ../billing.ts:280
+msgid "Billing records"
+msgstr ""
+
+#: ../billing.ts:69 ../billing.ts:161
+msgid "Available providers"
+msgstr ""
+
+#: ../billing.ts:72
+msgid "Provider access also requires a matching grant. Saving these settings does not start a subscription."
+msgstr ""
+
+#: ../billing.ts:76
+msgid "Billing settings"
+msgstr ""
+
+#: ../billing.ts:77
+msgid "These settings apply to all billing accounts."
+msgstr ""
+
+#: ../billing.ts:78
+msgid "Enable billing"
+msgstr ""
+
+#: ../billing.ts:80
+msgid "Payment term in days"
+msgstr ""
+
+#: ../billing.ts:81
+msgid "Time from invoice issue to payment due date."
+msgstr ""
+
+#: ../billing.ts:82
+msgid "Grace period in days"
+msgstr ""
+
+#: ../billing.ts:83
+msgid "Additional time after the payment due date."
+msgstr ""
+
+#: ../billing.ts:86
+msgid "Discard changes"
+msgstr ""
+
+#: ../billing.ts:88
+msgid "Billing overview"
+msgstr ""
+
+#: ../billing.ts:88
+msgid "Enabled"
+msgstr ""
+
+#: ../billing.ts:88 ../billing.ts:128 ../billing.ts:131 ../billing.ts:278
+#: ../native-panels.ts:81 ../../console/billing.ts:24
+msgid "Disabled"
+msgstr ""
+
+#: ../billing.ts:89
+msgid "The current policy does not provide an overview. Check the policy and service availability."
+msgstr ""
+
+#: ../billing.ts:102
+msgid "Settings updated"
+msgstr ""
+
+#: ../billing.ts:106 ../billing.ts:163
+msgid "Operation"
+msgstr ""
+
+#: ../billing.ts:106 ../infrastructure.ts:175 ../cloudflare-view.ts:47
+msgid "Revision"
+msgstr ""
+
+#: ../billing.ts:106
+msgid "Date (UTC)"
+msgstr ""
+
+#: ../billing.ts:106
+msgid "Invoice"
+msgstr ""
+
+#: ../billing.ts:106
+msgid "Billing account"
+msgstr ""
+
+#: ../billing.ts:106
+msgid "Due date"
+msgstr ""
+
+#: ../billing.ts:107 ../billing.ts:280 ../operator-iam.ts:93
+#: ../operator-iam.ts:285 ../../console/view.ts:153
+msgid "Activity"
+msgstr ""
+
+#: ../billing.ts:109
+msgid "No billing activity yet."
+msgstr ""
+
+#: ../billing.ts:109
+msgid "No invoices yet."
+msgstr ""
+
+#: ../billing.ts:121
+msgid "Edit policy"
+msgstr ""
+
+#: ../billing.ts:122
+msgid "Enter the installation ID as a string. Allow describe to load available operations. Core limits each grant to the selected account, scope and offer revision."
+msgstr ""
+
+#: ../billing.ts:124
+msgid "Policy JSON"
+msgstr ""
+
+#: ../billing.ts:125
+msgid "Apply this policy to the installation. Fresh MFA is required."
+msgstr ""
+
+#: ../billing.ts:126
+msgid "Save policy"
+msgstr ""
+
+#: ../billing.ts:127
+msgid "Installation policy"
+msgstr ""
+
+#: ../billing.ts:128 ../native-panels.ts:81
+msgid "Policy approved"
+msgstr ""
+
+#: ../billing.ts:129
+msgid "Policy revision"
+msgstr ""
+
+#: ../billing.ts:131
+msgid "Set up billing"
+msgstr ""
+
+#: ../billing.ts:132
+msgid "Start with account and invoice management. No payment provider or paid subscription is activated by this step."
+msgstr ""
+
+#: ../billing.ts:133
+msgid "Approve billing administration"
+msgstr ""
+
+#: ../billing.ts:134
+msgid "Confirm with a recent multi-factor sign-in. You can set up MFA in your account settings."
+msgstr ""
+
+#: ../billing.ts:135 ../identity.ts:200
+msgid "Personal security"
+msgstr ""
+
+#: ../billing.ts:138
+msgid "Allow billing administration for this installation using fresh MFA."
+msgstr ""
+
+#: ../billing.ts:139
+msgid "Approve administration"
+msgstr ""
+
+#: ../billing.ts:140
+msgid "Set payment terms"
+msgstr ""
+
+#: ../billing.ts:141
+msgid "After approval, choose the payment term and grace period before enabling billing."
+msgstr ""
+
+#: ../billing.ts:142
+msgid "Test online payments"
+msgstr ""
+
+#: ../billing.ts:143
+msgid "Optional. You can manage invoices without connecting Stripe."
+msgstr ""
+
+#: ../billing.ts:160
+msgid "Billing operations"
+msgstr ""
+
+#: ../billing.ts:165
+msgid "Load schema"
+msgstr ""
+
+#: ../billing.ts:166
+msgid "Request schema"
+msgstr ""
+
+#: ../billing.ts:167
+msgid "Use integer minor units and string IDs. Never enter access keys or session data."
+msgstr ""
+
+#: ../billing.ts:169
+msgid "Request JSON"
+msgstr ""
+
+#: ../billing.ts:170
+msgid "Confirm this operation"
+msgstr ""
+
+#: ../billing.ts:171
+msgid "Keep the operation ID and request unchanged when retrying an unconfirmed write."
+msgstr ""
+
+#: ../billing.ts:172
+msgid "Run operation"
+msgstr ""
+
+#: ../billing.ts:172
+msgid "Read data"
+msgstr ""
+
+#: ../billing.ts:184
+msgid "The revision has changed. Check the latest policy and billing data before retrying."
+msgstr ""
+
+#: ../billing.ts:185
+msgid "Billing did not confirm the request. Check the audit history before retrying a write."
+msgstr ""
+
+#: ../billing.ts:225
+msgid "Disable billing?"
+msgstr ""
+
+#: ../billing.ts:226
+msgid "Disabling billing suspends subscriber access. It does not cancel payment agreements."
+msgstr ""
+
+#: ../billing.ts:228 ../operator-iam.ts:396 ../secret-field.ts:13
+msgid "Cancel"
+msgstr ""
+
+#: ../billing.ts:229
+msgid "Disable billing"
+msgstr ""
+
+#: ../billing.ts:235
+msgid "Enter a JSON object without credentials or unsafe numbers."
+msgstr ""
+
+#: ../billing.ts:259
+msgid "The billing service is unavailable. The installation policy can still be edited."
+msgstr ""
+
+#: ../billing.ts:273
+msgid "Result"
+msgstr ""
+
+#: ../billing.ts:279 ../../console/view.ts:102 ../../console/view.ts:133
+#: ../../console/view.ts:138
+msgid "Overview"
+msgstr ""
+
+#: ../billing.ts:280
+msgid "Advanced"
+msgstr ""
+
+#: ../billing.ts:297
+msgid "Billing settings saved."
+msgstr ""
+
+#: ../inventory.ts:26 ../infrastructure.ts:302
+msgid "Provision and update dedicated customer instances"
+msgstr ""
+
+#: ../inventory.ts:26 ../inventory.ts:28 ../operator-iam.ts:241
+#: ../infrastructure.ts:183 ../cloudflare-view.ts:83
+msgid "Instances"
+msgstr ""
+
+#: ../inventory.ts:27 ../infrastructure.ts:301
+msgid "Compute and server profiles for virtual machines"
+msgstr ""
+
+#: ../inventory.ts:27 ../operator-iam.ts:240 ../infrastructure.ts:183
+#: ../cloudflare-view.ts:67 ../cloudflare-view.ts:83
+msgid "Offerings"
+msgstr ""
+
+#: ../inventory.ts:28 ../infrastructure.ts:302
+msgid "DNS records and addresses for customer instances"
+msgstr ""
+
+#: ../inventory.ts:29
+msgid "Billing and payments"
+msgstr ""
+
+#: ../inventory.ts:30
+msgid "Infrastructure and identity"
+msgstr ""
+
+#: ../operator-iam.ts:26
+msgid "Owner"
+msgstr ""
+
+#: ../operator-iam.ts:26
+msgid "Administrator"
+msgstr ""
+
+#: ../operator-iam.ts:27
+msgid "Support"
+msgstr ""
+
+#: ../operator-iam.ts:27
+msgid "Finance"
+msgstr ""
+
+#: ../operator-iam.ts:28
+msgid "Infrastructure"
+msgstr ""
+
+#: ../operator-iam.ts:28
+msgid "Auditor"
+msgstr ""
+
+#: ../operator-iam.ts:31
+msgid "Open the operator console"
+msgstr ""
+
+#: ../operator-iam.ts:32
+msgid "View installation settings"
+msgstr ""
+
+#: ../operator-iam.ts:33
+msgid "Change installation settings"
+msgstr ""
+
+#: ../operator-iam.ts:34
+msgid "View customers"
+msgstr ""
+
+#: ../operator-iam.ts:35
+msgid "Manage customers"
+msgstr ""
+
+#: ../operator-iam.ts:36
+msgid "Invite customers"
+msgstr ""
+
+#: ../operator-iam.ts:37
+msgid "View sign-in policies"
+msgstr ""
+
+#: ../operator-iam.ts:38
+msgid "Change sign-in policies"
+msgstr ""
+
+#: ../operator-iam.ts:39
+msgid "View billing"
+msgstr ""
+
+#: ../operator-iam.ts:40
+msgid "Manage billing"
+msgstr ""
+
+#: ../operator-iam.ts:41
+msgid "Change the billing policy"
+msgstr ""
+
+#: ../operator-iam.ts:42
+msgid "View Stripe settings"
+msgstr ""
+
+#: ../operator-iam.ts:43
+msgid "Manage Stripe"
+msgstr ""
+
+#: ../operator-iam.ts:44
+msgid "Replace Stripe credentials"
+msgstr ""
+
+#: ../operator-iam.ts:45
+msgid "View infrastructure"
+msgstr ""
+
+#: ../operator-iam.ts:46
+msgid "Manage infrastructure"
+msgstr ""
+
+#: ../operator-iam.ts:47
+msgid "Replace infrastructure credentials"
+msgstr ""
+
+#: ../operator-iam.ts:48
+msgid "View plugins"
+msgstr ""
+
+#: ../operator-iam.ts:49
+msgid "Manage plugins"
+msgstr ""
+
+#: ../operator-iam.ts:50
+msgid "View offerings"
+msgstr ""
+
+#: ../operator-iam.ts:51
+msgid "Manage offerings"
+msgstr ""
+
+#: ../operator-iam.ts:52
+msgid "View instances"
+msgstr ""
+
+#: ../operator-iam.ts:53
+msgid "Reveal instance secrets"
+msgstr ""
+
+#: ../operator-iam.ts:54
+msgid "Manage instances"
+msgstr ""
+
+#: ../operator-iam.ts:55
+msgid "Use the approved database viewer"
+msgstr ""
+
+#: ../operator-iam.ts:56
+msgid "Manage updates"
+msgstr ""
+
+#: ../operator-iam.ts:57
+msgid "View operator access"
+msgstr ""
+
+#: ../operator-iam.ts:58
+msgid "Manage operator access"
+msgstr ""
+
+#: ../operator-iam.ts:59
+msgid "View activity"
+msgstr ""
+
+#: ../operator-iam.ts:62
+msgid "Service account created"
+msgstr ""
+
+#: ../operator-iam.ts:63
+msgid "Service account token rotated"
+msgstr ""
+
+#: ../operator-iam.ts:64
+msgid "Service account removed"
+msgstr ""
+
+#: ../operator-iam.ts:65
+msgid "Invitation created"
+msgstr ""
+
+#: ../operator-iam.ts:66
+msgid "Invitation renewed"
+msgstr ""
+
+#: ../operator-iam.ts:67
+msgid "Invitation revoked"
+msgstr ""
+
+#: ../operator-iam.ts:68
+msgid "Invitation accepted"
+msgstr ""
+
+#: ../operator-iam.ts:69
+msgid "Access changed"
+msgstr ""
+
+#: ../operator-iam.ts:70
+msgid "Access suspended"
+msgstr ""
+
+#: ../operator-iam.ts:71
+msgid "Access restored"
+msgstr ""
+
+#: ../operator-iam.ts:72
+msgid "Access removed"
+msgstr ""
+
+#: ../operator-iam.ts:73
+msgid "Role saved"
+msgstr ""
+
+#: ../operator-iam.ts:74
+msgid "Group saved"
+msgstr ""
+
+#: ../operator-iam.ts:75
+msgid "Group removed"
+msgstr ""
+
+#: ../operator-iam.ts:76
+msgid "Role removed"
+msgstr ""
+
+#: ../operator-iam.ts:80
+msgid "No expiry"
+msgstr ""
+
+#: ../operator-iam.ts:91 ../../console/view.ts:148
+msgid "Team & invitations"
+msgstr ""
+
+#: ../operator-iam.ts:91 ../operator-iam.ts:176 ../operator-iam.ts:181
+#: ../operator-iam.ts:201 ../../console/view.ts:149
+msgid "Groups"
+msgstr ""
+
+#: ../operator-iam.ts:91 ../operator-iam.ts:229 ../../console/view.ts:150
+msgid "Roles & permissions"
+msgstr ""
+
+#: ../operator-iam.ts:92 ../operator-iam.ts:253 ../operator-iam.ts:281
+#: ../operator-iam.ts:383 ../../console/view.ts:151
+msgid "Service accounts"
+msgstr ""
+
+#: ../operator-iam.ts:96
+msgid "Operator access"
+msgstr ""
+
+#: ../operator-iam.ts:101
+msgid "No permissions"
+msgstr ""
+
+#: ../operator-iam.ts:102
+msgid "Denied permissions"
+msgstr ""
+
+#: ../operator-iam.ts:106
+msgid "Role"
+msgstr ""
+
+#: ../operator-iam.ts:107
+msgid "Choose a role"
+msgstr ""
+
+#: ../operator-iam.ts:113
+msgid "Access ends (UTC, optional)"
+msgstr ""
+
+#: ../operator-iam.ts:132
+msgid "Previous page"
+msgstr ""
+
+#: ../operator-iam.ts:134
+msgid "Next page"
+msgstr ""
+
+#: ../operator-iam.ts:143
+msgid "Sign in again with MFA before preparing an invitation."
+msgstr ""
+
+#: ../operator-iam.ts:146
+msgid "Invite operator"
+msgstr ""
+
+#: ../operator-iam.ts:150
+msgid "The invitation is valid for up to seven days. The optional end date limits access after acceptance."
+msgstr ""
+
+#: ../operator-iam.ts:151
+msgid "Review access"
+msgstr ""
+
+#: ../operator-iam.ts:152
+msgid "Invitations"
+msgstr ""
+
+#: ../operator-iam.ts:156
+msgid "Code expires"
+msgstr ""
+
+#: ../operator-iam.ts:157 ../operator-iam.ts:264
+msgid "Access ends"
+msgstr ""
+
+#: ../operator-iam.ts:158
+msgid "Replace invitation code"
+msgstr ""
+
+#: ../operator-iam.ts:159
+msgid "The previous code will stop working."
+msgstr ""
+
+#: ../operator-iam.ts:160
+msgid "Create new code"
+msgstr ""
+
+#: ../operator-iam.ts:161
+msgid "Revoke invitation"
+msgstr ""
+
+#: ../operator-iam.ts:161
+msgid "The invitation code will stop working."
+msgstr ""
+
+#: ../operator-iam.ts:162
+msgid "No pending invitations."
+msgstr ""
+
+#: ../operator-iam.ts:167
+msgid "Operators"
+msgstr ""
+
+#: ../operator-iam.ts:168
+msgid "Manage access to this installation. Customer project roles are managed separately."
+msgstr ""
+
+#: ../operator-iam.ts:173 ../../console/billing.ts:23
+msgid "Suspended"
+msgstr ""
+
+#: ../operator-iam.ts:173 ../operator-iam.ts:264 ../../console/billing.ts:23
+msgid "Expired"
+msgstr ""
+
+#: ../operator-iam.ts:175
+msgid "User ID"
+msgstr ""
+
+#: ../operator-iam.ts:177 ../operator-iam.ts:391 ../operator-iam.ts:448
+msgid "Effective permissions"
+msgstr ""
+
+#: ../operator-iam.ts:178
+msgid "Edit access"
+msgstr ""
+
+#: ../operator-iam.ts:183
+msgid "Save access"
+msgstr ""
+
+#: ../operator-iam.ts:184
+msgid "Restore access"
+msgstr ""
+
+#: ../operator-iam.ts:185
+msgid "Suspend access"
+msgstr ""
+
+#: ../operator-iam.ts:185
+msgid "Access will stop until you restore it. The assigned role and groups will be kept."
+msgstr ""
+
+#: ../operator-iam.ts:186
+msgid "Remove operator"
+msgstr ""
+
+#: ../operator-iam.ts:186
+msgid "This person will lose operator access. Their sign-in account will remain."
+msgstr ""
+
+#: ../operator-iam.ts:191
+msgid "Name"
+msgstr ""
+
+#: ../operator-iam.ts:192
+msgid "ID"
+msgstr ""
+
+#: ../operator-iam.ts:195
+msgid "Use lowercase letters, digits and internal hyphens, periods or underscores for the permanent ID."
+msgstr ""
+
+#: ../operator-iam.ts:200
+msgid "Save group"
+msgstr ""
+
+#: ../operator-iam.ts:202
+msgid "Members inherit the group role. Assign people from the team tab."
+msgstr ""
+
+#: ../operator-iam.ts:203
+msgid "Create group"
+msgstr ""
+
+#: ../operator-iam.ts:207
+msgid "Members"
+msgstr ""
+
+#: ../operator-iam.ts:209
+msgid "Remove group"
+msgstr ""
+
+#: ../operator-iam.ts:210
+msgid "All members will lose the permissions inherited from this group."
+msgstr ""
+
+#: ../operator-iam.ts:211
+msgid "No groups yet."
+msgstr ""
+
+#: ../operator-iam.ts:216
+msgid "Saving affects everyone with this role and revokes pending invitations for it."
+msgstr ""
+
+#: ../operator-iam.ts:217
+msgid "Console access is included. A denial overrides grants from all groups."
+msgstr ""
+
+#: ../operator-iam.ts:220
+msgid "Not assigned"
+msgstr ""
+
+#: ../operator-iam.ts:221
+msgid "Allow"
+msgstr ""
+
+#: ../operator-iam.ts:222
+msgid "Deny"
+msgstr ""
+
+#: ../operator-iam.ts:224
+msgid "Save role"
+msgstr ""
+
+#: ../operator-iam.ts:230
+msgid "Create role"
+msgstr ""
+
+#: ../operator-iam.ts:232
+msgid "Built-in"
+msgstr ""
+
+#: ../operator-iam.ts:232
+msgid "Custom"
+msgstr ""
+
+#: ../operator-iam.ts:233
+msgid "Permissions"
+msgstr ""
+
+#: ../operator-iam.ts:235
+msgid "Edit role"
+msgstr ""
+
+#: ../operator-iam.ts:236
+msgid "Remove role"
+msgstr ""
+
+#: ../operator-iam.ts:236
+msgid "Only unused roles can be removed."
+msgstr ""
+
+#: ../operator-iam.ts:242
+msgid "Billing summary only"
+msgstr ""
+
+#: ../operator-iam.ts:247
+msgid "Token expires (UTC, up to 90 days)"
+msgstr ""
+
+#: ../operator-iam.ts:254
+msgid "Use these read-only tokens for the automation API. Configure provider credentials in the corresponding plugin."
+msgstr ""
+
+#: ../operator-iam.ts:255
+msgid "Create service account"
+msgstr ""
+
+#: ../operator-iam.ts:257
+msgid "Choose at least one endpoint"
+msgstr ""
+
+#: ../operator-iam.ts:260
+msgid "Create token"
+msgstr ""
+
+#: ../operator-iam.ts:268 ../operator-iam.ts:270
+msgid "Rotate token"
+msgstr ""
+
+#: ../operator-iam.ts:269
+msgid "The current token will stop working immediately. The new token keeps the same permissions."
+msgstr ""
+
+#: ../operator-iam.ts:272
+msgid "Remove service account"
+msgstr ""
+
+#: ../operator-iam.ts:272
+msgid "Removing this service account immediately revokes its token."
+msgstr ""
+
+#: ../operator-iam.ts:273
+msgid "No service accounts yet."
+msgstr ""
+
+#: ../operator-iam.ts:277
+msgid "Service account token"
+msgstr ""
+
+#: ../operator-iam.ts:278
+msgid "Copy this token now and store it securely. It is shown only once. Use it as a bearer token in the Authorization header."
+msgstr ""
+
+#: ../operator-iam.ts:279 ../infrastructure.ts:148 ../cloudflare-view.ts:34
+#: ../cloudflare-view.ts:49
+msgid "API token"
+msgstr ""
+
+#: ../operator-iam.ts:289
+msgid "No changes recorded."
+msgstr ""
+
+#: ../operator-iam.ts:299 ../../console/view.ts:152
+msgid "Sign-in policies"
+msgstr ""
+
+#: ../operator-iam.ts:304
+msgid "Access changed or the entry is in use. Review the current team before trying again."
+msgstr ""
+
+#: ../operator-iam.ts:305
+msgid "You do not have permission for this change or your MFA sign-in is no longer recent."
+msgstr ""
+
+#: ../operator-iam.ts:306
+msgid "Check the ID, role and expiry. Owners need permanent access and at least one must remain."
+msgstr ""
+
+#: ../operator-iam.ts:307
+msgid "Operator access is temporarily unavailable. Review the team before retrying."
+msgstr ""
+
+#: ../operator-iam.ts:310 ../operator-iam.ts:320
+msgid "Back to team"
+msgstr ""
+
+#: ../operator-iam.ts:314
+msgid "Share the invitation"
+msgstr ""
+
+#: ../operator-iam.ts:315
+msgid "Send the address and code privately to the invited operator. No email was sent. The code is shown only once."
+msgstr ""
+
+#: ../operator-iam.ts:316
+msgid "Sign-in address"
+msgstr ""
+
+#: ../operator-iam.ts:318 ../operator-iam.ts:442
+msgid "Invitation code"
+msgstr ""
+
+#: ../operator-iam.ts:382
+msgid "Choose an endpoint and an expiry within 90 days."
+msgstr ""
+
+#: ../operator-iam.ts:389
+msgid "Review invitation"
+msgstr ""
+
+#: ../operator-iam.ts:392
+msgid "Create a single-use invitation code. You need a recent MFA sign-in to continue."
+msgstr ""
+
+#: ../operator-iam.ts:395
+msgid "Create invitation"
+msgstr ""
+
+#: ../operator-iam.ts:437
+msgid "Accept operator invitation"
+msgstr ""
+
+#: ../operator-iam.ts:438
+msgid "Could not confirm your invitation. Check your account and ask the sender for a current code."
+msgstr ""
+
+#: ../operator-iam.ts:440
+msgid "Use the account with the verified email address on the invitation."
+msgstr ""
+
+#: ../operator-iam.ts:443
+msgid "Accept invitation"
+msgstr ""
+
+#: ../operator-iam.ts:447 ../../console/view.ts:147 ../../console/view.ts:226
+msgid "My access"
+msgstr ""
+
+#: ../operator-iam.ts:449
+msgid "These permissions apply to this operator console. Access to customer projects is managed separately."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:103
+msgid "Connect callback URL"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:104
+msgid "Sandbox credentials"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:105
+msgid "The Stripe plugin confirmed the new sandbox credentials."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:106
+msgid "Leave a secret blank to keep it. The account and connection type are fixed after setup."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:107
+msgid "Use a sandbox account. Checkout and customer billing stay off until you enable them separately."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:110
+msgid "Sandbox API key"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:113
+msgid "For a direct account, leave the client ID blank. For Connect, enter the target account ID and use the platform test key. Authorize the account after setup."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:114
+msgid "Connect development client ID (optional)"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:118
+msgid "Webhook endpoint"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:119
+msgid "Webhook signing secret"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:121
+msgid "The connection test reads the Stripe account only. Webhook delivery requires a signed test event."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:41
+msgid "Testing connection..."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:42
+msgid "Request failed. Check the token and try again."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:68
+msgid "Test connection"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:124
+msgid "Rotate credentials"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:124
+msgid "Save sandbox profile"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:128
+msgid "Restore the previous sandbox credentials"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:129
+msgid "Restore credentials"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:152
+msgid "Back to Stripe"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:166 ../stripe-bootstrap.ts:167
+#: ../stripe-bootstrap.ts:172 ../stripe-bootstrap.ts:183
+#: ../infrastructure.ts:222 ../cloudflare-settings.ts:80
+#: ../cloudflare-settings.ts:81 ../cloudflare-settings.ts:91
+#: ../cloudflare-settings.ts:101
+msgid "Access denied"
+msgstr ""
+
+#: ../stripe-bootstrap.ts:210
+msgid "Platform key verified. Connect consent is still required for the target account."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:210
+msgid "Sandbox account verified. No changes were saved."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:224
+msgid "The Stripe plugin did not confirm this change. The previous credentials were restored."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:231 ../infrastructure.ts:221
+#: ../cloudflare-settings.ts:135
+msgid "Settings changed. Reload before saving."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:232
+msgid "Check the sandbox account ID, test key and webhook signing secret."
+msgstr ""
+
+#: ../stripe-bootstrap.ts:233
+msgid "Stripe could not verify the sandbox account and test key."
+msgstr ""
+
+#: ../setup-help.ts:13
+msgid "Create a Neon API key"
+msgstr ""
+
+#: ../setup-help.ts:14
+msgid "Create R2 credentials"
+msgstr ""
+
+#: ../setup-help.ts:15
+msgid "Register a GitHub App"
+msgstr ""
+
+#: ../setup-help.ts:16
+msgid "Create a project token"
+msgstr ""
+
+#: ../setup-help.ts:27
+msgid "Select Create Token and limit access to the target zone. Grant Zone Read and DNS Edit. Add Cloudflare Tunnel Edit only for tunnels."
+msgstr ""
+
+#: ../setup-help.ts:28
+msgid "Create a Cloudflare token"
+msgstr ""
+
+#: ../setup-help.ts:29
+msgid "Token guide"
+msgstr ""
+
+#: ../setup-help.ts:31
+msgid "Find the zone ID"
+msgstr ""
+
+#: ../setup-help.ts:33
+msgid "Open the target project and choose Security > API tokens > Generate API token. Select Read & Write to manage servers."
+msgstr ""
+
+#: ../setup-help.ts:34
+msgid "Open Hetzner Console"
+msgstr ""
+
+#: ../setup-help.ts:36
+msgid "K3s release channels"
+msgstr ""
+
+#: ../setup-help.ts:37
+msgid "Helm releases and checksums"
+msgstr ""
+
+#: ../setup-help.ts:39
+msgid "For OAuth, register the callback URL below in your platform settings."
+msgstr ""
+
+#: ../setup-help.ts:40
+msgid "Open Connect settings"
+msgstr ""
+
+#: ../setup-help.ts:42
+msgid "Select the correct sandbox and use a secret or restricted key starting with sk_test_ or rk_test_."
+msgstr ""
+
+#: ../setup-help.ts:43
+msgid "Manage Stripe API keys"
+msgstr ""
+
+#: ../setup-help.ts:45
+msgid "Add the endpoint below in the same sandbox and copy its signing secret starting with whsec_."
+msgstr ""
+
+#: ../setup-help.ts:46
+msgid "Set up a webhook"
+msgstr ""
+
+#: ../secret-field.ts:13 ../infrastructure.ts:90
+msgid "Edit"
+msgstr ""
+
+#: ../directory.ts:15
+msgid "Databases and storage"
+msgstr ""
+
+#: ../directory.ts:17
+msgid "Connect an existing database and browse branches with a workspace Neon API key."
+msgstr ""
+
+#: ../directory.ts:19
+msgid "Maintain retained databases and rotate credentials. New database orders are disabled."
+msgstr ""
+
+#: ../directory.ts:21
+msgid "Manage private buckets and application keys with a project grant and an approved S3 connection."
+msgstr ""
+
+#: ../directory.ts:23
+msgid "Manage buckets and lifecycle rules with a separate R2 provider and a scoped Cloudflare token."
+msgstr ""
+
+#: ../directory.ts:25
+msgid "Export authorized sources, logs and database snapshots with an archive runtime and project grant."
+msgstr ""
+
+#: ../directory.ts:27
+msgid "Open a database viewer with a dedicated origin, a Core ticket and the instance tunnel."
+msgstr ""
+
+#: ../directory.ts:29
+msgid "Compute and hosting"
+msgstr ""
+
+#: ../directory.ts:31
+msgid "View server status with a read-only HTTP connection and a project mapping."
+msgstr ""
+
+#: ../directory.ts:33
+msgid "Deploy and manage container applications with a registered cluster and project access."
+msgstr ""
+
+#: ../directory.ts:35
+msgid "Run containers on a host with a configured Docker engine."
+msgstr ""
+
+#: ../directory.ts:37
+msgid "Run workloads with an approved cluster connection and namespace."
+msgstr ""
+
+#: ../directory.ts:39
+msgid "Reconcile a pinned Git repository with a registered Fleet target and a private Rancher token."
+msgstr ""
+
+#: ../directory.ts:41
+msgid "Reserve hostnames and reconcile routes after verifying DNS ownership."
+msgstr ""
+
+#: ../directory.ts:43
+msgid "Manage DNS records with the DNS provider, a zone and a scoped project token."
+msgstr ""
+
+#: ../directory.ts:45
+msgid "Builds and source code"
+msgstr ""
+
+#: ../directory.ts:47
+msgid "Resolve commits and fetch source archives with an approved GitHub App installation."
+msgstr ""
+
+#: ../directory.ts:49
+msgid "Build container images from Git with a configured BuildKit worker."
+msgstr ""
+
+#: ../directory.ts:51
+msgid "Mail, content and events"
+msgstr ""
+
+#: ../directory.ts:53
+msgid "Manage mail domains and mailboxes after configuring delivery and gateway access."
+msgstr ""
+
+#: ../directory.ts:55
+msgid "Submit outgoing mail through an approved relay with a scoped sender identity."
+msgstr ""
+
+#: ../directory.ts:57
+msgid "Edit pages and media with an isolated CMS instance and an authorized project connection."
+msgstr ""
+
+#: ../directory.ts:59
+msgid "Publish Core events to a durable queue with a configured RabbitMQ connection."
+msgstr ""
+
+#: ../directory.ts:61
+msgid "Project tools"
+msgstr ""
+
+#: ../directory.ts:63
+msgid "Publish a status message with a pinned provider release and a project grant."
+msgstr ""
+
+#: ../directory.ts:65
+msgid "Use a local checklist after approving its UI release and project scope."
+msgstr ""
+
+#: ../directory.ts:81
+msgid "Review installation"
+msgstr ""
+
+#: ../directory.ts:90
+msgid "Source and setup"
+msgstr ""
+
+#: ../directory.ts:93
+msgid "No approved installation"
+msgstr ""
+
+#: ../directory.ts:93
+msgid "Installation status unknown"
+msgstr ""
+
+#: ../directory.ts:120
+msgid "Other approved plugins"
+msgstr ""
+
+#: ../directory.ts:122
+msgid "Plugin directory"
+msgstr ""
+
+#: ../directory.ts:123
+msgid "Source links open setup instructions. Installation controls appear only for releases approved by Core."
+msgstr ""
+
+#: ../directory.ts:124
+msgid "Search plugins"
+msgstr ""
+
+#: ../directory.ts:125
+msgid "No matching plugins."
+msgstr ""
+
+#: ../directory.ts:128
+msgid "Browse plugin repositories"
+msgstr ""
+
+#: ../native-panels.ts:64
+msgid "Sign-in, customer invitations and account security"
+msgstr ""
+
+#: ../native-panels.ts:64 ../identity.ts:198
+msgid "Identity"
+msgstr ""
+
+#: ../native-panels.ts:77
+msgid "Plans, subscriptions, invoices and limits"
+msgstr ""
+
+#: ../native-panels.ts:77 ../native-panels.ts:94
+msgid "Manage"
+msgstr ""
+
+#: ../native-panels.ts:94
+msgid "Test payments, checkout and payment details"
+msgstr ""
+
+#: ../native-panels.ts:102
+msgid "Not connected"
+msgstr ""
+
+#: ../native-panels.ts:139 ../infrastructure.ts:25 ../infrastructure.ts:26
+#: ../infrastructure.ts:39
+msgid "Status unavailable"
+msgstr ""
+
+#: ../infrastructure.ts:28
+msgid "Deployment configuration"
+msgstr ""
+
+#: ../infrastructure.ts:53
+msgid "The VM runner in this installation does not support this architecture."
+msgstr ""
+
+#: ../infrastructure.ts:54
+msgid "Checking Hetzner capacity..."
+msgstr ""
+
+#: ../infrastructure.ts:54
+msgid "No matching server types."
+msgstr ""
+
+#: ../infrastructure.ts:55
+msgid "Deprecated"
+msgstr ""
+
+#: ../infrastructure.ts:55
+msgid "Available"
+msgstr ""
+
+#: ../infrastructure.ts:56
+msgid "Not listed at this location"
+msgstr ""
+
+#: ../infrastructure.ts:56
+msgid "Currently unavailable"
+msgstr ""
+
+#: ../infrastructure.ts:57
+msgid "Catalog unavailable. Enter a server type manually."
+msgstr ""
+
+#: ../infrastructure.ts:58 ../infrastructure.ts:63
+msgid "Server type"
+msgstr ""
+
+#: ../infrastructure.ts:61
+msgid "Search by type or architecture"
+msgstr ""
+
+#: ../infrastructure.ts:62
+msgid "Show server types"
+msgstr ""
+
+#: ../infrastructure.ts:75
+msgid "Location"
+msgstr ""
+
+#: ../infrastructure.ts:76
+msgid "Approved image"
+msgstr ""
+
+#: ../infrastructure.ts:77 ../infrastructure.ts:112
+msgid "Default VM profile"
+msgstr ""
+
+#: ../infrastructure.ts:79
+msgid "Not saved yet"
+msgstr ""
+
+#: ../infrastructure.ts:79
+msgid "Update profile"
+msgstr ""
+
+#: ../infrastructure.ts:79
+msgid "Choose a unique profile name."
+msgstr ""
+
+#: ../infrastructure.ts:81
+msgid "New profile"
+msgstr ""
+
+#: ../infrastructure.ts:83
+msgid "Profile name"
+msgstr ""
+
+#: ../infrastructure.ts:89
+msgid "Add to profiles"
+msgstr ""
+
+#: ../infrastructure.ts:91
+msgid "Remove draft"
+msgstr ""
+
+#: ../infrastructure.ts:94
+msgid "Add profile"
+msgstr ""
+
+#: ../infrastructure.ts:95
+msgid "Use lowercase letters, digits and internal hyphens. Save settings to keep new profiles."
+msgstr ""
+
+#: ../infrastructure.ts:96
+msgid "Profile limit reached."
+msgstr ""
+
+#: ../infrastructure.ts:97
+msgid "Existing offerings can select a profile by name. Changing a profile does not resize running servers."
+msgstr ""
+
+#: ../infrastructure.ts:101 ../infrastructure.ts:118 ../cloudflare-view.ts:35
+#: ../cloudflare-view.ts:72
+msgid "DNS capabilities"
+msgstr ""
+
+#: ../infrastructure.ts:102 ../cloudflare-view.ts:21
+msgid "Instance addresses (required)"
+msgstr ""
+
+#: ../infrastructure.ts:103 ../cloudflare-view.ts:22
+msgid "Allow proxied records"
+msgstr ""
+
+#: ../infrastructure.ts:103 ../cloudflare-view.ts:23
+msgid "Allow additional DNS records"
+msgstr ""
+
+#: ../infrastructure.ts:105
+msgid "The zone and domain are tied to the installation. Changing permissions does not rewrite existing records."
+msgstr ""
+
+#: ../infrastructure.ts:107 ../infrastructure.ts:120 ../infrastructure.ts:177
+msgid "HTTPS health check path"
+msgstr ""
+
+#: ../infrastructure.ts:108
+msgid "The runner checks this path after deployment. Bootstrap versions are pinned by the installation."
+msgstr ""
+
+#: ../infrastructure.ts:113
+msgid "Baseline firewall"
+msgstr ""
+
+#: ../infrastructure.ts:113 ../infrastructure.ts:117
+msgid "Configured"
+msgstr ""
+
+#: ../infrastructure.ts:113 ../infrastructure.ts:117
+msgid "Not set"
+msgstr ""
+
+#: ../infrastructure.ts:117 ../cloudflare-view.ts:32 ../cloudflare-view.ts:61
+msgid "Address domain"
+msgstr ""
+
+#: ../infrastructure.ts:117 ../cloudflare-view.ts:33
+msgid "DNS zone"
+msgstr ""
+
+#: ../infrastructure.ts:120
+msgid "Providers"
+msgstr ""
+
+#: ../infrastructure.ts:124
+msgid "Power controls"
+msgstr ""
+
+#: ../infrastructure.ts:124
+msgid "Start, stop or restart a server."
+msgstr ""
+
+#: ../infrastructure.ts:125
+msgid "Resize servers"
+msgstr ""
+
+#: ../infrastructure.ts:125
+msgid "Switch a stopped server to another profile at the same location."
+msgstr ""
+
+#: ../infrastructure.ts:126
+msgid "Server protection"
+msgstr ""
+
+#: ../infrastructure.ts:126
+msgid "Protect a server against deletion and rebuilding."
+msgstr ""
+
+#: ../infrastructure.ts:127
+msgid "Backups"
+msgstr ""
+
+#: ../infrastructure.ts:127
+msgid "Turn automatic backups on or off for a server."
+msgstr ""
+
+#: ../infrastructure.ts:128
+msgid "Snapshots"
+msgstr ""
+
+#: ../infrastructure.ts:128
+msgid "Create, restore and delete server snapshots."
+msgstr ""
+
+#: ../infrastructure.ts:129
+msgid "Volumes"
+msgstr ""
+
+#: ../infrastructure.ts:129
+msgid "Add, expand or remove storage volumes."
+msgstr ""
+
+#: ../infrastructure.ts:130
+msgid "Firewalls"
+msgstr ""
+
+#: ../infrastructure.ts:130
+msgid "Manage server rules alongside the project firewall."
+msgstr ""
+
+#: ../infrastructure.ts:131
+msgid "Metrics"
+msgstr ""
+
+#: ../infrastructure.ts:131
+msgid "Read CPU, disk and network usage."
+msgstr ""
+
+#: ../infrastructure.ts:132
+msgid "Server catalog"
+msgstr ""
+
+#: ../infrastructure.ts:132
+msgid "Look up resources and monthly prices for VM profiles."
+msgstr ""
+
+#: ../infrastructure.ts:134
+msgid "Provider capabilities"
+msgstr ""
+
+#: ../infrastructure.ts:135
+msgid "Choose what the plugin can do. Saving permissions leaves existing servers and backups unchanged."
+msgstr ""
+
+#: ../infrastructure.ts:146 ../cloudflare-view.ts:47
+msgid "Connection"
+msgstr ""
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:19
+msgid "Custom API token"
+msgstr ""
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:19
+msgid "Deployment token"
+msgstr ""
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:48
+msgid "Leave blank to keep the current token. A replacement is stored only when you save."
+msgstr ""
+
+#: ../infrastructure.ts:150 ../cloudflare-view.ts:51
+msgid "Use the deployment token again"
+msgstr ""
+
+#: ../infrastructure.ts:151
+msgid "The connection test checks server access and the configured project firewall without creating resources."
+msgstr ""
+
+#: ../infrastructure.ts:156
+msgid "New VM installations"
+msgstr ""
+
+#: ../infrastructure.ts:157
+msgid "K3s channel"
+msgstr ""
+
+#: ../infrastructure.ts:158
+msgid "Helm release"
+msgstr ""
+
+#: ../infrastructure.ts:159
+msgid "Helm archive SHA-256"
+msgstr ""
+
+#: ../infrastructure.ts:160
+msgid "A changed Helm release must match its published checksum. These versions apply when the tools are first installed."
+msgstr ""
+
+#: ../infrastructure.ts:169
+msgid "The installation changed. Reset the saved override before editing."
+msgstr ""
+
+#: ../infrastructure.ts:169
+msgid "Saved for the next management rollout"
+msgstr ""
+
+#: ../infrastructure.ts:169 ../../console/billing.ts:22
+msgid "Active"
+msgstr ""
+
+#: ../infrastructure.ts:170 ../cloudflare-view.ts:30
+msgid "Active configuration"
+msgstr ""
+
+#: ../infrastructure.ts:172
+msgid "Credentials are managed by the deployment and are never shown here."
+msgstr ""
+
+#: ../infrastructure.ts:173 ../infrastructure.ts:224 ../infrastructure.ts:301
+#: ../cloudflare-settings.ts:67
+msgid "Provider settings"
+msgstr ""
+
+#: ../infrastructure.ts:175
+msgid "Changes apply to new requests without restarting the service."
+msgstr ""
+
+#: ../infrastructure.ts:175
+msgid "Changes take effect on the next management rollout. Saving does not restart a service."
+msgstr ""
+
+#: ../infrastructure.ts:178
+msgid "Connection verified. No changes were saved."
+msgstr ""
+
+#: ../infrastructure.ts:180 ../cloudflare-view.ts:76
+msgid "Save and apply now"
+msgstr ""
+
+#: ../infrastructure.ts:181 ../cloudflare-view.ts:81
+msgid "Restore revision"
+msgstr ""
+
+#: ../infrastructure.ts:181 ../cloudflare-view.ts:82
+msgid "Restoring a revision also restores its credential binding."
+msgstr ""
+
+#: ../infrastructure.ts:182
+msgid "Use deployment defaults"
+msgstr ""
+
+#: ../infrastructure.ts:221 ../cloudflare-settings.ts:136
+msgid "Check the provider settings."
+msgstr ""
+
+#: ../infrastructure.ts:222
+msgid "Verification failed. Check the credentials, project or release checksum. No settings were changed."
+msgstr ""
+
+#: ../infrastructure.ts:222 ../cloudflare-settings.ts:70
+msgid "Provider settings unavailable"
+msgstr ""
+
+#: ../cloudflare-settings.ts:120
+msgid "Changing the zone or domain also requires permission to view instances and offerings."
+msgstr ""
+
+#: ../cloudflare-settings.ts:130
+msgid "Cloudflare denied access. Check the token, zone and DNS permissions."
+msgstr ""
+
+#: ../cloudflare-settings.ts:131
+msgid "The address domain must belong to the selected zone."
+msgstr ""
+
+#: ../cloudflare-settings.ts:132
+msgid "Activate this zone in Cloudflare before using it."
+msgstr ""
+
+#: ../cloudflare-settings.ts:133
+msgid "Migrate existing instances before changing the DNS zone or address domain."
+msgstr ""
+
+#: ../cloudflare-settings.ts:134
+msgid "Update the address domain of active Dedicated VM offerings first."
+msgstr ""
+
+#: ../cloudflare-settings.ts:137
+msgid "Cloudflare could not be verified. No changes were applied."
+msgstr ""
+
+#: ../cloudflare-view.ts:24
+msgid "Allow Cloudflare Tunnels"
+msgstr ""
+
+#: ../cloudflare-view.ts:37
+msgid "Cloudflare settings applied."
+msgstr ""
+
+#: ../cloudflare-view.ts:40
+msgid "Loading zones..."
+msgstr ""
+
+#: ../cloudflare-view.ts:40
+msgid "No zones found. Enter the zone ID manually."
+msgstr ""
+
+#: ../cloudflare-view.ts:41
+msgid "Zones loaded"
+msgstr ""
+
+#: ../cloudflare-view.ts:42
+msgid "Zone and DNS read access verified."
+msgstr ""
+
+#: ../cloudflare-view.ts:43 ../cloudflare-view.ts:54
+msgid "Enter a zone ID manually"
+msgstr ""
+
+#: ../cloudflare-view.ts:43
+msgid "Load zones to use the selected token."
+msgstr ""
+
+#: ../cloudflare-view.ts:54
+msgid "Available zones"
+msgstr ""
+
+#: ../cloudflare-view.ts:55
+msgid "Load zones"
+msgstr ""
+
+#: ../cloudflare-view.ts:60
+msgid "Zone ID"
+msgstr ""
+
+#: ../cloudflare-view.ts:65
+msgid "Use the zone domain or a subdomain such as apps.example.com. Omit the protocol and path."
+msgstr ""
+
+#: ../cloudflare-view.ts:66
+msgid "Before changing the address domain, update active offerings and migrate existing instances."
+msgstr ""
+
+#: ../cloudflare-view.ts:75
+msgid "Choose only the capabilities allowed by your token. A connection test does not write DNS records."
+msgstr ""
+
+#: ../../console/account-panels.ts:49
+msgid "Subscriptions and billing history"
+msgstr ""
+
+#: ../../console/panel-pages.ts:79 ../../console/panel-pages.ts:108
+#: ../../console/view.ts:137
+msgid "Plugin pages"
+msgstr ""
+
+#: ../../console/panel-pages.ts:79
+msgid "No additional pages are enabled for this account."
+msgstr ""
+
+#: ../../console/panel-pages.ts:98
+msgid "Open external page"
+msgstr ""
+
+#: ../../console/panel-pages.ts:111
+msgid "Open page"
+msgstr ""
+
+#: ../identity.ts:199
+msgid "Account and access"
+msgstr ""
+
+#: ../identity.ts:200
+msgid "Password, MFA, passkeys and active sessions"
+msgstr ""
+
+#: ../identity.ts:201
+msgid "Invite customers and review their access"
+msgstr ""
+
+#: ../identity-labels.ts:5
+msgid "Password sign-in"
+msgstr ""
+
+#: ../identity-labels.ts:6
+msgid "User registration"
+msgstr ""
+
+#: ../identity-labels.ts:7
+msgid "External sign-in providers"
+msgstr ""
+
+#: ../identity-labels.ts:8
+msgid "Require MFA"
+msgstr ""
+
+#: ../identity-labels.ts:9
+msgid "Require MFA for local sign-in only"
+msgstr ""
+
+#: ../identity-labels.ts:10
+msgid "Hide password reset"
+msgstr ""
+
+#: ../identity-labels.ts:11
+msgid "Ignore unknown usernames"
+msgstr ""
+
+#: ../identity-labels.ts:12
+msgid "Fallback URL after sign-in"
+msgstr ""
+
+#: ../identity-labels.ts:13
+msgid "Domain discovery"
+msgstr ""
+
+#: ../identity-labels.ts:14
+msgid "Disable email sign-in"
+msgstr ""
+
+#: ../identity-labels.ts:15
+msgid "Disable phone sign-in"
+msgstr ""
+
+#: ../identity-labels.ts:16
+msgid "Password verification lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:17
+msgid "External sign-in lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:18
+msgid "MFA grace period"
+msgstr ""
+
+#: ../identity-labels.ts:19
+msgid "Second factor lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:20
+msgid "MFA verification lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:21
+msgid "Minimum length"
+msgstr ""
+
+#: ../identity-labels.ts:22
+msgid "Require uppercase letters"
+msgstr ""
+
+#: ../identity-labels.ts:23
+msgid "Require lowercase letters"
+msgstr ""
+
+#: ../identity-labels.ts:24
+msgid "Require a number"
+msgstr ""
+
+#: ../identity-labels.ts:25
+msgid "Require a special character"
+msgstr ""
+
+#: ../identity-labels.ts:26
+msgid "Validity in days"
+msgstr ""
+
+#: ../identity-labels.ts:27
+msgid "Warning period in days"
+msgstr ""
+
+#: ../identity-labels.ts:28
+msgid "Failed password attempts before lockout"
+msgstr ""
+
+#: ../identity-labels.ts:29
+msgid "Failed OTP attempts before lockout"
+msgstr ""
+
+#: ../identity-labels.ts:30
+msgid "Append the organization domain to the login name"
+msgstr ""
+
+#: ../identity-labels.ts:31
+msgid "Verify organization domains"
+msgstr ""
+
+#: ../identity-labels.ts:32
+msgid "Restrict SMTP sender to the instance domain"
+msgstr ""
+
+#: ../identity-labels.ts:33
+msgid "Privacy"
+msgstr ""
+
+#: ../identity-labels.ts:34
+msgid "Terms of service"
+msgstr ""
+
+#: ../identity-labels.ts:35
+msgid "Help"
+msgstr ""
+
+#: ../identity-labels.ts:36
+msgid "Documentation"
+msgstr ""
+
+#: ../identity-labels.ts:37
+msgid "Support address"
+msgstr ""
+
+#: ../identity-labels.ts:38
+msgid "Additional link"
+msgstr ""
+
+#: ../identity-labels.ts:39
+msgid "Additional link label"
+msgstr ""
+
+#: ../identity-labels.ts:40
+msgid "Primary color"
+msgstr ""
+
+#: ../identity-labels.ts:41
+msgid "Background color"
+msgstr ""
+
+#: ../identity-labels.ts:42
+msgid "Warning color"
+msgstr ""
+
+#: ../identity-labels.ts:43
+msgid "Text color"
+msgstr ""
+
+#: ../identity-labels.ts:44
+msgid "Dark theme primary color"
+msgstr ""
+
+#: ../identity-labels.ts:45
+msgid "Dark theme background color"
+msgstr ""
+
+#: ../identity-labels.ts:46
+msgid "Dark theme warning color"
+msgstr ""
+
+#: ../identity-labels.ts:47
+msgid "Dark theme text color"
+msgstr ""
+
+#: ../identity-labels.ts:48
+msgid "Hide login domain"
+msgstr ""
+
+#: ../identity-labels.ts:49
+msgid "Hide ZITADEL watermark"
+msgstr ""
+
+#: ../identity-labels.ts:50
+msgid "Access token lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:51
+msgid "ID token lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:52
+msgid "Refresh token idle timeout"
+msgstr ""
+
+#: ../identity-labels.ts:53
+msgid "Refresh token lifetime"
+msgstr ""
+
+#: ../identity-labels.ts:54
+msgid "Use the default organization's login settings"
+msgstr ""
+
+#: ../identity-labels.ts:55
+msgid "Use Login V2 across the instance"
+msgstr ""
+
+#: ../identity-labels.ts:56
+msgid "Login V2 base URI"
+msgstr ""
+
+#: ../identity-labels.ts:57
+msgid "End a single Login V1 session"
+msgstr ""
+
+#: ../identity-labels.ts:58
+msgid "Authorization check V2"
+msgstr ""
+
+#: ../identity-labels.ts:59
+msgid "User schemas"
+msgstr ""
+
+#: ../identity-labels.ts:60
+msgid "User API V2 in the ZITADEL console"
+msgstr ""
+
+#: ../identity-labels.ts:61
+msgid "Title"
+msgstr ""
+
+#: ../identity-labels.ts:62
+msgid "Preview text"
+msgstr ""
+
+#: ../identity-labels.ts:63
+msgid "Subject"
+msgstr ""
+
+#: ../identity-labels.ts:64
+msgid "Greeting"
+msgstr ""
+
+#: ../identity-labels.ts:65
+msgid "Message"
+msgstr ""
+
+#: ../identity-labels.ts:66
+msgid "Button"
+msgstr ""
+
+#: ../identity-labels.ts:67
+msgid "Footer"
+msgstr ""
+
+#: ../identity-labels.ts:68
+msgid "Set up account"
+msgstr ""
+
+#: ../identity-labels.ts:69
+msgid "Verify email"
+msgstr ""
+
+#: ../identity-labels.ts:70
+msgid "Reset password"
+msgstr ""
+
+#: ../identity-labels.ts:71
+msgid "Invitation"
+msgstr ""
+
+#: ../identity-labels.ts:72
+msgid "Password change"
+msgstr ""
+
+#: ../identity-labels.ts:73
+msgid "Set up a passkey"
+msgstr ""
+
+#: ../identity-labels.ts:74
+msgid "Domain claimed"
+msgstr ""
+
+#: ../identity-labels.ts:75
+msgid "Email login code"
+msgstr ""
+
+#: ../identity-labels.ts:76
+msgid "Verify phone"
+msgstr ""
+
+#: ../identity-labels.ts:77
+msgid "SMS login code"
+msgstr ""
+
+#: ../identity-labels.ts:78
+msgid "Confirm phone"
+msgstr ""
+
+#: ../identity-labels.ts:79
+msgid "Application secret"
+msgstr ""
+
+#: ../identity-labels.ts:80
+msgid "SMS OTP"
+msgstr ""
+
+#: ../identity-labels.ts:81
+msgid "Email OTP"
+msgstr ""
+
+#: ../identity-labels.ts:82
+msgid "Sign-in and sessions"
+msgstr ""
+
+#: ../identity-labels.ts:83
+msgid "Authentication factors"
+msgstr ""
+
+#: ../identity-labels.ts:84
+msgid "Second factors"
+msgstr ""
+
+#: ../identity-labels.ts:85
+msgid "Multi-factor methods"
+msgstr ""
+
+#: ../identity-labels.ts:86
+msgid "Assigned sign-in providers"
+msgstr ""
+
+#: ../identity-labels.ts:87
+msgid "Providers (instance:ID or organization:ID)"
+msgstr ""
+
+#: ../identity-labels.ts:88
+msgid "Password rules"
+msgstr ""
+
+#: ../identity-labels.ts:89
+msgid "Password age"
+msgstr ""
+
+#: ../identity-labels.ts:90
+msgid "Account lockout"
+msgstr ""
+
+#: ../identity-labels.ts:91
+msgid "Domain policies"
+msgstr ""
+
+#: ../identity-labels.ts:92
+msgid "External links"
+msgstr ""
+
+#: ../identity-labels.ts:93
+msgid "Notification policies"
+msgstr ""
+
+#: ../identity-labels.ts:94
+msgid "Notify after a password change"
+msgstr ""
+
+#: ../identity-labels.ts:95
+msgid "SMTP sender"
+msgstr ""
+
+#: ../identity-labels.ts:96
+msgid "Sender name"
+msgstr ""
+
+#: ../identity-labels.ts:97
+msgid "Sender address"
+msgstr ""
+
+#: ../identity-labels.ts:98
+msgid "Reply-to address"
+msgstr ""
+
+#: ../identity-labels.ts:99
+msgid "Provider description"
+msgstr ""
+
+#: ../identity-labels.ts:100
+msgid "Branding and colors"
+msgstr ""
+
+#: ../identity-labels.ts:101
+msgid "Message templates"
+msgstr ""
+
+#: ../identity-labels.ts:102
+msgid "Login V2 text"
+msgstr ""
+
+#: ../identity-labels.ts:103
+msgid "Overrides for this language"
+msgstr ""
+
+#: ../identity-labels.ts:104
+msgid "OIDC token lifetimes"
+msgstr ""
+
+#: ../identity-labels.ts:105
+msgid "Instance security"
+msgstr ""
+
+#: ../identity-labels.ts:106
+msgid "Allow embedding in frames"
+msgstr ""
+
+#: ../identity-labels.ts:107
+msgid "Allowed frame origins"
+msgstr ""
+
+#: ../identity-labels.ts:108
+msgid "Allow impersonation for authorized roles"
+msgstr ""
+
+#: ../identity-labels.ts:109
+msgid "Registration and languages"
+msgstr ""
+
+#: ../identity-labels.ts:110
+msgid "Block public organization registration"
+msgstr ""
+
+#: ../identity-labels.ts:111
+msgid "Allowed languages"
+msgstr ""
+
+#: ../identity-labels.ts:112
+msgid "Default language"
+msgstr ""
+
+#: ../identity-labels.ts:113
+msgid "Language"
+msgstr ""
+
+#: ../identity-labels.ts:114
+msgid "Default organization"
+msgstr ""
+
+#: ../identity-labels.ts:115
+msgid "Organization"
+msgstr ""
+
+#: ../identity-labels.ts:116
+msgid "Instance features"
+msgstr ""
+
+#: ../identity-labels.ts:117
+msgid "One-time codes and expiration"
+msgstr ""
+
+#: ../identity-labels.ts:118
+msgid "Code length"
+msgstr ""
+
+#: ../identity-labels.ts:119
+msgid "Validity"
+msgstr ""
+
+#: ../identity-labels.ts:120
+msgid "Lowercase letters"
+msgstr ""
+
+#: ../identity-labels.ts:121
+msgid "Uppercase letters"
+msgstr ""
+
+#: ../identity-labels.ts:122
+msgid "Numbers"
+msgstr ""
+
+#: ../identity-labels.ts:123
+msgid "Special characters"
+msgstr ""
+
+#: ../identity-labels.ts:124
+msgid "SMS text"
+msgstr ""
+
+#: ../../console/billing.ts:22
+msgid "Trial"
+msgstr ""
+
+#: ../../console/billing.ts:22
+msgid "Pending payment"
+msgstr ""
+
+#: ../../console/billing.ts:23
+msgid "Cancelled"
+msgstr ""
+
+#: ../../console/billing.ts:24
+msgid "Past due"
+msgstr ""
+
+#: ../../console/billing.ts:29
+msgid "Ends on"
+msgstr ""
+
+#: ../../console/billing.ts:29
+msgid "Trial ends"
+msgstr ""
+
+#: ../../console/billing.ts:29
+msgid "Period ends"
+msgstr ""
+
+#: ../../console/billing.ts:31
+msgid "Monthly"
+msgstr ""
+
+#: ../../console/billing.ts:31
+msgid "Yearly"
+msgstr ""
+
+#: ../../console/billing.ts:31
+msgid "One-time"
+msgstr ""
+
+#: ../../console/billing.ts:34
+msgid "Billing cycle"
+msgstr ""
+
+#: ../../console/billing.ts:37
+msgid "Open test checkout"
+msgstr ""
+
+#: ../../console/billing.ts:37
+msgid "Manage payment details"
+msgstr ""
+
+#: ../../console/billing.ts:57
+msgid "Continue securely"
+msgstr ""
+
+#: ../../console/billing.ts:57
+msgid "This private link is for your session only."
+msgstr ""
+
+#: ../../console/billing.ts:64
+msgid "No plan assigned"
+msgstr ""
+
+#: ../../console/billing.ts:64
+msgid "Your subscription will appear here once a plan is assigned to this organization."
+msgstr ""
+
+#: ../../console/billing.ts:65
+msgid "Billing history"
+msgstr ""
+
+#: ../../console/billing.ts:66
+msgid "Plan"
+msgstr ""
+
+#: ../../console/billing.ts:66
+msgid "Period"
+msgstr ""
+
+#: ../../console/billing.ts:66
+msgid "Amount"
+msgstr ""
+
+#: ../../console/billing.ts:66
+msgid "Payment"
+msgstr ""
+
+#: ../../console/billing.ts:67
+msgid "Paid"
+msgstr ""
+
+#: ../../console/billing.ts:67
+msgid "Due"
+msgstr ""
+
+#: ../../console/billing.ts:68
+msgid "No billing records yet."
+msgstr ""
+
+#: ../../console/billing.ts:70
+msgid "Billing is temporarily unavailable. Check your subscription before retrying."
+msgstr ""
+
+#: ../../console/billing.ts:71
+msgid "Refresh billing"
+msgstr ""
+
+#: ../../console/server.ts:403
+msgid "Customer portal"
+msgstr ""
+
+#: ../../console/server.ts:403
+msgid "Manage your organization, open your applications and review your subscriptions."
+msgstr ""
+
+#: ../../console/server.ts:405
+msgid "New here? Use the invitation sent to your email address to set up your account."
+msgstr ""
+
+#: ../../console/view.ts:243
+msgid "Menu"
+msgstr ""

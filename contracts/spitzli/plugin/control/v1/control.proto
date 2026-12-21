@@ -42,6 +42,10 @@ message ReleaseRef {
   bytes manifest_sha256 = 3;
 }
 
+// One explicit assignment of a named requirement. A multi-provider requirement
+// accepts multiple records with the same requirement and distinct targets.
+// Optional requirements may be absent. A supplied binding always has to pass
+// kind, capability, version, availability and dependency-cycle validation.
 message DependencyBinding {
   string requirement = 1;
   string installation_id = 2;
@@ -185,6 +189,25 @@ message ConfigurationMigration {
   // installation when the destination schema changes. The host checks all
   // revisions and applies the migration and release atomically.
   repeated ConfigurationReplacement replacements = 1;
+}
+
+// Short-lived authorization decision issued by Core on a private, independently
+// authenticated channel. Never accept this object as proof of identity on its
+// own. The gateway discards caller-provided metadata and resolves the actor,
+// current IAM policy, bound release and action scope before constructing it.
+// No user credentials travel to the plugin. Roles are informational. Only the
+// exact approved action and scope can be exercised for this request.
+message InvocationContext {
+  string issuer = 1;
+  string subject = 2;
+  string installation_id = 3;
+  string action = 4;
+  Scope scope = 5;
+  string request_id = 6;
+  uint64 expires_at_unix_seconds = 7;
+  repeated string roles = 8;
+  repeated string permissions = 9;
+  string operation_id = 10;
 }
 
 // Private invocation envelope for Core-approved actions. The UI bridge v1

@@ -10,6 +10,12 @@ export type MessageKey = keyof typeof de;
 export type Shell = {
   path: string; icons: string; theme: string; operator: boolean; accounts: boolean; updates: boolean;
   branding?: Branding; locale: Locale;
+  operatorPermissions?: ReadonlySet<string>;
+  operatorAccess?: (href:string)=>boolean;
+  scriptVersion?: string;
+  organizationOwner?: string;
+  pluginNavigation?: () => Array<[string,string,string]>;
+  panelLinks?: ReadonlyArray<{ plugin: string; path: string; title: string }>;
 };
 export const context = new AsyncLocalStorage<Shell>();
 
@@ -49,4 +55,9 @@ const numbers = {
 
 export function formatNumber(value: number) {
   return numbers[locale()].format(value);
+}
+
+/** Render-only capability hints. Core and the operator request gate enforce actions. */
+export function operatorCan(permission:string){
+  return context.getStore()?.operatorPermissions?.has(permission) ?? true;
 }

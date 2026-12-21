@@ -140,3 +140,48 @@ test("plugin registry accepts the public UI manifest schema's two supported cont
     expect(loadUiPlugins(approve(release, ["123"], pluginOrigin), directory, consoleOrigin)?.forProject("123")).toHaveLength(2);
   });
 });
+
+test("panel slots require independent deployment approval and stay out of project listings", async () => {
+  const schema = await Bun.file(new URL("../../contracts/spitzli/plugin/manifest/v1/ui-plugin.schema.json", import.meta.url)).json() as object;
+  const validate = new Ajv2020({ strict: false }).compile(schema);
+  const operator = { ...link, slot: "operator_pages", translations: { de: "Leitfaden" } } as const;
+  const account = { ...page, slot: "account_pages" } as const;
+  const release = manifest([operator, account]);
+  expect(validate(release)).toBe(true);
+  withFiles(({ directory }) => {
+    function load(value: object, approval: object) {
+      const content = JSON.stringify(value);
+      writeFileSync(join(directory, "plugin.json"), content);
+      const config = { origin: pluginOrigin, releases: [{ manifest: "plugin.json", sha256: digest(content), ...approval }] };
+      return loadUiPlugins(config, directory, consoleOrigin)!;
+    }
+    const slots = ["operator_pages", "account_pages"];
+    const registry = load(release, { slots });
+    const pin = digest(JSON.stringify(release));
+    expect(registry.forSlot("operator_pages")).toEqual([{ ...operator, plugin: release.id, releaseDigest: pin }]);
+    expect(registry.forSlot("account_pages")).toEqual([{ type: "page", id: account.id, plugin: release.id,
+      slot: account.slot, title: account.title, src: pluginOrigin + "/ui/" + digest(document) + "/", releaseDigest: pin }]);
+    expect(registry.forProject("123")).toEqual([]);
+    expect(Object.isFrozen(registry.forSlot("operator_pages")[0]?.translations)).toBe(true);
+    for (const approval of [
+      {}, { projects: ["123"] }, { slots: ["operator_pages"] }, { slots: ["account_pages"] },
+      { slots: ["operator_pages", "operator_pages"] }, { slots: ["project_tools"] }, { slots: [] },
+    ]) expect(() => load(release, approval)).toThrow();
+    const mixed = manifest([...release.contributions, { ...link, id: "project" }]);
+    expect(() => load(mixed, { slots })).toThrow();
+    const approved = load(mixed, { slots, projects: ["123"] });
+    expect(approved.forProject("123").map(item => item.id)).toEqual(["project"]);
+    expect(approved.forProject("124")).toEqual([]);
+    expect(approved.forSlot("account_pages").map(item => item.id)).toEqual([account.id]);
+    expect(() => load(manifest([operator, { ...account, id: operator.id }]), { slots })).toThrow();
+    for (const bad of [
+      { ...operator, slot: "operator_settings" }, { ...operator, translations: null },
+      { ...operator, translations: { en: "Other", de: "Titel" } }, { ...operator, translations: {} },
+      { ...operator, translations: { de: " Titel" } }, { ...operator, translations: { de: "x".repeat(81) } },
+      { ...operator, translations: { de: "bad\u202etitle" } }, { ...operator, permissions: ["admin"] },
+    ]) {
+      expect(validate(manifest([bad]))).toBe(false);
+      expect(() => load(manifest([bad]), { slots })).toThrow();
+    }
+  });
+});

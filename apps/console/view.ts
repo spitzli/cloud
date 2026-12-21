@@ -1,3 +1,5 @@
+import { sidebarScript } from "./sidebar.js";
+import { gettext } from "../operator/stripe-gettext.js";
 import { preferences } from "./preferences.js";
 import { context, locale, requestLocale, t, type MessageKey, type Shell } from "./i18n.js";
 import { dialogScript } from "./dialogs.js";
@@ -53,7 +55,7 @@ const styles = designStyles();
 
 // Keep the active route and deployment scoped to this request, including
 // nested error views and concurrent Console/operator handlers.
-export function withShell(settings: Omit<Shell, "path" | "icons" | "locale" | "theme">, handle: (request: Request) => Promise<Response>) {
+export function withShell(settings: Omit<Shell, "path" | "icons" | "locale" | "theme"> & { fallbackLocale?: (path: string) => Shell["locale"] | undefined }, handle: (request: Request) => Promise<Response>) {
   const branding = parseBranding(settings.branding);
   const css = styles + brandStyles(branding);
   const icons = faviconAssets(branding);
@@ -68,25 +70,37 @@ export function withShell(settings: Omit<Shell, "path" | "icons" | "locale" | "t
         }));
       }
     }
-    return context.run({ ...settings, branding, path, icons: icons.links, theme: preferences(request, branding).theme, locale: requestLocale(request.headers, branding?.defaultLocale) }, handle, request);
+    return context.run({ ...settings, branding, path, icons: icons.links, theme: preferences(request, branding).theme, locale: requestLocale(request.headers, branding?.defaultLocale ?? settings.fallbackLocale?.(path)) }, handle, request);
   };
 }
 
+export function providerMark(name: string): string | undefined {
+  if (!["hetzner", "cloudflare", "stripe", "zitadel"].includes(name)) return;
+  return `<span class="provider-mark" data-provider="${name}" aria-hidden="true"></span>`;
+}
+
 function icon(name: string) {
+  const logo = providerMark(name);
+  if (logo) return logo;
   return `<span aria-hidden="true" class="sz-icon" data-icon="${name}"></span>`;
 }
 
 type NavItem = [href: string, icon: string, label: string];
 
-function customerLinks(path: string, accounts: boolean, branded: boolean): NavItem[] {
-  const links: NavItem[] = accounts ? [["/account", "profile", t("myAccount")]] : [];
+type NavGroup = { key: "account.organization" | "account.plugins" | "operator.operations" | "operator.plugins" | "operator.iam"; label: string; glyph: string; children: NavItem[] };
+type Navigation = (NavItem | NavGroup)[];
+
+function customerLinks(path: string, accounts: boolean, branded: boolean, panels: NavItem[]): Navigation {
+  const links: Navigation = accounts ? [["/account", "profile", t("myAccount")]] : [];
   // Only derive links from canonical resource IDs. Permission-dependent
   // actions stay with the data returned for that account or resource.
   const scope = path.match(/^\/account\/(organizations|workspaces|projects)\/([0-9]+)(?:\/|$)/);
   if (scope && id(scope[2])) {
     const base = `/account/${scope[1]}/${scope[2]}`;
     if (scope[1] === "organizations") {
-      links.push([base, "members", t("organization")], [base + "/instances", "app", t("instances")]);
+      links.push({ key:"account.organization", label: t("organization"), glyph: "members", children: [
+        [base, "members", gettext("Overview")], [base + "/instances", "app", t("instances")], ...panels,
+      ] });
     } else if (scope[1] === "workspaces") {
       links.push([base, "workspaces", "Workspace"]);
     } else if (path === base + "/iam") {
@@ -102,6 +116,73 @@ function customerLinks(path: string, accounts: boolean, branded: boolean): NavIt
   if (!branded || !accounts) links.push(["/", "app", t("openApp")], ["/docs", "docs", t("apiReference")]);
   return links;
 }
+
+function navigation(path: string, operator: boolean, accounts: boolean, branded: boolean, updates: boolean) {
+  const state = context.getStore();
+  const native = state?.pluginNavigation?.() ?? [];
+  const extensions: NavItem[] = (state?.panelLinks ?? [])
+    .filter((entry, index) => index < 6 || path === entry.path)
+    .map(entry => [entry.path, "integrations", entry.plugin + " · " + entry.title]);
+  const links: Navigation = operator ? [
+    ["/setup", "settings", "Installation"],
+    { key:"operator.operations", label: t("operations"), glyph: "app", children: [
+      ["/customers", "members", t("customers")], ["/offerings", "projects", t("offerings")],
+      ["/instances", "app", t("instances")],
+    ] },
+    { key:"operator.plugins", label: "Plugins", glyph: "integrations", children: [
+      ["/plugins", "integrations", gettext("Overview")], ...native, ...extensions,
+    ] },
+  ] : customerLinks(path, accounts, branded, native);
+  if (!operator && extensions.length) links.push({
+    key:"account.plugins", label: gettext("Plugin pages"), glyph: "integrations",
+    children: [["/account/plugins", "integrations", gettext("Overview")], ...extensions],
+  });
+  if (operator && updates) links.push(["/updates", "usage", "Updates"]);
+  if (operator) links.push(["/docs", "docs", t("operatorAPI")]);
+  links.push([operator ? "/settings" : "/account/settings", "profile", t("accountSettings")]);
+
+  const allowed=state?.operatorAccess;
+  if(operator && allowed){
+    const iam:NavItem[]=[
+      ["/iam/access","profile",gettext("My access")],
+      ["/iam","members",gettext("Team & invitations")],
+      ["/iam?tab=groups","workspaces",gettext("Groups")],
+      ["/iam?tab=roles","security",gettext("Roles & permissions")],
+      ["/iam?tab=services","integrations",gettext("Service accounts")],
+      ["/identity","security",gettext("Sign-in policies")],
+      ["/iam?tab=activity","usage",gettext("Activity")],
+    ];
+    links.splice(2,0,{key:"operator.iam",label:"IAM",glyph:"security",children:iam});
+    for(let i=links.length-1;i>=0;i--){
+      const node=links[i]!;
+      if(Array.isArray(node)){
+        if(!allowed(node[0]))links.splice(i,1);
+      }else{
+        node.children=node.children.filter(([href])=>allowed(href)&&(node.key==="operator.iam"||href!=="/identity"));
+        if(!node.children.length)links.splice(i,1);
+      }
+    }
+  }
+
+  // Select a single, most specific route before deciding which group to open.
+  const active = links.flatMap(node => Array.isArray(node) ? [node] : node.children)
+    .filter(([href]) => path === href || (href !== "/" && href !== "/account" && path.startsWith(href + "/")))
+    .sort(([a],[b]) => b.length - a.length)[0];
+  const anchor = (item: NavItem) => {
+    const [href, glyph, label] = item;
+    const current = item === active ? (path === href ? ' aria-current="page"' : ' aria-current="location"') : "";
+    return `<a class="sz-nav-item" href="${escaping(href)}"${current}>${icon(glyph)}${escaping(label)}</a>`;
+  };
+  return links.map(node => {
+    if (Array.isArray(node)) return anchor(node);
+    const open = active && node.children.includes(active);
+    return `<details class="nav-group" data-nav-group="${node.key}"${open ? " open" : ""}>
+      <summary class="sz-nav-item">${icon(node.glyph)}${escaping(node.label)}</summary>
+      <div class="nav-children">${node.children.map(anchor).join("")}</div>
+    </details>`;
+  }).join("");
+}
+
 
 export function confirmation(label: string, message: string, form: string) {
   return `<details data-confirm><summary>${escaping(label)}</summary><p class="sz-dialog-warning">${escaping(message)}</p>${form}</details>`;
@@ -125,6 +206,7 @@ export function singleLine(value: string) {
 type Parent = { href: string; label: string };
 
 type PageOptions = {
+  passkey?: boolean; panelBridge?: string; hetznerPicker?: boolean; cloudflareSettings?: boolean;
   styleNonce?: string; frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number;
   parent?: Parent; action?: Parent; primary?: true; logout?: true | { csrf: string };
 };
@@ -136,33 +218,30 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
   const wordmark = !branding || branding.logo
     ? `<span class="brand-logo" role="img" aria-label="${escaping(name)}"></span>`
     : escaping(name.slice(0, name.length - suffix.length)) + `<span>${escaping(suffix)}</span>`;
-  const home = operator ? "/setup" : accounts ? "/account" : "/";
+  const allowed = operator ? context.getStore()?.operatorAccess : undefined;
+  const home = operator
+    ? !allowed || allowed("/setup") ? "/setup" : allowed("/iam/access") ? "/iam/access" : "/"
+    : accounts ? "/account" : "/";
+  if (parent && allowed && !allowed(parent.href.split("?")[0]!)) {
+    parent = home === "/iam/access" ? {href:home, label:gettext("My access")} : undefined;
+  }
   const brand = `<a class="brand" href="${home}">${wordmark}</a>`;
   const skip = `<a class="skip" href="#content">${t("skipToContent")}</a>`;
   if (path === "/" && !error) {
     return `${skip}<div class="entry${branding ? " custom" : ""}"><header>${brand}${branding ? "" : `<div class="hub"></div><p>${t("onePlatform")}<br><span>${t("yourCloud")}</span></p>`}</header>
       <main id="content"><div>${content}</div></main></div>`;
   }
-  const links: NavItem[] = operator ? [
-    ["/setup", "settings", "Installation"], ["/customers", "members", t("customers")], ["/offerings", "projects", t("offerings")],
-    ["/instances", "app", t("instances")], ["/identity", "security", t("identity")], ["/plugins", "integrations", "Plugins"],
-  ] : customerLinks(path, !!accounts, !!branding);
-  if (operator && updates) links.push(["/updates", "usage", "Updates"]);
-  if (operator) links.push(["/docs", "docs", t("operatorAPI")]);
-  links.push([operator ? "/settings" : "/account/settings", "profile", t("accountSettings")]);
-  const nav = links.map(([href, glyph, label]) => {
-    const section = href !== "/account" && path.startsWith(href + "/") &&
-      !links.some(([other]) => other.length > href.length && (path === other || path.startsWith(other + "/")));
-    const current = path === href ? ' aria-current="page"' : section ? ' aria-current="location"' : "";
-    return `<a class="sz-nav-item" href="${href}"${current}>${icon(glyph)}${label}</a>`;
-  }).join("");
+  const nav = navigation(path, !!operator, !!accounts, !!branding, !!updates);
   const area = parent
     ? `<a class="area back" href="${escaping(parent.href)}">${icon("chevron-row")}${escaping(parent.label)}</a>`
     : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? t("operations") : t("console")}</a>`;
   const signOut = logout ? `<form method="post" action="/logout">${logout === true ? "" :
     `<input type="hidden" name="csrf" value="${escaping(logout.csrf)}">`}<button type="submit" class="secondary">${t("signOut")}</button></form>` : "";
   return `${skip}<div class="shell"><div class="rail">
-    <div class="rail-content">${brand}<nav class="sidebar" aria-label="${t("mainNavigation")}">${nav}</nav></div>
+    <div class="rail-content">${brand}
+      ${operator?`<input class="mobile-nav-switch" type="checkbox" id="toggle-nav" aria-controls="operator-nav">
+        <label class="mobile-nav-button" for="toggle-nav"><span aria-hidden="true"></span>${gettext("Menu")}</label>`:""}
+      <nav class="sidebar"${operator?' id="operator-nav"':""} aria-label="${t("mainNavigation")}">${nav}</nav></div>
     </div><header>${area}${signOut}</header>
     <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
 }
@@ -216,9 +295,9 @@ export function transitional(state: string): boolean {
 }
 
 // Keep both enhancements on the existing edge-approved script path.
-export const copyScript = dialogScript + `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent=document.documentElement.lang==="en"?"Copied":"Kopiert"}catch{i.select()}});
-const toggle = document.querySelector("[data-refresh]");
-if (toggle) {
+export const copyScript = sidebarScript + dialogScript + `for(const b of document.querySelectorAll("[data-copy]"))b.addEventListener("click",async()=>{const i=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(i.value);b.textContent=document.documentElement.lang==="en"?"Copied":"Kopiert"}catch{i.select()}});
+const toggle = document.querySelector("button[data-refresh]");
+if (toggle && Number.isFinite(Number(toggle.dataset.refresh)) && Number(toggle.dataset.refresh) >= 1) {
   let timer;
   function setPolling(enabled) {
     clearTimeout(timer);
@@ -241,11 +320,13 @@ if (toggle) {
 export function page(title: string, html: string, status = 200,
   options: PageOptions = {}): Response {
   const dialogs = !!options.action || !!options.primary || html.includes("<details") || html.includes("data-drawer");
-  const toolScript = options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
+  const version=context.getStore()?.scriptVersion;
+  const toolScript = options.cloudflareSettings ? '<script src="/cloudflare-settings.js" defer></script>'
+    : options.hetznerPicker ? `<script src="/hetzner-types.js${version?"?v="+escaping(version):""}" defer></script>`
+    : options.panelBridge ? `<script src="${escaping(options.panelBridge)}" defer></script>`
+    : options.passkey ? '<script src="/account/passkey.js" defer></script>' : options.frameOrigin ? '<script src="/plugin-bridge.js" defer></script>'
     : options.projectTool ? '<script src="/project-tool.js" defer></script>'
     : "";
-  const script = toolScript + (toolScript || dialogs || html.includes('class="help"') || options.copy || options.refresh
-    ? '<script src="/copy.js" defer></script>' : "");
   const refresh = options.refresh
     ? `<button hidden type="button" class="secondary" data-refresh="${options.refresh}"></button>` : "";
   const action = options.action
@@ -253,11 +334,14 @@ export function page(title: string, html: string, status = 200,
   const heading = `<h1>${escaping(title)}</h1>`;
   const header = refresh || action || options.primary
     ? `<div class="page-heading">${heading}<div class="page-actions">${refresh}${action}</div></div>` : heading;
+  const body = shell(header + html, status >= 400, options);
+  const script = toolScript + (toolScript || body.includes('data-nav-group="') || dialogs || html.includes('class="help"') || options.copy || options.refresh
+    ? `<script src="/copy.js${version?"?v="+escaping(version):""}" defer></script>` : "");
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
   const selected = context.getStore()?.theme ?? "system";
   const theme = selected === "system" ? "" : ` data-spitzli-theme="${selected}"`;
-  return new Response(`<!doctype html><html lang="${locale()}"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
+  return new Response(`<!doctype html><html lang="${locale()}"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${body}</body></html>`, {
     status,
     headers: {
       Vary: "Cookie, Accept-Language",
