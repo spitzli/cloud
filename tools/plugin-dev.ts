@@ -241,7 +241,10 @@ async function handleWeb(req:IncomingMessage,res:ServerResponse){
   res.setHeader("X-Content-Type-Options","nosniff");
   const origin=req.headers.origin;
   const local="http://127.0.0.1:"+req.socket.localPort;
-  if(req.headers.host!==local.slice(7)||req.headers.authorization||req.headers.cookie||
+  // Loopback cookies are shared across ports. Discard them before dispatch,
+  // including before Connect builds the headers exposed to local fixtures.
+  delete req.headers.cookie;
+  if(req.headers.host!==local.slice(7)||req.headers.authorization!==undefined||
      (origin && origin!==local && origin!==allowed)){res.writeHead(403).end();return}
   const url=new URL(req.url??"/",local);
   if(url.origin!==local){res.writeHead(400).end();return}

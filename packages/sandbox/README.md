@@ -124,8 +124,9 @@ Open the printed `origin` for the scenario switcher, VM example, supported
 methods and recent calls. The panel reset discards every draft in this process.
 The second address, `grpc`, is HTTP/2 for Node and Rust. Both use IPv4
 loopback. Use only a trusted workstation. Local processes can access these
-synthetic listeners. Browser clients must omit cookies and authorization
-headers. For HMR run the UI's usual dev command at the allowed origin.
+synthetic listeners. Cookies set by other services on 127.0.0.1 can reach any
+loopback port. The HTTP workbench discards them before dispatch. Authorization
+headers are rejected. The native gRPC listener rejects both. For HMR run the UI's usual dev command at the allowed origin.
 
 ```ts
 import { createConnectTransport } from "@connectrpc/connect-web";

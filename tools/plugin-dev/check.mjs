@@ -28,14 +28,18 @@ try {
   assert.equal((await web.observe(request)).state,VmState.RUNNING);
   assert.equal((await local.observe(request)).state,VmState.RUNNING);
   assert.equal((await fetch(origin,{headers:{origin:"https://other.invalid"}})).status,403);
-  assert.equal((await fetch(origin,{headers:{cookie:"unrelated=example"}})).status,403);
+  assert.equal((await fetch(origin,{headers:{authorization:"Bearer synthetic"}})).status,403);
+  assert.equal((await fetch(origin,{headers:{cookie:"unrelated=example",origin:"https://other.invalid"}})).status,403);
   assert.equal((await fetch(origin+"/__sandbox?scenario=empty",{method:"POST"})).status,400);
   browser=await chromium.launch();
   const tab=await browser.newPage({viewport:{width:390,height:900}});
   tab.setDefaultTimeout(15000);
   const errors=[];
   tab.on("pageerror",error=>errors.push(error.message));
-  await tab.goto(origin);
+  await tab.context().addCookies([{name:"unrelated",value:"example",url:"http://127.0.0.1:3000/",httpOnly:true}]);
+  const navigation=await tab.goto(origin);
+  assert.equal(navigation.status(),200);
+  assert.match(await navigation.request().headerValue("cookie"),/unrelated=example/);
   await tab.locator("#catalog li").first().waitFor();
   assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const reset=async scenario=>{
