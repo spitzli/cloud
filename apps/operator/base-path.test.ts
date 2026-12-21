@@ -70,7 +70,7 @@ test("mount boundary covers the shell, branded icons, nested panels and Scalar a
   const customers = await (await get("/operator/customers")).text();
   expect(customers).toContain('href="/operator/customers" aria-current="page"');
   expect(customers).toContain('action="/operator/customers"');
-  expect(customers).toContain('src="/operator/copy.js"');
+  expect(customers).toMatch(/src="\/operator\/copy\.js\?v=[a-f0-9]{16}"/);
   expect(customers).toContain("Hilfe zu „Einladungen“");
   expect(customers).toContain("Hilfe zu „E-Mail der Ansprechperson“");
   expectHelpLinks(customers, 6);
@@ -78,6 +78,8 @@ test("mount boundary covers the shell, branded icons, nested panels and Scalar a
   expect(docs).toContain('src="/operator/docs/scalar.js"');
   expect(docs).toContain('href="/operator/docs/openapi.json"');
   expect(docs).toContain(icon);
+  expect(docs).toContain("/v1/operator/offerings");
+  expect(docs).toContain("<details>");
   expect(await (await get("/operator/docs/init.js")).text()).toContain('url: "/operator/docs/openapi.json"');
   for (const page of [html, customers, docs, await (await get("/operator/missing")).text()]) {
     expect(page).not.toMatch(/(?:href|src|action)="\/(?!operator\/)/);
@@ -125,7 +127,7 @@ test("staff OIDC, step-up, viewer navigation and logout use the mounted routes a
   const setup = await (await app(request("/operator/setup", all))).text();
   expect(setup).toContain('action="/operator/logout"');
   expect(setup).toContain('action="/operator/setup"');
-  expect(setup).toContain('src="/operator/copy.js"');
+  expect(setup).toMatch(/src="\/operator\/copy\.js\?v=[a-f0-9]{16}"/);
   expect(setup).toContain('href="/operator/console.css"');
   expect(setup).toContain("Hilfe zu „Konfigurationsrevision“");
   expect(setup).toContain("Hilfe zu „Gleichzeitige Aufträge“");
@@ -180,6 +182,10 @@ test("mounted identity fields explain known policies and escape provider labels"
     }, { headers: { etag: `"${revision}"` } }));
   const cookie = pair(sealCookie(config, "__Secure-spitzli-operator-session", { accessToken: "staff", csrf: "test" }, now() + 60, "/operator"));
   const html = await (await app(request("/operator/identity", cookie))).text();
+  expect(html).toContain('<form class="identity-settings" method="post"');
+  expect(html).not.toContain('data-drawer=');
+  expect(html).toContain('name="revision" value="'+revision+'"');
+  expect(html).toContain('class="identity-save"');
   expectHelpLinks(html, 4);
   expect(html).toContain('action="/operator/identity?scope=instance&amp;group=login"');
   expect(html).toContain("weiteren Nachweis der Identität");
@@ -268,7 +274,7 @@ test.each(["", "/operator"])("staff settings respect mount '%s', session, origin
   expect(html).toContain(`href="${path}" aria-current="page"`);
   expect(html).toContain(`action="${path}"`);
   expect(html).toContain(`action="${basePath}/logout"`);
-  expect(html).toContain(`href="${issuer}/ui/console/users/me"`);
+  expect(html).not.toContain("/ui/console/");
   expect(html).toContain("staff@example.eu");
   expect(html.match(/name="csrf" value="test"/g)).toHaveLength(2);
   const post = (csrf: string, source = origin) => app(new Request(origin + path, {
@@ -284,3 +290,45 @@ test.each(["", "/operator"])("staff settings respect mount '%s', session, origin
   expect(await (await app(request(path, cookie + "; " + preferences))).text()).toContain('data-spitzli-theme="light"');
   expect(await (await app(request(basePath + "/", "spitzli-theme=dark"))).text()).toContain('data-spitzli-theme="dark"');
 });
+
+test("password rules are visible immediately and save inline at desktop and mobile widths", async () => {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch();
+  const revision = "f".repeat(64);
+  const cookie = pair(sealCookie(config, "__Secure-spitzli-operator-session", { accessToken: "staff", csrf: "fixture" }, now()+120, "/operator"));
+  const writes: unknown[] = [];
+  const app = createOperator(mounted, (url, init) => {
+    if (init?.method === "PUT") {
+      writes.push([new Headers(init.headers).get("if-match"), JSON.parse(String(init.body))]);
+      return Promise.resolve(Response.json({}));
+    }
+    return Promise.resolve(url.endsWith("/identity")
+      ? Response.json({instanceSettings:true, organizations:[], groups: Array.from({length:20},(_,i)=>({id:i?"group"+i:"password",title:i?"Sign-in and sessions":"Password rules",variants:[]}))})
+      : Response.json({revision,label:"Password rules",settings:{minLength:10,hasUppercase:true},fields:[
+        {key:"minLength",kind:"number",label:"Minimum length"},
+        {key:"hasUppercase",kind:"boolean",label:"Require uppercase letters"},
+      ]},{headers:{etag:'"'+revision+'"'}}));
+  });
+  try {
+    const page = await browser.newPage({locale:"en", colorScheme:"dark"});
+    await page.route("**/*",async route=>{
+      const req=route.request();
+      if(new URL(req.url()).origin!==origin)return route.abort();
+      const response=await app(new Request(req.url(), {method:req.method(),headers:{...req.headers(),cookie},body:req.postData()}));
+      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    });
+    for(const width of [1280,390]) {
+      await page.setViewportSize({width,height:900});
+      await page.goto(origin+"/operator/identity?scope=instance&group=password");
+      const form=page.locator(".identity-panel > form.identity-settings");
+      const field=form.locator('input[type="number"]');
+      expect(await field.isVisible()).toBeTrue();
+      expect(await form.locator('input[type="checkbox"]').isChecked()).toBeTrue();
+      expect(await page.locator(".identity-panel dialog,.identity-panel .sz-dialog-trigger").count()).toBe(0);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTrue();
+      await field.fill("12");
+      await Promise.all([page.waitForResponse(r=>r.request().method()==="POST"),form.locator('button[type="submit"]').click()]);
+    }
+    expect(writes).toEqual(Array(2).fill(['"'+revision+'"',{minLength:12}]));
+  } finally {await browser.close()}
+},20000);

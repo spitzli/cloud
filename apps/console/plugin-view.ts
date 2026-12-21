@@ -25,6 +25,7 @@ export function contributionLinks(project: string, contributions: readonly UiCon
 export function pluginPage(
   project: string, contribution: Extract<UiContribution, { type: "page" }>,
   path: string, consoleOrigin: string, frameOrigin: string,
+  panel?: { parent: { href: string; label: string }; bridge: string },
 ): Response {
   const src = new URL(contribution.src);
   if (src.origin !== frameOrigin) throw new Error("Unexpected UI plugin origin");
@@ -33,7 +34,7 @@ export function pluginPage(
   return page(contribution.title,
     `<p id="plugin-status" role="status">${t("loadingPlugin")}</p>
 <iframe id="plugin-frame" class="plugin-frame" title="${e(contribution.title)}" data-src="${e(src.href)}" data-context="${e(path)}/context?release=${e(contribution.releaseDigest)}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>`,
-    200, { frameOrigin, parent: { href: `/projects/${project}/tools`, label: t("backToProjectTools") } });
+    200, { frameOrigin, ...(panel ? { panelBridge: panel.bridge } : {}), parent: panel?.parent ?? { href: `/projects/${project}/tools`, label: t("backToProjectTools") } });
 }
 
 export const browserBridge = `

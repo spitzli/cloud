@@ -24,6 +24,7 @@ await Promise.all(
         headline: 'Hello',
         subline: 'World',
         navigation: 'Main',
+        menu: 'Menu',
         signOut: 'Sign out',
         area: 'Console',
       },

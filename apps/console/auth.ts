@@ -6,6 +6,16 @@ import { loadUiPlugins, type UiPluginRegistry } from "./plugin-registry.js";
 
 export type ConsoleConfig = {
   origin: string;
+  managedServices?: string[];
+  operatorIam?: boolean;
+  providerSettings?: boolean;
+  cloudflareLive?: boolean;
+  computeLive?: boolean;
+  stripeLive?: boolean;
+  runnerArchitectures?: string[];
+  billingInstallation?: string;
+  customerBilling?: {origin:string;tokenFile:string};
+  stripePlugin?: { origin: string; tokenFile: string };
   basePath?: string; // Operator mount only.
   coreOrigin: string;
   issuer: string;
@@ -100,7 +110,7 @@ export function loadConfig(file: string): ConsoleConfig {
   if (typeof bind !== "string" || !bind) throw new Error("Invalid Console bind address");
   let accounts: AccountSignInConfig | undefined;
   if (input.accounts !== undefined) {
-    const account = input.accounts as Partial<AccountSignInConfig> | null;
+    const account = input.accounts as Record<string, unknown> | null;
     if (!account || typeof account.clientId !== "string" || account.clientId === required("clientId")
       || !/^[!-~]{1,256}$/.test(account.clientId)
       || typeof account.scopes !== "string" || !account.scopes.split(/\s+/).includes("openid")
@@ -115,6 +125,35 @@ export function loadConfig(file: string): ConsoleConfig {
     accounts = { clientId: account.clientId, scopes: account.scopes,
       registrationOrganization: account.registrationOrganization, registration: account.registration };
   }
+  const runnerArchitectures = input.runnerArchitectures;
+  if (runnerArchitectures !== undefined && (!Array.isArray(runnerArchitectures) || !runnerArchitectures.length ||
+      runnerArchitectures.some(a=>typeof a!=="string"||!/^[a-z0-9_-]{1,24}$/.test(a)))) throw new Error("Invalid runner architectures");
+  const managedServices = input.managedServices;
+  if (managedServices !== undefined && (!Array.isArray(managedServices) || managedServices.some(s =>
+      typeof s !== "string" || !["zitadel", "hetzner", "cloudflare", "dedicated-vm"].includes(s)) ||
+      new Set(managedServices).size !== managedServices.length)) throw new Error("Invalid managedServices");
+  let stripePlugin: ConsoleConfig["stripePlugin"];
+  if (input.stripePlugin !== undefined) {
+    const stripe = input.stripePlugin as Record<string, unknown> | null;
+    if (!stripe || typeof stripe.origin !== "string" || typeof stripe.tokenFile !== "string" || !stripe.tokenFile.trim()
+      || Object.keys(stripe).some(k => k !== "origin" && k !== "tokenFile")) throw new Error("Invalid stripePlugin");
+    const local = new URL(stripe.origin);
+    if (local.origin !== stripe.origin || local.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(local.hostname)) {
+      throw new Error("Expected an HTTP loopback origin for stripePlugin");
+    }
+    stripePlugin = { origin: stripe.origin, tokenFile: resolve(dirname(file), stripe.tokenFile) };
+  }
+  let customerBilling: ConsoleConfig["customerBilling"];
+  if (input.customerBilling !== undefined) {
+    const stripe = input.customerBilling as Record<string, unknown> | null;
+    if (!stripe || typeof stripe.origin !== "string" || typeof stripe.tokenFile !== "string" || !stripe.tokenFile.trim()
+      || Object.keys(stripe).some(k => k !== "origin" && k !== "tokenFile")) throw new Error("Invalid customerBilling");
+    const local = new URL(stripe.origin);
+    if (local.origin !== stripe.origin || local.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(local.hostname)) {
+      throw new Error("Expected an HTTP loopback origin for customerBilling");
+    }
+    customerBilling = { origin: stripe.origin, tokenFile: resolve(dirname(file), stripe.tokenFile) };
+  }
   const origin = exactOrigin(required("origin"), false);
   return {
     origin,
@@ -124,7 +163,10 @@ export function loadConfig(file: string): ConsoleConfig {
     issuer: exactIssuer(required("issuer")),
     clientId: required("clientId"),
     scopes: required("scopes"),
-    bind, port, accounts, branding: parseBranding(input.branding),
+    operatorIam: input.operatorIam===true,
+    computeLive:input.computeLive===true, stripeLive:input.stripeLive===true,
+    cloudflareLive: input.cloudflareLive === true, providerSettings: input.providerSettings === true, runnerArchitectures,
+    bind, port, accounts, managedServices, stripePlugin, customerBilling, billingInstallation: typeof input.billingInstallation==="string" ? input.billingInstallation : undefined, branding: parseBranding(input.branding),
     key: Buffer.from(raw, "hex"),
   };
 }

@@ -101,6 +101,8 @@ export async function testOnboarding(ctx: Context) {
     '/v1/operator/config', '/v1/operator/identity', '/v1/operator/identity/{scope}/{group}', '/v1/operator/plugin/{instance}',
     '/v1/operator/plugins/{namespace}/{instance}', '/v1/operator/plugins', '/v1/operator/customer-invitations',
     '/v1/operator/customer-invitations/{id}/retry', '/v1/operator/customer-invitations/{id}/reconcile', '/v1/operator/customer-invitations/{id}',
+    '/v1/operator/me', '/v1/operator/iam', '/v1/operator/iam/accept',
+    '/v1/operator/automation/instances', '/v1/operator/automation/offerings', '/v1/operator/automation/billing',
   ]);
   assert(!privateSpec.includes(ctx.operatorToken) && !privateSpec.includes(ctx.operatorOrigin));
   const view = await operator(new Request(staff.origin + '/setup', { headers: { cookie: session } }));

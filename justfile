@@ -179,3 +179,13 @@ test-kubernetes: plugin-sources kubernetes-sandbox
 test-domain-routing: plugin-sources kubernetes-sandbox
     cargo build --locked --workspace
     bun tools/sandbox.ts domain-routing
+
+# Private operator gateway, isolated provider process, local IdP and disposable databases.
+test-plugin-control: plugin-sources
+    cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
+    python3 -B tests/plugin_control.py
+    python3 -B tests/plugin_control_native.py
+
+# Assemble a new release candidate without publishing it or starting a service.
+package-plugin definition binary descriptor output:
+    python3 tools/package-plugin.py {{quote(definition)}} {{quote(binary)}} {{quote(descriptor)}} {{quote(output)}}

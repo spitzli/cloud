@@ -63,10 +63,10 @@ function isParentOrigin(value: string): boolean {
   }
 }
 
-export function connectPlugin(
+function connect(
   parentOrigin: string,
   channel: string,
-  onContext: (context: PluginContext) => void,
+  receive: (message: Record<string, unknown>) => void,
 ): () => void {
   if (window.parent === window || !isParentOrigin(parentOrigin) || !/^[A-Za-z0-9_-]{43}$/.test(channel)) {
     return () => {};
@@ -74,16 +74,50 @@ export function connectPlugin(
 
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = (event: MessageEvent<unknown>) => {
-    if (typeof event.data !== 'object' || event.data === null) return;
-    const message = event.data as { type?: unknown; version?: unknown; project?: { id?: unknown } };
-    const id = message.project?.id;
-    if (message.type !== 'spitzli.ui.context' || message.version !== 1
-      || typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) return;
-    onContext({ project: { id } });
+    if (typeof event.data !== 'object' || event.data === null || Array.isArray(event.data)) return;
+    const message = event.data as Record<string, unknown>;
+    if (message.type === 'spitzli.ui.context' && message.version === 1) receive(message);
   };
   window.parent.postMessage({ type: 'spitzli.ui.ready', version: 1, channel }, parentOrigin, [port2]);
   return () => {
     port1.onmessage = null;
     port1.close();
   };
+}
+
+export function connectPlugin(
+  parentOrigin: string,
+  channel: string,
+  onContext: (context: PluginContext) => void,
+): () => void {
+  return connect(parentOrigin, channel, message => {
+    const id = (message.project as { id?: unknown } | undefined)?.id;
+    if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id)) return;
+    onContext({ project: { id } });
+  });
+}
+
+export interface PanelPluginContext {
+  scope: 'operator' | 'account';
+  locale: 'en' | 'de';
+  plugin: string;
+  contribution: string;
+}
+
+function isPluginId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64 && /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(value);
+}
+
+/** Receive display context on a deployment-approved operator or account page. */
+export function connectPanelPlugin(
+  parentOrigin: string,
+  channel: string,
+  onContext: (context: PanelPluginContext) => void,
+): () => void {
+  return connect(parentOrigin, channel, message => {
+    const { scope, locale, plugin, contribution } = message;
+    if (Object.keys(message).length !== 6 || (scope !== 'operator' && scope !== 'account')
+      || (locale !== 'en' && locale !== 'de') || !isPluginId(plugin) || !isPluginId(contribution)) return;
+    onContext({ scope, locale, plugin, contribution });
+  });
 }

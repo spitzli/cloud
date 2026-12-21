@@ -353,3 +353,36 @@ Apply migration 0072 before starting the updated API. Customer instance list
 and detail responses include `offeringName` alongside the unchanged `offering`
 slug. This uses the instance revision's `branding.display_name` when present
 and otherwise the offering name, even for invitation-only offerings.
+
+### Account and operator pages
+
+The same UI release manifest supports `operator_pages` and `account_pages`.
+The [UI SDK](../../packages/ui/README.md) provides the panel handshake. The
+manifest title is English. Use `translations.de` for the German label. The
+host shows the plugin ID beside the title. External links first open a local
+page showing the destination host.
+
+A release needs a pinned manifest and explicit slot approvals in `uiPlugins`.
+An account slot is installation-wide for authorized customer accounts. It
+does not identify a tenant or grant any organization role. Project allowlists
+remain separate. Use the existing owner-checked organization contribution for
+billing data. Only the native host can register writable handlers.
+
+| Surface | Catalog | Page |
+| --- | --- | --- |
+| Operator, relative to its mount | GET /plugins/pages.json | /plugins/ui/{plugin}/{id} |
+| Account | GET /account/plugins/pages.json | /account/plugins/ui/{plugin}/{id} |
+
+Catalogs are private, uncached and require a current Core decision. Navigation
+uses only installed labels and the corresponding signed-in session. Each page
+and its context check permission again. The context request also requires a
+same-origin browser request and the approved release digest. A personal
+settings cookie cannot open account pages or read that catalog. After sign-in
+only exact approved routes are resumed. Unregistered and revoked contributions
+are unavailable.
+
+The sandbox receives the scope, locale, plugin and contribution ID. It has no
+Core token, account ID, workspace selector, CSRF token or generic HTTP bridge.
+Serve its self-contained document on a separate hostname through plugin-host.ts.
+Serve the host bridge at /account/plugins/bridge.js or the mounted operator
+/plugins/bridge.js. Project tools continue using their original bridge.

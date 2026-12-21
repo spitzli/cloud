@@ -15,8 +15,11 @@ pub struct Selection {
     pub variant: Option<String>,
 }
 
+type StaffAdapter = dyn Fn(&str, &str) -> anyhow::Result<IdentityManagement> + Send + Sync;
+
 #[derive(Clone)]
 pub struct IdentityManagement {
+    pub(crate) delegated: Option<Arc<StaffAdapter>>,
     provider: Arc<dyn Provider>,
     provider_key: String,
     subjects: BTreeSet<String>,
@@ -66,10 +69,18 @@ impl IdentityManagement {
             "identity management requires an explicit staff subject allowlist"
         );
         Ok(Self {
+            delegated: None,
             provider,
             provider_key,
             subjects,
         })
+    }
+
+    pub fn bind_staff(
+        &mut self,
+        adapter: impl Fn(&str, &str) -> anyhow::Result<Self> + Send + Sync + 'static,
+    ) {
+        self.delegated = Some(Arc::new(adapter));
     }
 
     pub(crate) fn permits(&self, subject: &str) -> bool {

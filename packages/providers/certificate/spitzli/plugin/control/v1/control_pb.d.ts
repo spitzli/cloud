@@ -104,6 +104,11 @@ export declare type ReleaseRef = Message<"spitzli.plugin.control.v1.ReleaseRef">
 export declare const ReleaseRefSchema: GenMessage<ReleaseRef>;
 
 /**
+ * One explicit assignment of a named requirement. A multi-provider requirement
+ * accepts multiple records with the same requirement and distinct targets.
+ * Optional requirements may be absent. A supplied binding always has to pass
+ * kind, capability, version, availability and dependency-cycle validation.
+ *
  * @generated from message spitzli.plugin.control.v1.DependencyBinding
  */
 export declare type DependencyBinding = Message<"spitzli.plugin.control.v1.DependencyBinding"> & {
@@ -610,6 +615,74 @@ export declare type ConfigurationMigration = Message<"spitzli.plugin.control.v1.
  * Use `create(ConfigurationMigrationSchema)` to create a new message.
  */
 export declare const ConfigurationMigrationSchema: GenMessage<ConfigurationMigration>;
+
+/**
+ * Short-lived authorization decision issued by Core on a private, independently
+ * authenticated channel. Never accept this object as proof of identity on its
+ * own. The gateway discards caller-provided metadata and resolves the actor,
+ * current IAM policy, bound release and action scope before constructing it.
+ * No user credentials travel to the plugin. Roles are informational. Only the
+ * exact approved action and scope can be exercised for this request.
+ *
+ * @generated from message spitzli.plugin.control.v1.InvocationContext
+ */
+export declare type InvocationContext = Message<"spitzli.plugin.control.v1.InvocationContext"> & {
+  /**
+   * @generated from field: string issuer = 1;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string subject = 2;
+   */
+  subject: string;
+
+  /**
+   * @generated from field: string installation_id = 3;
+   */
+  installationId: string;
+
+  /**
+   * @generated from field: string action = 4;
+   */
+  action: string;
+
+  /**
+   * @generated from field: spitzli.plugin.control.v1.Scope scope = 5;
+   */
+  scope?: Scope | undefined;
+
+  /**
+   * @generated from field: string request_id = 6;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: uint64 expires_at_unix_seconds = 7;
+   */
+  expiresAtUnixSeconds: bigint;
+
+  /**
+   * @generated from field: repeated string roles = 8;
+   */
+  roles: string[];
+
+  /**
+   * @generated from field: repeated string permissions = 9;
+   */
+  permissions: string[];
+
+  /**
+   * @generated from field: string operation_id = 10;
+   */
+  operationId: string;
+};
+
+/**
+ * Describes the message spitzli.plugin.control.v1.InvocationContext.
+ * Use `create(InvocationContextSchema)` to create a new message.
+ */
+export declare const InvocationContextSchema: GenMessage<InvocationContext>;
 
 /**
  * @generated from message spitzli.plugin.control.v1.InvokeActionRequest

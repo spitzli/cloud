@@ -17,7 +17,7 @@ const MAX_DESCRIPTOR_BYTES: u64 = 256 * 1024;
 const PROJECT_ID: &str = "spitzli.cloud.v1.ProjectId";
 
 mod dispatch;
-mod schema;
+pub(crate) mod schema;
 pub use dispatch::{ConfiguredExtension, Dispatcher, project_tools_router};
 
 #[derive(Deserialize)]

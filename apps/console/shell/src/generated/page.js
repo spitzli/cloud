@@ -2,20 +2,27 @@
 import * as $ from 'svelte/internal/server';
 
 function icon($$renderer, name) {
-	$$renderer.push(`<span aria-hidden="true" class="sz-icon"${$.attr('data-icon', name)}></span>`);
+	if (['hetzner', 'cloudflare', 'stripe', 'zitadel'].includes(name)) {
+		$$renderer.push(`<!--[0--><span class="provider-mark"${$.attr('data-provider', name)} aria-hidden="true"></span>`);
+	} else {
+		$$renderer.push(`<!--[-1--><span aria-hidden="true" class="sz-icon"${$.attr('data-icon', name)}></span>`);
+	}
+
+	$$renderer.push(`<!--]-->`);
 }
 
 export default function _page($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
 		let { data } = $$props;
+		const active = $.derived(() => data.links.flatMap((node) => Array.isArray(node) ? [node] : node.children).filter(([href]) => data.path === href || href !== '/' && href !== '/account' && data.path.startsWith(href + '/')).sort(([a], [b]) => b.length - a.length)[0]);
 
-		function current(href) {
-			if (data.path === href) return 'page';
-			if (href === '/account' || !data.path.startsWith(href + '/')) return undefined;
+		function link($$renderer, item) {
+			$$renderer.push(`<a class="sz-nav-item"${$.attr('href', item[0])}${$.attr('aria-current', item === active()
+				? data.path === item[0] ? 'page' : 'location'
+				: undefined)}>`);
 
-			const deeper = data.links.some(([other]) => other.length > href.length && (data.path === other || data.path.startsWith(other + '/')));
-
-			return deeper ? undefined : 'location';
+			icon($$renderer, item[1]);
+			$$renderer.push(`<!---->${$.escape(item[2])}</a>`);
 		}
 
 		function brand($$renderer) {
@@ -94,16 +101,41 @@ export default function _page($$renderer, $$props) {
 		} else {
 			$$renderer.push(`<!--[-1--><div class="shell"><div class="rail"><div class="rail-content">`);
 			brand($$renderer);
-			$$renderer.push(`<!----> <nav class="sidebar"${$.attr('aria-label', data.copy.navigation)}><!--[-->`);
+			$$renderer.push(`<!----> `);
+
+			if (data.operator) {
+				$$renderer.push(`<!--[0--><input class="mobile-nav-switch" type="checkbox" id="toggle-nav" aria-controls="operator-nav"/> <label class="mobile-nav-button" for="toggle-nav"><span aria-hidden="true"></span>${$.escape(data.copy.menu)}</label>`);
+			} else {
+				$$renderer.push('<!--[-1-->');
+			}
+
+			$$renderer.push(`<!--]--> <nav class="sidebar"${$.attr('id', data.operator ? 'operator-nav' : undefined)}${$.attr('aria-label', data.copy.navigation)}><!--[-->`);
 
 			const each_array = $.ensure_array_like(data.links);
 
-			for (let $$index = 0, $$length = each_array.length; $$index < $$length; $$index++) {
-				let [href, glyph, label] = each_array[$$index];
+			for (let $$index_1 = 0, $$length = each_array.length; $$index_1 < $$length; $$index_1++) {
+				let node = each_array[$$index_1];
 
-				$$renderer.push(`<a class="sz-nav-item"${$.attr('href', href)}${$.attr('aria-current', current(href))}>`);
-				icon($$renderer, glyph);
-				$$renderer.push(`<!---->${$.escape(label)}</a>`);
+				if (Array.isArray(node)) {
+					$$renderer.push('<!--[0-->');
+					link($$renderer, node);
+				} else {
+					$$renderer.push(`<!--[-1--><details class="nav-group"${$.attr('data-nav-group', node.key)}${$.attr('open', !!active() && node.children.includes(active()), true)}><summary class="sz-nav-item">`);
+					icon($$renderer, node.glyph);
+					$$renderer.push(`<!---->${$.escape(node.label)}</summary> <div class="nav-children"><!--[-->`);
+
+					const each_array_1 = $.ensure_array_like(node.children);
+
+					for (let $$index = 0, $$length = each_array_1.length; $$index < $$length; $$index++) {
+						let child = each_array_1[$$index];
+
+						link($$renderer, child);
+					}
+
+					$$renderer.push(`<!--]--></div></details>`);
+				}
+
+				$$renderer.push(`<!--]-->`);
 			}
 
 			$$renderer.push(`<!--]--></nav></div></div> `);

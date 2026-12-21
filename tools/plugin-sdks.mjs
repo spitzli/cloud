@@ -92,6 +92,8 @@ try {
   const stripe = set.file.find(f=>f.name===stripePath);
   if (!stripe || stripe.service.length!==1 || stripe.service[0].name!=='Billing') throw Error('Missing Stripe Billing');
   for (const descriptor of set.file.sort((a,b)=>a.name < b.name ? -1 : 1)) {
+    // The operator gateway belongs to Core and is not a provider listener.
+    if (descriptor.name==='spitzli/plugin/control/v1/gateway.proto') continue;
     if (descriptor===stripe) continue; // Stripe and Payment share the same SDK.
     const file = descriptor.name.replace(/\.proto$/,'_pb.js');
     const projectStatus = descriptor.name===statusPath;

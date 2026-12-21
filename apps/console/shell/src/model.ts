@@ -1,5 +1,12 @@
 export type Link = { href: string; label: string };
-export type Navigation = [href: string, glyph: string, label: string];
+export type NavItem = [href: string, glyph: string, label: string];
+export type NavGroup = {
+  key: 'account.organization' | 'account.plugins' | 'operator.operations' | 'operator.plugins' | 'operator.iam';
+  label: string;
+  glyph: string;
+  children: NavItem[];
+};
+export type Navigation = (NavItem | NavGroup)[];
 
 // A controller creates this model only after authorization. Do not copy
 // cookies, tokens, arbitrary request fields or provider records into it.
@@ -10,7 +17,7 @@ export type PageModel = {
   branded: boolean;
   operator: boolean;
   error: boolean;
-  links: Navigation[];
+  links: Navigation;
   // Both fragments are trusted output from existing server views.
   content: string;
   wordmark: string;
@@ -26,6 +33,7 @@ export type PageModel = {
     headline: string;
     subline: string;
     navigation: string;
+    menu: string;
     signOut: string;
     area: string;
   };

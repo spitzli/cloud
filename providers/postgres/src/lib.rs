@@ -48,6 +48,7 @@ mod migrations;
 pub mod plugin_database;
 pub mod plugin_events;
 pub mod plugin_queue;
+pub mod plugin_runtime;
 mod queue;
 pub mod queue_metrics;
 #[cfg(test)]

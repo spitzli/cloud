@@ -4,6 +4,18 @@ use serde::Serialize;
 use serde_json::Value;
 use spitzli_file_storage::config::FileStorageConfig;
 
+pub struct OperatorIamChange<'a> {
+    pub installation: &'a str,
+    pub issuer: &'a str,
+    pub home: &'a Value,
+    pub expected: i64,
+    pub document: &'a Value,
+    pub viewers: &'a [String],
+    pub actor: &'a str,
+    pub action: &'a str,
+    pub request_id: &'a str,
+}
+
 pub const SECTIONS: &[&str] = &[
     "file_storage",
     "worker_concurrency",
@@ -147,8 +159,48 @@ pub struct SaasSeed {
     pub bundle: Vec<u8>,
 }
 
+pub struct PluginControlWrite<'a> {
+    pub epoch: i64,
+    pub id: &'a str,
+    pub operation: &'a str,
+    pub fingerprint: &'a str,
+    pub request: &'a str,
+    pub method: &'a str,
+    pub replacement: Option<&'a Value>,
+}
+
 #[async_trait::async_trait]
 pub trait SettingsStore: Send + Sync {
+    async fn plugin_control(&self) -> anyhow::Result<Value>;
+    async fn control_receipt(
+        &self,
+        id: &str,
+        operation: &str,
+        staff: IdentityBinding<'_>,
+    ) -> anyhow::Result<Option<Value>>;
+    async fn apply_control(
+        &self,
+        write: PluginControlWrite<'_>,
+        staff: IdentityBinding<'_>,
+    ) -> anyhow::Result<String>;
+    async fn read_operator_iam(&self) -> anyhow::Result<Option<Value>>;
+    async fn change_operator_iam(&self, change: &OperatorIamChange<'_>) -> anyhow::Result<bool>;
+    async fn billing_policy(&self) -> anyhow::Result<Value>;
+    /// False means the policy or subscription evidence has been superseded.
+    async fn persist_billing_decision(
+        &self,
+        policy_revision: i64,
+        billing_revision: i64,
+        subscription: &str,
+        decision: &Value,
+    ) -> anyhow::Result<bool>;
+    async fn change_billing_policy(
+        &self,
+        expected: i64,
+        policy: &Value,
+        request: &str,
+        staff: IdentityBinding<'_>,
+    ) -> Result<Value, SaveError>;
     async fn saas_control(&self) -> anyhow::Result<Value>;
     async fn change_saas(
         &self,

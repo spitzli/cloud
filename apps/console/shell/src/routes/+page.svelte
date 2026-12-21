@@ -1,17 +1,24 @@
 <script lang="ts">
-  import type { PageModel } from '../model.js';
+  import type { PageModel, NavItem } from '../model.js';
   let { data }: { data: PageModel } = $props();
 
-  function current(href: string) {
-    if (data.path === href) return 'page';
-    if (href === '/account' || !data.path.startsWith(href + '/')) return undefined;
-    const deeper = data.links.some(([other]) => other.length > href.length && (data.path === other || data.path.startsWith(other + '/')));
-    return deeper ? undefined : 'location';
-  }
+  const active = $derived(data.links.flatMap(node => Array.isArray(node) ? [node] : node.children)
+    .filter(([href]) => data.path === href || (href !== '/' && href !== '/account' && data.path.startsWith(href + '/')))
+    .sort(([a],[b]) => b.length - a.length)[0]);
 </script>
 
 {#snippet icon(name: string)}
-  <span aria-hidden="true" class="sz-icon" data-icon={name}></span>
+  {#if ['hetzner', 'cloudflare', 'stripe', 'zitadel'].includes(name)}
+    <span class="provider-mark" data-provider={name} aria-hidden="true"></span>
+  {:else}
+    <span aria-hidden="true" class="sz-icon" data-icon={name}></span>
+  {/if}
+{/snippet}
+
+{#snippet link(item: NavItem)}
+  <a class="sz-nav-item" href={item[0]} aria-current={item === active ? (data.path === item[0] ? 'page' : 'location') : undefined}>
+    {@render icon(item[1])}{item[2]}
+  </a>
 {/snippet}
 
 {#snippet brand()}
@@ -72,9 +79,24 @@
     <div class="rail">
       <div class="rail-content">
         {@render brand()}
-        <nav class="sidebar" aria-label={data.copy.navigation}>
-          {#each data.links as [href, glyph, label] (href)}
-            <a class="sz-nav-item" {href} aria-current={current(href)}>{@render icon(glyph)}{label}</a>
+        {#if data.operator}
+          <input class="mobile-nav-switch" type="checkbox" id="toggle-nav" aria-controls="operator-nav" />
+          <label class="mobile-nav-button" for="toggle-nav"><span aria-hidden="true"></span>{data.copy.menu}</label>
+        {/if}
+        <nav class="sidebar" id={data.operator ? 'operator-nav' : undefined} aria-label={data.copy.navigation}>
+          {#each data.links as node}
+            {#if Array.isArray(node)}
+              {@render link(node)}
+            {:else}
+              <details class="nav-group" data-nav-group={node.key} open={!!active && node.children.includes(active)}>
+                <summary class="sz-nav-item">{@render icon(node.glyph)}{node.label}</summary>
+                <div class="nav-children">
+                  {#each node.children as child}
+                    {@render link(child)}
+                  {/each}
+                </div>
+              </details>
+            {/if}
           {/each}
         </nav>
       </div>
