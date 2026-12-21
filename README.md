@@ -137,7 +137,7 @@ See [`examples/saas`](examples/saas/README.md) for the protocol.
 
 ## Quick start
 
-You need Docker on Linux, Rust 1.98, Bun 1.4, Node 22+, the PostgreSQL
+You need Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, the PostgreSQL
 client tools, OpenSSL and [just](https://github.com/casey/just).
 
 ```sh
