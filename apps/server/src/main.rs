@@ -1267,6 +1267,7 @@ async fn serve_http(
     let mut builder = AutoBuilder::new(TokioExecutor::new());
     builder
         .http1()
+        .timer(hyper_util::rt::TokioTimer::new())
         .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
         .max_buf_size(HTTP_MAX_HEADER_BYTES);
     let graceful = GracefulShutdown::new();
