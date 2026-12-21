@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package spitzli.provider.tax.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Calculate tax for a fixed market and commit only a current calculation.
+service Tax {
+  // Report available markets and supported transaction types.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Calculate line-level tax for the seller and buyer jurisdiction.
+  rpc Calculate(Calculation) returns (Quote);
+  // Bind a quote once to the final document.
+  rpc Commit(Commitment) returns (spitzli.provider.runtime.v1.Receipt);
+  // Reverse an approved credit against an existing commitment.
+  rpc Reverse(Reversal) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read posting progress without creating another transaction.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message Calculation {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string merchant_id = 2;
+  string customer_binding_id = 3;
+  string invoice_country = 4;
+  repeated TaxLine lines = 5;
+  google.protobuf.Timestamp supplied_at = 6;
+}
+message TaxLine {
+  string line_id = 1;
+  string category = 2;
+  spitzli.provider.runtime.v1.Money amount = 3;
+  bool inclusive = 4;
+}
+message Quote {
+  string quote_id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  repeated LineResult lines = 3;
+  spitzli.provider.runtime.v1.Money total_due = 4;
+}
+message LineResult {
+  string line_id = 1;
+  spitzli.provider.runtime.v1.Money tax = 2;
+  string jurisdiction = 3;
+  string treatment_code = 4;
+}
+message Commitment {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string quote_id = 2;
+  string invoice_id = 3;
+}
+message Reversal {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string commitment_id = 2;
+  string credit_note_id = 3;
+  repeated TaxLine lines = 4;
+}

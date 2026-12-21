@@ -8,13 +8,14 @@
     "apps/ui",
     "apps/video",
     "apps/console/ui",
-    "examples/ui-only-plugin"
+    "examples/ui-only-plugin",
+    "packages/providers/*"
   ],
   "scripts": {
     "contracts:generate": "bun tools/contracts.mjs",
     "contracts:check": "bun tools/contracts.mjs --check",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --max-warnings 0 packages/client packages/ui examples/ui-only-plugin apps/console/plugin-*.ts tests apps/operator/server.ts tools/sandbox.ts tools/distribution.ts tools/rabbitmq-evidence.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/instances-evidence.ts tools/instances-browser.ts apps/console/instances.ts apps/console/instances.test.ts apps/operator/offerings.ts apps/operator/editor*.ts apps/operator/spec-syntax*.ts apps/operator/customers.ts tools/customer-onboarding-evidence.ts tools/instance-worker-evidence.ts tools/identity-organization-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
+    "lint": "eslint --max-warnings 0 packages/plugin packages/sandbox/*.ts packages/sandbox/src/*.ts tools/plugin-dev.ts tools/plugin-dev/panel.ts tools/hetzner-sandbox/bridge.ts packages/client packages/ui examples/ui-only-plugin apps/console/plugin-*.ts tests apps/operator/server.ts tools/sandbox.ts tools/distribution.ts tools/rabbitmq-evidence.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/instances-evidence.ts tools/instances-browser.ts apps/console/instances.ts apps/console/instances.test.ts apps/operator/offerings.ts apps/operator/editor*.ts apps/operator/spec-syntax*.ts apps/operator/customers.ts tools/customer-onboarding-evidence.ts tools/instance-worker-evidence.ts tools/identity-organization-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
     "test": "bun test",
     "ui:dev": "bun run --cwd apps/ui dev",
     "ui:check": "bun run --cwd apps/ui check",
@@ -25,7 +26,13 @@
     "ui:test": "bun run --cwd apps/ui test:stories",
     "console:ui:dev": "bun run --cwd apps/console/ui dev",
     "console:ui:check": "bun run --cwd apps/console/ui check",
-    "console:ui:build": "bun run --cwd apps/console/ui build"
+    "console:ui:build": "bun run --cwd apps/console/ui build",
+    "plugins:generate": "node tools/plugin-sdks.mjs && node tools/plugin-rust-sdks.mjs && cargo update --workspace --manifest-path sdk/rust/Cargo.toml && cargo update --workspace --manifest-path tools/plugin-dev/rust-smoke/Cargo.toml",
+    "plugins:check": "node tools/plugin-sdks.mjs --check && node tools/plugin-rust-sdks.mjs --check && bash tools/buf-public-modules.sh",
+    "plugin:dev": "node --import tsx tools/plugin-dev.ts",
+    "plugins:pack": "node tools/pack-plugin-sdks.mjs --check",
+    "plugins:test": "bun test packages/plugin packages/sandbox tools/plugin-rust-sdks.test.mjs tools/plugin-release.test.mjs && node tests/plugin-sdk-node.ts && node tools/plugin-dev/check.mjs",
+    "plugins:release": "node tools/plugin-release.mjs"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",
@@ -33,7 +40,14 @@
     "@bufbuild/buf": "1.76.0",
     "@bufbuild/protobuf": "2.17.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-node": "2.3.2",
+    "@connectrpc/connect-web": "2.3.2",
     "@grpc/grpc-js": "1.14.7",
+    "@semantic-release/commit-analyzer": "14.0.0",
+    "@spitzli/hetzner": "workspace:*",
+    "@spitzli/plugin": "workspace:*",
+    "@spitzli/sandbox": "workspace:*",
     "@types/bun": "1.3.8",
     "@types/mailparser": "3.10.0",
     "@types/node": "24.10.13",
@@ -42,9 +56,12 @@
     "eslint": "9.39.4",
     "eslint-plugin-storybook": "11.0.4",
     "playwright": "1.65.2",
+    "semver": "7.8.6",
     "stripe": "23.2.0",
+    "tsx": "4.23.16",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.75.0",
+    "@spitzli/stripe": "workspace:*"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

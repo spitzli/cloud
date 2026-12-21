@@ -1,0 +1,35 @@
+{
+  "name": "@spitzli/stripe",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Stripe operator and provider payment contracts for Spitzli Cloud.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/providers/stripe"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./node": {
+      "types": "./node.d.ts",
+      "default": "./node.js"
+    }
+  },
+  "files": [
+    "spitzli",
+    "node.js",
+    "node.d.ts",
+    "index.js",
+    "index.d.ts"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-node": "2.3.2"
+  }
+}

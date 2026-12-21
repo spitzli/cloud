@@ -1,0 +1,16 @@
+{
+  "Error": "Fehler",
+  "Implemented RPCs": "Implementierte RPCs",
+  "Loading profiles…": "Profile werden geladen…",
+  "Local fixtures": "Lokale Testdaten",
+  "Plugin sandbox": "Plugin-Sandbox",
+  "Profiles": "Profile",
+  "Recent calls": "Letzte Aufrufe",
+  "Refresh profiles": "Profile aktualisieren",
+  "Reset clears all unsaved fixture changes.": "Zurücksetzen verwirft alle Änderungen an den Testdaten.",
+  "Reset with scenario": "Mit Szenario zurücksetzen",
+  "Resetting sandbox…": "Sandbox wird zurückgesetzt…",
+  "Scenario": "Szenario",
+  "Unable to load sandbox": "Sandbox konnte nicht geladen werden",
+  "VM profiles": "VM-Profile"
+}

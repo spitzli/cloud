@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "plugin-dev-smoke"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+spitzli-hetzner = { path = "../../../sdk/rust/hetzner" }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }

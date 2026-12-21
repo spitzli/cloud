@@ -1,0 +1,179 @@
+name: Plugin SDKs
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/spitzli/**'
+      - 'packages/providers/**'
+      - 'packages/plugin/**'
+      - 'packages/sandbox/**'
+      - 'sdk/**'
+      - 'tools/plugin-*'
+      - 'tools/plugin-dev/**'
+      - 'tools/hetzner-sandbox/**'
+      - 'tests/plugin-sdk-node.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/plugin-sdks.yml'
+      - 'tools/pack-plugin-sdks.mjs'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact checked-in SDK version to publish or resume
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-sdk-releases-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'spitzli/cloud' && github.ref == 'refs/heads/main' && github.ref_protected && vars.SPITZLI_PLUGIN_SDK_CI == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      bump: ${{ steps.version.outputs.bump }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bunx --no-install playwright install --with-deps --only-shell chromium
+      - run: bun run plugins:check && bun run typecheck && bun run lint && bun run plugins:test
+      - run: bun run plugins:pack
+      - run: cargo package --locked --workspace --manifest-path sdk/rust/Cargo.toml
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: cloud-plugin/hetzner
+          ref: d9f2892c5853125a8ba392166f9dbbd3f6655f91
+          path: .sandbox/cloud-plugin-hetzner
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 fetch --locked --manifest-path .sandbox/cloud-plugin-hetzner/Cargo.toml
+          node tools/hetzner-sandbox/check-bridge.mjs
+          node tools/plugin-dev/check.mjs --native --rust-client
+      - id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version="$(node -p "require('./sdk/version.json').version")"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REQUESTED" == "$version" ]]
+            [[ "$(git log -1 --first-parent --format=%H -- sdk/version.json)" == "$GITHUB_SHA" ]]
+            echo "release=$version" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git diff --name-only "$BEFORE" HEAD -- sdk/version.json)" ]]; then
+            node tools/plugin-release.mjs verify-bump "$BEFORE"
+            echo "release=$version" >> "$GITHUB_OUTPUT"
+          else
+            echo "bump=$(node tools/plugin-release.mjs plan)" >> "$GITHUB_OUTPUT"
+          fi
+
+  update:
+    needs: verify
+    if: needs.verify.outputs.bump != '' && vars.SPITZLI_PLUGIN_SDK_UPDATES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: bun install --frozen-lockfile --ignore-scripts && node tools/plugin-release.mjs prepare
+      - name: Propose the synchronized version
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_RELEASE_PR_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.bump }}
+        run: |
+          test -n "$GH_TOKEN"
+          branch="release/plugin-sdks-$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add sdk tools/plugin-dev/rust-smoke/Cargo.lock packages/providers packages/plugin/package.json packages/sandbox/package.json packages/sandbox/src/services.ts bun.lock
+          git commit -m "chore(release): plugin SDKs $VERSION"
+          gh auth setup-git
+          if [[ -z "$(gh pr list --state open --head "$branch" --json number --jq '.[].number')" ]]; then
+            git push origin "HEAD:refs/heads/$branch"
+            gh pr create --head "$branch" --base main --title "chore(release): plugin SDKs $VERSION" --body "Synchronized npm and Rust client update. Review API compatibility before merging."
+          else
+            echo "A release PR is already open for $VERSION. Require an up-to-date base before merging."
+          fi
+
+  npm:
+    needs: verify
+    if: needs.verify.outputs.release != '' && vars.SPITZLI_PLUGIN_SDK_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile --ignore-scripts && bun run plugins:pack
+      - run: node tools/plugin-release.mjs publish-npm
+        env:
+          SDK_RELEASE_VERSION: ${{ needs.verify.outputs.release }}
+
+  crates:
+    needs: verify
+    if: needs.verify.outputs.release != '' && vars.SPITZLI_PLUGIN_SDK_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: crates-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: cargo package --locked --workspace --manifest-path sdk/rust/Cargo.toml
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+        id: auth
+      - run: node tools/plugin-release.mjs publish-rust
+        env:
+          SDK_RELEASE_VERSION: ${{ needs.verify.outputs.release }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

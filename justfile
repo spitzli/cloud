@@ -36,6 +36,9 @@ check: plugin-sources contracts-check docs-check layout-check deny-check
     cargo tree --locked -p server --no-default-features --features postgres,runtime-adapters -e features -i provider
     bun run typecheck
     bun run lint
+    bun run plugins:check
+    node --experimental-strip-types tests/plugin-sdk-node.ts
+    node tools/plugin-dev/check.mjs
     bun test
 
 test-api: plugin-sources

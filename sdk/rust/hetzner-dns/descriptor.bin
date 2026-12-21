@@ -1,0 +1,88 @@
+
+³
+!spitzli/provider/dns/v1/dns.protospitzli.provider.dns.v1'spitzli/provider/common/v1/common.proto"
+InspectRequest"g
+InspectResponse
+provider (	Rprovider
+	reachable (R	reachable
+features (	Rfeatures"ú
+AddressRequest'
+installation_id (	RinstallationId
+public_ipv4 (	R
+publicIpv4D
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+
+host_label (	R	hostLabel
+public_ipv6 (	R
+publicIpv6
+proxied (Rproxied"¨
+AddressRecord
+external_id (	R
+externalId
+hostname (	Rhostname
+public_ipv4 (	R
+publicIpv4
+public_ipv6 (	R
+publicIpv6
+proxied (Rproxied"š
+
+AddressRef'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+
+host_label (	R	hostLabel"*
+AddressRemoval
+removed (Rremoved"§
+RecordRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+name (	Rname
+type (	Rtype
+content (	Rcontent
+ttl (Rttl
+priority (Rpriority
+proxied (Rproxied
+
+host_label	 (	R	hostLabel"³
+Record
+external_id (	R
+externalId
+name (	Rname
+type (	Rtype
+content (	Rcontent
+ttl (Rttl
+priority (Rpriority
+proxied (Rproxied"G
+
+RecordList9
+records (2.spitzli.provider.dns.v1.RecordRrecords"·
+TunnelRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+
+host_label (	R	hostLabel
+service (	Rservice"[
+Tunnel
+external_id (	R
+externalId
+hostname (	Rhostname
+token (	Rtoken")
+TunnelRemoval
+removed (Rremoved2ì
+Dns\
+Inspect'.spitzli.provider.dns.v1.InspectRequest(.spitzli.provider.dns.v1.InspectResponse`
+EnsureAddress'.spitzli.provider.dns.v1.AddressRequest&.spitzli.provider.dns.v1.AddressRecord]
+DeleteAddress#.spitzli.provider.dns.v1.AddressRef'.spitzli.provider.dns.v1.AddressRemovalW
+EnsureRecord&.spitzli.provider.dns.v1.RecordRequest.spitzli.provider.dns.v1.RecordW
+ListRecords#.spitzli.provider.dns.v1.AddressRef#.spitzli.provider.dns.v1.RecordList[
+DeleteRecord&.spitzli.provider.dns.v1.RecordRequest#.spitzli.provider.dns.v1.RecordListW
+EnsureTunnel&.spitzli.provider.dns.v1.TunnelRequest.spitzli.provider.dns.v1.Tunnel^
+DeleteTunnel&.spitzli.provider.dns.v1.TunnelRequest&.spitzli.provider.dns.v1.TunnelRemovalbproto3
+»
+'spitzli/provider/common/v1/common.protospitzli.provider.common.v1"/
+RequestContext
+
+request_id (	R	requestId";
+PageRequest
+cursor (	Rcursor
+limit (Rlimitbproto3

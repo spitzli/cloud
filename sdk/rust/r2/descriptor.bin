@@ -1,0 +1,61 @@
+
+•
+'spitzli/provider/bucket/v1/bucket.protospitzli.provider.bucket.v1'spitzli/provider/common/v1/common.proto"
+InspectRequest"g
+InspectResponse
+provider (	Rprovider
+	reachable (R	reachable
+features (	Rfeatures"’
+BucketRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+name (	Rname"l
+Bucket
+bucket (	Rbucket
+name (	Rname
+endpoint (	Rendpoint
+location (	Rlocation"J
+
+BucketList<
+buckets (2".spitzli.provider.bucket.v1.BucketRbuckets"³
+CredentialRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+name (	Rname
+	read_only (RreadOnly"
+
+Credential#
+credential_id (	RcredentialId"
+access_key_id (	RaccessKeyId*
+secret_access_key (	RsecretAccessKey"-
+CredentialRemoval
+removed (Rremoved"â
+CorsRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+name (	Rname'
+allowed_origins (	RallowedOrigins'
+allowed_methods (	RallowedMethods"Ù
+LifecycleRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext
+name (	Rname*
+expire_after_days (RexpireAfterDays
+prefix (	Rprefix2¨
+Bucketsb
+Inspect*.spitzli.provider.bucket.v1.InspectRequest+.spitzli.provider.bucket.v1.InspectResponse]
+EnsureBucket).spitzli.provider.bucket.v1.BucketRequest".spitzli.provider.bucket.v1.Bucket`
+ListBuckets).spitzli.provider.bucket.v1.BucketRequest&.spitzli.provider.bucket.v1.BucketLista
+DeleteBucket).spitzli.provider.bucket.v1.BucketRequest&.spitzli.provider.bucket.v1.BucketListi
+CreateCredential-.spitzli.provider.bucket.v1.CredentialRequest&.spitzli.provider.bucket.v1.Credentialp
+RevokeCredential-.spitzli.provider.bucket.v1.CredentialRequest-.spitzli.provider.bucket.v1.CredentialRemovalV
+SetCors'.spitzli.provider.bucket.v1.CorsRequest".spitzli.provider.bucket.v1.Bucket`
+SetLifecycle,.spitzli.provider.bucket.v1.LifecycleRequest".spitzli.provider.bucket.v1.Bucketbproto3
+»
+'spitzli/provider/common/v1/common.protospitzli.provider.common.v1"/
+RequestContext
+
+request_id (	R	requestId";
+PageRequest
+cursor (	Rcursor
+limit (Rlimitbproto3

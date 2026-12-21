@@ -45,6 +45,94 @@ modules:
     name: buf.build/spitzli/events
     includes:
       - contracts/spitzli/plugin/events/v1
+  - path: contracts
+    name: buf.build/spitzli/billing
+    includes:
+      - contracts/spitzli/billing/v1
+  - path: contracts
+    name: buf.build/spitzli/accounting
+    includes:
+      - contracts/spitzli/provider/accounting/v1
+  - path: contracts
+    name: buf.build/spitzli/ai
+    includes:
+      - contracts/spitzli/provider/ai/v1
+  - path: contracts
+    name: buf.build/spitzli/backup
+    includes:
+      - contracts/spitzli/provider/backup/v1
+  - path: contracts
+    name: buf.build/spitzli/build
+    includes:
+      - contracts/spitzli/provider/build/v1
+  - path: contracts
+    name: buf.build/spitzli/cache
+    includes:
+      - contracts/spitzli/provider/cache/v1
+  - path: contracts
+    name: buf.build/spitzli/certificate
+    includes:
+      - contracts/spitzli/provider/certificate/v1
+  - path: contracts
+    name: buf.build/spitzli/container-registry
+    includes:
+      - contracts/spitzli/provider/container_registry/v1
+  - path: contracts
+    name: buf.build/spitzli/database
+    includes:
+      - contracts/spitzli/provider/database/v1
+  - path: contracts
+    name: buf.build/spitzli/git
+    includes:
+      - contracts/spitzli/provider/git/v1
+  - path: contracts
+    name: buf.build/spitzli/mail
+    includes:
+      - contracts/spitzli/provider/mail/v1
+  - path: contracts
+    name: buf.build/spitzli/network
+    includes:
+      - contracts/spitzli/provider/network/v1
+  - path: contracts
+    name: buf.build/spitzli/notification
+    includes:
+      - contracts/spitzli/provider/notification/v1
+  - path: contracts
+    name: buf.build/spitzli/observability
+    includes:
+      - contracts/spitzli/provider/observability/v1
+  - path: contracts
+    name: buf.build/spitzli/pubsub
+    includes:
+      - contracts/spitzli/provider/pubsub/v1
+  - path: contracts
+    name: buf.build/spitzli/registrar
+    includes:
+      - contracts/spitzli/provider/registrar/v1
+  - path: contracts
+    name: buf.build/spitzli/runtime
+    includes:
+      - contracts/spitzli/provider/runtime/v1
+  - path: contracts
+    name: buf.build/spitzli/secrets
+    includes:
+      - contracts/spitzli/provider/secrets/v1
+  - path: contracts
+    name: buf.build/spitzli/stream
+    includes:
+      - contracts/spitzli/provider/stream/v1
+  - path: contracts
+    name: buf.build/spitzli/support
+    includes:
+      - contracts/spitzli/provider/support/v1
+  - path: contracts
+    name: buf.build/spitzli/tax
+    includes:
+      - contracts/spitzli/provider/tax/v1
+  - path: contracts
+    name: buf.build/spitzli/stripe
+    includes:
+      - contracts/spitzli/stripe/v1
 lint:
   use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC]
   except:

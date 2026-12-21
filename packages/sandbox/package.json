@@ -1,0 +1,61 @@
+{
+  "name": "@spitzli/sandbox",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@spitzli/plugin": "workspace:*",
+    "@spitzli/billing": "workspace:*",
+    "@spitzli/stripe": "workspace:*",
+    "@spitzli/plugin-control": "workspace:*",
+    "@spitzli/plugin-events": "workspace:*",
+    "@spitzli/accounting": "workspace:*",
+    "@spitzli/ai": "workspace:*",
+    "@spitzli/backup": "workspace:*",
+    "@spitzli/r2": "workspace:*",
+    "@spitzli/object-storage": "workspace:*",
+    "@spitzli/build": "workspace:*",
+    "@spitzli/cache": "workspace:*",
+    "@spitzli/certificate": "workspace:*",
+    "@spitzli/rancher": "workspace:*",
+    "@spitzli/container-registry": "workspace:*",
+    "@spitzli/database": "workspace:*",
+    "@spitzli/neon": "workspace:*",
+    "@spitzli/postgres": "workspace:*",
+    "@spitzli/cloudflare": "workspace:*",
+    "@spitzli/hetzner-dns": "workspace:*",
+    "@spitzli/github-repository": "workspace:*",
+    "@spitzli/hosting": "workspace:*",
+    "@spitzli/zitadel": "workspace:*",
+    "@spitzli/mail": "workspace:*",
+    "@spitzli/mail-relay": "workspace:*",
+    "@spitzli/network": "workspace:*",
+    "@spitzli/notification": "workspace:*",
+    "@spitzli/observability": "workspace:*",
+    "@spitzli/pubsub": "workspace:*",
+    "@spitzli/rabbitmq": "workspace:*",
+    "@spitzli/registrar": "workspace:*",
+    "@spitzli/secrets": "workspace:*",
+    "@spitzli/stream": "workspace:*",
+    "@spitzli/support": "workspace:*",
+    "@spitzli/tax": "workspace:*",
+    "@spitzli/hetzner": "workspace:*",
+    "@spitzli/lumaserv-compute": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/sandbox"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,31 @@
+
+Ñ
+
+ spitzli/billing/v1/billing.protospitzli.billing.v1"(
+Request
+
+input_json (R	inputJson"+
+Response
+result_json (R
+resultJson2ž
+BillingE
+Describe.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseE
+Snapshot.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseF
+	Configure.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseL
+RegisterAccount.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseI
+PublishOffer.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseB
+Quote.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseF
+	Subscribe.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseG
+
+ChangePlan.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseC
+Cancel.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseF
+	AddCredit.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseB
+Audit.spitzli.billing.v1.Request.spitzli.billing.v1.Response2T
+MeteringH
+RecordUsage.spitzli.billing.v1.Request.spitzli.billing.v1.Response2X
+EntitlementsH
+Entitlement.spitzli.billing.v1.Request.spitzli.billing.v1.Response2è
+	InvoicingH
+ClosePeriod.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseJ
+SettleInvoice.spitzli.billing.v1.Request.spitzli.billing.v1.ResponseE
+Invoices.spitzli.billing.v1.Request.spitzli.billing.v1.Responsebproto3

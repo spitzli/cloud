@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package spitzli.provider.database.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/plugin/control/v1/control.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Lifecycle of managed database instances with provider-owned credentials.
+service Databases {
+  // Report supported engines, features and regions.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Create a database or reconcile capacity against the requested revision.
+  rpc Ensure(DatabaseSpec) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read the actual engine, storage and endpoint binding.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Database);
+  // Rotate one database role and publish the new secret binding atomically.
+  rpc RotateRole(RoleRotation) returns (spitzli.provider.runtime.v1.Receipt);
+  // Retire a pinned instance subject to its backup and retention requirements.
+  rpc Retire(Retirement) returns (spitzli.provider.runtime.v1.Receipt);
+  // Reconcile an earlier operation, including an unknown provider outcome.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message DatabaseSpec {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string database_id = 2;
+  string engine = 3;
+  string engine_version = 4;
+  string region = 5;
+  uint64 storage_bytes = 6;
+  uint32 replicas = 7;
+  string backup_policy_id = 8;
+}
+message Database {
+  string database_id = 1;
+  uint64 revision = 2;
+  string engine_version = 3;
+  string observed_region = 4;
+  string endpoint_host = 5;
+  uint32 port = 6;
+  repeated spitzli.plugin.control.v1.SecretBinding roles = 7;
+  uint64 allocated_bytes = 8;
+  bool ready = 9;
+}
+message RoleRotation {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string database_id = 2;
+  string role_id = 3;
+  string destination_binding_id = 4;
+}
+message Retirement {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string database_id = 2;
+  string confirmed_backup_id = 3;
+  google.protobuf.Timestamp retain_until = 4;
+}

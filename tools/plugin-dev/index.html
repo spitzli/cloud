@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spitzli · Plugin sandbox</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui;color:light-dark(#142b23,#eff4ef);background:light-dark(#f6f8f6,#101713)}
+body{max-width:65rem;margin:auto;padding:clamp(1rem,5vw,4rem)}header,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.04em;margin:.4rem 0}h2{font-size:1.15rem}
+article{background:light-dark(white,#19241f);padding:1.25rem;border-radius:14px;margin:1.5rem 0;border:1px solid #71847950}
+button,select{max-width:100%;font:inherit;border:1px solid #83958c88;padding:.45rem .8rem;border-radius:8px}button{background:#c9f39d;color:#193e26;cursor:pointer;font-weight:600}button:disabled{opacity:.55}
+small{font-weight:600;letter-spacing:.08em;text-transform:uppercase}ul{padding:0;list-style:none}li{overflow-wrap:anywhere;padding:.6rem 0;border-bottom:1px solid #81958630}#catalog li{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}code{overflow-wrap:anywhere}
+</style>
+<body><header><div><small id="mode"></small><h1 data-tr>Plugin sandbox</h1></div><code id="origin"></code></header>
+<p id="plugins"></p><form><label for="scenario" data-tr>Scenario</label><select id="scenario"></select><button data-tr>Reset with scenario</button></form>
+<p data-tr>Reset clears all unsaved fixture changes.</p>
+<p id="status" role="status"></p>
+<article id="profiles" hidden><header><h2 data-tr>VM profiles</h2><button id="refresh" data-tr>Refresh profiles</button></header><ul id="catalog"></ul></article>
+<article><h2 data-tr>Recent calls</h2><ul id="calls"></ul></article>
+<details><summary data-tr>Implemented RPCs</summary><ul id="methods"></ul></details>
+<script src="/panel.js"></script></body></html>

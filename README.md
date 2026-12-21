@@ -179,3 +179,10 @@ The Core server and consoles are licensed under
 plugin tooling use [Apache-2.0](LICENSES/Apache-2.0.txt), so plugins and
 clients can use any license. The [license map](LICENSING.md) has the
 details.
+
+## Plugin SDKs and local UI development
+
+Start with `bun run plugin:dev --plugins hetzner,cloudflare` after installing the
+workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
+covers the local panel, Connect transport and optional native Rust provider.
+See [plugin clients](sdk/README.md) for Node, Rust, code generation and releases.

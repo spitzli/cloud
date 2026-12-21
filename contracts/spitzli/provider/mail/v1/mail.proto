@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package spitzli.provider.mail.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Transactional delivery through a configured sender profile.
+service MailDelivery {
+  // Discover allowed formats, size limits and available regions.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Submit one transactional message after sender and recipient approval.
+  rpc Send(Envelope) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read delivery evidence independently of provider submission.
+  rpc GetDelivery(spitzli.provider.runtime.v1.Lookup) returns (Delivery);
+  // Resolve a previous submission before permitting another send.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message Envelope {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string sender_profile_id = 2;
+  string recipient_binding_id = 3;
+  string subject = 4;
+  string text = 5;
+  optional string html = 6;
+  repeated spitzli.provider.runtime.v1.Artifact attachments = 7;
+}
+enum DeliveryState {
+  DELIVERY_STATE_UNSPECIFIED = 0;
+  DELIVERY_STATE_ACCEPTED = 1;
+  DELIVERY_STATE_DELIVERED = 2;
+  DELIVERY_STATE_DEFERRED = 3;
+  DELIVERY_STATE_BOUNCED = 4;
+  DELIVERY_STATE_SUPPRESSED = 5;
+}
+message Delivery {
+  string message_id = 1;
+  DeliveryState state = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  string reason_code = 4;
+}
