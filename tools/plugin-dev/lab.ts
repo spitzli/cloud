@@ -1,30 +1,22 @@
 import {spawn} from "node:child_process";
-import {createServer} from "node:net";
 import {existsSync} from "node:fs";
 import {once} from "node:events";
 import {resolve} from "node:path";
-import {setTimeout as delay} from "node:timers/promises";
 import {root} from "./watch.js";
 
 // Keep the frontend in its own process. Forward only variables needed to run local tooling.
-export async function startLab(origin:string,port:number,example:string|undefined,onExit:()=>void,project?:string){
+export async function startLab(origin:string,port:number|undefined,example:string|undefined,onExit:()=>void,project?:string){
   const cwd=project??resolve(root,"apps/console/ui");
-  const config=project?[]:["--config","vite.lab.ts"];
   if(!existsSync(resolve(cwd,"package.json"))) throw Error("The lab requires a SvelteKit project with a package.json.");
-  // External projects have no /__lab-ready marker, so check the port before
-  // spawning the CLI as well as asking Vite to enforce its own strict port.
-  if(project){
-    const reservation=createServer();
-    reservation.listen(port,"127.0.0.1");
-    await once(reservation,"listening");
-    await new Promise<void>(done=>reservation.close(()=>done()));
-  }
-  const child=spawn("bun",["--no-env-file","x","--bun","--no-install","vite","dev",...config,"--host","127.0.0.1","--port",String(port),"--strictPort"],{
+  // Let Vite choose and bind its own port. Only the child that owns the
+  // listener can report its address on this private channel.
+  const child=spawn("bun",["--no-env-file",resolve(import.meta.dirname,"lab-server.ts"),
+    project?"project":"lab",...(port===undefined?[]:[String(port)])],{
     cwd,env:{PATH:process.env.PATH,HOME:process.env.HOME,VITE_PLUGIN_EXAMPLE:example,VITE_PLUGIN_WATCH:"1",VITE_PLUGIN_ORIGIN:origin},
-    stdio:["ignore","inherit","inherit"],detached:process.platform!=="win32",
+    stdio:["ignore","inherit","inherit","ipc"],detached:process.platform!=="win32",
   });
   let closing=false;
-  // Bun x and Vite may be separate processes. Stop only our own process group.
+  // Stop only our own process group, including any tool subprocesses.
   const stop=()=>{
     if(closing)return;
     closing=true;
@@ -33,30 +25,22 @@ export async function startLab(origin:string,port:number,example:string|undefine
       catch(error){if((error as NodeJS.ErrnoException).code!=="ESRCH")throw error}
     }else child.kill("SIGTERM");
   };
+  let started=false;
   const exit=once(child,"exit").then(()=>{
     process.off("exit",stop);
-    if(!closing){stop();onExit()}
-    return false;
+    if(!closing && started)onExit();
+    return undefined;
   });
   process.once("exit",stop);
-  const url="http://127.0.0.1:"+port+(project?"/":"/__lab-ready");
   try{
-    // Do not mistake an unrelated server on an occupied port for our preview.
-    const ready=async()=>{
-      const end=Date.now()+30000;
-      while(!closing&&Date.now()<end){
-        try {
-          const res=await fetch(url,{signal:AbortSignal.timeout(6000),redirect:"error"});
-          if(res.ok){
-            const marker=await res.text();
-            if(project ? marker.length>0 : marker===origin)return true;
-          }
-        }catch{ /* Vite is starting. */ }
-        await delay(150);
-      }
-      return false;
-    };
-    if(!await Promise.race([exit,ready()]))throw Error("Could not start the UI lab. Check the Vite log or select --ui-port.");
-    return stop;
+    const ready=once(child,"message",{signal:AbortSignal.timeout(30000)});
+    const message=await Promise.race([exit,ready]);
+    const actual:unknown=message?.[0];
+    if(typeof actual!=="number"||!Number.isInteger(actual)||actual<1||actual>65535||
+       (port!==undefined&&actual!==port)||child.exitCode!==null||child.signalCode){
+      throw Error("Could not start the UI lab. Check the Vite log or select --ui-port.");
+    }
+    started=true;
+    return {origin:"http://127.0.0.1:"+actual,stop};
   }catch(error){stop();throw error}
 }

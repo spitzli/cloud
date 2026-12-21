@@ -111,6 +111,13 @@ try{
     await stop();
   }
   const ui=await start("ui","dev");
+  const bound=new URL(ui.ui);
+  assert.notEqual(bound.origin,ui.origin);
+  assert.equal(await (await fetch(bound.origin+"/__lab-ready")).text(),ui.origin);
+  // A second lab must never accept another session's listener as its own.
+  assert.throws(()=>execFileSync(cli,["ui","lab","stripe","--ui-port",bound.port],
+    {cwd,env,stdio:"pipe",timeout:60000}),error=>
+    error.status!==null && String(error.stderr).includes("Port "+bound.port+" is already in use"));
   await tab.goto(ui.ui);
   await tab.locator("[data-profile=arm]").waitFor();
   await stop();

@@ -75,7 +75,7 @@ const plugins=values.all?["hetzner",...[...catalog.keys()].filter(k=>k!=="hetzne
 if(new Set(plugins).size!==plugins.length||plugins.some(k=>!catalog.has(k)))throw Error("Unknown or duplicate plugin. Use --list.");
 const entries=plugins.map(k=>catalog.get(k)!);
 const port=Number(values.port);
-async function freePort(){
+async function extensionPort(){
   const socket=reserve();
   socket.listen(0,"127.0.0.1");
   await once(socket,"listening");
@@ -86,19 +86,17 @@ async function freePort(){
 }
 if(values.ui&&values.origin)throw Error("--ui selects its own origin. Use --watch --origin for an external UI.");
 if(values["ui-port"]&&!values.ui)throw Error("--ui-port requires --ui");
-const uiPort=values.ui?Number(values["ui-port"]??await freePort()):0;
-if(values.ui&&(!Number.isInteger(uiPort)||uiPort<1||uiPort>65535||uiPort===port))
+const uiPort=values["ui-port"]===undefined?undefined:Number(values["ui-port"]);
+if(uiPort!==undefined&&(!Number.isInteger(uiPort)||uiPort<1||uiPort>65535||uiPort===port))
   throw Error("Select a different UI port between 1 and 65535");
-const labOrigin=values.ui?"http://127.0.0.1:"+uiPort:undefined;
-const allowed=labOrigin??values.origin;
+let allowed=values.origin;
 if(!Number.isInteger(port)||port<0||port>65535)throw Error("Invalid port");
 if(allowed && (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(allowed)||new URL(allowed).origin!==allowed))
   throw Error("Use one explicit local development origin");
 if(values.native&&!extension && plugins.join()!=="hetzner")throw Error("Native mode supports only Hetzner");
 if(fixture&&(plugins.length!==1||values.native))throw Error("--fixture requires one mock plugin");
-const ui=labOrigin&&(project||values.lab||plugins.includes("hetzner"))
-  ?labOrigin+(project?"/":values.lab?"/lab/preview":"/lab"):undefined;
-if(values.ui&&!ui)throw Error("The included UI uses Hetzner. Include hetzner in --plugins or use plugin:watch with your own frontend.");
+let ui:string|undefined;
+if(values.ui&&!project&&!values.lab&&!plugins.includes("hetzner"))throw Error("The included UI uses Hetzner. Include hetzner in --plugins or use plugin:watch with your own frontend.");
 let graph:Graph=initialGraph;
 let definitions:Fixture;
 let files:Awaited<ReturnType<typeof assets>>;
@@ -122,7 +120,7 @@ async function make(ids:string[],scenario:string,candidate=graph,custom=definiti
   const sdk=ids.filter(isSDK);
   const pages=new Map(ids.map(key=>[key,actionPage(catalog.get(key)!,scenario,scope.id??"42")]));
   if(extension){
-    const instance=await nativeExtension(extension,await freePort());
+    const instance=await nativeExtension(extension,await extensionPort());
     if(instance.entry.id!==initial||!actionScenarios.includes(scenario)){
       instance.close();
       throw Error("Restart after changing the local extension identity or scenario.");
@@ -300,6 +298,7 @@ async function handleWeb(req:IncomingMessage,res:ServerResponse){
   current.handle(req,res);
 }
 const web=createServer((req,res)=>{
+  if(!files){res.writeHead(503).end();return}
   void handleWeb(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()});
 });
 function close(){
@@ -333,7 +332,13 @@ try{
     watcher=await watchDevelopment({source,fixture,extension,native:!!values.native,update});
     ({graph,definitions}=await watcher.load());
   }
-  files=await assets(watching,ui);
+  const origin=await listen(web,port);
+  if(values.ui){
+    const lab=await startLab(origin,uiPort,values.lab,()=>{process.exitCode=1;close()},project);
+    stopLab=lab.stop;
+    allowed=lab.origin;
+    ui=lab.origin+(project?"/":values.lab?"/lab/preview":"/lab");
+  }
   for(const ids of values.all?plugins.map(k=>[k]):[plugins]){
     const group:Group={ids,updates:new Updates(),current:await make(ids,values.scenario),resetting:false};
     if(stale)group.updates.send("sdk","error","Using existing SDKs. Check the terminal.");
@@ -346,9 +351,8 @@ try{
       group.address=await listen(group.grpc,0);
     }
   }
-  const origin=await listen(web,port);
+  files=await assets(watching,ui);
   if(fixture)console.log("  Fixture     "+fixture);
-  if(ui)stopLab=await startLab(origin,uiPort,values.lab,()=>{process.exitCode=1;close()},project);
   if(process.env.SPITZLI_DEV_SOCKET){
     stopControl=await controlSocket(process.env.SPITZLI_DEV_SOCKET,async command=>{
       const plugin=command.plugin??initial;

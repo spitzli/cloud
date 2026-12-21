@@ -144,7 +144,20 @@ try{
   await stop();
   const parallel=await start("--ui");
   const starter=await start("--lab","stripe");
-  assert.notEqual(starter.ui,parallel.ui);
+  // Both Vite processes start with the same preferred port. Validate the
+  // actual origins (the two preview paths are different even on one port).
+  const previewOrigin=new URL(starter.ui).origin;
+  const demoOrigin=new URL(parallel.ui).origin;
+  assert.notEqual(previewOrigin,demoOrigin);
+  for(const session of [starter,parallel]){
+    const actual=new URL(session.ui).origin;
+    assert.equal(await (await fetch(actual+"/__lab-ready")).text(),session.origin);
+    const preflight=await fetch(session.origin,{method:"OPTIONS",headers:{origin:actual}});
+    assert.equal(preflight.headers.get("access-control-allow-origin"),actual);
+    const other=actual===demoOrigin?previewOrigin:demoOrigin;
+    assert.equal((await fetch(session.origin,{method:"OPTIONS",headers:{origin:other}})).status,403);
+    assert.ok((await (await fetch(session.origin)).text()).includes('data-ui="'+session.ui+'"'));
+  }
   assert.equal((await fetch(parallel.ui)).status,200);
   browser=await chromium.launch();
   const preview=await browser.newPage();
