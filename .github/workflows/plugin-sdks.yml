@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'contracts/spitzli/**'
+      - 'contracts/example/**'
+      - 'tools/plugin-org*.py'
+      - 'sdk/organization.json'
       - 'packages/providers/**'
       - 'packages/plugin/**'
       - 'packages/sandbox/**'

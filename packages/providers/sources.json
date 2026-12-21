@@ -1,4 +1,5 @@
 {
+  "project-status": "example/projectstatus/v1/project_status.proto",
   "billing": "spitzli/billing/v1/billing.proto",
   "stripe": [
     "spitzli/billing/v1/billing.proto",
@@ -23,6 +24,8 @@
   "hetzner-dns": "spitzli/provider/dns/v1/dns.proto",
   "github-repository": "spitzli/provider/git/v1/git.proto",
   "hosting": "spitzli/provider/hosting/v1/hosting.proto",
+  "docker": "spitzli/provider/hosting/v1/hosting.proto",
+  "kubernetes": "spitzli/provider/hosting/v1/hosting.proto",
   "zitadel": "spitzli/provider/identity/v1/identity.proto",
   "mail": "spitzli/provider/mail/v1/mail.proto",
   "mail-relay": "spitzli/provider/mail/v1/mail.proto",

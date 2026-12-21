@@ -92,3 +92,39 @@ directory and plugin-control operations and checks explicit project bindings.
 Unscoped resources are isolated by sandbox instance. Open `/?lang=de` for
 German panel labels. Run `python3 tools/plugin-dev/compile-locale.py` after
 editing its gettext source. The default language is English.
+
+
+## Test the organization
+
+```sh
+bun run plugin:all --port 4400
+```
+
+Open [the workbench](http://127.0.0.1:4400/) or a direct link such as
+[Stripe products](http://127.0.0.1:4400/?plugin=stripe&method=Billing.ListProducts).
+Search by repository or plugin ID, pick an operation, edit its example JSON
+and run the request. The **Client example** section provides Connect-Web and
+Node snippets for RPCs. The **Release plan** section reports local preparation
+for the matching repository revision. It has no publication controls.
+
+Each entry in `--all` gets its own state, history, reset and Connect prefix
+`/p/<id>`. Each SDK has its own gRPC listener. This allows different providers
+of the same Protobuf service to run simultaneously. For one linked scenario
+use `--plugins billing,stripe`. All plugins in a named group share the reset,
+event log, unprefixed RPC endpoint and gRPC port. Tabs connected to the same
+sandbox share its state. Keep the workstation trusted. The dev-origin option
+exposes RPCs only. Run legacy JSON actions from the local panel's own origin.
+
+The main group lists implementation repositories. Secondary providers include
+R2 and Hetzner DNS. The last group lists additional contract families. A local
+action or fixture exercises synthetic behavior. It does not execute an untrusted
+repository's own UI or contact an external service. Some mutations require
+preconditions. Stop the VM before resizing, create a snapshot before restoring,
+and check out a Stripe session before reconciling it.
+
+The tracked catalog contains public repositories only. Authorized developers
+can use `bun run plugins:audit` to refresh private metadata locally, and
+`bun run plugins:release-plans` to check local release files. Review any public
+inventory drift before using `bun run plugins:audit --update-public`. Restart
+the process after a refresh. The CLI never loads executable code from that cache.
+See sdk/ORG-RELEASE.md for private data boundaries and opt-in release setup.

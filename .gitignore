@@ -13,3 +13,5 @@ node_modules/
 
 # Core dumps from crashed local processes.
 /core.[0-9]*
+
+/tools/plugin-dev/rust-smoke/target/

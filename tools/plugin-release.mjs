@@ -13,7 +13,7 @@ const catalog=Object.keys(read("packages/providers/catalog.json"));
 const repository="spitzli/cloud";
 const run=(cmd,...args)=>execFileSync(cmd,args,{stdio:"inherit"});
 const git=(...args)=>execFileSync("git",args,{encoding:"utf8"}).trim();
-const paths=["contracts/spitzli/provider","contracts/spitzli/plugin","contracts/spitzli/billing","contracts/spitzli/stripe",
+const paths=["contracts/example","contracts/spitzli/provider","contracts/spitzli/plugin","contracts/spitzli/billing","contracts/spitzli/stripe",
   "packages/plugin","packages/sandbox","packages/providers","tools/plugin-sdks.mjs","tools/plugin-validators.mjs","tools/plugin-rust-sdks.mjs","tools/pack-plugin-sdks.mjs"];
 
 export async function nextVersion(version,messages){

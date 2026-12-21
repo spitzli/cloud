@@ -75,4 +75,4 @@ descriptors and compile tonic clients without an installed protoc. The
 archives go to sdk/rust/target/package/. Use --allow-dirty only for local
 pre-commit testing. Release CI requires a clean checkout.
 
-See [release instructions](RELEASE.md) for registry setup and retries.
+See [plugin repository automation](ORG-RELEASE.md) for individual plugins and [SDK release instructions](RELEASE.md) for registry setup and retries.

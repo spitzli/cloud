@@ -924,6 +924,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "spitzli-docker"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
 name = "spitzli-github-repository"
 version = "0.1.0"
 dependencies = [
@@ -956,6 +966,16 @@ dependencies = [
 
 [[package]]
 name = "spitzli-hosting"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
+name = "spitzli-kubernetes"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -1078,6 +1098,16 @@ version = "0.1.0"
 dependencies = [
  "prost",
  "prost-types",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
+name = "spitzli-project-status"
+version = "0.1.0"
+dependencies = [
+ "prost",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",

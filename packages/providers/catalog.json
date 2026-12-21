@@ -1,4 +1,7 @@
 {
+  "project-status": [
+    "ProjectStatus"
+  ],
   "billing": [
     "Billing",
     "Metering",
@@ -65,6 +68,15 @@
     "SourceControl"
   ],
   "hosting": [
+    "Container",
+    "WorkloadLogs",
+    "DomainRoutes"
+  ],
+  "docker": [
+    "Container",
+    "WorkloadLogs"
+  ],
+  "kubernetes": [
     "Container",
     "WorkloadLogs",
     "DomainRoutes"

@@ -133,6 +133,10 @@ modules:
     name: buf.build/spitzli/stripe
     includes:
       - contracts/spitzli/stripe/v1
+  - path: contracts
+    name: buf.build/spitzli/project-status
+    includes:
+      - contracts/example/projectstatus/v1
 lint:
   use: [STANDARD, COMMENT_SERVICE, COMMENT_RPC]
   except:

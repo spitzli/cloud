@@ -1,6 +1,7 @@
 import { type DescService, type Message } from "@bufbuild/protobuf";
 import { Code, ConnectError, createRouterTransport, type ConnectRouter, type Interceptor } from "@connectrpc/connect";
 import { createPluginContext, defineSandbox, type PluginContextOptions, type SandboxDefinition } from "@spitzli/plugin";
+import { projectStatus } from "./project-status.js";
 import { stripe } from "./stripe.js";
 import { business } from "./business.js";
 import { resources } from "./resources.js";
@@ -38,12 +39,12 @@ const reads = new Set(["getStatus","listProducts","getConfiguration","inspect","
   "listGroupMembers","getAccount","readSetting","readConfiguration","readInstallation","entitlement","quote"]);
 
 function checkScope(input: Message, scope: PluginContextOptions["scope"]) {
-  const request = input as Message & Call & {installationId?:string;call?:Call;change?:{call?:Call};project?:string};
+  const request = input as Message & Call & {installationId?:string;call?:Call;change?:{call?:Call};project?:string|{value:string}};
   type Call = {installationId?:string;scope?:{target?:{case:string;value:unknown}}};
   const call = request.call ?? request.change?.call ?? request;
   const id = request.installationId || call?.installationId;
   const target=call?.scope?.target;
-  const project = request.project ?? (target?.case==="projectId" ? target.value : undefined);
+  const project = (typeof request.project==="object" ? request.project.value : request.project) ?? (target?.case==="projectId" ? target.value : undefined);
   if(scope.kind==="account" && (!scope.id || !("subject" in input) || input.subject!==scope.id))
     throw new ConnectError("Outside this account",Code.PermissionDenied);
   if ((id && id !== installationId) || (scope.kind==="project" &&
@@ -124,7 +125,7 @@ export function createSandbox(options:SandboxOptions={}) {
   for(const {id,list} of selected){
     const state=list.includes(scenario)?scenario:"populated";
     const implementations:Record<string,Implementation>={
-      ...fixtures(state),...infrastructure(state),...billing,
+      ProjectStatus:projectStatus(state),...fixtures(state),...infrastructure(state),...billing,
       ...(["cloudflare","hetzner-dns","r2","object-storage","zitadel"].includes(id)?resources(id,state):{}),
       ...(id==="hetzner"?{VirtualMachines:hetzner(state)}:{}),
     };

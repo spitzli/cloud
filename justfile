@@ -39,6 +39,7 @@ check: plugin-sources contracts-check docs-check layout-check deny-check
     bun run plugins:check
     node --experimental-strip-types tests/plugin-sdk-node.ts
     node tools/plugin-dev/check.mjs
+    node tools/plugin-dev/check-all.mjs
     bun test
 
 test-api: plugin-sources
@@ -137,7 +138,7 @@ bench-sustained lanes="1": plugin-sources
 
 extension-descriptor:
     mkdir -p target
-    node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts"},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
+    node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts","excludes":["contracts/example"]},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
 
 bundle-extension: plugin-sources bundle extension-descriptor
     cargo build --locked -p server

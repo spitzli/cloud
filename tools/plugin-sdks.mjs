@@ -12,8 +12,12 @@ const plugins = {
   vm: ['hetzner', 'lumaserv-compute'], dns: ['cloudflare', 'hetzner-dns'],
   bucket: ['r2', 'object-storage'], cluster: ['rancher'], identity: ['zitadel'],
   database: ['database','neon','postgres'], git: ['github-repository'],
-  queue: ['rabbitmq'], hosting: ['hosting'], mail: ['mail','mail-relay'],
+  queue: ['rabbitmq'], hosting: ['hosting','docker','kubernetes'], mail: ['mail','mail-relay'],
 };
+// Verified registrations in cloud-plugin/docker@01e2a89df56bbcd12b9bebae5f219bd47ceb392a
+// and cloud-plugin/kubernetes@dae47e4f4d81577dae4cef1bb0910a12e505635f, provider/src/main.rs.
+const hosting = { docker: ['Container', 'WorkloadLogs'], kubernetes: ['Container', 'WorkloadLogs', 'DomainRoutes'] };
+const statusPath = 'example/projectstatus/v1/project_status.proto';
 const root = 'packages/providers';
 const tmp = mkdtempSync(join(tmpdir(), 'plugin-sdk-'));
 const check = process.argv.includes('--check');
@@ -68,10 +72,20 @@ try {
     if(createHash('sha256').update(readFileSync('contracts/spitzli/billing/v1/'+file)).digest('hex')!==hash)
       throw Error('Review the upstream Billing schemas and update the pin for '+file);
   }
+  // cloud-plugin/project-status@cc00c11e14e98ed26f734b8b903de29fcd4a8a9e, plus Buf service/RPC comments.
+  const statusSource = readFileSync('contracts/'+statusPath, 'utf8').replace(/^ *\/\/ [^\n]*\n/gm,'');
+  if (createHash('sha256').update(statusSource).digest('hex') !== '191340058d9aefc6017965216e919b683f7d89506cb38eb94b4ef8d26d58b613')
+    throw Error('Review the upstream Project Status descriptor and update the pin.');
   validators(put);
   const template = {version:'v2', plugins:[{local:'node_modules/.bin/protoc-gen-es',out:tmp,opt:['target=js+dts','import_extension=js']}]};
   execFileSync('node_modules/.bin/buf',['generate','--template',JSON.stringify(template),'--include-imports',
     '--path','contracts/spitzli/provider','--path','contracts/spitzli/billing','--path','contracts/spitzli/stripe','--path','contracts/spitzli/plugin'],{stdio:'inherit'});
+  // Slice these SDKs by type so Docker never exports DomainRoutes and the
+  // project extension imports only ProjectId, not the entire Core client.
+  const sliced = join(tmp, 'sliced');
+  const narrow = {...template, plugins: [{...template.plugins[0],out:sliced}]};
+  execFileSync('node_modules/.bin/buf',['generate','--template',JSON.stringify(narrow),'--include-imports',
+    '--type','example.projectstatus.v1',...hosting.docker.flatMap(s=>['--type','spitzli.provider.hosting.v1.'+s])],{stdio:'inherit'});
   const catalog = {};
   const sources = {};
   const set = fromBinary(FileDescriptorSetSchema, execFileSync('node_modules/.bin/buf',['build','--as-file-descriptor-set','-o','-'],{maxBuffer:16777216}));
@@ -80,15 +94,17 @@ try {
   for (const descriptor of set.file.sort((a,b)=>a.name < b.name ? -1 : 1)) {
     if (descriptor===stripe) continue; // Stripe and Payment share the same SDK.
     const file = descriptor.name.replace(/\.proto$/,'_pb.js');
-    if (!existsSync(join(tmp,file))) continue;
+    const projectStatus = descriptor.name===statusPath;
+    if (!projectStatus && !existsSync(join(tmp,file))) continue;
     const services = descriptor.service.map(s=>s.name);
     if (!services.length) continue;
     const [,area,kind] = file.split('/');
-    const ids = area === 'billing' ? ['billing','stripe'] : area === 'plugin' ? ['plugin-'+kind] : plugins[kind] ?? [kind.replaceAll('_','-')];
+    const ids = projectStatus ? ['project-status'] : area === 'billing' ? ['billing','stripe'] : area === 'plugin' ? ['plugin-'+kind] : plugins[kind] ?? [kind.replaceAll('_','-')];
     for (const id of ids) {
       if (catalog[id]) throw Error('duplicate package '+id);
       const dir = join(root,id);
-      const names = services.filter(name => id === 'stripe' ? name === 'Payment' : id !== 'billing' || name !== 'Payment');
+      const source = projectStatus || id==='docker' ? sliced : tmp;
+      const names = hosting[id] ?? services.filter(name => id === 'stripe' ? name === 'Payment' : id !== 'billing' || name !== 'Payment');
       catalog[id] = names;
       const combined = id === 'stripe';
       sources[id] = combined ? [descriptor.name, stripePath] : descriptor.name;
@@ -96,13 +112,13 @@ try {
       if (combined) names.push(stripe.service[0].name);
       nodeClients(dir, entry, names);
       const copy = path => {
-        if (!path.startsWith('spitzli/')) throw Error(path);
+        if (!path.startsWith('spitzli/') && !path.startsWith('example/projectstatus/')) throw Error(path);
         if (files.has(join(dir,path))) return;
         for (const ext of ['.js','.d.ts']) {
           const key = path.slice(0,-3)+ext;
-          const body = readFileSync(join(tmp,key),'utf8');
+          const body = readFileSync(join(source,key),'utf8');
           put(join(dir,key),body.trimEnd()+'\n');
-          for (const [,dep] of body.matchAll(/from "(\.[^"]+\.js)"/g)) copy(relative(tmp,resolve(tmp,dirname(path),dep)));
+          for (const [,dep] of body.matchAll(/from "(\.[^"]+\.js)"/g)) copy(relative(source,resolve(source,dirname(path),dep)));
         }
       };
       copy(file);
@@ -126,7 +142,7 @@ try {
           './node': {types:'./node.d.ts',default:'./node.js'},
           ...(id==='billing'?{'./requests.json':'./requests.json'}:{})
         },
-        files: ['spitzli','node.js','node.d.ts',...(combined?['index.js','index.d.ts']:[]),...(id==='billing'?['requests.json']:[])],
+        files: ['spitzli',...(projectStatus?['example']:[]),'node.js','node.d.ts',...(combined?['index.js','index.d.ts']:[]),...(id==='billing'?['requests.json']:[])],
         sideEffects: false, dependencies: sdkDependencies,
       }));
     }

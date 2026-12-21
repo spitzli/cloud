@@ -15,7 +15,7 @@
     "contracts:generate": "bun tools/contracts.mjs",
     "contracts:check": "bun tools/contracts.mjs --check",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint --max-warnings 0 packages/plugin packages/sandbox/*.ts packages/sandbox/src/*.ts tools/plugin-dev.ts tools/plugin-dev/panel.ts tools/hetzner-sandbox/bridge.ts packages/client packages/ui examples/ui-only-plugin apps/console/plugin-*.ts tests apps/operator/server.ts tools/sandbox.ts tools/distribution.ts tools/rabbitmq-evidence.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/instances-evidence.ts tools/instances-browser.ts apps/console/instances.ts apps/console/instances.test.ts apps/operator/offerings.ts apps/operator/editor*.ts apps/operator/spec-syntax*.ts apps/operator/customers.ts tools/customer-onboarding-evidence.ts tools/instance-worker-evidence.ts tools/identity-organization-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
+    "lint": "eslint --max-warnings 0 packages/plugin packages/sandbox/*.ts packages/sandbox/src/*.ts tools/plugin-dev.ts tools/plugin-dev/*.ts tools/hetzner-sandbox/bridge.ts packages/client packages/ui examples/ui-only-plugin apps/console/plugin-*.ts tests apps/operator/server.ts tools/sandbox.ts tools/distribution.ts tools/rabbitmq-evidence.ts tools/console-demo.ts tools/postgres-bench.ts tools/zitadel-pkce.ts tools/zitadel-consent.ts tools/mcp-login-evidence.ts tools/workspace-invitations-evidence.ts tools/workload-identity-evidence.ts tools/demo-ui.ts tools/demo-ui-evidence.ts tools/domain-routing-evidence.ts tools/installation-config-evidence.ts tools/instances-evidence.ts tools/instances-browser.ts apps/console/instances.ts apps/console/instances.test.ts apps/operator/offerings.ts apps/operator/editor*.ts apps/operator/spec-syntax*.ts apps/operator/customers.ts tools/customer-onboarding-evidence.ts tools/instance-worker-evidence.ts tools/identity-organization-evidence.ts tools/onboarding-evidence.ts tools/extension-evidence.ts tools/extension-lifecycle.ts tools/extension-sdk-evidence.ts tools/extension-wire.ts tools/extension-private.ts tools/plugin-ui-browser.ts tools/plugin-evidence.ts",
     "test": "bun test",
     "ui:dev": "bun run --cwd apps/ui dev",
     "ui:check": "bun run --cwd apps/ui check",
@@ -30,8 +30,11 @@
     "plugins:generate": "node tools/plugin-sdks.mjs && node tools/plugin-rust-sdks.mjs && cargo update --workspace --manifest-path sdk/rust/Cargo.toml && cargo update --workspace --manifest-path tools/plugin-dev/rust-smoke/Cargo.toml",
     "plugins:check": "node tools/plugin-sdks.mjs --check && node tools/plugin-rust-sdks.mjs --check && bash tools/buf-public-modules.sh",
     "plugin:dev": "node --import tsx tools/plugin-dev.ts",
+    "plugin:all": "node --import tsx tools/plugin-dev.ts --all",
+    "plugins:audit": "python3 tools/plugin-org.py",
+    "plugins:release-plans": "python3 tools/plugin-org-release.py --cache .sandbox/org-cache --out .sandbox/releases",
     "plugins:pack": "node tools/pack-plugin-sdks.mjs --check",
-    "plugins:test": "bun test packages/plugin packages/sandbox tools/plugin-rust-sdks.test.mjs tools/plugin-release.test.mjs && node tests/plugin-sdk-node.ts && node tools/plugin-dev/check.mjs",
+    "plugins:test": "bun test packages/plugin packages/sandbox tools/plugin-dev/*.test.ts tools/plugin-rust-sdks.test.mjs tools/plugin-release.test.mjs && node tests/plugin-sdk-node.ts && node tools/plugin-dev/check.mjs && node tools/plugin-dev/check-all.mjs",
     "plugins:release": "node tools/plugin-release.mjs"
   },
   "devDependencies": {

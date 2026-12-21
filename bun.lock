@@ -242,6 +242,15 @@
         "@connectrpc/connect-node": "2.3.2",
       },
     },
+    "packages/providers/docker": {
+      "name": "@spitzli/docker",
+      "version": "0.1.0",
+      "dependencies": {
+        "@bufbuild/protobuf": "2.17.0",
+        "@connectrpc/connect": "2.3.2",
+        "@connectrpc/connect-node": "2.3.2",
+      },
+    },
     "packages/providers/github-repository": {
       "name": "@spitzli/github-repository",
       "version": "0.1.0",
@@ -271,6 +280,15 @@
     },
     "packages/providers/hosting": {
       "name": "@spitzli/hosting",
+      "version": "0.1.0",
+      "dependencies": {
+        "@bufbuild/protobuf": "2.17.0",
+        "@connectrpc/connect": "2.3.2",
+        "@connectrpc/connect-node": "2.3.2",
+      },
+    },
+    "packages/providers/kubernetes": {
+      "name": "@spitzli/kubernetes",
       "version": "0.1.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
@@ -370,6 +388,15 @@
     },
     "packages/providers/postgres": {
       "name": "@spitzli/postgres",
+      "version": "0.1.0",
+      "dependencies": {
+        "@bufbuild/protobuf": "2.17.0",
+        "@connectrpc/connect": "2.3.2",
+        "@connectrpc/connect-node": "2.3.2",
+      },
+    },
+    "packages/providers/project-status": {
+      "name": "@spitzli/project-status",
       "version": "0.1.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
@@ -492,10 +519,12 @@
         "@spitzli/cloudflare": "workspace:*",
         "@spitzli/container-registry": "workspace:*",
         "@spitzli/database": "workspace:*",
+        "@spitzli/docker": "workspace:*",
         "@spitzli/github-repository": "workspace:*",
         "@spitzli/hetzner": "workspace:*",
         "@spitzli/hetzner-dns": "workspace:*",
         "@spitzli/hosting": "workspace:*",
+        "@spitzli/kubernetes": "workspace:*",
         "@spitzli/lumaserv-compute": "workspace:*",
         "@spitzli/mail": "workspace:*",
         "@spitzli/mail-relay": "workspace:*",
@@ -508,6 +537,7 @@
         "@spitzli/plugin-control": "workspace:*",
         "@spitzli/plugin-events": "workspace:*",
         "@spitzli/postgres": "workspace:*",
+        "@spitzli/project-status": "workspace:*",
         "@spitzli/pubsub": "workspace:*",
         "@spitzli/r2": "workspace:*",
         "@spitzli/rabbitmq": "workspace:*",
@@ -1142,6 +1172,8 @@
 
     "@spitzli/database": ["@spitzli/database@workspace:packages/providers/database"],
 
+    "@spitzli/docker": ["@spitzli/docker@workspace:packages/providers/docker"],
+
     "@spitzli/example-release-checklist": ["@spitzli/example-release-checklist@workspace:examples/ui-only-plugin"],
 
     "@spitzli/github-repository": ["@spitzli/github-repository@workspace:packages/providers/github-repository"],
@@ -1151,6 +1183,8 @@
     "@spitzli/hetzner-dns": ["@spitzli/hetzner-dns@workspace:packages/providers/hetzner-dns"],
 
     "@spitzli/hosting": ["@spitzli/hosting@workspace:packages/providers/hosting"],
+
+    "@spitzli/kubernetes": ["@spitzli/kubernetes@workspace:packages/providers/kubernetes"],
 
     "@spitzli/lumaserv-compute": ["@spitzli/lumaserv-compute@workspace:packages/providers/lumaserv-compute"],
 
@@ -1175,6 +1209,8 @@
     "@spitzli/plugin-events": ["@spitzli/plugin-events@workspace:packages/providers/plugin-events"],
 
     "@spitzli/postgres": ["@spitzli/postgres@workspace:packages/providers/postgres"],
+
+    "@spitzli/project-status": ["@spitzli/project-status@workspace:packages/providers/project-status"],
 
     "@spitzli/pubsub": ["@spitzli/pubsub@workspace:packages/providers/pubsub"],
 

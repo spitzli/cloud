@@ -22,11 +22,17 @@ const byFile = new Map(descriptor.file.map(file => [file.name, file]));
 const outputs = new Map();
 const put = (path, data) => outputs.set(join(root, path), Buffer.from(data));
 
-function bindings(entries) {
+function bindings(entries, id) {
+  // Use the same Buf type slices as the browser generator for shared contracts.
+  const types = id === 'project-status' ? ['example.projectstatus.v1']
+    : id === 'docker' ? catalog[id].map(name=>'spitzli.provider.hosting.v1.'+name) : [];
+  const files = types.length ? new Map(fromBinary(FileDescriptorSetSchema, execFileSync('node_modules/.bin/buf',
+    ['build','--as-file-descriptor-set','--exclude-source-info','-o','-',...types.flatMap(t=>['--type',t])]))
+    .file.map(file=>[file.name,file])) : byFile;
   const closure = new Map();
   function include(path) {
     if (closure.has(path)) return;
-    const file = byFile.get(path);
+    const file = files.get(path);
     if (!file) throw Error('Unknown import ' + path);
     // Keep imported messages but never expose another plugin's RPCs.
     const service = file.service.filter(s => entries.get(path)?.includes(s.name));
@@ -79,10 +85,10 @@ for (const id of ids) {
   const entries = new Map(paths.map((path, i) => [path, paths.length === 1 ? services : [services[i]]]));
   const packages = paths.map(path => {
     const source = byFile.get(path);
-    if (!source || !/^spitzli(\.[a-z][a-z0-9_]*)+$/.test(source.package)) throw Error('Invalid source ' + path);
+    if (!source || (id==='project-status' ? source.package!=='example.projectstatus.v1' : !/^spitzli(\.[a-z][a-z0-9_]*)+$/.test(source.package))) throw Error('Invalid source ' + path);
     return source.package;
   });
-  const {bytes, wellKnown} = bindings(entries);
+  const {bytes, wellKnown} = bindings(entries, id);
   const crate = 'spitzli-' + id;
   const modules = packages.map(name => 'pub use ' + name.replaceAll('.', '::') + '::*;');
   const clients = services.map(name => {

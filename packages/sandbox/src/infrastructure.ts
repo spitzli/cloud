@@ -1,7 +1,7 @@
 import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
 import type { Cache } from "@spitzli/cache";
 import type { Databases, DatabaseSpec } from "@spitzli/database";
-import type { Container, WorkloadLogs } from "@spitzli/hosting";
+import type { Container, WorkloadLogs, DomainRoutes } from "@spitzli/hosting";
 import type { Publisher } from "@spitzli/rabbitmq";
 import type { Clusters } from "@spitzli/rancher";
 import type { EventConsumer } from "@spitzli/plugin-events";
@@ -44,6 +44,14 @@ export function infrastructure(scenario: string): Record<string,object> {
     delete({resource,project}) {
       deployments.delete(JSON.stringify([project,requireKey(resource)]));
       return {state:2};
+    },
+  };
+  const retired = new Set<string>();
+  const routes:ServiceImpl<typeof DomainRoutes>={
+    reconcileDomainRoute({assignment,project,withdraw}){
+      const key=JSON.stringify([requireKey(project),requireKey(assignment)]);
+      if(withdraw)retired.add(key);
+      return {state:retired.has(key)?3:2};
     },
   };
   const logs: ServiceImpl<typeof WorkloadLogs> = {
@@ -96,6 +104,6 @@ export function infrastructure(scenario: string): Record<string,object> {
   const inference: Partial<ServiceImpl<typeof Inference>> = {
     listModels:()=>({models:empty?[]:[{bindingId:"demo",revision:"1",region:"eu-central",contextTokens:4096}]}),
   };
-  return {Cache:cacheService,Container:container,WorkloadLogs:logs,Databases:database,Publisher:publisher,Clusters:cluster,
+  return {DomainRoutes:routes,Cache:cacheService,Container:container,WorkloadLogs:logs,Databases:database,Publisher:publisher,Clusters:cluster,
     EventConsumer:events,PluginControl:plugin,Inference:inference};
 }
