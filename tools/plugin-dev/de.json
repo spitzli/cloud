@@ -1,12 +1,15 @@
 {
   "Additional providers": "Weitere Anbieter",
   "Back to plugins": "Zurück zu Plugins",
+  "Build failed. Previous version active. Check the terminal.": "Build fehlgeschlagen. Die vorige Version läuft weiter. Details im Terminal.",
+  "Building changes…": "Änderungen werden gebaut…",
   "Client example": "Client-Beispiel",
   "Copied": "Kopiert",
   "Copy code": "Code kopieren",
   "Error": "Fehler",
   "Existing tag workflow": "Bestehender Tag-Workflow",
   "Existing tag workflow retained": "Bisheriger Tag-Workflow bleibt erhalten",
+  "Format JSON": "JSON formatieren",
   "Implemented RPCs": "Implementierte RPCs",
   "Load example": "Beispiel laden",
   "Loading profiles…": "Profile werden geladen…",
@@ -17,6 +20,7 @@
   "No calls yet": "Noch keine Aufrufe",
   "No local release plan for this revision": "Kein lokaler Release-Plan für diese Revision",
   "No matches": "Keine Treffer",
+  "Open UI lab": "UI-Labor öffnen",
   "Operation": "Aktion",
   "Other contracts": "Weitere Verträge",
   "Plugin sandbox": "Plugin-Sandbox",
@@ -25,6 +29,7 @@
   "Profiles": "Profile",
   "Publishing is disabled here.": "Veröffentlichungen sind hier deaktiviert.",
   "Recent calls": "Letzte Aufrufe",
+  "Reconnecting…": "Verbindung wird wiederhergestellt…",
   "Refresh profiles": "Profile aktualisieren",
   "Release plan": "Release-Plan",
   "Request": "Anfrage",
@@ -34,6 +39,7 @@
   "Response": "Antwort",
   "Run a request to inspect its response.": "Führe eine Anfrage aus, um die Antwort zu sehen.",
   "Run request": "Anfrage ausführen",
+  "Run with Ctrl or Cmd + Enter": "Mit Strg oder Cmd + Enter ausführen",
   "Running…": "Läuft…",
   "Scenario": "Szenario",
   "Search plugins": "Plugins suchen",
@@ -42,5 +48,6 @@
   "The repository flags its dependency lock for review.": "Das Repository markiert seine Lockdatei zur Prüfung.",
   "Unable to load sandbox": "Sandbox konnte nicht geladen werden",
   "Use test data only. No provider credentials are needed.": "Nur Testdaten verwenden. Zugangsdaten sind nicht erforderlich.",
-  "VM profiles": "VM-Profile"
+  "VM profiles": "VM-Profile",
+  "Watching for changes": "Änderungen werden automatisch geladen"
 }

@@ -134,3 +134,24 @@ msgstr "Kopiert"
 
 msgid "Back to plugins"
 msgstr "Zurück zu Plugins"
+
+msgid "Watching for changes"
+msgstr "Änderungen werden automatisch geladen"
+
+msgid "Building changes…"
+msgstr "Änderungen werden gebaut…"
+
+msgid "Build failed. Previous version active. Check the terminal."
+msgstr "Build fehlgeschlagen. Die vorige Version läuft weiter. Details im Terminal."
+
+msgid "Reconnecting…"
+msgstr "Verbindung wird wiederhergestellt…"
+
+msgid "Open UI lab"
+msgstr "UI-Labor öffnen"
+
+msgid "Format JSON"
+msgstr "JSON formatieren"
+
+msgid "Run with Ctrl or Cmd + Enter"
+msgstr "Mit Strg oder Cmd + Enter ausführen"

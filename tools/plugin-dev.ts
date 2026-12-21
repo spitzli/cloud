@@ -1,27 +1,58 @@
 import {createServer,type IncomingMessage,type ServerResponse} from "node:http";
 import {createServer as createH2Server} from "node:http2";
-import {execFileSync} from "node:child_process";
-import {readFileSync} from "node:fs";
+import {execFile} from "node:child_process";
+import {readFile} from "node:fs/promises";
+import {resolve} from "node:path";
+import {promisify} from "node:util";
+import {createServer as reserve} from "node:net";
 import {fileURLToPath} from "node:url";
 import {parseArgs} from "node:util";
 import {once} from "node:events";
 import {setTimeout as delay} from "node:timers/promises";
 import {connectNodeAdapter} from "@connectrpc/connect-node";
 import {Code,ConnectError} from "@connectrpc/connect";
-import {createSandbox,services} from "@spitzli/sandbox";
-import {defineSandbox} from "@spitzli/plugin";
-import {VirtualMachines} from "@spitzli/hetzner";
+import * as initialGraph from "./plugin-dev/runtime.js";
+import {watchDevelopment,applies,Updates,type Graph,type Fixture} from "./plugin-dev/watch.js";
+import {starter} from "./plugin-dev/starter.js";
+import {startLab} from "./plugin-dev/lab.js";
+import {regenerate} from "./plugin-dev/generate.mjs";
 import {nativeHetzner} from "./hetzner-sandbox/bridge.js";
-import {actionPage,inventory,isSDK,type Action} from "./plugin-dev/organization.js";
+import {inventory,type Action} from "./plugin-dev/organization.js";
 
 const {values} = parseArgs({options:{
+  lab:{type:"string"},watch:{type:"boolean"},ui:{type:"boolean"},"ui-port":{type:"string"},fixture:{type:"string"},"native-source":{type:"string"},
   scope:{type:"string",default:"operator"},plugins:{type:"string"},scenario:{type:"string",default:"populated"},
   port:{type:"string",default:"0"},origin:{type:"string"},native:{type:"boolean"},list:{type:"boolean"},help:{type:"boolean"},all:{type:"boolean"},
 }});
+const source=values["native-source"]?resolve(values["native-source"]):undefined;
+if(values.lab){
+  if(values.all||values.plugins||values.fixture||source||values.native)throw Error("--lab takes one SDK ID");
+  values.plugins=values.lab;
+  values.ui=true;
+}
+let fixture=values.fixture?resolve(values.fixture):undefined;
+if(source)values.native=true;
+if(values.ui&&!values.native&&!values.plugins&&!fixture)values.all=true;
+const watching=Boolean(values.watch||values.ui||source||fixture);
 const catalog=inventory();
 if(values.help||values.list){
   console.log(values.list ? [...catalog.keys()].sort().join("\n") :
-    "bun run plugin:dev [--all | --plugins hetzner,cloudflare] [--scenario empty] [--scope project:42] [--port 4400] [--origin http://localhost:5173] [--native]");
+    `bun run dev                         Start Svelte HMR and the complete workbench
+bun run plugin:lab stripe           Create or reopen a typed fixture and Svelte component
+bun run plugin:watch --plugins ID   Watch one plugin or a comma-separated group
+bun run plugin:dev --list           Show available IDs
+
+--all                     Separate state and ports per plugin
+--plugins ID[,ID]         Share one server, log and reset across these plugins
+--scenario NAME           Start with a chosen fixture state
+--scope project:42        Select operator, project:ID or account:ID
+--port PORT               Pin the Connect port (default: free loopback port)
+--origin URL              Allow one local UI origin for Connect
+--watch                   Rebuild panel, SDKs and local handlers on save
+--ui [--ui-port PORT]     Also launch the Svelte lab on IPv4 loopback
+--fixture FILE            Load a trusted local defineSandbox module for one SDK
+--native                  Use the pinned Rust Hetzner provider and simulated upstream
+--native-source DIR       Build and watch trusted Hetzner sources instead`);
   process.exit(0);
 }
 const [kind,id,extra]=values.scope.split(":");
@@ -33,26 +64,61 @@ const plugins=values.all?["hetzner",...[...catalog.keys()].filter(k=>k!=="hetzne
 if(new Set(plugins).size!==plugins.length||plugins.some(k=>!catalog.has(k)))throw Error("Unknown or duplicate plugin. Use --list.");
 const entries=plugins.map(k=>catalog.get(k)!);
 const port=Number(values.port);
-const allowed=values.origin;
+async function freePort(){
+  const socket=reserve();
+  socket.listen(0,"127.0.0.1");
+  await once(socket,"listening");
+  const a=socket.address();
+  if(!a||typeof a==="string")throw Error("Expected loopback address");
+  await new Promise<void>(done=>socket.close(()=>done()));
+  return a.port;
+}
+if(values.ui&&values.origin)throw Error("--ui selects its own origin. Use --watch --origin for an external UI.");
+if(values["ui-port"]&&!values.ui)throw Error("--ui-port requires --ui");
+const uiPort=values.ui?Number(values["ui-port"]??await freePort()):0;
+if(values.ui&&(!Number.isInteger(uiPort)||uiPort<1||uiPort>65535||uiPort===port))
+  throw Error("Select a different UI port between 1 and 65535");
+const labOrigin=values.ui?"http://127.0.0.1:"+uiPort:undefined;
+const allowed=labOrigin??values.origin;
 if(!Number.isInteger(port)||port<0||port>65535)throw Error("Invalid port");
 if(allowed && (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(allowed)||new URL(allowed).origin!==allowed))
   throw Error("Use one explicit local development origin");
 if(values.native && plugins.join()!=="hetzner")throw Error("Native mode supports only Hetzner");
-const panel=readFileSync(new URL("./plugin-dev/index.html",import.meta.url));
-const script=execFileSync("bun",["build",fileURLToPath(new URL("./plugin-dev/panel.ts",import.meta.url)),"--target=browser","--minify"],{maxBuffer:4_194_304});
+if(fixture&&(plugins.length!==1||values.native))throw Error("--fixture requires one mock plugin");
+const ui=labOrigin&&(values.lab||plugins.includes("hetzner"))?labOrigin+(values.lab?"/lab/preview":"/lab"):undefined;
+if(values.ui&&!ui)throw Error("The included UI uses Hetzner. Include hetzner in --plugins or use plugin:watch with your own frontend.");
+const dir=new URL("./plugin-dev/",import.meta.url);
+async function assets(){
+  const html=await readFile(new URL("index.html",dir),"utf8");
+  if(!html.includes('id="workbench"')||!html.includes('src="/panel.js"'))throw Error("Incomplete workbench markup");
+  const {stdout:script}=await promisify(execFile)("bun",["build",fileURLToPath(new URL("panel.ts",dir)),"--target=browser","--minify"],{maxBuffer:4_194_304});
+  return {panel:html.replace("<body>",'<body'+(watching?' data-watch=""':'')+(ui?' data-ui="'+ui+'"':'')+'>'),script};
+}
+let graph:Graph=initialGraph;
+let definitions:Fixture;
+let files:Awaited<ReturnType<typeof assets>>;
+let watcher:Awaited<ReturnType<typeof watchDevelopment>>|undefined;
+let stopLab:(()=>void)|undefined;
+let closing=false;
 const mode=values.native?"native":"mock";
 const nativeScenarios=["populated","empty","lost-create"];
 const actionScenarios=["populated","empty","read-only","offline","permission-denied","rate-limited","slow"];
 type Event={method:string;code:number;durationMs:number};
-async function make(ids:string[],scenario:string){
+async function make(ids:string[],scenario:string,candidate=graph,custom=definitions){
+  const {createSandbox,actionPage,isSDK,VirtualMachines,defineSandbox}=candidate;
+  if(custom){
+    const definition=custom[0]!;
+    if(definition.id!==ids[0]||!isSDK(definition.id)||!candidate.services[definition.id].some(s=>s.typeName===definition.service.typeName))
+      throw Error("The fixture ID and service must match the selected SDK.");
+  }
   const events:Event[]=[];
   function onCall(event:Event){events.push(event);if(events.length>50)events.shift()}
   const sdk=ids.filter(isSDK);
   const pages=new Map(ids.map(key=>[key,actionPage(catalog.get(key)!,scenario,scope.id??"42")]));
-  const native=values.native ? await nativeHetzner(scenario) : undefined;
+  const native=values.native ? await nativeHetzner(scenario,source,VirtualMachines) : undefined;
   try {
     const sandbox=sdk.length?createSandbox({
-      ...(native ? {definitions:[defineSandbox({id:"hetzner",service:VirtualMachines,scenarios:nativeScenarios,create:()=>native.implementation})]} : {plugins:sdk}),
+      ...(native ? {definitions:[defineSandbox({id:"hetzner",service:VirtualMachines,scenarios:nativeScenarios,create:()=>native.implementation})]} : custom?{definitions:custom}:{plugins:sdk}),
       scenario,scope,onCall,
     }):undefined;
     const scenarios=sandbox?.scenarios??actionScenarios;
@@ -62,9 +128,48 @@ async function make(ids:string[],scenario:string){
   }catch(error){native?.close();throw error}
 }
 type Runtime=Awaited<ReturnType<typeof make>>;
-type Group={ids:string[];current:Runtime;resetting:boolean;grpc?:ReturnType<typeof createH2Server>;address?:string};
+type Group={updates:Updates;ids:string[];current:Runtime;resetting:boolean;grpc?:ReturnType<typeof createH2Server>;address?:string};
 const groups=new Map<string,Group>();
 const initial=plugins[0]!;
+const update:Parameters<typeof watchDevelopment>[0]["update"]=async(kind,paths,load)=>{
+  const selected=[...new Set(groups.values())].filter(g=>
+    kind==="mock"?!values.native&&applies(g.ids,paths):kind!=="native"||values.native);
+  if(!selected.length||closing)return;
+  while(selected.some(g=>g.resetting)&&!closing)await delay(50);
+  if(closing)return;
+  const recreate=kind!=="panel";
+  for(const g of selected){
+    if(recreate)g.resetting=true;
+    g.updates.send(kind,"building");
+  }
+  const replacements=new Map<Group,Runtime>();
+  try{
+    const next=kind==="mock"||kind==="sdk"?await load():{graph,definitions};
+    const nextFiles=kind==="panel"||kind==="sdk"?await assets():files;
+    if(recreate)for(const g of selected){
+      if(closing)return;
+      replacements.set(g,await make(g.ids,g.current.scenario,next.graph,next.definitions));
+    }
+    if(closing)return;
+    for(const [g,runtime] of replacements){
+      const previous=g.current;
+      g.current=runtime;
+      previous.close();
+    }
+    replacements.clear();
+    graph=next.graph;
+    definitions=next.definitions;
+    files=nextFiles;
+    for(const g of selected)g.updates.send(kind,"ready");
+    console.log("[watch]",kind,"ready",recreate?"· refreshed "+selected.length+" group(s)":"· data preserved");
+  }catch(error){
+    for(const g of selected)g.updates.send(kind,"error","Build failed. Check the terminal. The previous version is still running.");
+    throw error;
+  }finally{
+    for(const runtime of replacements.values())runtime.close();
+    if(recreate)for(const g of selected)g.resetting=false;
+  }
+};
 async function invoke(req:IncomingMessage,res:ServerResponse,state:Runtime,action:Action,name:string){
   const started=Date.now();
   let code=0;
@@ -124,8 +229,10 @@ async function handleWeb(req:IncomingMessage,res:ServerResponse){
       group.resetting=true;
       try{
         const next=await make(group.ids,scenario);
+        if(closing){next.close();res.writeHead(503).end();return}
         current.close();
         group.current=next;
+        group.updates.send("scenario","ready");
       }catch{res.writeHead(503).end();return}
       finally{group.resetting=false}
     }else if(req.method!=="GET"){res.writeHead(405).end();return}
@@ -141,13 +248,17 @@ async function handleWeb(req:IncomingMessage,res:ServerResponse){
     res.setHeader("Access-Control-Expose-Headers","Grpc-Status,Grpc-Message,Grpc-Status-Details-Bin");
     res.setHeader("Vary","Origin");
   }
+  if(watching&&req.method==="GET"&&path==="/__watch"){
+    group.updates.subscribe(res);
+    return;
+  }
   if(req.method==="OPTIONS"){res.writeHead(204).end();return}
   if(!match&&req.method==="GET" && (path==="/"||path==="/panel.js")){
-    res.writeHead(200,{"content-type":path==="/"?"text/html;charset=utf-8":"text/javascript"}).end(path==="/"?panel:script);
+    res.writeHead(200,{"content-type":path==="/"?"text/html;charset=utf-8":"text/javascript"}).end(path==="/"?files.panel:files.script);
     return;
   }
   if(req.method!=="POST"){res.writeHead(405).end();return}
-  if(!current.handle|| (match&&(!isSDK(key)||!services[key].some(s=>s.methods.some(m=>path==="/"+s.typeName+"/"+m.name))))) {
+  if(!current.handle|| (match&&(!graph.isSDK(key)||!graph.services[key].some(s=>s.methods.some(m=>path==="/"+s.typeName+"/"+m.name))))) {
     res.writeHead(404).end();return;
   }
   req.url=path+url.search;
@@ -157,9 +268,13 @@ const web=createServer((req,res)=>{
   void handleWeb(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()});
 });
 function close(){
-  for(const g of new Set(groups.values())){g.current.close();g.grpc?.close()}
+  if(closing)return;
+  closing=true;
+  stopLab?.();
+  void watcher?.close();
+  for(const g of new Set(groups.values())){g.updates.close();g.current.close();g.grpc?.close()}
   web.close();
-  setTimeout(()=>process.exit(0),1000).unref();
+  setTimeout(()=>process.exit(process.exitCode?1:0),1000).unref();
 }
 process.once("SIGTERM",close);
 process.once("SIGINT",close);
@@ -171,8 +286,21 @@ async function listen(server:typeof web|ReturnType<typeof createH2Server>,p:numb
   return "http://127.0.0.1:"+a.port;
 }
 try{
+  let stale=false;
+  if(watching){
+    try{await regenerate()}
+    catch(error){
+      stale=true;
+      console.error("[watch] Starting with the existing SDK files.",error instanceof Error?error.message:"Generation failed");
+    }
+    if(values.lab)fixture=await starter(values.lab);
+    watcher=await watchDevelopment({source,fixture,native:!!values.native,update});
+    ({graph,definitions}=await watcher.load());
+  }
+  files=await assets();
   for(const ids of values.all?plugins.map(k=>[k]):[plugins]){
-    const group:Group={ids,current:await make(ids,values.scenario),resetting:false};
+    const group:Group={ids,updates:new Updates(),current:await make(ids,values.scenario),resetting:false};
+    if(stale)group.updates.send("sdk","error","Using existing SDKs. Check the terminal.");
     for(const key of ids)groups.set(key,group);
     if(group.current.handle){
       group.grpc=createH2Server((req,res)=>{
@@ -183,5 +311,8 @@ try{
     }
   }
   const origin=await listen(web,port);
-  console.log(JSON.stringify({mode,count:plugins.length,origin,grpc:groups.get(initial)?.address,scenario:values.scenario}));
+  if(fixture)console.log("  Fixture     "+fixture);
+  if(ui)stopLab=await startLab(origin,uiPort,values.lab,()=>{process.exitCode=1;close()});
+  console.log(JSON.stringify({mode,count:plugins.length,origin,grpc:groups.get(initial)?.address,scenario:values.scenario,watching,ui}));
+  if(watching)console.log("\n  Workbench   "+origin+(ui?"\n  UI lab      "+ui:"")+"\n  Watching    panel, SDK contracts, "+(values.native?"native provider":"mock handlers")+"\n");
 }catch(error){close();throw error}

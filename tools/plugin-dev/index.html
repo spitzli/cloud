@@ -24,11 +24,16 @@ textarea{background:var(--bg);color:var(--ink)}pre{background:#112821;color:#d6f
 #catalog li{border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:5px}#catalog strong{font-size:16px}#catalog b{font-weight:600;color:var(--green)}ul{padding:0;margin:13px 0 0;list-style:none}li{overflow-wrap:anywhere}#calls li{display:flex;gap:10px;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)}#calls small{white-space:nowrap}#calls{font-size:12px}#navigation{display:none}[hidden]{display:none!important}
 @media(max-width:950px){body{grid-template-columns:210px minmax(0,1fr)}main{padding:20px}#workbench{grid-template-columns:1fr}textarea,pre{height:190px}}
 @media(max-width:700px){body{display:block}aside{height:auto;position:static;padding:13px 16px}.brand{justify-content:space-between;font-size:17px;padding:0}.brand svg{display:none}#navigation{display:block;background:transparent;color:inherit;padding:5px 10px;border-color:#567267;font-size:13px}#browse:not([data-open]){display:none}main{padding:16px}article{padding:14px}form{gap:9px}.actions{align-items:stretch}#method{flex-basis:100%}.primary{width:100%}#catalog{grid-template-columns:1fr}#catalog li{gap:1px}#catalog li small{font-size:13px}}
+#live{margin-top:12px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;color:var(--green);font-size:13px}
+#watch-state:before{content:"";background:currentColor;display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px}
+#live[data-phase=error]{color:light-dark(#a93423,#ffbcb5)}#live[data-phase=building]{color:light-dark(#875410,#ffcf85)}
+#lab-link{font-weight:600}.request-tools{display:flex;gap:6px;flex-wrap:wrap}
 </style>
 <body>
 <aside><div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M3 23 14 4l5 8-6 11ZM16 27l7-13 7 13Z"/></svg><span data-tr>Plugin sandbox</span><button id="navigation" aria-expanded="false" aria-controls="browse" data-tr>Plugins</button></div>
 <div id="browse"><input type="search" id="search" aria-label="Search plugins" placeholder="Search plugins"><nav id="plugins"></nav></div></aside>
 <main><header><h1 id="title">Spitzli</h1><span id="mode"></span></header>
+<div class="line" id="live" hidden><span id="watch-state" role="status"></span><a id="lab-link" hidden target="_blank" rel="noreferrer" data-tr>Open UI lab</a></div>
 <p id="meta"></p><details id="release" hidden><summary data-tr>Release plan</summary><p id="plan" class="hint"></p></details>
 <article id="options"><form><label for="scenario" data-tr>Scenario</label><select id="scenario"></select><button data-tr>Reset with scenario</button></form>
 <p class="hint" id="formhint" data-tr>Reset clears all unsaved fixture changes.</p>
@@ -36,10 +41,10 @@ textarea{background:var(--bg);color:var(--ink)}pre{background:#112821;color:#d6f
 <article id="profiles" hidden><div class="line"><h2 data-tr>VM profiles</h2><button id="refresh" data-tr>Refresh profiles</button></div><ul id="catalog"></ul></article>
 <p id="status" role="status"></p>
 <article id="workbench-panel"><div class="actions"><label for="method" data-tr>Operation</label><select id="method"></select><button id="run" class="primary" data-tr>Run request</button></div>
-<div id="workbench"><div><div class="line"><label id="request-label" for="input" data-tr>Request</label><button id="sample" data-tr>Load example</button></div><textarea id="input" spellcheck="false" autocomplete="off"></textarea></div>
+<div id="workbench"><div><div class="line"><label id="request-label" for="input" data-tr>Request</label><div class="request-tools"><button id="format" data-tr>Format JSON</button><button id="sample" data-tr>Load example</button></div></div><textarea id="input" spellcheck="false" autocomplete="off"></textarea><small data-tr>Run with Ctrl or Cmd + Enter</small></div>
 <div><div class="line"><strong id="result-label" data-tr>Response</strong><small role="status" id="timing"></small></div><pre id="result" tabindex="0" aria-labelledby="result-label"></pre></div></div>
 <p class="hint" data-tr>Use test data only. No provider credentials are needed.</p>
 <details id="example"><summary data-tr>Client example</summary><div class="line"><select id="target" aria-label="Client"><option>Connect-Web</option><option>Node.js</option></select><button id="copy" data-tr>Copy code</button></div><pre id="snippet"></pre></details>
 </article>
 <article><h2 data-tr>Recent calls</h2><ul id="calls"></ul></article>
-</main><script src="/panel.js"></script></body></html>
+</main><script type="module" src="/panel.js"></script></body></html>

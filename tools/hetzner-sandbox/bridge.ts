@@ -13,14 +13,19 @@ const fixtureId = "9007199254740993";
 type Native = { implementation: ServiceImpl<typeof VirtualMachines>; close: () => void };
 type Ready = { origin: string; installationId: string; service: string; scenario: string };
 
-export async function nativeHetzner(scenario: string): Promise<Native> {
+export async function nativeHetzner(scenario: string, source?: string, service = VirtualMachines): Promise<Native> {
   if (!["empty", "populated", "lost-create"].includes(scenario)) {
     throw new Error("Native Hetzner scenarios are empty, populated and lost-create.");
   }
   const launcher = fileURLToPath(new URL("./run.sh", import.meta.url));
   const env = Object.fromEntries(["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"]
     .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
-  const child = spawn(launcher, ["--scenario", scenario, "--bridge"], {
+  const args = ["--scenario", scenario, "--bridge"];
+  if (source !== undefined) {
+    if (!source.trim()) throw new Error("Missing trusted Hetzner source directory.");
+    args.push("--native-source", source);
+  }
+  const child = spawn(launcher, args, {
     stdio: ["pipe", "pipe", "inherit"], detached: true, env,
   });
   const rpcToken = randomBytes(32).toString("hex");
@@ -50,7 +55,9 @@ export async function nativeHetzner(scenario: string): Promise<Native> {
       const cleanup = () => { clearTimeout(timer); reader.close(); child.stdout.resume(); };
       reader.once("close", () => {
         clearTimeout(timer);
-        reject(new Error("Native sandbox stopped before readiness. Check the pinned plugin and offline Rust dependencies."));
+        reject(new Error(source
+          ? "Native sandbox failed to rebuild. Check the source checkout and compiler output."
+          : "Native sandbox stopped before readiness. Check the pinned plugin and offline Rust dependencies."));
       });
       child.once("error", reject);
       child.stdin.once("error", () => { close(); reject(new Error("Native sandbox pipe closed.")); });
@@ -60,7 +67,7 @@ export async function nativeHetzner(scenario: string): Promise<Native> {
         try {
           const info = JSON.parse(line) as Ready;
           if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(info.origin)
-              || info.scenario !== scenario || info.service !== VirtualMachines.typeName
+              || info.scenario !== scenario || info.service !== service.typeName
               || !/^[0-9a-f-]{36}$/.test(info.installationId)) throw new Error("Invalid sandbox handshake.");
           resolve(info);
         } catch (error) {
@@ -71,7 +78,7 @@ export async function nativeHetzner(scenario: string): Promise<Native> {
       });
     });
     const transport = createGrpcTransport({ baseUrl: ready.origin, defaultTimeoutMs: 10_000 });
-    const implementation = Object.fromEntries(Object.values(VirtualMachines.method).map(method => {
+    const implementation = Object.fromEntries(Object.values(service.method).map(method => {
       if (method.methodKind !== "unary") throw new Error("Expected unary VM RPCs.");
       return [method.localName, async (input: Message, ctx: HandlerContext) => {
         if (closed) throw new ConnectError("Native sandbox stopped.", Code.Unavailable);

@@ -4,6 +4,60 @@ Use this development dependency in trusted local UI code. It contains synthetic
 data and Connect handlers for the actual Protobuf service descriptors. It needs
 no provider accounts. It never falls back to a live provider.
 
+## One-command development
+
+From the Cloud workspace, run `bun run dev`. This opens loopback listeners
+on free ports and prints the workbench and Vite preview addresses. Use
+`bun run dev --port 4401 --ui-port 5173` for predictable URLs. Stop the
+foreground process with Ctrl+C. Different SDK starters can run alongside the default demo on separate ports.
+
+Try this in the Svelte lab:
+
+1. Filter VM profiles by `arm` and stop the synthetic VM.
+2. Edit the heading in `apps/console/ui/src/routes/lab/+page.svelte`.
+   The filter stays selected and the VM stays stopped.
+3. In the linked workbench, switch the scenario to `empty` and reset the
+   group. The lab follows the change and offers to create a VM.
+4. In the request editor, press Ctrl+Enter or Cmd+Enter to run a request.
+   Formatting checks the JSON first. A panel code update keeps the selected
+   method and draft in memory and never resubmits a write.
+
+### Build a custom plugin screen
+
+Run `bun run plugin:lab stripe` in a second terminal.
+The first run creates two editable files under
+`apps/console/ui/lab/stripe/`:
+
+- `Preview.svelte` calls the typed local client and renders the response.
+- `fixture.ts` exports a trusted `defineSandbox` factory. Change the
+  sample response and save to update the running preview.
+
+This scratch folder is Git-ignored. Move the code into your own package before shipping.
+The command reuses both files on subsequent runs and refuses incomplete
+directories. Select another generated SDK ID to create a separate example.
+This is a minimal fixture for one unary method. A service without a suitable
+read gets a placeholder response. The standard workbench remains the place
+to exercise all built-in handlers. For an existing factory run
+`bun run plugin:watch --plugins hetzner --fixture ./profiles.ts`. Use a
+default export with the same ID and service as the selected SDK. Only load
+trusted code. A fixture runs in the local development process.
+
+### What changes on save
+
+| Change | Result |
+| --- | --- |
+| Svelte UI or component CSS | Vite HMR. The server state survives. A full browser reload can still reset component state. |
+| Workbench template, examples or panel code | Hot replacement of the panel. Server state and the request draft survive. |
+| Local handler or fixture module | Replace affected groups at their existing addresses, preserving the selected scenario and starting with fresh data. Common modules can affect every group. |
+| Protobuf or generator inputs | Stage, lint and verify existing SDK outputs, then refresh plugin clients and groups. New package layouts, changed pins and conflicting local edits require manual review. |
+| Trusted Hetzner Rust checkout with `--native-source DIR` | Rebuild offline, wait for the replacement RPC handshake and then switch the local bridge. The new provider starts with fresh state. |
+
+Changes to CLI wiring or dependency manifests require a restart. Workbench
+edits apply to the page source and compiled locale file. For gettext changes
+run `python3 tools/plugin-dev/compile-locale.py`. A failed build leaves the
+previous runtime in place. Check the terminal, correct the source and save.
+Use `bun run plugins:test:watch` to exercise real edits in a temporary copy.
+
 ## In-process development
 
 ```ts

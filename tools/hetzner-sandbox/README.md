@@ -41,6 +41,34 @@ It generates a request ID when the caller supplied no context. No operator
 credentials are needed. Do not expose the listeners outside the developer
 machine or send private data.
 
+## Build a local provider edit
+
+Only use a checkout whose Rust code and dependencies you trust. To test
+uncommitted source, select the working directory explicitly. The default
+and `--source` modes still use the pinned Git revision.
+
+```sh
+tools/hetzner-sandbox/run.sh --native-source ../cloud-plugin-hetzner --smoke
+node tools/hetzner-sandbox/check-working.mjs
+```
+
+The first command takes a fresh snapshot of the local Hetzner library.
+It copies `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` and regular Rust
+files under `src/`. Hidden files, symlinks, deployment manifests, repository
+Cargo settings, build output and environment files stay outside the copy.
+The launcher accepts at most 8 MiB total, 1024 source-tree entries and 24
+directory levels. It requires the existing test fixture layout and reserves
+`src/sandbox.rs` and `src/tokens.rs` for the injected test harness.
+Keep edits to the library. Standalone provider binaries and root build
+scripts are outside this test profile. The selected toolchain and exact
+locked dependencies must already be available offline.
+
+The second command verifies the edit cycle with a temporary copy of the
+pinned source. It intentionally triggers a compiler error and a linked-file
+rejection. The original process must keep answering until a corrected
+candidate reports readiness. A replacement starts fresh fixture state.
+The test leaves the developer checkout untouched.
+
 ## Boundaries and evidence
 
 The real `VirtualMachines` implementation, generated gRPC bindings, native

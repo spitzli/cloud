@@ -182,7 +182,7 @@ details.
 
 ## Plugin SDKs and local UI development
 
-Start with `bun run plugin:all --port 4400` after installing the
+Start the Svelte lab and the API workbench with `bun run dev` after installing the
 workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
 covers the local panel, Connect transport and optional native Rust provider.
 See [plugin clients](sdk/README.md) for Node, Rust, code generation and releases.

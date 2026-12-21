@@ -244,7 +244,12 @@ screen before provisioning infrastructure. For the full walkthrough, see
 
 ### Start with a synthetic request
 
-Run `bun run plugin:all --port 4400` from the repository root. Open
+Start both the Svelte lab and the workbench with `bun run dev`. For a
+custom screen, use `bun run plugin:lab stripe` or another generated SDK ID.
+See [one-command development](../packages/sandbox/README.md#one-command-development)
+for source paths, handler resets and error recovery.
+
+To start only the static workbench, run `bun run plugin:all --port 4400` from the repository root. Open
 `http://127.0.0.1:4400/?plugin=hetzner`. Select **VirtualMachines.ListProfiles**
 and submit an empty object. Use **Client example** to switch between the
 Connect-Web and Node implementations. Your UI receives its destinations from
