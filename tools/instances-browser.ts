@@ -123,7 +123,9 @@ export async function instancesBrowserEvidence(ctx: Context) {
     const staff = await session(operator.origin);
     await staff.goto(`${operator.origin}/login`);
     await heading(staff, 'Installation einrichten');
-    await staff.getByRole('link', { name: 'Angebote' }).click();
+    const operations = staff.locator('[data-nav-group="operator.operations"]');
+    await operations.locator('summary').click();
+    await operations.getByRole('link', { name: 'Angebote', exact: true }).click();
     await heading(staff, 'Angebote');
     await staff.getByRole('button', { name: 'Angebot bearbeiten' }).click();
     const drawer = staff.getByRole('dialog', { name: 'Angebot bearbeiten' });
@@ -148,7 +150,7 @@ export async function instancesBrowserEvidence(ctx: Context) {
     await staff.getByText('Ja – neue Organisationen').waitFor();
     await staff.getByRole('cell', { name: '2 Stunden', exact: true }).waitFor();
     await shot(staff, 'operator-offerings');
-    await staff.getByRole('link', { name: 'Instanzen', exact: true }).first().click();
+    await operations.getByRole('link', { name: 'Instanzen', exact: true }).click();
     await heading(staff, 'Instanzen');
     await staff.getByLabel('Status').selectOption('ready');
     await staff.getByRole('button', { name: 'Filtern' }).click();
