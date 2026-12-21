@@ -6,6 +6,7 @@ import {mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,copyFileSync,write
 import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {chromium} from "playwright";
+import catalog from "../packages/providers/catalog.json" with {type:"json"};
 import assert from "node:assert/strict";
 const home=mkdtempSync(join(tmpdir(),"spitzli-cli-"));
 const bin=join(home,"bin");
@@ -89,14 +90,29 @@ try{
   await stop();
   console.log("Standalone SvelteKit creation, build, validation, rejection of changed files and HMR passed");
   cwd=home;
+  // Run a standalone lab first, before ui dev has generated any Kit files.
+  const labs=process.argv.includes("--all-labs")?Object.keys(catalog):["stripe"];
+  const errors=[];
+  tab.on("pageerror",error=>errors.push(error.message));
+  await tab.setViewportSize({width:390,height:900});
+  for(const id of labs){
+    console.log("Checking UI lab",id);
+    const lab=await start("ui","lab",id);
+    await tab.goto(lab.ui);
+    await tab.locator('section pre, section [role="alert"]').first().waitFor();
+    assert.equal(await tab.locator('[role="alert"]').count(),0,id);
+    const title=await tab.locator("section h2").first().innerText();
+    assert.ok(catalog[id].includes(title.split(" · ")[0]),id+" unexpected service "+title);
+    const output=await tab.locator("section pre").first().innerText();
+    assert.ok(JSON.parse(output),id);
+    if(id==="stripe")assert.match(output,/Hosted/);
+    assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),id+" overflow");
+    assert.deepEqual(errors,[]);
+    await stop();
+  }
   const ui=await start("ui","dev");
   await tab.goto(ui.ui);
   await tab.locator("[data-profile=arm]").waitFor();
-  await stop();
-  const lab=await start("ui","lab","stripe");
-  await tab.goto(lab.ui);
-  await tab.getByText("Billing · ListProducts").waitFor();
-  await tab.locator("pre").filter({hasText:"Hosted"}).waitFor();
   await stop();
   console.log("Bun-only UI dev and Stripe lab passed");
 }finally{

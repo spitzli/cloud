@@ -1,3 +1,5 @@
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
 import {mkdirSync,existsSync,writeFileSync,lstatSync,realpathSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {fromJsonString,toJsonString} from "@bufbuild/protobuf";
@@ -12,7 +14,13 @@ const reads=["listProducts","listProfiles","listOrganizations","listRecords","li
 
 export async function starter(id:string){
   if(!isSDK(id))throw Error("Choose a generated plugin SDK for --lab. For local actions use --watch --plugins "+id);
-  const dir=resolve(root,"apps/console/ui/lab",id);
+  // The fixture imports the Console tsconfig before the lab Vite server starts.
+  // A fresh CLI kit has no generated $app configuration until the first sync.
+  const ui=resolve(root,"apps/console/ui");
+  if(!existsSync(join(ui,"node_modules/$app/tsconfig.json"))){
+    await promisify(execFile)("bun",["--no-env-file","x","--bun","--no-install","svelte-kit","sync"],{cwd:ui});
+  }
+  const dir=resolve(ui,"lab",id);
   const entry=join(dir,"Preview.svelte");
   const fixture=join(dir,"fixture.ts");
   if(existsSync(dir)){

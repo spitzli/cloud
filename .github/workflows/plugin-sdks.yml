@@ -63,7 +63,7 @@ jobs:
       - run: bunx --no-install playwright install --with-deps --only-shell chromium
       - run: bun run plugins:check && bun run typecheck && bun run lint && bun run plugins:test
       - run: bun run web:check && bun run web:build
-      - run: bun tools/plugin-sources.ts && bun run cli:check
+      - run: bun tools/plugin-sources.ts && bun run cli:check --all-labs
       - run: bun run plugins:test:watch
       - run: bun run plugins:pack
       - run: cargo package --locked --workspace --manifest-path sdk/rust/Cargo.toml
