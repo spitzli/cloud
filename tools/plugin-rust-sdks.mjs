@@ -16,8 +16,8 @@ const ids = Object.keys(catalog).sort();
 if (!ids.length || JSON.stringify(ids) !== JSON.stringify(Object.keys(sources).sort())) throw Error('Plugin source map drift');
 if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) throw Error('Invalid SDK version');
 
-const descriptor = fromBinary(FileDescriptorSetSchema, execFileSync('node_modules/.bin/buf',
-  ['build', '--as-file-descriptor-set', '--exclude-source-info', '-o', '-'], {maxBuffer: 16777216}));
+const descriptor = fromBinary(FileDescriptorSetSchema, execFileSync('bun',
+  ['--no-env-file','node_modules/.bin/buf','build', '--as-file-descriptor-set', '--exclude-source-info', '-o', '-'], {maxBuffer: 16777216}));
 const byFile = new Map(descriptor.file.map(file => [file.name, file]));
 const outputs = new Map();
 const put = (path, data) => outputs.set(join(root, path), Buffer.from(data));
@@ -26,8 +26,8 @@ function bindings(entries, id) {
   // Use the same Buf type slices as the browser generator for shared contracts.
   const types = id === 'project-status' ? ['example.projectstatus.v1']
     : id === 'docker' ? catalog[id].map(name=>'spitzli.provider.hosting.v1.'+name) : [];
-  const files = types.length ? new Map(fromBinary(FileDescriptorSetSchema, execFileSync('node_modules/.bin/buf',
-    ['build','--as-file-descriptor-set','--exclude-source-info','-o','-',...types.flatMap(t=>['--type',t])]))
+  const files = types.length ? new Map(fromBinary(FileDescriptorSetSchema, execFileSync('bun',
+    ['--no-env-file','node_modules/.bin/buf','build','--as-file-descriptor-set','--exclude-source-info','-o','-',...types.flatMap(t=>['--type',t])]))
     .file.map(file=>[file.name,file])) : byFile;
   const closure = new Map();
   function include(path) {

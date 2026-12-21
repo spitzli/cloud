@@ -182,6 +182,16 @@ details.
 
 ## Plugin SDKs and local UI development
 
+Use the [Rust CLI](apps/cli/README.md#local-plugin-development) with Bun to create a
+standalone SvelteKit project. The installed CLI includes the development kit.
+
+```sh
+spitzli plugin create my-plugin
+cd my-plugin
+spitzli plugin dev
+```
+
+
 Start the Svelte lab and the API workbench with `bun run dev` after installing the
 workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
 covers the local panel, Connect transport and optional native Rust provider.

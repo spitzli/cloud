@@ -33,6 +33,7 @@
     "packages/sandbox/**/*.ts",
     "tools/plugin-dev.ts",
     "tools/hetzner-sandbox/*.ts",
-    "tools/plugin-dev/**/*.ts"
+    "tools/plugin-dev/**/*.ts",
+    "tools/cli-project.ts"
   ]
 }

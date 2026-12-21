@@ -84,6 +84,12 @@ export async function localDns() {
 
 export async function startDemoUi(ctx: DemoContext) {
   const { dir, server, base, adminDsn, issuer, run, launch, until } = ctx;
+  const demoRoot = resolve(import.meta.dir, '../apps/demo');
+  const build = Bun.spawn([process.execPath, 'build.ts'], {
+    cwd: demoRoot, stdout: 'inherit', stderr: 'inherit',
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  if (await build.exited !== 0) throw new Error('Failed to build the local SvelteKit demo');
   const dns = await localDns();
   let mail: Awaited<ReturnType<typeof startMailDemo>> | undefined;
   const rollout = await startUpdateDemo(dir, process.argv.includes('--test'));
@@ -308,7 +314,7 @@ printf '{"commit":"%s","image":"%s@sha256:${'b'.repeat(64)}"}\\n' "$2" "$3"
         default: return { status: 404, method: 'POST', path: '/api/action', body: 'Unbekannte Aktion.' };
       }
     }
-    const assetRoot = resolve(import.meta.dir, '../apps/demo');
+    const assetRoot = resolve(demoRoot, 'dist');
     const assets: Record<string, string> = { '/': 'index.html', '/demo.css': 'demo.css', '/demo.js': 'demo.js' };
     const demo = Bun.serve({
       hostname: '127.0.0.1', port: 0, maxRequestBodySize: 4096,

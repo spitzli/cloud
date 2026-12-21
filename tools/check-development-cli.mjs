@@ -1,0 +1,107 @@
+// Run a copied CLI from outside the Cloud tree. Only Bun and ordinary Unix tools on PATH.
+import {spawn,execFileSync} from "node:child_process";
+import {once} from "node:events";
+import {createInterface} from "node:readline";
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,copyFileSync,writeFileSync} from "node:fs";
+import {join,resolve} from "node:path";
+import {tmpdir} from "node:os";
+import {chromium} from "playwright";
+import assert from "node:assert/strict";
+const home=mkdtempSync(join(tmpdir(),"spitzli-cli-"));
+const bin=join(home,"bin");
+mkdirSync(bin);
+const cli=join(bin,"spitzli");
+copyFileSync(resolve("target/debug/spitzli"),cli);
+for(const name of ["bun","sh","tar","gzip","git"])symlinkSync(Bun.which(name),join(bin,name));
+const env={HOME:process.env.HOME,PATH:bin,SPITZLI_DEV_HOME:join(home,"cache")};
+let cwd=home;
+const call=(...args)=>execFileSync(cli,args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","inherit"],timeout:120_000});
+const run=(...args)=>JSON.parse(call("--output","json",...args));
+let browser;
+let running;
+async function stop() {
+  if(!running||running.exitCode!==null||running.signalCode)return;
+  const exited=once(running,"exit");
+  running.kill("SIGTERM");
+  await exited;
+}
+async function start(...args){
+  running=spawn(cli,args,{env,cwd,stdio:["ignore","pipe","inherit"]});
+  return new Promise((ok,fail)=>{
+    const lines=createInterface({input:running.stdout});
+    const timer=setTimeout(()=>fail(Error("Sandbox timeout")),90000);
+    running.once("exit",()=>{clearTimeout(timer);fail(Error("Sandbox exited"))});
+    lines.on("line",line=>{if(line.startsWith('{"mode":')){clearTimeout(timer);ok(JSON.parse(line))}});
+  });
+}
+try{
+  assert.ok(run("doctor").ok);
+  assert.equal(run("sandbox","status").running,false);
+  const a=run("sandbox","start","--all");
+  assert.ok(a.count>=39);
+  assert.equal(a.version,1);
+  assert.equal(run("sandbox","reset","--plugin","stripe","--scenario","empty").scenario,"empty");
+  assert.equal(run("sandbox","status","--plugin","hetzner").scenario,"populated");
+  assert.equal(run("sandbox","stop").running,false);
+  console.log("Bundled kit and isolated sandbox lifecycle passed");
+  call("plugin","create","weather-card");
+  cwd=join(home,"weather-card");
+  const metadata=JSON.parse(readFileSync(join(cwd,"plugin.json")));
+  assert.equal(metadata.id,"local.weather-card");
+  call("plugin","test");
+  call("plugin","build");
+  call("plugin","validate");
+  writeFileSync(join(cwd,"plugin.json"),JSON.stringify({...metadata,title:"Unbuilt draft"}));
+  assert.throws(()=>execFileSync(cli,["plugin","validate"],{env,cwd,stdio:"pipe"}));
+  writeFileSync(join(cwd,"plugin.json"),JSON.stringify(metadata));
+  const path=join(cwd,"dist/index.html");
+  const page=readFileSync(path);
+  writeFileSync(path,"invalid");
+  assert.throws(()=>execFileSync(cli,["plugin","validate"],{env,cwd,stdio:"pipe"}));
+  writeFileSync(path,page);
+  call("sdk","update","--plugins","hetzner,stripe");
+  assert.ok(readFileSync(join(cwd,".spitzli/providers/stripe/node.js"),"utf8").includes("createClients"));
+  mkdirSync(join(cwd,"proto/weather/v1"),{recursive:true});
+  writeFileSync(join(cwd,"buf.yaml"),"version: v2\nmodules:\n  - path: proto\n");
+  writeFileSync(join(cwd,"proto/weather/v1/weather.proto"),'syntax = "proto3"; package weather.v1; message Weather { string city=1; }');
+  call("sdk","generate");
+  assert.match(readFileSync(join(cwd,".spitzli/generated/weather/v1/weather_pb.ts"),"utf8"),/WeatherSchema/);
+  const old=readFileSync(join(cwd,".spitzli/generated/weather/v1/weather_pb.ts"));
+  writeFileSync(join(cwd,"proto/weather/v1/weather.proto"),'syntax = "proto3"; invalid');
+  assert.throws(()=>execFileSync(cli,["sdk","generate"],{env,cwd,stdio:"pipe"}));
+  assert.deepEqual(readFileSync(join(cwd,".spitzli/generated/weather/v1/weather_pb.ts")),old);
+  writeFileSync(join(cwd,"proto/weather/v1/weather.proto"),'syntax = "proto3"; package weather.v1; message Weather { string city=1; }');
+  call("sdk","generate");
+  const session=await start("plugin","dev");
+  browser=await chromium.launch();
+  const tab=await browser.newPage();
+  tab.setDefaultTimeout(12000);
+  await tab.goto(session.ui);
+  await tab.locator('input[type="checkbox"]').first().waitFor();
+  await tab.locator('input[type="checkbox"]').first().check();
+  await tab.evaluate(()=>{window.marker="alive"});
+  const component=join(cwd,"src/routes/+page.svelte");
+  const content=readFileSync(component,"utf8");
+  writeFileSync(component,content.replace("</script>",'</script>\n<p>Live component update</p>'));
+  await tab.getByText("Live component update").waitFor();
+  assert.equal(await tab.evaluate(()=>window.marker),"alive");
+  assert.ok(await tab.locator('input[type="checkbox"]').first().isChecked());
+  await stop();
+  console.log("Standalone SvelteKit creation, build, validation, rejection of changed files and HMR passed");
+  cwd=home;
+  const ui=await start("ui","dev");
+  await tab.goto(ui.ui);
+  await tab.locator("[data-profile=arm]").waitFor();
+  await stop();
+  const lab=await start("ui","lab","stripe");
+  await tab.goto(lab.ui);
+  await tab.getByText("Billing · ListProducts").waitFor();
+  await tab.locator("pre").filter({hasText:"Hosted"}).waitFor();
+  await stop();
+  console.log("Bun-only UI dev and Stripe lab passed");
+}finally{
+  await browser?.close();
+  await stop();
+  try{call("sandbox","stop")}catch{}
+  rmSync(home,{recursive:true,force:true});
+}

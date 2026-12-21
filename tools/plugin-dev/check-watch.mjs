@@ -17,7 +17,7 @@ const write=(p,data)=>writeFileSync(file(p),data);
 const children=new Set();
 let browser;
 async function start(...args){
-  const child=spawn(process.execPath,["--import","tsx","tools/plugin-dev.ts",...args],
+  const child=spawn("bun",["--no-env-file","tools/plugin-dev.ts",...args],
     {cwd:temp,env:{PATH:process.env.PATH,HOME:process.env.HOME},stdio:["ignore","pipe","pipe"]});
   children.add(child);
   let stderr="";
@@ -42,10 +42,10 @@ async function stop(){
 }
 try{
   for(const name of ["package.json","bun.lock","bunfig.toml","tsconfig.json","contracts","buf.yaml","LICENSES/Apache-2.0.txt","NOTICE",
-    "packages","apps/ui/package.json","apps/video/package.json","apps/console/ui","examples/ui-only-plugin/package.json",
+    "packages","apps/plugin-workbench","apps/ui/package.json","apps/video/package.json","apps/demo/package.json","apps/console/shell/package.json","apps/console/ui","examples/ui-only-plugin/package.json",
     "sdk/rust","sdk/version.json","sdk/organization.json","tools/plugin-dev","tools/plugin-dev.ts","tools/plugin-sdks.mjs",
     "tools/plugin-rust-sdks.mjs","tools/plugin-validators.mjs","tools/hetzner-sandbox/bridge.ts"]){
-    cpSync(join(root,name),file(name),{recursive:true,filter:path=>!path.endsWith("apps/console/ui/lab")&&!path.endsWith("apps/console/ui/build")&&!["target","node_modules",".svelte-kit",".svelte-kit-lab",".git"].includes(basename(path))&&!basename(path).startsWith(".env")});
+    cpSync(join(root,name),file(name),{recursive:true,filter:path=>!path.endsWith("apps/console/ui/lab")&&!path.endsWith("apps/console/ui/build")&&!path.endsWith("apps/plugin-workbench/build")&&!["target","node_modules",".svelte-kit",".svelte-kit-lab",".git"].includes(basename(path))&&!basename(path).startsWith(".env")});
   }
   execFileSync("bun",["install","--offline","--ignore-scripts","--frozen-lockfile"],{cwd:temp,stdio:"pipe"});
   const {origin,ui,grpc}=await start("--ui");
@@ -78,12 +78,12 @@ try{
   const input='{"installationId":"9007199254740993"}';
   await workbench.selectOption("#method","VirtualMachines.Observe");
   await workbench.fill("#input",input);
-  const html="tools/plugin-dev/index.html";
+  const html="apps/plugin-workbench/src/routes/+page.svelte";
   await workbench.route("**/panel.js?hmr=*",route=>route.abort(),{times:1});
-  write(html,read(html).replace(">Run request<",">Try now<"));
+  write(html,read(html).replace("Run request","Try now"));
   await workbench.locator('#live[data-phase="error"]').waitFor();
   assert.equal(await workbench.inputValue("#input"),input);
-  write(html,read(html).replace(">Try now<",">Send now<"));
+  write(html,read(html).replace("Try now","Send now"));
   await workbench.getByRole("button",{name:"Send now"}).waitFor();
   await workbench.waitForFunction(()=>document.querySelector("#method").value==="VirtualMachines.Observe");
   assert.equal(await workbench.inputValue("#input"),input);
@@ -166,7 +166,7 @@ try{
   assert.match(read(example+"Preview.svelte"),/Local catalog/);
   console.log("Typed Stripe starter, live edits and non-destructive reopen verified");
   await stop();
-  execFileSync(process.execPath,["--import","tsx","--input-type=module","-e",`
+  execFileSync("bun",["--no-env-file","-e",`
     import {starter} from "./tools/plugin-dev/starter.ts";
     import {services} from "@spitzli/sandbox";
     for(const id of Object.keys(services)) await starter(id);

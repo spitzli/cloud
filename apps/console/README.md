@@ -1,5 +1,12 @@
 # Spitzli Cloud Console
 
+The Console and operator share a SvelteKit page shell under `apps/console/shell`.
+The Bun servers authorize requests, then render the shell using Svelte SSR
+and the existing controller-generated page bodies. Run
+`bun run --cwd apps/console/shell generate` after editing the route and
+`bun run --cwd apps/console/shell build` to check SSR parity. The interactive
+development lab lives in `apps/console/ui` and uses `spitzli ui dev`.
+
 This browser service offers GitHub repository verification and an authenticated
 build view for the Core. It uses the configured OIDC identity provider for
 sign-in. Core checks live app permissions on each request. The Console stores

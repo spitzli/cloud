@@ -1,3 +1,7 @@
+import {mkdtempSync,rmSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {createConnection} from "node:net";
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
@@ -5,7 +9,20 @@ import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {createClients} from "@spitzli/hetzner/node";
 
-const child=spawn(process.execPath,["--import","tsx","tools/plugin-dev.ts","--all","--origin","http://localhost:5173"],{stdio:["ignore","pipe","inherit"]});
+const controlDir=mkdtempSync(join(tmpdir(),"ps-control-"));
+const socket=join(controlDir,"run.sock");
+async function cli(command) {
+  const client=createConnection(socket);
+  const chunks=[];
+  const done=once(client,"end",{signal:AbortSignal.timeout(6000)});
+  client.on("data",chunk=>chunks.push(chunk));
+  client.write(JSON.stringify(command)+"\n");
+  try{
+    await done;
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  }finally{client.destroy()}
+}
+const child=spawn("bun",["--no-env-file","tools/plugin-dev.ts","--all","--origin","http://localhost:5173"],{env:{...process.env,SPITZLI_DEV_SOCKET:socket},stdio:["ignore","pipe","inherit"]});
 const lines=createInterface({input:child.stdout});
 let browser;
 try{
@@ -30,6 +47,13 @@ try{
   assert.equal((await send()).status,403);
   assert.equal((await send({"x-sandbox-action":"invoke",origin:"http://localhost:5173"})).status,403);
   assert.equal((await fetch(api("stripe","/__sandbox?scenario=empty"),{method:"POST",headers:{"x-sandbox-action":"reset"}})).status,200);
+  const info=await cli({action:"status",plugin:"stripe"});
+  assert.deepEqual([info.ok,info.version,info.running,info.pid],[true,1,true,child.pid]);
+  assert.equal(info.connect,origin+"/p/stripe");
+  assert.equal(info.grpc,(await state("stripe")).grpc);
+  assert.equal(info.scenario,"empty");
+  assert.equal((await cli({action:"reset",scenario:"payment-failed"})).ok,false);
+  assert.equal((await cli({action:"status",plugin:"unknown"})).ok,false);
   assert.equal((await state("billing")).scenario,"populated");
   assert.equal((await state("stripe")).scenario,"empty");
   assert.equal((await state("hetzner")).events.at(-1).method,"spitzli.provider.vm.v1.VirtualMachines/ListProfiles");
@@ -77,6 +101,16 @@ try{
   assert.ok(await page.locator("#search").isDisabled());
   console.log(entries.length,"panels checked,",ports.size,"isolated gRPC listeners");
   assert.deepEqual(errors,[]);
+  assert.equal((await cli({action:"reset",plugin:"stripe",scenario:"payment-failed"})).scenario,"payment-failed");
+  assert.equal((await cli({action:"reset",plugin:"stripe"})).scenario,"payment-failed");
+  assert.equal((await state("billing")).scenario,"populated");
+  assert.equal((await cli({action:"reset",scenario:"empty"})).ok,true);
+  for(const entry of entries)assert.equal((await state(entry.id)).scenario,"empty");
+  const exit=once(child,"exit",{signal:AbortSignal.timeout(6000)});
+  assert.equal((await cli({action:"stop"})).running,false);
+  assert.equal((await exit)[0],0);
+  console.log("CLI control and atomic group reset verified");
+
 }finally{
   await browser?.close();
   lines.close();
@@ -87,4 +121,5 @@ try{
     await exit;
     clearTimeout(timer);
   }
+  rmSync(controlDir,{recursive:true,force:true});
 }

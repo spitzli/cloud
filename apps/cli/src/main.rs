@@ -7,6 +7,8 @@ use tonic::Status;
 
 mod auth;
 mod auth_callback;
+#[cfg(unix)]
+mod dev;
 mod iam;
 mod output;
 mod plugin;
@@ -54,6 +56,9 @@ enum Format {
 
 #[derive(Subcommand)]
 enum Commands {
+    #[cfg(unix)]
+    #[command(flatten)]
+    Developer(dev::Commands),
     #[command(flatten)]
     Cloud(CloudCommands),
     /// Create an app from an image and optionally follow its deployment.
@@ -360,6 +365,8 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             return Ok(0);
         }
         Commands::Dist(command) => return dist(command),
+        #[cfg(unix)]
+        Commands::Developer(command) => return dev::run(command, cli.output),
         Commands::Config(command) => {
             let path = auth::path(cli.session_file)?;
             let account = cli.account.as_deref();

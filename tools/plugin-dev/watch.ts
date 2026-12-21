@@ -46,7 +46,8 @@ export function classify(path:string,source?:string,fixture?:string):Kind|undefi
   const file=relative(root,path);
   if(/^tools\/hetzner-sandbox\/(tokens|sandbox)\.rs$/.test(file))return "native";
   if(/^(contracts\/.+\.proto|contracts\/spitzli\/billing\/v1\/requests.json|buf\.yaml|tools\/plugin-(sdks|rust-sdks|validators)\.mjs)$/.test(file))return "sdk";
-  if(/^tools\/plugin-dev\/(panel\.ts|live\.ts|index\.html|de\.json|examples\.ts)$/.test(file))return "panel";
+  if(/^tools\/plugin-dev\/(panel\.ts|live\.ts|de\.json|examples\.ts)$/.test(file)||
+    /^apps\/plugin-workbench\/(src\/.+|vite\.config\.ts)$/.test(file))return "panel";
   if(file.endsWith(".test.ts"))return;
   if(/^packages\/(plugin|sandbox)\/src\/.+\.ts$/.test(file)&&!/(services\.ts|\.d\.ts)$/.test(file))return "mock";
   if(file in families||file==="tools/plugin-dev/organization.ts"||file==="tools/plugin-dev/runtime.ts")return "mock";
@@ -86,10 +87,10 @@ export function queue(build:(kind:Kind,files:string[])=>Promise<void>,ms=130){
   };
 }
 export async function watchDevelopment(options:{
-  native:boolean;source?:string;fixture?:string;
+  native:boolean;source?:string;fixture?:string;extension?:string;
   update:(kind:Kind,files:string[],load:()=>Promise<{graph:Graph;definitions:Fixture}>)=>Promise<void>;
 }){
-  const {source,fixture}=options;
+  const {source,fixture,extension}=options;
   // This Vite runner has no listening socket. Only the trusted plugin code is evaluated here.
   const runner=await createServer({
     root,configFile:false,envFile:false,publicDir:false,appType:"custom",logLevel:"silent",
@@ -129,10 +130,12 @@ export async function watchDevelopment(options:{
     }
     return {graph,definitions};
   }
-  const paths=["contracts","buf.yaml","tools/plugin-dev","tools/plugin-sdks.mjs","tools/plugin-rust-sdks.mjs",
+  const paths=["apps/plugin-workbench/src","apps/plugin-workbench/vite.config.ts","contracts","buf.yaml","tools/plugin-dev","tools/plugin-sdks.mjs","tools/plugin-rust-sdks.mjs",
     "tools/plugin-validators.mjs","packages/plugin/src","packages/sandbox/src"].map(f=>resolve(root,f));
   if(fixture)paths.push(fixture);
-  if(options.native)paths.push(resolve(root,"tools/hetzner-sandbox"));
+  if(extension)for(const p of ["provider/src","provider/build.rs","provider/Cargo.toml","proto","descriptor.bin",
+    "manifest.yml","buf.yaml","buf.lock","Cargo.toml","Cargo.lock","rust-toolchain.toml"])paths.push(resolve(extension,p));
+  if(options.native&&!extension)paths.push(resolve(root,"tools/hetzner-sandbox"));
   if(source)for(const p of ["src","Cargo.toml","Cargo.lock","rust-toolchain.toml"])paths.push(resolve(source,p));
   const jobs=queue(async(kind,files)=>{
     try{
@@ -145,7 +148,9 @@ export async function watchDevelopment(options:{
   const watcher=watch(paths,{ignoreInitial:true,followSymlinks:false,atomic:true,
     ignored:(file)=>/(?:^|\/)(?:target|node_modules|\.git)(?:\/|$)/.test(relative(root,file))});
   watcher.on("all",(_,file)=>{
-    const kind=classify(file,source,fixture)??(extras.has(file)?"mock":undefined);
+    const local=extension&&/^(provider\/src\/.+\.rs|provider\/build\.rs|provider\/Cargo\.toml|proto\/.+\.proto|descriptor\.bin|manifest\.yml|buf\.(yaml|lock)|Cargo\.(toml|lock)|rust-toolchain\.toml)$/.test(relative(extension,file));
+    const kind=local?"native":classify(file,source,fixture)??(extras.has(file)?"mock":undefined);
+    if(extension&&!local&&kind!=="panel")return;
     if(kind&&(kind!=="native"||options.native))jobs.add(kind,file);
   });
   watcher.on("error",()=>console.error("[watch] File watcher unavailable. Check your system watch limits."));

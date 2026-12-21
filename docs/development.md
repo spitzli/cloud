@@ -226,6 +226,14 @@ reports.
 Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
 use Apache-2.0. See the [component license map](../LICENSING.md).
 
+## Start from the installed CLI
+
+Use `spitzli doctor`, then `spitzli plugin create my-plugin`, `cd my-plugin`
+and `spitzli plugin dev`. This creates a SvelteKit page and runs the web
+build and preview on Bun. Use `spitzli sandbox start --all` for a separate
+background API sandbox. [CLI reference](../apps/cli/README.md#local-plugin-development)
+covers SDKs, the private control socket and the Rust extension path.
+
 ## Develop a plugin from the Cloud checkout
 
 Use the [plugin workbench](../packages/sandbox/README.md) to work on a

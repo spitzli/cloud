@@ -37,6 +37,10 @@ check: plugin-sources contracts-check docs-check layout-check deny-check
     bun run typecheck
     bun run lint
     bun run plugins:check
+    bun run web:check
+    bun run web:build
+    python3 tools/plugin-org-release.test.py
+    bun --no-env-file tools/check-development-cli.mjs
     node --experimental-strip-types tests/plugin-sdk-node.ts
     node tools/plugin-dev/check.mjs
     node tools/plugin-dev/check-all.mjs

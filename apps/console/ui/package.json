@@ -4,9 +4,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "dev": "bunx --bun --no-install vite dev",
-    "check": "bunx --bun --no-install svelte-kit sync && bunx --bun --no-install svelte-check --tsconfig tsconfig.json",
-    "build": "bunx --bun --no-install vite build"
+    "dev": "bun x --bun --no-install vite dev",
+    "check": "bun x --bun --no-install svelte-kit sync && bun x --bun --no-install svelte-check --tsconfig tsconfig.json",
+    "build": "bun x --bun --no-install vite build"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",

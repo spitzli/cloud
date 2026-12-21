@@ -1,3 +1,4 @@
+mod devkit;
 use prost::Message as _;
 use prost_types::{FileDescriptorSet, field_descriptor_proto::Type};
 use serde::Deserialize;
@@ -38,6 +39,9 @@ fn snake(name: &str) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let output = PathBuf::from(std::env::var("OUT_DIR")?).join("plugin-kit.tar.gz");
+    println!("cargo:rerun-if-changed=devkit.rs");
+    devkit::build(&output)?;
     let catalog_path = "contracts/bindings.json";
     let cli_path = "contracts/cli.json";
     for path in [catalog_path, cli_path] {

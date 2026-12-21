@@ -4,6 +4,13 @@ Use this development dependency in trusted local UI code. It contains synthetic
 data and Connect handlers for the actual Protobuf service descriptors. It needs
 no provider accounts. It never falls back to a live provider.
 
+## Start with the CLI
+
+Run `spitzli sandbox start --all`, then `spitzli sandbox status --plugin stripe`.
+Use `spitzli sandbox reset --plugin stripe --scenario empty` and
+`spitzli sandbox stop` for the managed instance. For foreground HMR use
+`spitzli ui dev` or `spitzli ui lab stripe`. See [the CLI guide](../../apps/cli/README.md#local-plugin-development).
+
 ## One-command development
 
 From the Cloud workspace, run `bun run dev`. This opens loopback listeners
@@ -105,7 +112,7 @@ and receive the approved context from its host.
 
 ## Local development server
 
-From the Cloud checkout with Node 24 and Bun 1.4.3 installed:
+From the Cloud checkout with Bun 1.4.3 installed:
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts

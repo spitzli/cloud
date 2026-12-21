@@ -29,6 +29,96 @@ saved session. For CI, supply your scoped bearer credential in a private file
 via `--token-file` and set `--endpoint` explicitly. `--ca-file` supports local
 certificates.
 
+
+## Local plugin development
+
+These commands run before login and do not need a Cloud account. Use a
+Unix host with Bun 1.4.3. The first run outside the Cloud
+checkout expands the bundled development kit under the user's private cache
+and installs its locked dependencies. Additional packages may be downloaded
+on first use. A Cloud clone and Node.js are unnecessary for a standalone
+SvelteKit UI. Rust extensions need Git, rustup, Cargo and the pinned Buf
+dependencies. Use only trusted source directories and synthetic data.
+
+```sh
+spitzli doctor
+spitzli plugin create weather-card
+cd weather-card
+spitzli plugin dev
+```
+
+Open the printed UI URL. Edit `src/routes/+page.svelte`. The development
+preview uses project 42 and keeps the checklist state during component edits.
+The workbench uses its own loopback port. Stop both foreground processes
+with Ctrl+C, then run
+
+```sh
+spitzli plugin test
+spitzli plugin build
+spitzli plugin validate
+```
+
+The build produces `dist/manifest.json` and `dist/index.html`. The Console
+loader validates the manifest and single-page artifact, including the HTML
+digest. The separate validate command checks the artifact already on disk,
+building it only if absent. After source edits run build explicitly. The
+approved host supplies the project over the isolated UI bridge in production.
+The preview does not grant live permissions.
+
+### Background sandbox
+
+```sh
+spitzli sandbox start --all
+spitzli sandbox status --plugin hetzner --output json
+spitzli sandbox reset --plugin stripe --scenario empty
+spitzli sandbox stop
+```
+
+The CLI controls one instance per private development home. Override
+`SPITZLI_DEV_HOME` with a short, owner-only directory for independent
+instances. The default is `$XDG_CACHE_HOME/spitzli/dev` or
+`~/.cache/spitzli/dev`. The control socket is separate from the workbench
+HTTP port. Inspect `sandbox.log` there for startup failures. Commands do
+not stop unrelated servers or foreground previews.
+
+Use `--plugins billing,stripe` for one shared group. In `--all` mode each
+plugin has its own fixture state and gRPC port. An unqualified reset
+discards all groups' changes. Use `--watch` to reload handlers and
+`--origin http://localhost:5173` for an external Connect-Web UI. To launch
+an integrated preview use `spitzli sandbox start --all --ui --port 4401 --ui-port 5173`.
+Omit port flags for available loopback ports.
+
+### UI lab and client generation
+
+- `spitzli ui dev` starts the SvelteKit lab with the Hetzner example and the workbench.
+- `spitzli ui lab stripe` creates or reopens one typed fixture and Svelte component using a matching SDK. Workbench starter files live under `apps/console/ui/lab/<id>` in the active runtime. Outside a checkout this is a versioned cache. Move your work to a project before changing CLI versions.
+- `spitzli sdk update --plugins hetzner,stripe` installs the bundled browser and Node SDK packages into a standalone UI project as local development dependencies. Keep the approved frame's network restrictions intact. SDK updates use the version shipped with the CLI.
+- `spitzli sdk generate` regenerates existing provider packages in the Cloud checkout. In a separate project with `buf.yaml` it writes Protobuf-ES bindings to `.spitzli/generated`. It also refreshes the pinned Rust template descriptor when present. Add `--watch` to follow edits under `proto/`. Treat generated files as disposable.
+
+### Rust extensions and native providers
+
+```sh
+spitzli plugin create weather-status --kind extension --namespace acme.weather.v1
+cd weather-status
+spitzli plugin test
+spitzli plugin validate
+spitzli plugin dev --native
+```
+
+The CLI uses a pinned public Rust template. Supply `--template DIR` to use
+a trusted local copy. The native extension workbench calls the compiled
+provider's single project read with synthetic project 42. A failed rebuild
+leaves the previous provider running. Use `spitzli sdk generate` after
+schema edits to update the pinned descriptor. Core installation and
+authorization are separate checks. Run `just test-plugin DIR PROVIDER` in
+a Cloud checkout when testing those boundaries.
+
+Outside a template extension `--native` selects the local Hetzner simulator.
+Use `spitzli plugin dev --native-source /path/to/cloud-plugin-hetzner`
+for your own compatible checkout. See the [provider prerequisites](../../tools/hetzner-sandbox/README.md).
+The native simulator requires its pinned Rust toolchain and a warmed Cargo cache.
+
+
 ## Spitzli Cloud login and accounts
 
 ```sh

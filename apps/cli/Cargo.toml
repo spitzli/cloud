@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Command-line interface for Spitzli Cloud"
 repository = "https://github.com/spitzli/cloud"
-include = ["src/**", "assets/**", "contracts/**", "build.rs", "LICENSE", "NOTICE"]
+include = ["src/**", "assets/**", "contracts/**", "build.rs", "devkit.rs", "LICENSE", "NOTICE"]
 
 [lints]
 workspace = true
@@ -16,6 +16,8 @@ name = "spitzli"
 path = "src/main.rs"
 
 [dependencies]
+flate2 = "1"
+tar = { version = "0.4.46", default-features = false }
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
@@ -42,6 +44,8 @@ tonic.workspace = true
 url.workspace = true
 
 [build-dependencies]
+flate2 = "1"
+tar = { version = "0.4.46", default-features = false }
 prost.workspace = true
 prost-types.workspace = true
 serde.workspace = true

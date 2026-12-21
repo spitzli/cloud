@@ -11,7 +11,7 @@ import {createClient,Code} from "@connectrpc/connect";
 import {VirtualMachines,VmState} from "@spitzli/hetzner";
 
 const native=process.argv.includes("--native");
-const child=spawn(process.execPath,["--import","tsx","tools/plugin-dev.ts",...(native?["--native"]:["--plugins","hetzner,cloudflare,billing,stripe","--origin","http://localhost:5173"])],
+const child=spawn("bun",["--no-env-file","tools/plugin-dev.ts",...(native?["--native"]:["--plugins","hetzner,cloudflare,billing,stripe","--origin","http://localhost:5173"])],
   {stdio:["ignore","pipe","inherit"]});
 const lines=createInterface({input:child.stdout});
 let browser;

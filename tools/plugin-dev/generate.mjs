@@ -139,10 +139,10 @@ export async function regenerate(directory = process.cwd()) {
     }
     symlinkSync(join(root, "node_modules"), join(stage, "node_modules"), "dir");
     mkdirSync(join(stage, "packages/providers"), {recursive:true});
-    await command(stage, "node_modules/.bin/buf", ["lint"], "Buf lint");
-    await command(stage, "node", ["tools/plugin-sdks.mjs"], "Connect SDK generation");
-    await command(stage, "node", ["tools/plugin-rust-sdks.mjs"], "Rust SDK generation");
-    await command(stage, "node", ["--input-type=module", "-e", verify], "SDK verification");
+    await command(stage, "bun", ["--no-env-file", "node_modules/.bin/buf", "lint"], "Buf lint");
+    await command(stage, "bun", ["--no-env-file", "tools/plugin-sdks.mjs"], "Connect SDK generation");
+    await command(stage, "bun", ["--no-env-file", "tools/plugin-rust-sdks.mjs"], "Rust SDK generation");
+    await command(stage, "bun", ["--no-env-file", "-e", verify], "SDK verification");
     const changes = await safeChanges(root, stage);
     const now = sourceFiles(root);
     if (now.length !== sources.size || now.some(name => !sources.get(name)?.equals(read(root, name)))) {

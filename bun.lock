@@ -52,6 +52,19 @@
         "vite": "8.4.2",
       },
     },
+    "apps/console/shell": {
+      "name": "@spitzli/console-shell",
+      "dependencies": {
+        "svelte": "5.60.2",
+      },
+      "devDependencies": {
+        "@sveltejs/kit": "3.5.2",
+        "@sveltejs/vite-plugin-svelte": "7.3.3",
+        "svelte-check": "4.7.9",
+        "typescript": "6.0.3",
+        "vite": "8.4.2",
+      },
+    },
     "apps/console/ui": {
       "name": "@spitzli/console",
       "dependencies": {
@@ -105,6 +118,33 @@
         "@sveltejs/kit": "3.5.2",
         "@sveltejs/vite-plugin-svelte": "7.3.3",
         "svelte": "5.60.2",
+        "svelte-check": "4.7.9",
+        "typescript": "6.0.3",
+        "vite": "8.4.2",
+      },
+    },
+    "apps/demo": {
+      "name": "@spitzli/demo",
+      "devDependencies": {
+        "@sveltejs/adapter-static": "4.0.1",
+        "@sveltejs/kit": "3.5.2",
+        "@sveltejs/vite-plugin-svelte": "7.3.3",
+        "@types/bun": "1.3.8",
+        "svelte": "5.60.2",
+        "svelte-check": "4.7.9",
+        "typescript": "6.0.3",
+        "vite": "8.4.2",
+      },
+    },
+    "apps/plugin-workbench": {
+      "name": "@spitzli/plugin-workbench",
+      "dependencies": {
+        "svelte": "5.60.2",
+      },
+      "devDependencies": {
+        "@sveltejs/adapter-static": "4.0.1",
+        "@sveltejs/kit": "3.5.2",
+        "@sveltejs/vite-plugin-svelte": "7.3.3",
         "svelte-check": "4.7.9",
         "typescript": "6.0.3",
         "vite": "8.4.2",
@@ -176,6 +216,15 @@
       "dependencies": {
         "@spitzli/ui": "workspace:*",
         "svelte": "5.60.2",
+      },
+      "devDependencies": {
+        "@sveltejs/adapter-static": "4.0.1",
+        "@sveltejs/kit": "3.5.2",
+        "@sveltejs/vite-plugin-svelte": "7.3.3",
+        "@types/bun": "1.3.8",
+        "svelte-check": "4.7.9",
+        "typescript": "6.0.3",
+        "vite": "8.4.2",
       },
     },
     "packages/client": {
@@ -1213,9 +1262,13 @@
 
     "@spitzli/console": ["@spitzli/console@workspace:apps/console/ui"],
 
+    "@spitzli/console-shell": ["@spitzli/console-shell@workspace:apps/console/shell"],
+
     "@spitzli/container-registry": ["@spitzli/container-registry@workspace:packages/providers/container-registry"],
 
     "@spitzli/database": ["@spitzli/database@workspace:packages/providers/database"],
+
+    "@spitzli/demo": ["@spitzli/demo@workspace:apps/demo"],
 
     "@spitzli/docker": ["@spitzli/docker@workspace:packages/providers/docker"],
 
@@ -1252,6 +1305,8 @@
     "@spitzli/plugin-control": ["@spitzli/plugin-control@workspace:packages/providers/plugin-control"],
 
     "@spitzli/plugin-events": ["@spitzli/plugin-events@workspace:packages/providers/plugin-events"],
+
+    "@spitzli/plugin-workbench": ["@spitzli/plugin-workbench@workspace:apps/plugin-workbench"],
 
     "@spitzli/postgres": ["@spitzli/postgres@workspace:packages/providers/postgres"],
 
@@ -2930,6 +2985,14 @@
     "@scalar/icons/chalk": ["chalk@6.0.1", "", {}, "sha512-/Ce6KNm3vIbWdMlNna6RVIZ/ICQxnJxCicet5LBKK9ZffBkqzDw0xh9EiKSljdRtiIQ1S1z4YgcscUUGzNCWrA=="],
 
     "@spitzli/console/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@spitzli/console-shell/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@spitzli/demo/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@spitzli/example-release-checklist/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@spitzli/plugin-workbench/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@spitzli/ui-workbench/@types/node": ["@types/node@22.20.8", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA=="],
 

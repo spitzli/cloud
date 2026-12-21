@@ -1,7 +1,7 @@
 name: UI workbench
 on:
   pull_request:
-    paths: ['apps/ui/**', 'apps/console/ui/**', 'packages/ui/**', 'examples/ui-only-plugin/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
+    paths: ['apps/ui/**', 'apps/plugin-workbench/**', 'apps/console/shell/**', 'apps/auth/**', 'apps/demo/**', 'apps/console/ui/**', 'packages/ui/**', 'examples/ui-only-plugin/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
   push:
     branches: [feat/refactor]
   workflow_dispatch:
@@ -32,9 +32,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bunx --no-install playwright install --with-deps chromium
         working-directory: apps/ui
-      - run: bun run console:ui:check
-      - run: bun run console:ui:build
-      - run: bun run --cwd examples/ui-only-plugin build
+      - run: bun run web:check
+      - run: bun run web:build
+      - run: bun test examples/ui-only-plugin/plugin.test.ts
+      - run: bun install --ignore-scripts --frozen-lockfile && bun run check && bun run test:ui
+        working-directory: apps/auth
       - run: bun run ui:check
       - run: bun run ui:lint
       - run: bun run ui:test

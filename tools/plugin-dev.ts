@@ -1,11 +1,7 @@
 import {createServer,type IncomingMessage,type ServerResponse} from "node:http";
 import {createServer as createH2Server} from "node:http2";
-import {execFile} from "node:child_process";
-import {readFile} from "node:fs/promises";
 import {resolve} from "node:path";
-import {promisify} from "node:util";
 import {createServer as reserve} from "node:net";
-import {fileURLToPath} from "node:url";
 import {parseArgs} from "node:util";
 import {once} from "node:events";
 import {setTimeout as delay} from "node:timers/promises";
@@ -13,17 +9,29 @@ import {connectNodeAdapter} from "@connectrpc/connect-node";
 import {Code,ConnectError} from "@connectrpc/connect";
 import * as initialGraph from "./plugin-dev/runtime.js";
 import {watchDevelopment,applies,Updates,type Graph,type Fixture} from "./plugin-dev/watch.js";
+import {assets} from "./plugin-dev/workbench.js";
 import {starter} from "./plugin-dev/starter.js";
+import {controlSocket} from "./plugin-dev/control.js";
 import {startLab} from "./plugin-dev/lab.js";
 import {regenerate} from "./plugin-dev/generate.mjs";
+import {extensionEntry,nativeExtension} from "./plugin-dev/extension.js";
 import {nativeHetzner} from "./hetzner-sandbox/bridge.js";
 import {inventory,type Action} from "./plugin-dev/organization.js";
 
 const {values} = parseArgs({options:{
-  lab:{type:"string"},watch:{type:"boolean"},ui:{type:"boolean"},"ui-port":{type:"string"},fixture:{type:"string"},"native-source":{type:"string"},
+  lab:{type:"string"},"extension-dir":{type:"string"},"project-dir":{type:"string"},watch:{type:"boolean"},ui:{type:"boolean"},"ui-port":{type:"string"},fixture:{type:"string"},"native-source":{type:"string"},
   scope:{type:"string",default:"operator"},plugins:{type:"string"},scenario:{type:"string",default:"populated"},
   port:{type:"string",default:"0"},origin:{type:"string"},native:{type:"boolean"},list:{type:"boolean"},help:{type:"boolean"},all:{type:"boolean"},
 }});
+const extension=values["extension-dir"]?resolve(values["extension-dir"]):undefined;
+if(extension){
+  if(values.lab||values.ui||values.all||values.plugins||values.fixture||values["native-source"]||values["project-dir"]||
+    (values.scope!=="operator"&&values.scope!=="project:42"))throw Error("Local Rust extensions use a dedicated workbench for project 42.");
+  values.scope="project:42";
+  values.native=true;
+}
+const project=values["project-dir"]?resolve(values["project-dir"]):undefined;
+if(project&&(!values.ui||values.lab))throw Error("--project-dir requires --ui, without --lab");
 const source=values["native-source"]?resolve(values["native-source"]):undefined;
 if(values.lab){
   if(values.all||values.plugins||values.fixture||source||values.native)throw Error("--lab takes one SDK ID");
@@ -32,9 +40,10 @@ if(values.lab){
 }
 let fixture=values.fixture?resolve(values.fixture):undefined;
 if(source)values.native=true;
-if(values.ui&&!values.native&&!values.plugins&&!fixture)values.all=true;
+if(values.ui&&!project&&!values.native&&!values.plugins&&!fixture)values.all=true;
 const watching=Boolean(values.watch||values.ui||source||fixture);
-const catalog=inventory();
+const local=extension?extensionEntry(extension):undefined;
+const catalog=local?new Map([[local.id,local]]):inventory();
 if(values.help||values.list){
   console.log(values.list ? [...catalog.keys()].sort().join("\n") :
     `bun run dev                         Start Svelte HMR and the complete workbench
@@ -50,6 +59,8 @@ bun run plugin:dev --list           Show available IDs
 --origin URL              Allow one local UI origin for Connect
 --watch                   Rebuild panel, SDKs and local handlers on save
 --ui [--ui-port PORT]     Also launch the Svelte lab on IPv4 loopback
+--extension-dir DIR       Run a local Rust template read as project 42
+--project-dir DIR         Run a trusted external SvelteKit checkout with --ui
 --fixture FILE            Load a trusted local defineSandbox module for one SDK
 --native                  Use the pinned Rust Hetzner provider and simulated upstream
 --native-source DIR       Build and watch trusted Hetzner sources instead`);
@@ -60,7 +71,7 @@ if(extra!==undefined || (kind==="operator"?id!==undefined:!id||!["account","proj
   throw Error("Scope must be operator, project:ID or account:ID");
 const scope=kind==="account"?{kind,id} as const:kind==="project"?{kind,id:id!} as const:{kind:"operator"} as const;
 if(values.all&&(values.plugins||values.native))throw Error("Choose --all or one server configuration");
-const plugins=values.all?["hetzner",...[...catalog.keys()].filter(k=>k!=="hetzner")]:(values.plugins??"hetzner").split(",");
+const plugins=values.all?["hetzner",...[...catalog.keys()].filter(k=>k!=="hetzner")]:(values.plugins??local?.id??"hetzner").split(",");
 if(new Set(plugins).size!==plugins.length||plugins.some(k=>!catalog.has(k)))throw Error("Unknown or duplicate plugin. Use --list.");
 const entries=plugins.map(k=>catalog.get(k)!);
 const port=Number(values.port);
@@ -83,22 +94,17 @@ const allowed=labOrigin??values.origin;
 if(!Number.isInteger(port)||port<0||port>65535)throw Error("Invalid port");
 if(allowed && (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(allowed)||new URL(allowed).origin!==allowed))
   throw Error("Use one explicit local development origin");
-if(values.native && plugins.join()!=="hetzner")throw Error("Native mode supports only Hetzner");
+if(values.native&&!extension && plugins.join()!=="hetzner")throw Error("Native mode supports only Hetzner");
 if(fixture&&(plugins.length!==1||values.native))throw Error("--fixture requires one mock plugin");
-const ui=labOrigin&&(values.lab||plugins.includes("hetzner"))?labOrigin+(values.lab?"/lab/preview":"/lab"):undefined;
+const ui=labOrigin&&(project||values.lab||plugins.includes("hetzner"))
+  ?labOrigin+(project?"/":values.lab?"/lab/preview":"/lab"):undefined;
 if(values.ui&&!ui)throw Error("The included UI uses Hetzner. Include hetzner in --plugins or use plugin:watch with your own frontend.");
-const dir=new URL("./plugin-dev/",import.meta.url);
-async function assets(){
-  const html=await readFile(new URL("index.html",dir),"utf8");
-  if(!html.includes('id="workbench"')||!html.includes('src="/panel.js"'))throw Error("Incomplete workbench markup");
-  const {stdout:script}=await promisify(execFile)("bun",["build",fileURLToPath(new URL("panel.ts",dir)),"--target=browser","--minify"],{maxBuffer:4_194_304});
-  return {panel:html.replace("<body>",'<body'+(watching?' data-watch=""':'')+(ui?' data-ui="'+ui+'"':'')+'>'),script};
-}
 let graph:Graph=initialGraph;
 let definitions:Fixture;
 let files:Awaited<ReturnType<typeof assets>>;
 let watcher:Awaited<ReturnType<typeof watchDevelopment>>|undefined;
 let stopLab:(()=>void)|undefined;
+let stopControl:(()=>void)|undefined;
 let closing=false;
 const mode=values.native?"native":"mock";
 const nativeScenarios=["populated","empty","lost-create"];
@@ -115,6 +121,15 @@ async function make(ids:string[],scenario:string,candidate=graph,custom=definiti
   function onCall(event:Event){events.push(event);if(events.length>50)events.shift()}
   const sdk=ids.filter(isSDK);
   const pages=new Map(ids.map(key=>[key,actionPage(catalog.get(key)!,scenario,scope.id??"42")]));
+  if(extension){
+    const instance=await nativeExtension(extension,await freePort());
+    if(instance.entry.id!==initial||!actionScenarios.includes(scenario)){
+      instance.close();
+      throw Error("Restart after changing the local extension identity or scenario.");
+    }
+    pages.set(initial,instance.actions);
+    return {handle:undefined,events,onCall,pages,close:instance.close,scenario,scenarios:actionScenarios,methods:[] as string[]};
+  }
   const native=values.native ? await nativeHetzner(scenario,source,VirtualMachines) : undefined;
   try {
     const sandbox=sdk.length?createSandbox({
@@ -145,7 +160,7 @@ const update:Parameters<typeof watchDevelopment>[0]["update"]=async(kind,paths,l
   const replacements=new Map<Group,Runtime>();
   try{
     const next=kind==="mock"||kind==="sdk"?await load():{graph,definitions};
-    const nextFiles=kind==="panel"||kind==="sdk"?await assets():files;
+    const nextFiles=kind==="panel"||kind==="sdk"?await assets(watching,ui):files;
     if(recreate)for(const g of selected){
       if(closing)return;
       replacements.set(g,await make(g.ids,g.current.scenario,next.graph,next.definitions));
@@ -187,13 +202,38 @@ async function invoke(req:IncomingMessage,res:ServerResponse,state:Runtime,actio
     if(!input||typeof input!=="object"||Array.isArray(input))throw new ConnectError("Expected object",Code.InvalidArgument);
     if(state.scenario==="slow")await delay(3000);
     if(res.destroyed)return;
-    const value=action.run(input as Record<string,unknown>);
+    const value=await Promise.resolve(action.run(input as Record<string,unknown>));
     res.end(JSON.stringify(value));
   }catch(error){
     code=error instanceof ConnectError?error.code:Code.InvalidArgument;
     res.statusCode=({[Code.PermissionDenied]:403,[Code.NotFound]:404,[Code.Unavailable]:503,[Code.ResourceExhausted]:429} as Record<number,number>)[code]??400;
     res.end(JSON.stringify({code,message:error instanceof ConnectError?error.rawMessage:"Invalid fixture request"}));
   }finally{state.onCall({method:name,code,durationMs:Date.now()-started})}
+}
+// A CLI-wide reset is one transaction. Build every candidate while requests
+// continue to use the previous instances, then switch all listeners together.
+async function reset(targets:Group[],scenario?:string) {
+  if(targets.some(g=>g.resetting))return 409;
+  if(scenario!==undefined&&targets.some(g=>!g.current.scenarios.includes(scenario)))return 400;
+  const replacements=new Map<Group,Runtime>();
+  for(const g of targets)g.resetting=true;
+  try {
+    for(const g of targets){
+      if(closing)return 503;
+      replacements.set(g,await make(g.ids,scenario??g.current.scenario));
+    }
+    if(closing)return 503;
+    const previous=targets.map(g=>g.current);
+    for(const [g,next] of replacements)g.current=next;
+    replacements.clear();
+    for(const instance of previous)instance.close();
+    for(const g of targets)g.updates.send("scenario","ready");
+    return 200;
+  }catch{return 503}
+  finally{
+    for(const next of replacements.values())next.close();
+    for(const g of targets)g.resetting=false;
+  }
 }
 async function handleWeb(req:IncomingMessage,res:ServerResponse){
   res.setHeader("Cache-Control","no-store");
@@ -224,17 +264,9 @@ async function handleWeb(req:IncomingMessage,res:ServerResponse){
     }
     if(req.method==="POST"){
       const scenario=url.searchParams.get("scenario");
-      if(req.headers["x-sandbox-action"]!=="reset"||!scenario||!current.scenarios.includes(scenario)){res.writeHead(400).end();return}
-      if(group.resetting){res.writeHead(409).end();return}
-      group.resetting=true;
-      try{
-        const next=await make(group.ids,scenario);
-        if(closing){next.close();res.writeHead(503).end();return}
-        current.close();
-        group.current=next;
-        group.updates.send("scenario","ready");
-      }catch{res.writeHead(503).end();return}
-      finally{group.resetting=false}
+      if(req.headers["x-sandbox-action"]!=="reset"||!scenario){res.writeHead(400).end();return}
+      const status=await reset([group],scenario);
+      if(status!==200){res.writeHead(status).end();return}
     }else if(req.method!=="GET"){res.writeHead(405).end();return}
     const {scenario,scenarios,methods,events,pages}=group.current;
     const actions=Object.entries(pages.get(key)!).map(([name,data])=>({name,sample:data.sample}));
@@ -270,6 +302,7 @@ const web=createServer((req,res)=>{
 function close(){
   if(closing)return;
   closing=true;
+  stopControl?.();
   stopLab?.();
   void watcher?.close();
   for(const g of new Set(groups.values())){g.updates.close();g.current.close();g.grpc?.close()}
@@ -288,16 +321,16 @@ async function listen(server:typeof web|ReturnType<typeof createH2Server>,p:numb
 try{
   let stale=false;
   if(watching){
-    try{await regenerate()}
+    try{if(!extension&&!project)await regenerate()}
     catch(error){
       stale=true;
       console.error("[watch] Starting with the existing SDK files.",error instanceof Error?error.message:"Generation failed");
     }
     if(values.lab)fixture=await starter(values.lab);
-    watcher=await watchDevelopment({source,fixture,native:!!values.native,update});
+    watcher=await watchDevelopment({source,fixture,extension,native:!!values.native,update});
     ({graph,definitions}=await watcher.load());
   }
-  files=await assets();
+  files=await assets(watching,ui);
   for(const ids of values.all?plugins.map(k=>[k]):[plugins]){
     const group:Group={ids,updates:new Updates(),current:await make(ids,values.scenario),resetting:false};
     if(stale)group.updates.send("sdk","error","Using existing SDKs. Check the terminal.");
@@ -312,7 +345,23 @@ try{
   }
   const origin=await listen(web,port);
   if(fixture)console.log("  Fixture     "+fixture);
-  if(ui)stopLab=await startLab(origin,uiPort,values.lab,()=>{process.exitCode=1;close()});
+  if(ui)stopLab=await startLab(origin,uiPort,values.lab,()=>{process.exitCode=1;close()},project);
+  if(process.env.SPITZLI_DEV_SOCKET){
+    stopControl=await controlSocket(process.env.SPITZLI_DEV_SOCKET,async command=>{
+      const plugin=command.plugin??initial;
+      const group=groups.get(plugin);
+      if(!group)return {ok:false,error:"Unknown plugin"};
+      if(command.action==="reset"){
+        const targets=command.plugin?[group]:[...new Set(groups.values())];
+        const status=await reset(targets,command.scenario);
+        if(status!==200)return {ok:false,error:status===409?"Sandbox is rebuilding":
+          status===400?"Unsupported scenario for selected plugins":"Reset failed"};
+      }
+      return {ok:true,version:1,pid:process.pid,running:command.action!=="stop",origin,connect:origin+"/p/"+plugin,grpc:group.address??null,
+        ui:ui??null,mode,watching,plugin,plugins,count:plugins.length,group:group.ids,
+        scenario:group.current.scenario,scenarios:group.current.scenarios};
+    },close);
+  }
   console.log(JSON.stringify({mode,count:plugins.length,origin,grpc:groups.get(initial)?.address,scenario:values.scenario,watching,ui}));
   if(watching)console.log("\n  Workbench   "+origin+(ui?"\n  UI lab      "+ui:"")+"\n  Watching    panel, SDK contracts, "+(values.native?"native provider":"mock handlers")+"\n");
 }catch(error){close();throw error}

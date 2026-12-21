@@ -15,3 +15,6 @@ node_modules/
 /core.[0-9]*
 
 /tools/plugin-dev/rust-smoke/target/
+
+# Created only for the standalone Cargo release, also built into local binaries.
+/apps/cli/assets/plugin-kit.tar.gz

@@ -1,3 +1,5 @@
+import type { Link as Parent, Navigation as NavItem } from "./shell/src/model.js";
+import { renderPage } from "./shell/src/render.js";
 import { preferences } from "./preferences.js";
 import { context, locale, requestLocale, t, type MessageKey, type Shell } from "./i18n.js";
 import { dialogScript } from "./dialogs.js";
@@ -76,8 +78,6 @@ function icon(name: string) {
   return `<span aria-hidden="true" class="sz-icon" data-icon="${name}"></span>`;
 }
 
-type NavItem = [href: string, icon: string, label: string];
-
 function customerLinks(path: string, accounts: boolean, branded: boolean): NavItem[] {
   const links: NavItem[] = accounts ? [["/account", "profile", t("myAccount")]] : [];
   // Only derive links from canonical resource IDs. Permission-dependent
@@ -122,14 +122,12 @@ export function singleLine(value: string) {
   return `<span class="single-line" title="${escaping(value)}">${escaping(value)}</span>`;
 }
 
-type Parent = { href: string; label: string };
-
 type PageOptions = {
   styleNonce?: string; frameOrigin?: string; projectTool?: true; copy?: true; refresh?: number;
   parent?: Parent; action?: Parent; primary?: true; logout?: true | { csrf: string };
 };
 
-function shell(content: string, error: boolean, { parent, logout }: PageOptions) {
+function shell(title: string, content: string, error: boolean, options: PageOptions) {
   const { path = "", operator, accounts, updates, branding } = context.getStore() ?? {};
   const name = branding?.productName ?? "Spitzli Cloud";
   const suffix = branding?.accentSuffix ?? "";
@@ -137,12 +135,6 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
     ? `<span class="brand-logo" role="img" aria-label="${escaping(name)}"></span>`
     : escaping(name.slice(0, name.length - suffix.length)) + `<span>${escaping(suffix)}</span>`;
   const home = operator ? "/setup" : accounts ? "/account" : "/";
-  const brand = `<a class="brand" href="${home}">${wordmark}</a>`;
-  const skip = `<a class="skip" href="#content">${t("skipToContent")}</a>`;
-  if (path === "/" && !error) {
-    return `${skip}<div class="entry${branding ? " custom" : ""}"><header>${brand}${branding ? "" : `<div class="hub"></div><p>${t("onePlatform")}<br><span>${t("yourCloud")}</span></p>`}</header>
-      <main id="content"><div>${content}</div></main></div>`;
-  }
   const links: NavItem[] = operator ? [
     ["/setup", "settings", "Installation"], ["/customers", "members", t("customers")], ["/offerings", "projects", t("offerings")],
     ["/instances", "app", t("instances")], ["/identity", "security", t("identity")], ["/plugins", "integrations", "Plugins"],
@@ -150,21 +142,15 @@ function shell(content: string, error: boolean, { parent, logout }: PageOptions)
   if (operator && updates) links.push(["/updates", "usage", "Updates"]);
   if (operator) links.push(["/docs", "docs", t("operatorAPI")]);
   links.push([operator ? "/settings" : "/account/settings", "profile", t("accountSettings")]);
-  const nav = links.map(([href, glyph, label]) => {
-    const section = href !== "/account" && path.startsWith(href + "/") &&
-      !links.some(([other]) => other.length > href.length && (path === other || path.startsWith(other + "/")));
-    const current = path === href ? ' aria-current="page"' : section ? ' aria-current="location"' : "";
-    return `<a class="sz-nav-item" href="${href}"${current}>${icon(glyph)}${label}</a>`;
-  }).join("");
-  const area = parent
-    ? `<a class="area back" href="${escaping(parent.href)}">${icon("chevron-row")}${escaping(parent.label)}</a>`
-    : `<a class="area" href="${home}">${icon(operator ? "settings" : "profile")}${operator ? t("operations") : t("console")}</a>`;
-  const signOut = logout ? `<form method="post" action="/logout">${logout === true ? "" :
-    `<input type="hidden" name="csrf" value="${escaping(logout.csrf)}">`}<button type="submit" class="secondary">${t("signOut")}</button></form>` : "";
-  return `${skip}<div class="shell"><div class="rail">
-    <div class="rail-content">${brand}<nav class="sidebar" aria-label="${t("mainNavigation")}">${nav}</nav></div>
-    </div><header>${area}${signOut}</header>
-    <main id="content"${error ? ' class="error"' : ""}>${content}</main></div>`;
+  const { parent, action, refresh, primary, logout } = options;
+  return renderPage({
+    title, content, path, home, branded: !!branding, operator: !!operator,
+    error, links, wordmark, options: { parent, action, refresh, primary, logout },
+    copy: {
+      skip: t("skipToContent"), headline: t("onePlatform"), subline: t("yourCloud"),
+      navigation: t("mainNavigation"), signOut: t("signOut"), area: operator ? t("operations") : t("console"),
+    },
+  });
 }
 
 // Cells are HTML fragments escaped by their view, just like page content.
@@ -246,18 +232,11 @@ export function page(title: string, html: string, status = 200,
     : "";
   const script = toolScript + (toolScript || dialogs || html.includes('class="help"') || options.copy || options.refresh
     ? '<script src="/copy.js" defer></script>' : "");
-  const refresh = options.refresh
-    ? `<button hidden type="button" class="secondary" data-refresh="${options.refresh}"></button>` : "";
-  const action = options.action
-    ? `<a class="sz-button" data-drawer-link data-variant="primary" href="${escaping(options.action.href)}">${icon("plus")}${escaping(options.action.label)}</a>` : "";
-  const heading = `<h1>${escaping(title)}</h1>`;
-  const header = refresh || action || options.primary
-    ? `<div class="page-heading">${heading}<div class="page-actions">${refresh}${action}</div></div>` : heading;
   const policy = (script ? "; script-src 'self'; connect-src 'self'" : "")
     + (options.frameOrigin ? `; frame-src ${options.frameOrigin}` : "");
   const selected = context.getStore()?.theme ?? "system";
   const theme = selected === "system" ? "" : ` data-spitzli-theme="${selected}"`;
-  return new Response(`<!doctype html><html lang="${locale()}"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(header + html, status >= 400, options)}</body></html>`, {
+  return new Response(`<!doctype html><html lang="${locale()}"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaping(title)} · ${escaping(context.getStore()?.branding?.productName ?? "Spitzli Cloud")}</title>${context.getStore()?.icons ?? ""}<link rel="stylesheet" href="/console.css">${script}</head><body>${shell(title, html, status >= 400, options)}</body></html>`, {
     status,
     headers: {
       Vary: "Cookie, Accept-Language",
