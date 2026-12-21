@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "bun x --bun --no-install vite dev",
     "build": "bun build.ts",
-    "check": "bun x --bun --no-install svelte-kit sync && bun x --bun --no-install svelte-check --tsconfig tsconfig.json"
+    "sync": "bun x --bun --no-install svelte-kit sync",
+    "check": "bun run sync && bun x --bun --no-install svelte-check --tsconfig tsconfig.json"
   },
   "dependencies": {
     "@spitzli/ui": "workspace:*",
