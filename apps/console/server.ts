@@ -1,6 +1,10 @@
+import { passkeyScript } from "./self-service.js";
+import { accountNavigation, updateSecurity } from "./account-panels.js";
+import { panelDestination, panelPages } from "./panel-pages.js";
+import { gettext } from "../operator/stripe-gettext.js";
 import { preferenceCookies } from "./preferences.js";
 import { settingsPage } from "./settings.js";
-import { t } from "./i18n.js";
+import { context, t } from "./i18n.js";
 import { Code, ConnectError, connectClient } from "@spitzli/cloud";
 import { BuildState, BuildStateSchema, FailureCodeSchema, type AppBuild } from "@spitzli/cloud/proto";
 import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, openCookie, random, sameSecret, sealCookie, type ConsoleConfig, type Fetch } from "./auth.js";
@@ -12,6 +16,7 @@ import { copyScript, escaping as e, fail, go, id, page, withShell } from "./view
 const SESSION = "__Host-spitzli-session";
 const LOGIN = "__Host-spitzli-login";
 const GITHUB_LINK = "__Host-spitzli-github-link";
+const PROFILE_SESSION = "__Host-spitzli-personal-settings";
 const ACCOUNT_LOGIN = "__Host-spitzli-account-login";
 const ACCOUNT_SESSION = "__Host-spitzli-account-session";
 const PUBLIC_DOCS = "https://docs.spitzli.cloud/api-reference";
@@ -25,7 +30,7 @@ type Tools = { project: string; namespace?: string };
 type Session = { id: string; accessToken: string; expires: number };
 type Login = { state: string; verifier: string; next: string; expires: number };
 type GithubLink = { state: string; session: string; project: string; app: string; expires: number };
-type AccountLogin = { state: string; verifier: string; register: boolean; expires: number };
+type AccountLogin = { next?: string; settings?: boolean; state: string; verifier: string; register: boolean; expires: number };
 type AccountSession = { accessToken: string; expires: number };
 
 function targetOf(path: string): Target | undefined {
@@ -261,12 +266,14 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go(login.next, clearCookie(LOGIN), clearCookie(GITHUB_LINK), sealCookie(config, SESSION, session, session.expires));
   }
 
-  async function beginAccount(register: boolean): Promise<Response> {
+  async function beginAccount(register: boolean, target = ""): Promise<Response> {
     if (!accountFlow || (register && !registration)) return fail(404);
     const signUp = register ? registration : undefined;
+    const settings = !register && target === "settings";
+    const next = !register && panelDestination("account", config, target) ? target : undefined;
     const login = await accountFlow.begin(signUp?.scopes, signUp?.prompt);
     return go(login.destination, sealCookie(config, ACCOUNT_LOGIN, {
-      state: login.state, verifier: login.verifier, register,
+      state: login.state, verifier: login.verifier, register, settings, next,
     }, now() + 600));
   }
 
@@ -279,6 +286,17 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     if (login.register && !registration) return fail(404);
     const token = await accountFlow.exchange(code, login.verifier);
     if (!token) return fail(401);
+    // A personal sign-in never joins an invitation or opens a tenant session.
+    if (login.settings && !login.register && config.accounts?.scopes.split(/\s+/).includes("urn:zitadel:iam:org:project:id:zitadel:aud")) {
+      const me = await fetcher(config.issuer + "/oidc/v1/userinfo", {
+        headers: { authorization: `Bearer ${token.accessToken}` }, redirect: "error", signal: AbortSignal.timeout(6000),
+      });
+      if (!me.ok) return fail(401);
+      const info = await me.json() as {sub?:unknown;email_verified?:unknown};
+      if (typeof info.sub !== "string" || !info.sub || info.email_verified !== true) return fail(403);
+      return go("/account/settings", clearCookie(ACCOUNT_LOGIN), clearCookie(ACCOUNT_SESSION),
+        sealCookie(config, PROFILE_SESSION, token, Math.min(token.expires, now()+900)));
+    }
     const assured = login.register ? await core(token, "/v1/account/register", "POST") : await signInAccount(token);
     if (!assured.ok) {
       const response = assured.status === 403
@@ -287,7 +305,8 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
       response.headers.append("Set-Cookie", clearCookie(ACCOUNT_LOGIN));
       return response;
     }
-    return go("/account", clearCookie(ACCOUNT_LOGIN), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
+    const next = login.next && panelDestination("account", config, login.next) ? login.next : "/account";
+    return go(login.settings ? "/account/settings" : next, clearCookie(ACCOUNT_LOGIN), clearCookie(PROFILE_SESSION), sealCookie(config, ACCOUNT_SESSION, token, token.expires));
   }
 
   // Organization-only Core routes no personal workspace (404). There an account invited by the operator
@@ -346,15 +365,24 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
     return go(linkPath, clearCookie(GITHUB_LINK));
   }
 
-  return withShell({ branding: config.branding, operator: false, accounts: !!accountFlow, updates: false }, async (request: Request): Promise<Response> => {
+  return withShell({ branding: config.branding,
+    pluginNavigation: () => accountNavigation(config, context.getStore()?.path ?? ""),
+    fallbackLocale: p=>p==="/account/plugins" || p.startsWith("/account/plugins/") || p==="/account/settings" || config.customerBilling && (p==="/account" || p.startsWith("/account/organizations/")) ? "en" : undefined, operator: false, accounts: !!accountFlow, updates: false }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
+      if (request.method === "GET" && path === "/account/passkey.js") return new Response(passkeyScript,{headers:{"Content-Type":"text/javascript; charset=utf-8","X-Content-Type-Options":"nosniff"}});
       const session = openCookie<Session>(config, request, SESSION);
+      if (accountFlow && (config.uiPlugins || path.startsWith("/account/plugins"))) {
+        const panel = await panelPages("account", config, fetcher, request,
+          openCookie<AccountSession>(config, request, ACCOUNT_SESSION),
+          () => go("/account/sign-in?next=" + encodeURIComponent(path), clearCookie(ACCOUNT_SESSION)));
+        if (panel) return panel;
+      }
       if (request.method === "POST" && path === "/logout") {
         if (request.headers.get("origin") !== config.origin) return fail(403);
         return go("/", clearCookie(SESSION), clearCookie(LOGIN), clearCookie(GITHUB_LINK),
-          clearCookie(ACCOUNT_LOGIN), clearCookie(ACCOUNT_SESSION));
+          clearCookie(ACCOUNT_LOGIN), clearCookie(ACCOUNT_SESSION), clearCookie(PROFILE_SESSION));
       }
       if (request.method === "GET") {
         if (path === "/docs") return Response.redirect(PUBLIC_DOCS, 308);
@@ -371,6 +399,11 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
           headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
         });
         if (path === "/") {
+          if (accountFlow && config.branding && config.customerBilling) {
+            return page(gettext("Customer portal"),`<section class="portal-welcome"><p>${gettext("Manage your organization, open your applications and review your subscriptions.")}</p>
+              <a class="sz-button" data-variant="primary" href="/account">${t("signIn")}</a>
+              <p class="notice">${gettext("New here? Use the invitation sent to your email address to set up your account.")}</p></section>`);
+          }
           const signUp = registration ? `<a href="/register">${t("createAccount")}</a>` : "";
           const account = accountFlow ? `<a class="sz-button" data-variant="primary" href="/account">${t("backToAccount")}</a>` : "";
           return page(accountFlow ? t("signIn") : t("openApp"), `<nav>${account}${signUp}${config.branding ? "" : `<a href="${PUBLIC_DOCS}">${t("apiReference")}</a>`}</nav><section><form action="/open"><label for="project">${t("projectID")}</label><input id="project" name="project" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><label for="app">${t("appID")}</label><input id="app" name="app" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required><button type="submit"${accountFlow ? ' class="secondary"' : ""}>${t("openApp")}</button></form></section>`);
@@ -381,18 +414,19 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         }
         if (path === "/login") return await beginLogin(url);
         if (path === "/api/auth/callback") return await finishLogin(request, url);
-        if (path === "/register" || path === "/account/sign-in") return await beginAccount(path === "/register");
+        if (path === "/register" || path === "/account/sign-in") return await beginAccount(path === "/register", url.searchParams.get("next") ?? "");
         if (path === "/api/account/callback") return await finishAccount(request, url);
         if (path === "/api/github/callback") return await finishGithub(request, url, session);
       }
       if (path === "/account/settings") {
-        const account = accountFlow ? openCookie<AccountSession>(config, request, ACCOUNT_SESSION) : session;
-        if (!account) return go(accountFlow ? "/account/sign-in" : "/");
+        const account = accountFlow ? openCookie<AccountSession>(config, request, ACCOUNT_SESSION) ?? openCookie<AccountSession>(config, request, PROFILE_SESSION) : session;
+        if (!account) return go(accountFlow ? "/account/sign-in?next=settings" : "/");
         if (request.method === "GET") return await settingsPage(request, config, fetcher, account);
         if (request.method !== "POST") return fail(405, true);
         if (request.headers.get("origin") !== config.origin) return fail(403, true);
         if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return fail(400, true);
         const form = await request.formData().catch(() => undefined);
+        if (form?.has("security")) return await updateSecurity(config,account,fetcher,path,form);
         const values = form && preferenceCookies(form, config.branding);
         return values ? go(path, ...values) : fail(400, true);
       }
@@ -402,7 +436,7 @@ export function createConsole(config: ConsoleConfig, fetcher: Fetch = fetch) {
         if (!account) return go("/account/sign-in");
         return await accountManagement(request, url, config.origin,
           (apiPath, method, data) => core(account, apiPath, method, data),
-          () => go("/account/sign-in", clearCookie(ACCOUNT_SESSION)));
+          () => go("/account/sign-in", clearCookie(ACCOUNT_SESSION)), config.customerBilling, fetcher);
       }
       const plugin = pluginTarget(path);
       if (plugin) {
@@ -464,5 +498,5 @@ if (import.meta.main) {
   const file = Bun.argv[2];
   if (!file) throw new Error("Usage: bun apps/console/server.ts PATH_TO_CONFIG_JSON");
   const config = loadConfig(file);
-  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 4096, fetch: createConsole(config) });
+  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 32768, fetch: createConsole(config) });
 }

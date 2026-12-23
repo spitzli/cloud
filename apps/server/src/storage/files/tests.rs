@@ -344,6 +344,9 @@ async fn s3_direct_and_proxy() {
     let b = actor(2);
     let req = || request(AREA);
     let client = reqwest::Client::builder()
+        // MinIO can close the connection after an intentionally rejected PUT.
+        // Exercise each signed URL independently of the preceding response.
+        .pool_max_idle_per_host(0)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()

@@ -31,7 +31,7 @@ try {
   } }));
   run('bun', ['install', '--offline', '--ignore-scripts'], work);
 
-  const bufConfig = JSON.stringify({ version: 'v2', modules: [{ path: 'contracts' }, { path: project }] });
+  const bufConfig = JSON.stringify({ version: 'v2', modules: [{ path: 'contracts', excludes: ['contracts/example'] }, { path: project }] });
   const template = JSON.stringify({ version: 'v2', plugins: [{ local: binary('protoc-gen-es'), out: join(source, 'gen'), opt: ['target=ts'] }] });
   run(binary('buf'), ['generate', '--config', bufConfig, '--template', template, '--path', `${project}/${proto}`]);
   const generated = join(source, 'gen/example/projectstatus/v1/project_status_pb.ts');

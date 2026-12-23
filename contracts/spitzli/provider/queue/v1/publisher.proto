@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package spitzli.provider.queue.v1;
+
+import "spitzli/provider/queue/v1/queue.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Durable publication into a single installation-bound queue.
+service Publisher {
+  // Acknowledge only after the configured durable broker confirms the message.
+  rpc Publish(PublishRequest) returns (Confirmation);
+}
+message PublishRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  QueueMessage message = 2;
+}
+message Confirmation {
+  string message_id = 1;
+}

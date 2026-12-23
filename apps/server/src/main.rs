@@ -125,7 +125,10 @@ async fn run() -> anyhow::Result<()> {
         print!("{snapshot}");
         return Ok(());
     }
-    if matches!(command.as_deref(), Some("config-import" | "config-serve")) {
+    if matches!(
+        command.as_deref(),
+        Some("config-import" | "config-serve" | "operator-iam-init")
+    ) {
         use spitzli_postgres::installation_config::InstallationConfig;
 
         anyhow::ensure!(
@@ -165,9 +168,31 @@ async fn run() -> anyhow::Result<()> {
                     )
                 })
                 .transpose()?;
+            if command.as_deref() == Some("operator-iam-init") {
+                return server::transport::operator_iam::initialize(
+                    operator
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("operator identity missing"))?,
+                    settings.as_ref(),
+                )
+                .await;
+            }
+            // A misconfigured restart must not turn a migrated Core back into
+            // allowlist or shared-token mode. The check is mandatory in both modes.
+            if operator.as_ref().and_then(|op| op.iam_scope()).is_none() {
+                anyhow::ensure!(
+                    settings.read_operator_iam().await?.is_none(),
+                    "operator IAM is initialized; restore the pinned IAM configuration"
+                );
+            }
             if let Some(operator) = &operator {
                 // Offboarding: staff removed from the allowlist lose open viewer grants now.
-                let (issuer, subjects) = operator.allowlist();
+                let (issuer, mut subjects) = operator.allowlist();
+                if operator.iam_scope().is_some() {
+                    subjects =
+                        server::transport::operator_iam::viewers(operator, settings.as_ref())
+                            .await?;
+                }
                 let mut correlation = [0; 16];
                 getrandom::fill(&mut correlation)
                     .map_err(|_| anyhow::anyhow!("viewer audit ID unavailable"))?;
@@ -225,6 +250,14 @@ async fn run() -> anyhow::Result<()> {
             .layer(axum::Extension(instance_keys))
             .layer(axum::Extension(viewer))
             .layer(axum::Extension(operator_reveal_store().await?));
+            let gateway = server::transport::billing::Gateway::from_env()?;
+            let billing_refresh = gateway
+                .clone()
+                .map(|g| tokio::spawn(server::transport::billing::refresh(g, settings.clone())));
+            let api = match gateway {
+                Some(gateway) => api.layer(axum::Extension(gateway)),
+                None => api,
+            };
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
@@ -236,6 +269,9 @@ async fn run() -> anyhow::Result<()> {
                 .await;
             if let Some(sync) = sync {
                 sync.abort();
+            }
+            if let Some(task) = billing_refresh {
+                task.abort();
             }
             invitations.abort();
             outcome?;
@@ -1267,6 +1303,7 @@ async fn serve_http(
     let mut builder = AutoBuilder::new(TokioExecutor::new());
     builder
         .http1()
+        .timer(hyper_util::rt::TokioTimer::new())
         .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
         .max_buf_size(HTTP_MAX_HEADER_BYTES);
     let graceful = GracefulShutdown::new();
@@ -1523,4 +1560,26 @@ async fn operator_reveal_store()
         ))),
         Err(_) => Ok(None),
     }
+}
+
+#[tokio::test]
+async fn http1_header_deadline_serves_multiple_connections() -> anyhow::Result<()> {
+    let addr = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let (stop, receiver) = watch::channel(());
+    let router = Router::new().route("/check", axum::routing::get(|| async { "ok" }));
+    let server = tokio::spawn(serve_http(addr, router, receiver));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .http1_only()
+        .pool_max_idle_per_host(0)
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    tokio::task::yield_now().await;
+    for _ in 0..2 {
+        let response = client.get(format!("http://{addr}/check")).send().await?;
+        assert_eq!(response.text().await?, "ok");
+    }
+    stop.send(())?;
+    tokio::time::timeout(std::time::Duration::from_secs(3), server).await???;
+    Ok(())
 }

@@ -56,7 +56,7 @@ Better Auth OIDC login by email code and matching Core/Console configuration.
 
 ## Quick start
 
-Requirements are Docker on Linux, Rust 1.98.1, Bun 1.4.3, Node 22+, PostgreSQL client tools, OpenSSL and Just.
+Requirements are Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, PostgreSQL client tools, OpenSSL and Just.
 
 ```sh
 just plugin-sources
@@ -118,7 +118,7 @@ Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugi
 
 The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
 
-Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. `just buf-public-push` publishes them through an authorized Buf session.
+See [the verified Buf module inventory](buf-modules.md) for all releases. Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. `just buf-public-push` publishes them through an authorized Buf session.
 
 The Core repository is the source of truth for the Protobuf files. Buf serves
 the published modules and pinned dependencies for consumers. Keep RPC
@@ -225,3 +225,88 @@ reports.
 
 Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
 use Apache-2.0. See the [component license map](../LICENSING.md).
+
+## Start from the installed CLI
+
+Use `spitzli doctor`, then `spitzli plugin create my-plugin`, `cd my-plugin`
+and `spitzli plugin dev`. This creates a SvelteKit page and runs the web
+build and preview on Bun. Use `spitzli sandbox start --all` for a separate
+background API sandbox. [CLI reference](../apps/cli/README.md#local-plugin-development)
+covers SDKs, the private control socket and the Rust extension path.
+
+## Develop a plugin from the Cloud checkout
+
+Use the [plugin workbench](../packages/sandbox/README.md) to work on a
+screen before provisioning infrastructure. For the full walkthrough, see
+[Create a plugin](https://docs.spitzli.cloud/developers/create-a-plugin).
+
+### Choose the integration point
+
+| Task | Entry point | Test |
+| --- | --- | --- |
+| Add one authorized project read | [Rust extension template](https://github.com/cloud-plugin/template) | `just test-plugin DIR PROVIDER` |
+| Build a project page without a backend | [Svelte checklist](../examples/ui-only-plugin/README.md) | `just test-extension` |
+| Write a trusted host component | [Plugin context](../packages/plugin/README.md) | `bun test packages/plugin` |
+| Implement a provider adapter | [Service catalog](../packages/providers/catalog.json) and [input contracts](../packages/providers/sources.json) | `bun run plugins:test` plus adapter integration tests |
+| Exercise the actual VM provider against fake infrastructure | [Native sandbox](../tools/hetzner-sandbox/README.md) | `node tools/plugin-dev/check.mjs --native --rust-client` |
+
+### Start with a synthetic request
+
+Start both the Svelte lab and the workbench with `bun run dev`. For a
+custom screen, use `bun run plugin:lab stripe` or another generated SDK ID.
+See [one-command development](../packages/sandbox/README.md#one-command-development)
+for source paths, handler resets and error recovery.
+
+To start only the static workbench, run `bun run plugin:all --port 4400` from the repository root. Open
+`http://127.0.0.1:4400/?plugin=hetzner`. Select **VirtualMachines.ListProfiles**
+and submit an empty object. Use **Client example** to switch between the
+Connect-Web and Node implementations. Your UI receives its destinations from
+the host. Keep route prefixes, role checks and provider credentials out of
+individual components. Preserve the existing isolated frame handshake for
+third-party UI contributions.
+
+### Scaffold and validate an independent provider
+
+Run the following from the repository root after installing the workspace
+dependencies. It creates a new plugin under a temporary directory. Buf
+resolves the template's pinned Cloud schema. The Core test needs Docker.
+
+```bash
+export CLOUD_ROOT="$PWD"
+export PATH="$CLOUD_ROOT/node_modules/.bin:$PATH"
+export WORK="$(mktemp -d)"
+git clone https://github.com/cloud-plugin/template.git "$WORK/template"
+cd "$WORK/template"
+git checkout --detach 7bf0eb0eb3a6408ac9773b45dd5cbc7d68f2d3b2
+cargo run --locked -p cloud-plugin -- new ../invoice-status \
+  --namespace acme.invoices.v1 --name "Invoice status" --version 0.1.0
+cd ../invoice-status
+cargo test --locked
+cargo run --locked -p cloud-plugin -- descriptor --check
+cargo build --locked -p invoice-status-provider
+cd "$CLOUD_ROOT"
+just test-plugin "$WORK/invoice-status" "$WORK/invoice-status/target/debug/invoice-status-provider"
+```
+
+The generated `Read` takes one typed project ID. The manifest declares its
+permission and maps the read into Core's supported transports. If a schema
+changes, regenerate its descriptor before validation. Check provider
+approval and the project grant separately from local UI rendering.
+
+### Add a service to the workbench
+
+1. Review the upstream commit and its transport. For Protobuf, add the
+   contract and its Buf module, then update [the generator](../tools/plugin-sdks.mjs).
+   For a local action, route a fixture through
+   [the workbench inventory](../tools/plugin-dev/organization.ts).
+2. Keep the fixture state inside a factory. Register typed handlers in
+   [the sandbox](../packages/sandbox/src/index.ts). Cover a default read,
+   a denied request, reset and any revision or retry rules. Leave unsupported
+   methods unimplemented. Use synthetic data with no upstream fallback.
+3. Run [the SDK generation checks](../sdk/README.md) and
+   `node tools/plugin-dev/check-all.mjs`. Verify the intended example with
+   the browser, then test the real provider separately.
+4. In the public docs checkout, add the guide under `plugins/`, link it
+   from the catalog and navigation, and run `node scripts/plugin-reference.mjs
+   "$CLOUD_ROOT" --write`. Regenerate the public REST, WebSocket and MCP
+   downloads through the separate reference importer.

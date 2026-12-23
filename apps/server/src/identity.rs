@@ -30,6 +30,8 @@ pub struct Identity(Arc<ProductIdentity>);
 pub struct OperatorIdentity(Arc<StaffIdentity>);
 
 struct StaffIdentity {
+    iam_installation: Option<String>,
+    identity_api_audience: Option<String>,
     verifier: Verifier,
     profile: AccountIdentityConfig,
     subjects: BTreeSet<String>,
@@ -114,6 +116,8 @@ pub const STEP_UP_HEADER: &str = "x-spitzli-step-up";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperatorIdentityConfig {
+    iam_installation: Option<String>,
+    identity_api_audience: Option<String>,
     issuer: String,
     audience: String,
     client_id: String,
@@ -157,6 +161,10 @@ impl OperatorIdentityConfig {
         issuer: &str,
         accounts: &AccountIdentityConfig,
     ) -> anyhow::Result<Option<StaffAccountAdmission>> {
+        // Operator membership never implies customer membership in managed IAM.
+        if self.iam_installation.is_some() {
+            return Ok(None);
+        }
         let Some((admin, cloud)) = self
             .required_userinfo_claim
             .as_ref()
@@ -273,12 +281,16 @@ impl Audience {
     }
 
     fn only_resource_and_client(&self, audience: &str, client: &str) -> bool {
+        self.only_permitted(audience, client, None)
+    }
+
+    fn only_permitted(&self, audience: &str, client: &str, identity_api: Option<&str>) -> bool {
         self.contains(audience)
             && match self {
                 Self::Single(_) => true,
-                Self::Multiple(values) => values
-                    .iter()
-                    .all(|value| value == audience || value == client),
+                Self::Multiple(values) => values.iter().all(|value| {
+                    value == audience || value == client || identity_api == Some(value.as_str())
+                }),
             }
     }
 }
@@ -616,7 +628,33 @@ impl OperatorIdentity {
         };
         verifier.validate_profile(&profile)?;
         config.step_up.validate()?;
+        anyhow::ensure!(
+            config
+                .identity_api_audience
+                .as_deref()
+                .is_none_or(|id| !id.is_empty()
+                    && id.len() <= 20
+                    && id.bytes().all(|c| c.is_ascii_digit())
+                    && id != profile.audience
+                    && id != profile.client_id),
+            "invalid identity API project"
+        );
+        if let Some(id) = &config.iam_installation {
+            anyhow::ensure!(
+                id.len() <= 19
+                    && !id.is_empty()
+                    && !id.starts_with('0')
+                    && id.bytes().all(|b| b.is_ascii_digit())
+                    && profile
+                        .required_userinfo_claim
+                        .as_ref()
+                        .is_some_and(UserInfoClaim::is_valid),
+                "managed operator IAM requires installation ID and staff home claim"
+            );
+        }
         Ok(Self(Arc::new(StaffIdentity {
+            iam_installation: config.iam_installation,
+            identity_api_audience: config.identity_api_audience,
             verifier,
             profile,
             subjects: staff_subjects(&config.subjects)?,
@@ -664,7 +702,19 @@ impl OperatorIdentity {
         Ok(())
     }
 
-    pub(crate) async fn authorize(&self, headers: &HeaderMap) -> Result<IdentityBinding<'_>> {
+    pub fn iam_scope(&self) -> Option<(&str, &str, serde_json::Value)> {
+        let home = self.0.profile.required_userinfo_claim.as_ref()?;
+        Some((
+            self.0.iam_installation.as_deref()?,
+            &self.0.verifier.issuer,
+            serde_json::json!({"claim":home.name,"value":home.value,"client":self.0.profile.client_id,"audience":self.0.profile.audience}),
+        ))
+    }
+
+    pub(crate) async fn verified_staff(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<(IdentityBinding<'_>, Option<String>)> {
         let staff = &self.0;
         let token = bearer_token(
             headers
@@ -675,16 +725,28 @@ impl OperatorIdentity {
             .verifier
             .verify_token(token, &staff.profile.audience)
             .await?;
-        if !claims
-            .aud
-            .only_resource_and_client(&staff.profile.audience, &staff.profile.client_id)
+        if !claims.aud.only_permitted(
+            &staff.profile.audience,
+            &staff.profile.client_id,
+            staff.identity_api_audience.as_deref(),
+        ) {
+            return Err(FailureCode::Unauthenticated.into());
+        }
+        if staff.iam_installation.is_none() && !staff.subjects.contains(&claims.sub) {
+            return Err(FailureCode::Forbidden.into());
+        }
+        if claims.act.is_some()
+            || claims
+                .client_id
+                .as_ref()
+                .is_some_and(|id| id != &staff.profile.client_id)
+            || claims
+                .azp
+                .as_ref()
+                .is_some_and(|id| id != &staff.profile.client_id)
         {
             return Err(FailureCode::Unauthenticated.into());
         }
-        let subject = staff
-            .subjects
-            .get(&claims.sub)
-            .ok_or(FailureCode::Forbidden)?;
         let info = staff
             .verifier
             .verify_userinfo(&staff.profile, token, &claims)
@@ -703,8 +765,9 @@ impl OperatorIdentity {
         if now.as_secs() >= claims.exp {
             return Err(FailureCode::Unauthenticated.into());
         }
-        IdentityBinding::new(&staff.verifier.issuer, subject)
-            .map_err(|_| FailureCode::Unauthenticated.into())
+        let actor = IdentityBinding::owned(&staff.verifier.issuer, claims.sub)
+            .map_err(|_| FailureCode::Unauthenticated)?;
+        Ok((actor, info.email.filter(|_| info.email_verified)))
     }
 }
 
@@ -960,5 +1023,18 @@ mod product_client_tests {
         ] {
             assert!(!claim(denied).for_product_client("product", &clients));
         }
+    }
+}
+
+#[cfg(test)]
+mod staff_audience_tests {
+    use super::Audience;
+    #[test]
+    fn only_explicit_identity_api_can_accompany_the_required_resource() {
+        let claims = Audience::Multiple(vec!["staff".into(), "client".into(), "123".into()]);
+        assert!(!claims.only_resource_and_client("staff", "client"));
+        assert!(claims.only_permitted("staff", "client", Some("123")));
+        assert!(!claims.only_permitted("staff", "client", Some("456")));
+        assert!(!claims.only_permitted("missing", "client", Some("123")));
     }
 }

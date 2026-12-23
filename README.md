@@ -137,7 +137,7 @@ See [`examples/saas`](examples/saas/README.md) for the protocol.
 
 ## Quick start
 
-You need Docker on Linux, Rust 1.98, Bun 1.4, Node 22+, the PostgreSQL
+You need Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, the PostgreSQL
 client tools, OpenSSL and [just](https://github.com/casey/just).
 
 ```sh
@@ -179,3 +179,26 @@ The Core server and consoles are licensed under
 plugin tooling use [Apache-2.0](LICENSES/Apache-2.0.txt), so plugins and
 clients can use any license. The [license map](LICENSING.md) has the
 details.
+
+## Plugin SDKs and local UI development
+
+Use the [Rust CLI](apps/cli/README.md#local-plugin-development) with Bun to create a
+standalone SvelteKit project. The installed CLI includes the development kit.
+
+```sh
+spitzli plugin create my-plugin
+cd my-plugin
+spitzli plugin dev
+```
+
+
+Start the Svelte lab and the API workbench with `bun run dev` after installing the
+workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
+covers the local panel, Connect transport and optional native Rust provider.
+See [plugin clients](sdk/README.md) for Node, Rust, code generation and releases.
+
+Run `bun run plugins:test` to exercise the advertised RPCs and local actions in
+Chromium, test Node gRPC clients and check that unsupported methods return
+`UNIMPLEMENTED`. Run `bun run cli:check --all-labs` to open every SDK starter
+from a standalone CLI installation. Both checks use disposable fixtures.
+They require Playwright Chromium and make no live provider calls.

@@ -32,6 +32,13 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run contracts:check
       - run: bun tools/plugin-sources.ts
+      - name: Assemble the matching CLI development kit
+        if: startsWith(github.ref, 'refs/tags/crates/spitzli-cli/v')
+        run: |
+          test -z "$(git status --porcelain)"
+          bun run cli:kit
+          cargo package --locked --list --allow-dirty -p spitzli-cli | grep -Fx 'assets/plugin-kit.tar.gz'
+          git diff --exit-code
       - name: Verify release tag and crate archive
         id: crate
         run: |
@@ -46,7 +53,12 @@ jobs:
             echo "::error::Release tag must match the crate version ($version)"
             exit 1
           fi
-          cargo publish --locked --dry-run -p "$package"
+          flags=()
+          if [[ "$package" == spitzli-cli ]]; then
+            test -z "$(git status --porcelain)"
+            flags+=(--allow-dirty)
+          fi
+          cargo publish --locked --dry-run "${flags[@]}" -p "$package"
           echo "package=$package" >> "$GITHUB_OUTPUT"
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
@@ -54,4 +66,10 @@ jobs:
         env:
           PACKAGE: ${{ steps.crate.outputs.package }}
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked -p "$PACKAGE"
+        run: |
+          flags=()
+          if [[ "$PACKAGE" == spitzli-cli ]]; then
+            test -z "$(git status --porcelain)"
+            flags+=(--allow-dirty)
+          fi
+          cargo publish --locked "${flags[@]}" -p "$PACKAGE"

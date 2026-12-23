@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package spitzli.provider.build.v1;
+
+import "spitzli/plugin/control/v1/control.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Isolated build execution for pinned source and builder revisions.
+service Builds {
+  // Discover supported platforms and locations.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Enqueue one build using operator-approved build and registry profiles.
+  rpc Start(BuildRequest) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read the immutable output after a successful build.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Build);
+  // Cancel a queued or running build at the requested revision.
+  rpc Cancel(Cancellation) returns (spitzli.provider.runtime.v1.Receipt);
+  // Recover a previously submitted request.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message BuildRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string build_id = 2;
+  spitzli.provider.runtime.v1.Artifact source = 3;
+  string builder_profile_id = 4;
+  uint64 builder_revision = 5;
+  string registry_binding_id = 6;
+  string platform = 7;
+  string region = 8;
+  repeated spitzli.plugin.control.v1.SecretBinding build_secrets = 9;
+  uint32 timeout_seconds = 10;
+}
+message Build {
+  string build_id = 1;
+  uint64 revision = 2;
+  spitzli.provider.runtime.v1.Phase phase = 3;
+  string observed_region = 4;
+  string image_digest = 5;
+  spitzli.provider.runtime.v1.Artifact provenance = 6;
+  string logs_binding_id = 7;
+}
+message Cancellation {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string build_id = 2;
+}

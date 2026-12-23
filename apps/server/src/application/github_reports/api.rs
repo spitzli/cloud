@@ -547,7 +547,7 @@ fn rate_limit_delay(status: StatusCode, headers: &reqwest::header::HeaderMap) ->
         .flatten();
     seconds("retry-after")
         .or(reset)
-        .or((status == StatusCode::TOO_MANY_REQUESTS).then_some(90))
+        .or_else(|| (status == StatusCode::TOO_MANY_REQUESTS).then_some(90))
         .map(|seconds| Duration::from_secs(seconds.clamp(1, 3600)))
 }
 

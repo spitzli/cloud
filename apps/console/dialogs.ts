@@ -20,7 +20,7 @@ function installDialogs(enhance: typeof enhanceDialog) {
     details.append(form);
   }
   for (const details of document.querySelectorAll("main details")) {
-    if (!(details instanceof HTMLDetailsElement) || !details.querySelector("form")) continue;
+    if (!(details instanceof HTMLDetailsElement) || details.closest("[data-inline]") || !details.querySelector("form")) continue;
     const result = enhance(details, english ? "Cancel" : "Abbrechen", english ? "Close" : "Schließen");
     if (result && details.hasAttribute("data-primary")) {
       const plus = document.createElement("span");
@@ -35,7 +35,7 @@ function installDialogs(enhance: typeof enhanceDialog) {
   // Fetch only the marked form fragment from the same route used without JS.
   // Never follow a sign-in redirect or insert a complete response into the page.
   for (const link of document.querySelectorAll<HTMLAnchorElement>("a[data-drawer-link]")) {
-    link.addEventListener("click", async event => {
+    link.addEventListener("click", event => {
       if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || link.origin !== location.origin) return;
       event.preventDefault();
       if (link.hasAttribute("aria-busy")) return;
@@ -51,13 +51,15 @@ function installDialogs(enhance: typeof enhanceDialog) {
           if (controller.signal.aborted) return;
           const fragment = doc.querySelector("[data-drawer-content]");
           if (!fragment) throw new Error();
-          const details = disclosure(doc.querySelector("h1")!.textContent!);
+          const details = disclosure(doc.querySelector("h1")!.textContent);
           const picker = fragment.querySelector<HTMLFormElement>('form[method="get"]');
           picker?.addEventListener("submit", event => {
             event.preventDefault();
             if (link.hasAttribute("aria-busy")) return;
             const next = new URL(link.href);
-            next.searchParams.set("offering", String(new FormData(picker).get("offering")));
+            const offering = new FormData(picker).get("offering");
+            if (typeof offering !== "string") return;
+            next.searchParams.set("offering", offering);
             void load(next);
           });
           details.append(fragment);
@@ -84,7 +86,7 @@ function installDialogs(enhance: typeof enhanceDialog) {
           link.removeAttribute("aria-busy");
         }
       };
-      await load(new URL(link.href));
+      void load(new URL(link.href));
     });
   }
 }

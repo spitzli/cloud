@@ -1,6 +1,21 @@
+import { secretFieldScript } from "./secret-field.js";
+import { createHash } from "node:crypto";
+import { connectionTestScript } from "./connection-test.js";
+import { directory, directoryScript } from "./directory.js";
+import type { Installation } from "./plugin-client.js";
+import { cloudflareScript } from "./cloudflare-view.js";
+import { pickerScript } from "./hetzner-picker.js";
+import { panelDestination, panelList, panelPages } from "../console/panel-pages.js";
+import { passkeyScript } from "../console/self-service.js";
+import { updateSecurity } from "../console/account-panels.js";
+import { inventory } from "./inventory.js";
+import { controlId, controlPanel, installationLinks } from "./plugin-control.js";
+import { nativeNavigation, nativePanel } from "./native-panels.js";
 import { preferenceCookies } from "../console/preferences.js";
 import { settingsPage } from "../console/settings.js";
-import { formatNumber, t } from "../console/i18n.js";
+import { operatorIam, operatorJoin, personalAccess } from "./operator-iam.js";
+import { operatorPermission, operatorRequestPermissions } from "./iam-access.js";
+import { context, formatNumber, t } from "../console/i18n.js";
 import {
   authorizationCode, clearCookie, cookieValue, COOKIE_VALUE_LIMIT, loadConfig, operatorBasePath, now, openCookie, openValue, random, sameSecret,
   sealCookie, sealValue, setCookie, type ConsoleConfig, type Fetch,
@@ -12,7 +27,6 @@ import { saasPanel } from "./saas.js";
 import { customersPanel } from "./customers.js";
 import { privateReferenceHeaders, referenceAsset, referencePage } from "../api-reference.js";
 import operatorReference from "./openapi.json";
-import { identitySettings } from "./identity.js";
 import { updateControllerClient, type OperatorUpdates } from "./update-controller.js";
 import type { UpdateSnapshot } from "./updates.js";
 
@@ -23,6 +37,7 @@ function operatorCookies(config: ConsoleConfig) {
     path: config.basePath || "/",
     login: `${prefix}-login`,
     session: `${prefix}-session`,
+    join: `${prefix}-join`,
     stepUp: `${prefix}-step-up`,
   };
 }
@@ -30,7 +45,7 @@ function operatorCookies(config: ConsoleConfig) {
 const STEP_UP_SECONDS = 600;
 /** ID tokens can exceed one cookie; two parts hold about 5.6 KB and keep the request headers well below 16 KB. */
 const STEP_UP_PARTS = 2;
-const NEXT = /^\/instances\/[1-9][0-9]{0,18}$/;
+const NEXT = /^(?:\/instances\/[1-9][0-9]{0,18}|\/plugins\/control\/[1-9][0-9]{0,18})$/;
 
 type Login = { state: string; verifier: string; docs?: boolean; next?: string; expires: number };
 type StepUp = StepUpState & { expires: number };
@@ -55,7 +70,7 @@ function pluginPath({ namespace, instance }: PluginTarget) {
   return namespace ? `/plugins/${namespace}/${instance}` : `/plugins/${instance}`;
 }
 
-function pluginList(value: unknown): Response {
+function pluginList(value: unknown, services: string, installations: string): Response {
   const items = record(value).items;
   if (!Array.isArray(items)) return statusPage(503);
   const links = items.map(record).flatMap(({ namespace, instance, title, version }) => {
@@ -66,9 +81,8 @@ function pluginList(value: unknown): Response {
       ? [`<li><a href="${e(path)}">${e(title)}</a> · ${e(instance)} · ${e(version)}</li>`]
       : [];
   });
-  return page("Plugins", `<section>${helpHeading(t("approvedPlugins"), t("pluginListHelp"))}${
-    links.length ? `<ul>${links.join("")}</ul>` : `<p>${t("noPluginSettings")}</p>`
-  }</section>`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
+  const settings = links.length ? `<section>${helpHeading(t("approvedPlugins"), t("pluginListHelp"))}<ul>${links.join("")}</ul></section>` : "";
+  return page("Plugins", installations + settings + services + panelList(), 200, { parent: { href: "/setup", label: t("backToInstallation") } });
 }
 
 
@@ -285,10 +299,35 @@ function updateView(snapshot: UpdateSnapshot, session: Session) {
     <section>${helpHeading(t("installedVersions"), t("installedVersionsHelp"))}<p>${e(state)}</p>${snapshot.installed ? `<p>${t("commitConfirmedByFleet")} <code>${e(snapshot.installed)}</code></p>` : ''}${versions ? `<dl>${versions}</dl>` : ''}</section>${cards}`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
 }
 
+const operatorScript = [copyScript, secretFieldScript, directoryScript, connectionTestScript].join("\n");
+const operatorScriptVersion = createHash("sha256").update(operatorScript).update(pickerScript).digest("hex").slice(0,16);
+
 export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, updates?: OperatorUpdates) {
   const basePath = operatorBasePath(config.basePath);
   const cookies = operatorCookies(config);
   const flow = authorizationCode(config, fetcher, `${config.origin}${basePath}/api/auth/callback`);
+  const resumable = (path: string) => {
+    const panel = nativePanel(config, path);
+    return (config.operatorIam && ["/iam","/iam/join","/updates","/plugins/hetzner/settings","/plugins/cloudflare/settings","/plugins/stripe/connect"].includes(path)) || path === "/settings" || panelDestination("operator", config, path) || NEXT.test(path) || (panel?.kind === "form" && panel.stepUp && panel.path === path);
+  };
+  const meUrl=config.coreOrigin+"/v1/operator/me";
+  const identityUrl=config.operatorIam?meUrl:config.coreOrigin+"/v1/operator/config";
+  function me(token:string,required:string[]=[],proof?:string){
+    return fetcher(meUrl,{headers:{authorization:"Bearer "+token,
+      ...(required.length?{"x-spitzli-require":required.join(",")}:{ }),
+      ...(proof?{"x-spitzli-step-up":proof}:{})},signal:AbortSignal.timeout(6000),redirect:"error",cache:"no-store"});
+  }
+  async function access(response:Response,required:string[]=[]) {
+    const data=await response.json() as {permissions?:unknown};
+    if(!Array.isArray(data.permissions)||!data.permissions.includes("operator.console.read")) throw new Error("Missing membership");
+    if(!data.permissions.every((value:unknown):value is string=>typeof value==="string"))throw new Error("Invalid permissions");
+    const permissions=new Set<string>(data.permissions);
+    if (!required.every(key=>permissions.has(key))) throw new Error("Unconfirmed operator permission");
+    const allowed=(href:string)=>href==="/settings" || href==="/iam/access" || (href==="/iam?tab=services"?permissions.has("operator.iam.manage"):href==="/iam?tab=activity"?permissions.has("operator.audit.read"):
+      href==="/iam"||href.startsWith("/iam?")?permissions.has("operator.iam.read"):permissions.has(operatorPermission("GET",href)));
+    const home=allowed("/setup")?"/setup":"/iam/access";
+    return {allowed,home,permissions:[...permissions]};
+  }
   const configurationUrl = `${config.coreOrigin}/v1/operator/config`;
 
   function configuration(session: Pick<Session, "accessToken">, settings?: object, revision?: number) {
@@ -343,15 +382,93 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
     return wizard(current, session, saas, typeof settings === "object" ? settings.title : undefined, error);
   }
 
-  const handle = withShell({ branding: config.branding, operator: true, accounts: false, updates: !!updates }, async (request: Request): Promise<Response> => {
+  const handle = withShell({
+    branding: config.branding,
+    pluginNavigation: () => nativeNavigation(config), scriptVersion:operatorScriptVersion,
+    fallbackLocale: path => path === "/iam" || path === "/iam/join" || path === "/settings" || path === "/docs" || controlId(path) ||
+      path === "/plugins" || path.startsWith("/plugins/ui/") || path === "/plugins/pages.json" || nativePanel(config, path)?.english(config) ? "en" : undefined,
+    operator: true, accounts: false, updates: !!updates,
+  }, async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
+      if (request.method === "GET" && path === "/account/passkey.js") return new Response(passkeyScript,{headers:{"Content-Type":"text/javascript; charset=utf-8","X-Content-Type-Options":"nosniff"}});
+      if (request.method === "GET" && path === "/cloudflare-settings.js" && config.cloudflareLive) return new Response(cloudflareScript,
+        {headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"}});
+      if (request.method === "GET" && path === "/hetzner-types.js") return new Response(pickerScript,
+        {headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"}});
+      const managedId = controlId(path);
       const session = openCookie<Session>(config, request, cookies.session);
-      if (path === "/identity") {
-        if (!session) return redirect("/");
-        return await identitySettings(config, fetcher, request, session, sameSecret);
+      const iamRoute=config.operatorIam && (path==="/iam"||path==="/iam/join");
+      const joining=iamRoute && path==="/iam/join";
+      const current=joining?openCookie<Session>(config,request,cookies.join)??session:session;
+      let rights:Awaited<ReturnType<typeof access>>|undefined;
+      const shell=context.getStore();
+      if(config.operatorIam&&shell)shell.operatorAccess=()=>false;
+      if(config.operatorIam && session && !joining &&
+         !["/login","/api/auth/callback","/logout","/copy.js","/editor.js"].includes(path)){
+        const required=iamRoute||path==="/"||path==="/settings"||path==="/iam/access"?["operator.console.read"]:await operatorRequestPermissions(request);
+        const json=path.endsWith(".json")||path.endsWith("/context");
+        const callback=path==="/plugins/stripe/connect/oauth/callback";
+        const resume=callback?"/plugins/stripe/connect":path.replace(/\.json$/,"");
+        const login="/login"+(resumable(resume)?"?next="+encodeURIComponent(resume):"");
+        const reject=(status:number)=>{
+          const message=status===428?t("deniedRecentMFARequired"):status===401?t("signInRequired"):status===403?t("accessDenied"):t("profileUnavailable");
+          const response=json?Response.json({error:message},{status,headers:{"Cache-Control":"no-store"}}):
+            status===401?redirect(login):page("IAM",`<section><p role="alert">${e(message)}</p>
+            <a href="${e(login)}">${t("signIn")}</a></section>`,status,{logout:{csrf:session.csrf}});
+          if(callback)response.headers.append("Set-Cookie",clearCookie("stripe_connect_browser",basePath+path));
+          if(status===401)response.headers.append("Set-Cookie",clearCookie(cookies.session,cookies.path));
+          return response;
+        };
+        if(!required.length)return reject(403);
+        const needsMfa=required.some(key=>key.endsWith(".credentials")||key==="operator.updates.manage");
+        const verification=await me(session.accessToken,required,needsMfa?openStepUp(config,request)?.idToken:undefined).catch(()=>undefined);
+        if(!verification?.ok)return reject(verification&&[401,403,428].includes(verification.status)?verification.status:503);
+        rights=await access(verification,required);
+        if(shell){
+          shell.operatorAccess=rights.allowed;
+          shell.operatorPermissions=new Set(rights.permissions);
+          const tab=url.searchParams.get("tab");
+          if(path==="/iam" && tab && ["activity","groups","roles","services"].includes(tab)) shell.path=path+"?tab="+tab;
+        }
       }
+      if(config.operatorIam&&path==="/iam/access"){
+        if(request.method!=="GET")return statusPage(405);
+        if(!session||!rights)return redirect("/login");
+        return personalAccess(rights.permissions,session.csrf);
+      }
+      if(iamRoute){
+        if(!current)return redirect("/login?next="+encodeURIComponent(path));
+        let body:FormData|undefined;
+        if(request.method==="POST"){
+          if(request.headers.get("origin")!==config.origin||request.headers.get("content-type")?.split(";",1)[0]?.trim()!=="application/x-www-form-urlencoded")return statusPage(403);
+          const raw=await request.arrayBuffer();
+          if(raw.byteLength>65536)return statusPage(413);
+          body=await new Response(raw,{headers:{"content-type":"application/x-www-form-urlencoded"}}).formData();
+          const csrf=body.get("csrf");
+          if(body.getAll("csrf").length!==1||typeof csrf!=="string"||!sameSecret(current.csrf,csrf))return statusPage(403);
+        }else if(request.method!=="GET")return statusPage(405);
+        const result=await (joining?operatorJoin:operatorIam)(config,fetcher,request,current,openStepUp(config,request)?.idToken,body);
+        if(joining && result.status===303){
+          const verified=await me(current.accessToken);
+          if(!verified.ok)return statusPage(verified.status);
+          const {home}=await access(verified);
+          return redirect(home,clearCookie(cookies.join,cookies.path),
+            sealCookie(config,cookies.session,{accessToken:current.accessToken,csrf:random()},current.expires,cookies.path),
+            ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${cookies.stepUp}-${index}`, cookies.path)));
+        }
+        return result;
+      }
+      const external = await panelPages("operator", config, fetcher, request, session,
+        () => redirect("/login?next=" + encodeURIComponent(path), clearCookie(cookies.session, cookies.path)));
+      if (external) return external;
+      const panel = nativePanel(config, path);
+      if (panel && (panel.kind === "selfValidated" || request.method === "GET")) {
+        if (!session) return redirect("/");
+        return await panel.handle({ config, fetcher, request, session });
+      }
+      const nativeForm = panel?.kind === "form" && panel.path === path ? panel : undefined;
       if (path === "/customers" || path.startsWith("/customers/")) {
         if (!session) return redirect("/");
         return await customersPanel(config, fetcher, request, session, sameSecret);
@@ -365,7 +482,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         if (asset) return asset;
         if (path === "/docs" || path === "/docs/openapi.json") {
           const spec = path === "/docs/openapi.json";
-          const verified = session ? await fetcher(configurationUrl, {
+          const verified = session ? await fetcher(identityUrl, {
             method: "HEAD", redirect: "error", signal: AbortSignal.timeout(6000),
             headers: { authorization: `Bearer ${session.accessToken}` },
           }) : undefined;
@@ -379,14 +496,14 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           }
           return spec
             ? Response.json(operatorReference, { headers: { ...privateReferenceHeaders, "X-Content-Type-Options": "nosniff" } })
-            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operatorAPI")}`, config.branding, basePath);
+            : referencePage(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operatorAPI")}`, config.branding, operatorReference.paths);
         }
         if (path === "/editor.js") return new Response(editorBundle(), { headers: {
           "Content-Type": "text/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600", Vary: "Cookie, Accept-Language",
         } });
-        if (path === "/copy.js") return new Response(copyScript, { headers: { Vary: "Cookie, Accept-Language", "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
+        if (path === "/copy.js") return new Response(operatorScript, { headers: { "Cache-Control":"private, no-cache", Vary: "Cookie, Accept-Language", "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" } });
         if (path === "/") {
-          return session ? redirect("/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operations")}`,
+          return session ? redirect(rights?.home??"/setup") : page(`${config.branding?.productName ?? "Spitzli Cloud"} ${t("operations")}`,
             `<section><p>${t("operatorSignInHint")}</p><a class="sz-button" data-variant="primary" href="/login">${t("signIn")}</a></section>`);
         }
         if (path === "/login") {
@@ -394,7 +511,7 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           const login = await flow.begin(config.scopes, "login", 0);
           const target = url.searchParams.get("next") ?? "";
           const docs = target === "docs";
-          const next = NEXT.test(target) ? target : undefined;
+          const next = resumable(target) ? target : undefined;
           return redirect(login.destination, sealCookie(config, cookies.login, { state: login.state, verifier: login.verifier, docs, ...(next ? { next } : {}) }, now() + 600, cookies.path));
         }
         if (path === "/api/auth/callback") {
@@ -404,15 +521,21 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
           if (!login || !code || code.length > 1024 || !sameSecret(login.state, state)) return statusPage(400);
           const token = await flow.exchange(code, login.verifier, { idToken: true });
           if (!token) return statusPage(401);
-          const verified = await configuration(token);
+          if(config.operatorIam && login.next==="/iam/join"){
+            const expires=Math.min(token.expires,now()+600);
+            return redirect("/iam/join",clearCookie(cookies.login,cookies.path),
+              sealCookie(config,cookies.join,{accessToken:token.accessToken,csrf:random()},expires,cookies.path));
+          }
+          const verified = config.operatorIam?await me(token.accessToken):await configuration(token);
           if (!verified.ok) {
             const response = statusPage(verified.status);
             response.headers.append("Set-Cookie", clearCookie(cookies.login, cookies.path));
             return response;
           }
           const { idToken, ...session } = token;
-          const next = login.docs ? "/docs" : login.next && NEXT.test(login.next) ? login.next : "/setup";
-          return redirect(next, clearCookie(cookies.login, cookies.path), sealCookie(config, cookies.session, { ...session, csrf: random() }, token.expires, cookies.path),
+          const scope=config.operatorIam?await access(verified):undefined;
+          const next = login.docs ? "/docs" : login.next && resumable(login.next) && (!scope||scope.allowed(login.next)) ? login.next : scope?.home??"/setup";
+          return redirect(next, ...(config.operatorIam?[clearCookie(cookies.join,cookies.path)]:[]), clearCookie(cookies.login, cookies.path), sealCookie(config, cookies.session, { ...session, csrf: random() }, token.expires, cookies.path),
             ...stepUpCookies(config, idToken));
         }
         if (path === "/settings") {
@@ -422,12 +545,16 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         if (path === "/updates") {
           if (!session) return redirect("/");
           if (!updates) return page("Updates", `<p>${t("updatesNotConfigured")}</p>`, 404);
-          const status = await updates.snapshot(session.accessToken);
+          const status = await updates.snapshot(session.accessToken,config.operatorIam?openStepUp(config,request)?.idToken:undefined);
           return typeof status === "number" ? statusPage(status) : updateView(status, session);
         }
         if (path === "/setup") {
           if (!session) return redirect("/");
           return await setup(session);
+        }
+        if (managedId) {
+          if (!session) return redirect("/");
+          return await controlPanel(config, fetcher, request, managedId, session);
         }
         if (path === "/plugins") {
           if (!session) return redirect("/");
@@ -435,7 +562,12 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
             headers: { authorization: `Bearer ${session.accessToken}` },
             redirect: "error", signal: AbortSignal.timeout(6000),
           });
-          return response.ok ? pluginList(await response.json()) : statusPage(response.status);
+          if (!response.ok) return statusPage(response.status);
+          const data: unknown = await response.json();
+          let installed:readonly Installation[]|undefined;
+          const installations = record(data).controlPlane === true
+            ? await installationLinks(config, fetcher, session.accessToken, items=>{installed=items}) : "";
+          return pluginList(data, await inventory(config,fetcher,session.accessToken,rights?.allowed)+directory(config,installed), installations);
         }
         const target = pluginTarget(path);
         if (target) {
@@ -445,26 +577,36 @@ export function createOperator(config: ConsoleConfig, fetcher: Fetch = fetch, up
         }
       }
       const pluginInstance = request.method === "POST" ? pluginTarget(path) : undefined;
-      if (request.method === "POST" && (path === "/settings" || path === "/setup" || path === "/logout" || path === "/updates" || pluginInstance)) {
+      if (request.method === "POST" && (path === "/settings" || path === "/setup" || path === "/logout" || path === "/updates" || nativeForm || managedId || pluginInstance)) {
         if (!session || request.headers.get("origin") !== config.origin) return statusPage(403);
         const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
         if (contentType !== "application/x-www-form-urlencoded") return statusPage(400);
         const body = await request.arrayBuffer();
-        if (body.byteLength > 4096) return statusPage(413);
+        if (body.byteLength > (nativeForm || managedId || path === "/settings" ? 384 * 1024 : 4096)) return statusPage(413);
         const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
         const csrf = form.get("csrf");
         if (typeof csrf !== "string" || !sameSecret(session.csrf, csrf)) return statusPage(403);
+        if (managedId) {
+          if (form.getAll("csrf").length !== 1) return statusPage(400);
+          return await controlPanel(config, fetcher, request, managedId, session, openStepUp(config, request)?.idToken, form);
+        }
+        if (nativeForm) {
+          if (form.getAll("csrf").length !== 1) return statusPage(400);
+          const proof = nativeForm.stepUp ? openStepUp(config, request)?.idToken : undefined;
+          return await nativeForm.handle({ config, fetcher, request, session }, form, proof);
+        }
         if (path === "/settings") {
+          if (form.has("security")) return await updateSecurity(config,session,fetcher,path,form);
           const values = preferenceCookies(form, config.branding);
           return values ? redirect(path, ...values) : statusPage(400);
         }
-        if (path === "/logout") return redirect("/", clearCookie(cookies.session, cookies.path), clearCookie(cookies.login, cookies.path),
+        if (path === "/logout") return redirect("/", clearCookie(cookies.session, cookies.path), ...(config.operatorIam?[clearCookie(cookies.join,cookies.path)]:[]), clearCookie(cookies.login, cookies.path),
           ...Array.from({ length: STEP_UP_PARTS }, (_, index) => clearCookie(`${cookies.stepUp}-${index}`, cookies.path)));
         if (path === "/updates") {
           const target = form.get("target"), current = form.get("current"), approval = form.get("approval");
           if (!updates || typeof target !== "string" || typeof current !== "string" || form.get("confirm") !== target ||
             !/^[0-9a-f]{40}$/.test(target) || !/^[0-9a-f]{40}$/.test(current) || typeof approval !== "string" || !/^[0-9a-f]{64}$/.test(approval)) return statusPage(400);
-          const status = await updates.apply(session.accessToken, current, target, approval);
+          const status = await updates.apply(session.accessToken, current, target, approval,config.operatorIam?openStepUp(config,request)?.idToken:undefined);
           return status === 202 ? redirect("/updates") : status === 412 ? page(t("checkUpdateAgain"), `<p>${t("theRolloutStatusHasChanged")}</p><a href="/updates">${t("checkStatus")}</a>`, 412) : statusPage(status);
         }
         const displayedRevision = form.get("revision");
@@ -541,7 +683,7 @@ function mountOperator(basePath: string, handle: (request: Request) => Promise<R
     if (location && local(location)) response.headers.set("location", basePath + location);
     if (!response.headers.get("content-type")?.startsWith("text/html")) return response;
     const html = new HTMLRewriter();
-    for (const attr of ["href", "src", "action", "formaction"]) {
+    for (const attr of ["href", "src", "action", "formaction", "data-context"]) {
       html.on(`[${attr}]`, {
         element(element) {
           const value = element.getAttribute(attr);

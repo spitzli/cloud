@@ -1,4 +1,4 @@
-import { formatNumber, t } from "../console/i18n.js";
+import { formatNumber, t, operatorCan } from "../console/i18n.js";
 // Offerings and instances in the operator panel. Core authorizes the staff
 // identity on every call; reveals need a reason the customer can read.
 import { randomBytes } from "node:crypto";
@@ -270,7 +270,7 @@ export async function offeringsPanel(
         const value = url.searchParams.get(key);
         if (value) query.set(key, value);
       }
-      const [response, offerings] = await Promise.all([core(`/instances?${query}`), list()]);
+      const [response, offerings] = await Promise.all([core(`/instances?${query}`), operatorCan("operator.offerings.read")?list():[]]);
       if (offerings instanceof Response) return offerings;
       if (!response.ok) return result(response.status, "/instances");
       const data = await response.json() as { items: Instance[]; nextCursor?: string };
@@ -281,7 +281,7 @@ export async function offeringsPanel(
       if (!response.ok) return result(response.status, "/instances");
       const detail = await response.json() as Detail;
       const offersViewer = detail.spec.tools?.some(tool => tool.id === "database-viewer");
-      const viewer = offersViewer ? await core(`/instances/${parts[1]}/viewer`) : undefined;
+      const viewer = offersViewer && operatorCan("operator.viewer.access") ? await core(`/instances/${parts[1]}/viewer`) : undefined;
       return detailView(detail, session, viewer?.ok ? await viewer.json() as Viewer : undefined);
     }
     return result(404, "/offerings");

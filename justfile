@@ -36,6 +36,14 @@ check: plugin-sources contracts-check docs-check layout-check deny-check
     cargo tree --locked -p server --no-default-features --features postgres,runtime-adapters -e features -i provider
     bun run typecheck
     bun run lint
+    bun run plugins:check
+    bun run web:check
+    bun run web:build
+    python3 tools/plugin-org-release.test.py
+    bun --no-env-file tools/check-development-cli.mjs
+    node --experimental-strip-types tests/plugin-sdk-node.ts
+    node tools/plugin-dev/check.mjs
+    node tools/plugin-dev/check-all.mjs
     bun test
 
 test-api: plugin-sources
@@ -134,7 +142,7 @@ bench-sustained lanes="1": plugin-sources
 
 extension-descriptor:
     mkdir -p target
-    node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts"},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
+    node_modules/.bin/buf build --config '{"version":"v2","modules":[{"path":"contracts","excludes":["contracts/example"]},{"path":"examples/m5-project-status"}]}' --path examples/m5-project-status/example/projectstatus/v1/project_status.proto --as-file-descriptor-set --exclude-imports -o target/m5-project-status.bin
 
 bundle-extension: plugin-sources bundle extension-descriptor
     cargo build --locked -p server
@@ -171,3 +179,13 @@ test-kubernetes: plugin-sources kubernetes-sandbox
 test-domain-routing: plugin-sources kubernetes-sandbox
     cargo build --locked --workspace
     bun tools/sandbox.ts domain-routing
+
+# Private operator gateway, isolated provider process, local IdP and disposable databases.
+test-plugin-control: plugin-sources
+    cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
+    python3 -B tests/plugin_control.py
+    python3 -B tests/plugin_control_native.py
+
+# Assemble a new release candidate without publishing it or starting a service.
+package-plugin definition binary descriptor output:
+    python3 tools/package-plugin.py {{quote(definition)}} {{quote(binary)}} {{quote(descriptor)}} {{quote(output)}}

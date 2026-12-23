@@ -15,7 +15,8 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "resolveJsonModule": true
   },
   "include": [
     "apps/console/**/*.ts",
@@ -27,6 +28,12 @@
     "tests/**/*.ts",
     "tools/sandbox.ts",
     "tools/distribution.ts",
-    "tools/sign-update-catalog.ts"
+    "tools/sign-update-catalog.ts",
+    "packages/plugin/**/*.ts",
+    "packages/sandbox/**/*.ts",
+    "tools/plugin-dev.ts",
+    "tools/hetzner-sandbox/*.ts",
+    "tools/plugin-dev/**/*.ts",
+    "tools/cli-project.ts"
   ]
 }

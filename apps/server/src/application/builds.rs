@@ -212,7 +212,7 @@ pub async fn run(
                     Span::current().record("otel.status_code", "ERROR");
                 }
                 let queue = tracing::info_span!(target: "spitzli.telemetry", "deploy.queue.provider");
-                job.traceparent = telemetry::traceparent(&queue).or(job.traceparent.take());
+                job.traceparent = telemetry::traceparent(&queue).or_else(|| job.traceparent.take());
                 if let Err(error) = store.finish_build(&job, result, logs.finish()).instrument(queue).await {
                     tracing::warn!(build, project, attempt, code = %error, "could not record app build outcome");
                     Some(Duration::from_secs(1))

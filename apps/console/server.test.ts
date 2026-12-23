@@ -575,13 +575,12 @@ test("account settings use the account session and save strictly validated brows
   const post = (body: string, origin = config.origin) => new Request(url, {
     method: "POST", headers: { origin, cookie: session }, body: new URLSearchParams(body),
   });
-  expect((await app(new Request(url))).headers.get("location")).toBe("/account/sign-in");
+  expect((await app(new Request(url))).headers.get("location")).toBe("/account/sign-in?next=settings");
   const html = await (await app(get("spitzli-theme=constructor; spitzli-locale=fr"))).text();
   expect(html).toContain('href="/account/settings" aria-current="page"');
   expect(html).toContain('action="/logout"');
   expect(html).toContain("Lea &lt;Test&gt; · lea@example.org");
-  expect(html).toContain('href="https://login.example/ui/console/users/me?id=security"');
-  expect(html).toContain('href="https://login.example/ui/v2/login/accounts"');
+  expect(html).not.toContain("/ui/console/");
   expect(html).not.toContain("data-spitzli-theme");
   expect(html).toContain('value="system" checked');
   expect(html).toContain('value="auto" checked');

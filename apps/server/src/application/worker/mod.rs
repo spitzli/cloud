@@ -233,7 +233,7 @@ pub async fn run(
     let drained = tokio::time::timeout(LEASE, async {
         let mut outcome = result;
         while let Some(joined) = lanes.join_next().await {
-            outcome = outcome.and(joined.map_err(anyhow::Error::from));
+            outcome = outcome.and_then(|_| joined.map_err(anyhow::Error::from));
         }
         outcome
     })

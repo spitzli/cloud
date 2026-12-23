@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package spitzli.provider.registrar.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Domain purchase, status and renewal with explicit quote approval.
+service DomainRegistrar {
+  // Discover supported suffixes and operations.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Obtain an expiring price without placing an order.
+  rpc Quote(QuoteRequest) returns (QuoteResult);
+  // Register or renew only the exact domain, term and approved amount.
+  rpc Order(OrderRequest) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read nameservers, lifecycle and renewal state.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Registration);
+  // Replace authoritative nameservers at the expected revision.
+  rpc SetNameservers(NameserverChange) returns (spitzli.provider.runtime.v1.Receipt);
+  // Reconcile an order before retrying a charge.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+enum OrderKind {
+  ORDER_KIND_UNSPECIFIED = 0;
+  ORDER_KIND_REGISTER = 1;
+  ORDER_KIND_RENEW = 2;
+}
+message QuoteRequest {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string ascii_domain = 2;
+  OrderKind kind = 3;
+  uint32 years = 4;
+}
+message QuoteResult {
+  string quote_id = 1;
+  bool available = 2;
+  spitzli.provider.runtime.v1.Money total = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+message OrderRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string quote_id = 2;
+  string approval_id = 3;
+  string registrant_binding_id = 4;
+  string ascii_domain = 5;
+  OrderKind kind = 6;
+  uint32 years = 7;
+  spitzli.provider.runtime.v1.Money approved_total = 8;
+}
+message Registration {
+  string registration_id = 1;
+  string ascii_domain = 2;
+  uint64 revision = 3;
+  repeated string nameservers = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  bool auto_renew = 6;
+}
+message NameserverChange {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string registration_id = 2;
+  repeated string nameservers = 3;
+}

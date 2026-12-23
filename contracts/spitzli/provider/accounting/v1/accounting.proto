@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package spitzli.provider.accounting.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Book posted source documents and reconcile settled transfers.
+service Accounting {
+  // Discover supported journals, currencies and regional profiles.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Import a balanced posting once per immutable source document.
+  rpc Post(JournalEntry) returns (spitzli.provider.runtime.v1.Receipt);
+  // Match an external payment to one or more outstanding entries.
+  rpc Reconcile(Settlement) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read booked totals and reconciliation state without raw bank data.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Posting);
+  // Follow an accepted import or reconciliation.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message JournalEntry {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string source_document_id = 2;
+  spitzli.provider.runtime.v1.Artifact evidence = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  repeated Line lines = 5;
+}
+message Line {
+  string ledger_account = 1;
+  // Positive debit and negative credit. Each currency must balance.
+  spitzli.provider.runtime.v1.Money signed_amount = 2;
+  string tax_code = 3;
+}
+message Settlement {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string external_settlement_id = 2;
+  repeated Allocation allocations = 3;
+  spitzli.provider.runtime.v1.Money total = 4;
+}
+message Allocation {
+  string posting_id = 1;
+  spitzli.provider.runtime.v1.Money amount = 2;
+}
+message Posting {
+  string posting_id = 1;
+  string source_document_id = 2;
+  uint64 revision = 3;
+  spitzli.provider.runtime.v1.Money outstanding = 4;
+  google.protobuf.Timestamp booked_at = 5;
+}

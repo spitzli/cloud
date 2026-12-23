@@ -1,0 +1,301 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: operator-plugins 1.0.0\n"
+"PO-Revision-Date: 2026-12-20 00:00+0100\n"
+"Last-Translator: Spitzli Development\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../plugin-control.ts:26
+msgid "Active"
+msgstr "Aktiv"
+
+#: ../../plugin-control.ts:27
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: ../../plugin-control.ts:28
+msgid "Available"
+msgstr "Verfügbar"
+
+#: ../../plugin-control.ts:29
+msgid "Uninstalled"
+msgstr "Deinstalliert"
+
+#: ../../plugin-control.ts:35
+msgid "Installation"
+msgstr "Installation"
+
+#: ../../plugin-control.ts:36
+msgid "Organization"
+msgstr "Organisation"
+
+#: ../../plugin-control.ts:37
+msgid "Workspace"
+msgstr "Arbeitsbereich"
+
+#: ../../plugin-control.ts:38
+msgid "Project"
+msgstr "Projekt"
+
+#: ../../plugin-control.ts:39
+msgid "Application"
+msgstr "Anwendung"
+
+#: ../../plugin-control.ts:48
+msgid "Plugin installations"
+msgstr "Plugin-Installationen"
+
+#: ../../plugin-control.ts:52 ../../plugin-control.ts:213
+msgid "ID"
+msgstr "ID"
+
+#: ../../plugin-control.ts:57
+msgid "Plugin discovery is unavailable."
+msgstr "Der Plugin-Katalog ist nicht verfügbar."
+
+#: ../../plugin-control.ts:75
+msgid "I understand this permanently retires the installation."
+msgstr "Ich verstehe, dass diese Installation dauerhaft stillgelegt wird."
+
+#: ../../plugin-control.ts:75
+msgid "Confirm this change"
+msgstr "Änderung bestätigen"
+
+#: ../../plugin-control.ts:85 ../../plugin-fields.ts:92
+msgid "Not set"
+msgstr "Nicht festgelegt"
+
+#: ../../plugin-control.ts:93
+msgid "Apply release"
+msgstr "Version übernehmen"
+
+#: ../../plugin-control.ts:93
+msgid "Save settings"
+msgstr "Einstellungen speichern"
+
+#: ../../plugin-control.ts:96
+msgid "Review every setting and secret binding before replacing the release."
+msgstr "Prüfe alle Einstellungen und die Zuordnung der Zugangsdaten vor dem Versionswechsel."
+
+#: ../../plugin-control.ts:100
+msgid "Secret bindings"
+msgstr "Zugangsdaten zuordnen"
+
+#: ../../plugin-control.ts:101
+msgid "Select approved aliases. Never enter a credential or a file path."
+msgstr "Wähle freigegebene Aliase. Gib niemals Zugangsdaten oder Dateipfade ein."
+
+#: ../../plugin-control.ts:104
+msgid "This release has no editable settings."
+msgstr "Für diese Version gibt es keine bearbeitbaren Einstellungen."
+
+#: ../../plugin-control.ts:115
+msgid "Scope"
+msgstr "Geltungsbereich"
+
+#: ../../plugin-control.ts:116 ../../plugin-control.ts:302
+msgid "Version"
+msgstr "Version"
+
+#: ../../plugin-control.ts:117
+msgid "Release digest"
+msgstr "Prüfsumme der Version"
+
+#: ../../plugin-control.ts:118
+msgid "Granted permissions"
+msgstr "Erteilte Berechtigungen"
+
+#: ../../plugin-control.ts:118 ../../plugin-control.ts:150
+msgid "None"
+msgstr "Keine"
+
+#: ../../plugin-control.ts:121
+msgid "Install plugin"
+msgstr "Plugin installieren"
+
+#: ../../plugin-control.ts:123
+msgid "Disable plugin"
+msgstr "Plugin deaktivieren"
+
+#: ../../plugin-control.ts:129
+msgid "Activate plugin"
+msgstr "Plugin aktivieren"
+
+#: ../../plugin-control.ts:131
+msgid "Grant permissions"
+msgstr "Berechtigungen erteilen"
+
+#: ../../plugin-control.ts:134
+msgid "This installation has been retired."
+msgstr "Diese Installation wurde stillgelegt."
+
+#: ../../plugin-control.ts:135 ../../plugin-control.ts:157
+#: ../../plugin-control.ts:331
+msgid "Overview"
+msgstr "Übersicht"
+
+#: ../../plugin-control.ts:148
+msgid "Optional"
+msgstr "Optional"
+
+#: ../../plugin-control.ts:148
+msgid "Required"
+msgstr "Erforderlich"
+
+#: ../../plugin-control.ts:149
+msgid "No approved provider is available."
+msgstr "Kein freigegebener Anbieter verfügbar."
+
+#: ../../plugin-control.ts:153 ../../plugin-control.ts:160
+#: ../../plugin-control.ts:300
+msgid "Dependencies"
+msgstr "Abhängigkeiten"
+
+#: ../../plugin-control.ts:153
+msgid "Save bindings"
+msgstr "Zuordnungen speichern"
+
+#: ../../plugin-control.ts:159
+msgid "Settings"
+msgstr "Einstellungen"
+
+#: ../../plugin-control.ts:161
+msgid "Releases"
+msgstr "Versionen"
+
+#: ../../plugin-control.ts:162
+msgid "Uninstall"
+msgstr "Deinstallieren"
+
+#: ../../plugin-control.ts:164
+msgid "Actions"
+msgstr "Aktionen"
+
+#: ../../plugin-control.ts:165
+msgid "Diagnostics"
+msgstr "Diagnose"
+
+#: ../../plugin-control.ts:182
+msgid "Uninstall plugin"
+msgstr "Plugin deinstallieren"
+
+#: ../../plugin-control.ts:198
+msgid "Write"
+msgstr "Schreiben"
+
+#: ../../plugin-control.ts:198
+msgid "Read"
+msgstr "Lesen"
+
+#: ../../plugin-control.ts:199
+msgid "Run action"
+msgstr "Aktion ausführen"
+
+#: ../../plugin-control.ts:201
+msgid "No actions have been granted."
+msgstr "Es sind keine Aktionen freigegeben."
+
+#: ../../plugin-control.ts:205
+msgid "Check connection"
+msgstr "Verbindung prüfen"
+
+#: ../../plugin-control.ts:213
+msgid "Revision"
+msgstr "Revision"
+
+#: ../../plugin-control.ts:214
+msgid "Plugin navigation"
+msgstr "Plugin-Navigation"
+
+#: ../../plugin-control.ts:217 ../../plugin-control.ts:366
+msgid "Back to plugins"
+msgstr "Zu den Plugins"
+
+#: ../../plugin-control.ts:299
+msgid "Health"
+msgstr "Zustand"
+
+#: ../../plugin-control.ts:299
+msgid "Healthy"
+msgstr "Betriebsbereit"
+
+#: ../../plugin-control.ts:299
+msgid "Unhealthy"
+msgstr "Gestört"
+
+#: ../../plugin-control.ts:300
+msgid "Ready"
+msgstr "Bereit"
+
+#: ../../plugin-control.ts:300
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: ../../plugin-control.ts:301
+msgid "Response time"
+msgstr "Antwortzeit"
+
+#: ../../plugin-control.ts:327
+msgid "Verification required"
+msgstr "Identitätsprüfung erforderlich"
+
+#: ../../plugin-control.ts:328
+msgid "Sign in again with MFA to change this installation."
+msgstr "Melde dich erneut mit MFA an, um diese Installation zu ändern."
+
+#: ../../plugin-control.ts:329
+msgid "Sign in again"
+msgstr "Erneut anmelden"
+
+#: ../../plugin-control.ts:347
+msgid "Result"
+msgstr "Ergebnis"
+
+#: ../../plugin-control.ts:348 ../../plugin-control.ts:363
+msgid "Operation ID"
+msgstr "Vorgangs-ID"
+
+#: ../../plugin-control.ts:354
+msgid "The installation changed. Reload before editing."
+msgstr "Die Installation hat sich geändert. Lade die Seite vor dem Bearbeiten neu."
+
+#: ../../plugin-control.ts:356
+msgid "Access or verification was denied."
+msgstr "Zugriff oder Identitätsprüfung abgelehnt."
+
+#: ../../plugin-control.ts:358
+msgid "Check the fields and secret bindings."
+msgstr "Prüfe die Felder und die Zuordnung der Zugangsdaten."
+
+#: ../../plugin-control.ts:359
+msgid "The operation could not be confirmed. Check its status before trying again."
+msgstr "Der Vorgang wurde nicht bestätigt. Prüfe vor einem erneuten Versuch seinen Status."
+
+#: ../../plugin-control.ts:361
+msgid "Plugin installation"
+msgstr "Plugin-Installation"
+
+#: ../../plugin-control.ts:364
+msgid "Reload"
+msgstr "Neu laden"
+
+#: ../../plugin-fields.ts:88
+msgid "Yes"
+msgstr "Ja"
+
+#: ../../plugin-fields.ts:88
+msgid "No"
+msgstr "Nein"
+
+#: ../../plugin-fields.ts:92
+msgid "Choose a value"
+msgstr "Wert auswählen"
+
+#: ../../plugin-fields.ts:191
+msgid "No displayable fields."
+msgstr "Keine anzeigbaren Felder."

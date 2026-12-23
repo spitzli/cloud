@@ -1,0 +1,21 @@
+{
+  "name": "@spitzli/console-shell",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "generate": "bun generate.ts",
+    "check": "bun generate.ts --check && bun x --bun --no-install svelte-kit sync && bun x --bun --no-install svelte-check --tsconfig tsconfig.json",
+    "build": "bun generate.ts --check && bun x --bun --no-install vite build && bun verify.mjs"
+  },
+  "dependencies": {
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@sveltejs/kit": "3.5.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}

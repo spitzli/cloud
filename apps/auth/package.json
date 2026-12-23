@@ -6,7 +6,10 @@
   "scripts": {
     "start": "bun server.ts",
     "migrate": "bun server.ts migrate",
-    "check": "tsc --noEmit -p tsconfig.json"
+    "check": "tsc --noEmit -p tsconfig.service.json && bun x --bun --no-install svelte-kit sync && bun x --bun --no-install svelte-check --tsconfig tsconfig.json",
+    "build": "bun x --bun --no-install vite build",
+    "dev": "bun x --bun --no-install vite dev",
+    "test:ui": "bun run build && bun tests/browser.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",
@@ -19,6 +22,13 @@
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
     "playwright": "1.65.2",
-    "typescript": "5.9.3"
-  }
+    "typescript": "5.9.3",
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte-check": "4.7.9",
+    "vite": "8.4.2",
+    "svelte": "5.60.2"
+  },
+  "packageManager": "bun@1.4.3"
 }

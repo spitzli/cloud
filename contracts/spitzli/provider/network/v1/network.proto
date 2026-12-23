@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package spitzli.provider.network.v1;
+
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Private networks and membership for resources admitted by Core.
+service Networks {
+  // Report isolation modes, supported address families and regions.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Allocate an isolated network from an approved address pool.
+  rpc Ensure(NetworkSpec) returns (spitzli.provider.runtime.v1.Receipt);
+  // Inspect the network and its actual region.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Network);
+  // Bind an owned workload to the private network.
+  rpc Attach(Attachment) returns (spitzli.provider.runtime.v1.Receipt);
+  // Release the selected workload binding.
+  rpc Detach(Attachment) returns (spitzli.provider.runtime.v1.Receipt);
+  // Retire an empty network, rejecting active attachments.
+  rpc Retire(Retirement) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read the outcome of an earlier network mutation.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message NetworkSpec {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string network_id = 2;
+  string address_pool_binding_id = 3;
+  uint32 prefix_length = 4;
+  string region = 5;
+  string isolation_profile_id = 6;
+}
+message Network {
+  string network_id = 1;
+  uint64 revision = 2;
+  string cidr = 3;
+  string observed_region = 4;
+  uint32 attachment_count = 5;
+}
+message Attachment {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string network_id = 2;
+  string workload_binding_id = 3;
+}
+message Retirement {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string network_id = 2;
+}

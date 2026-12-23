@@ -27,6 +27,23 @@ pub enum PluginKind {
     Support,
     Payment,
     Billing,
+    Invoicing,
+    Accounting,
+    Tax,
+    Metering,
+    Entitlements,
+    Ai,
+    Backup,
+    Build,
+    Certificate,
+    ContainerRegistry,
+    Git,
+    Mail,
+    Network,
+    Notification,
+    Observability,
+    Registrar,
+    Secrets,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -50,6 +67,8 @@ pub struct PluginManifest {
     kinds: BTreeSet<PluginKind>,
     pub version: Version,
     pub requires: Vec<PluginRequirement>,
+    /// Negotiated service versions are independent of plugin releases.
+    pub contracts: BTreeMap<PluginKind, Version>,
     pub mail: Option<MailUse>,
     pub saas: Option<bool>,
 }
@@ -64,6 +83,8 @@ struct ManifestFields {
     version: Version,
     #[serde(default)]
     requires: Vec<PluginRequirement>,
+    #[serde(default)]
+    contracts: BTreeMap<PluginKind, String>,
     mail: Option<MailUse>,
     saas: Option<bool>,
 }
@@ -84,7 +105,24 @@ impl TryFrom<ManifestFields> for PluginManifest {
             }
             _ => return Err("specify kind or a non-empty capabilities list"),
         };
+        let contracts = fields
+            .contracts
+            .into_iter()
+            .map(|(kind, version)| {
+                if !kinds.contains(&kind) {
+                    return Err("contract declared for unsupported plugin kind");
+                }
+                Ok((
+                    kind,
+                    Version::parse(&version).map_err(|_| "invalid provider contract version")?,
+                ))
+            })
+            .collect::<Result<_, _>>()?;
+        if fields.requires.len() > 32 || fields.requires.iter().any(|r| !r.valid()) {
+            return Err("invalid plugin requirement");
+        }
         Ok(Self {
+            contracts,
             name: fields.name,
             kinds,
             version: fields.version,
@@ -108,6 +146,7 @@ impl PluginManifest {
             self.name
         );
         self.kinds.retain(|candidate| *candidate == kind);
+        self.contracts.retain(|candidate, _| *candidate == kind);
         Ok(self)
     }
 }
@@ -120,21 +159,207 @@ pub struct PluginRequirement {
     #[serde(deserialize_with = "parse_semver")]
     pub version: VersionReq,
     pub capability: Option<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default, deserialize_with = "parse_optional_range")]
+    pub contract: Option<VersionReq>,
+    #[serde(default)]
+    pub multiple: bool,
+    #[serde(default)]
+    pub optional: bool,
 }
 
-pub struct PluginInstallation {
+impl PluginRequirement {
+    fn features(&self) -> impl Iterator<Item = &String> {
+        self.capability.iter().chain(&self.capabilities)
+    }
+
+    fn valid(&self) -> bool {
+        !self.installation.is_empty()
+            && self.installation.len() <= 128
+            && self.installation.trim() == self.installation
+            && !self.installation.chars().any(char::is_control)
+            && valid_features(self.features())
+    }
+}
+
+fn valid_features<'a>(features: impl Iterator<Item = &'a String>) -> bool {
+    let mut names = BTreeSet::new();
+    for feature in features {
+        if names.len() >= 64
+            || !names.insert(feature)
+            || feature.len() > 128
+            || !feature.split('.').all(|part| {
+                part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    && part.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                    })
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn parse_optional_range<'de, D: Deserializer<'de>>(
+    value: D,
+) -> Result<Option<VersionReq>, D::Error> {
+    parse_semver(value).map(Some)
+}
+
+/// Retain scalar bindings for existing configurations. A list is an explicit
+/// set of targets. Its order is preserved and does not imply automatic failover.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum DependencyTargets {
+    One(String),
+    Many(Vec<String>),
+}
+impl From<&str> for DependencyTargets {
+    fn from(value: &str) -> Self {
+        Self::One(value.to_owned())
+    }
+}
+impl From<String> for DependencyTargets {
+    fn from(value: String) -> Self {
+        Self::One(value)
+    }
+}
+impl From<Vec<String>> for DependencyTargets {
+    fn from(value: Vec<String>) -> Self {
+        Self::Many(value)
+    }
+}
+
+/// A plain string remains valid for existing providers. Multi-provider
+/// catalogs opt into PluginInstallation<DependencyTargets>.
+pub trait BoundTargets {
+    fn targets(&self) -> &[String];
+}
+
+impl BoundTargets for String {
+    fn targets(&self) -> &[String] {
+        std::slice::from_ref(self)
+    }
+}
+
+impl BoundTargets for DependencyTargets {
+    fn targets(&self) -> &[String] {
+        match self {
+            Self::One(id) => std::slice::from_ref(id),
+            Self::Many(ids) => ids,
+        }
+    }
+}
+
+pub struct PluginInstallation<T = String> {
     pub manifest: PluginManifest,
     pub capabilities: BTreeSet<String>,
-    pub bindings: BTreeMap<String, String>,
+    pub bindings: BTreeMap<String, T>,
 }
 
 impl PluginInstallation {
+    /// Legacy single-installation lookup for scalar configurations.
     pub fn dependency<'a>(&'a self, requirement: &'a PluginRequirement) -> &'a str {
         self.bindings
             .get(&requirement.installation)
             .unwrap_or(&requirement.installation)
     }
 }
+
+impl<T: BoundTargets> PluginInstallation<T> {
+    /// Recheck a private Inspect result against the release pin. An adapter
+    /// advertising additional features never expands the host-approved grant.
+    /// Actual deployment location must still be verified independently.
+    pub fn verify_inspection(
+        &self,
+        kind: PluginKind,
+        info: &wire::providers::runtime::v1::ProviderInfo,
+    ) -> anyhow::Result<()> {
+        let pinned = self
+            .manifest
+            .contracts
+            .get(&kind)
+            .context("provider contract not pinned")?;
+        let observed =
+            Version::parse(&info.contract_version).context("invalid observed contract version")?;
+        ensure!(
+            pinned == &observed,
+            "provider contract differs from release pin"
+        );
+        ensure!(
+            valid_features(info.capabilities.iter()) && valid_features(self.capabilities.iter()),
+            "invalid provider capabilities"
+        );
+        ensure!(
+            self.capabilities
+                .iter()
+                .all(|k| info.capabilities.contains(k)),
+            "provider missing an approved capability"
+        );
+        Ok(())
+    }
+
+    /// Optional and multi-provider slots never select an installation by name.
+    /// Only legacy, required, single slots retain alias-as-ID resolution.
+    pub fn dependencies<'a>(
+        &'a self,
+        requirement: &'a PluginRequirement,
+    ) -> anyhow::Result<&'a [String]> {
+        let targets = match self.bindings.get(&requirement.installation) {
+            Some(binding) => binding.targets(),
+            None if requirement.optional => return Ok(&[]),
+            None if !requirement.multiple
+                && requirement.contract.is_none()
+                && requirement.capabilities.is_empty() =>
+            {
+                std::slice::from_ref(&requirement.installation)
+            }
+            None => anyhow::bail!(
+                "missing explicit binding for {:?}",
+                requirement.installation
+            ),
+        };
+        let mut unique = BTreeSet::new();
+        ensure!(
+            !targets.is_empty()
+                && targets.len() <= 32
+                && (requirement.multiple || targets.len() == 1)
+                && targets.iter().all(|id| !id.is_empty()
+                    && id.trim() == id
+                    && !id.chars().any(char::is_control)
+                    && unique.insert(id)),
+            "invalid or duplicate dependency targets for {:?}",
+            requirement.installation
+        );
+        Ok(targets)
+    }
+}
+
+/// Convert the private PluginControl binding array, retaining repeated aliases
+/// so the host can validate cardinality and reject duplicate targets.
+pub fn dependency_bindings(
+    bindings: &[wire::plugin_control::DependencyBinding],
+) -> anyhow::Result<BTreeMap<String, DependencyTargets>> {
+    let mut groups = BTreeMap::<String, Vec<String>>::new();
+    for binding in bindings {
+        ensure!(
+            wire::id::parse(&binding.installation_id).is_some(),
+            "invalid dependency installation ID"
+        );
+        groups
+            .entry(binding.requirement.clone())
+            .or_default()
+            .push(binding.installation_id.clone());
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(alias, targets)| (alias, DependencyTargets::Many(targets)))
+        .collect())
+}
+
+pub type ResolvedDependencies = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 
 fn parse_semver<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -149,10 +374,20 @@ where
 
 /// Validate explicitly selected installations and their transitive dependencies.
 /// The caller supplies enabled installations and each implementation's advertised capabilities.
-pub fn validate_selected_dependencies<'a>(
-    installations: &'a BTreeMap<String, PluginInstallation>,
+pub fn validate_selected_dependencies<'a, T: BoundTargets>(
+    installations: &'a BTreeMap<String, PluginInstallation<T>>,
     selected: impl IntoIterator<Item = &'a str>,
 ) -> anyhow::Result<()> {
+    resolve_selected_dependencies(installations, selected).map(|_| ())
+}
+
+/// Return the verified graph for routing. Never select a provider by scanning
+/// installed kinds. The caller must pass only currently enabled installations.
+pub fn resolve_selected_dependencies<'a, T: BoundTargets>(
+    installations: &'a BTreeMap<String, PluginInstallation<T>>,
+    selected: impl IntoIterator<Item = &'a str>,
+) -> anyhow::Result<ResolvedDependencies> {
+    let mut routes = ResolvedDependencies::new();
     let mut resolved = BTreeSet::new();
     let mut active = BTreeSet::new();
     let mut stack = Vec::new();
@@ -187,37 +422,53 @@ pub fn validate_selected_dependencies<'a>(
                     && entry.bindings.keys().all(|name| names.contains(name)),
                 "plugin installation {id:?} has duplicate or undeclared dependency bindings"
             );
+            let aliases = routes.entry(id.to_owned()).or_default();
             for requirement in entry.manifest.requires.iter().rev() {
-                let target = entry.dependency(requirement);
-                let dependency = installations.get(target).with_context(|| {
-                    format!(
-                        "plugin installation {id:?} requires unavailable installation {target:?}"
-                    )
-                })?;
-                ensure!(
-                    dependency.manifest.provides(requirement.kind),
-                    "plugin installation {id:?} requires installation {target:?} of kind {:?}, bound kinds {:?}",
-                    requirement.kind,
-                    dependency.manifest.kinds
-                );
-                ensure!(
-                    requirement.version.matches(&dependency.manifest.version),
-                    "plugin installation {id:?} requires installation {target:?} version {}, found {}",
-                    requirement.version,
-                    dependency.manifest.version
-                );
-                if let Some(capability) = &requirement.capability {
+                let targets = entry.dependencies(requirement)?;
+                aliases.insert(requirement.installation.clone(), targets.to_vec());
+                for target in targets.iter().rev() {
+                    let dependency = installations.get(target).with_context(|| {
+                        format!("plugin installation {id:?} requires unavailable installation {target:?}")
+                    })?;
                     ensure!(
-                        dependency.capabilities.contains(capability),
-                        "plugin installation {id:?} requires capability {capability:?} from installation {target:?}"
+                        dependency.manifest.provides(requirement.kind),
+                        "plugin installation {id:?} requires installation {target:?} of kind {:?}, bound kinds {:?}",
+                        requirement.kind,
+                        dependency.manifest.kinds
                     );
+                    ensure!(
+                        requirement.version.matches(&dependency.manifest.version),
+                        "plugin installation {id:?} requires installation {target:?} version {}, found {}",
+                        requirement.version,
+                        dependency.manifest.version
+                    );
+                    if let Some(contract) = &requirement.contract {
+                        ensure!(
+                            dependency
+                                .manifest
+                                .contracts
+                                .get(&requirement.kind)
+                                .is_some_and(|version| contract.matches(version)),
+                            "plugin installation {id:?} requires {:?} contract {contract} from installation {target:?}",
+                            requirement.kind
+                        );
+                    }
+                    for capability in requirement.features() {
+                        ensure!(
+                            dependency.capabilities.contains(capability),
+                            "plugin installation {id:?} requires capability {capability:?} from installation {target:?}"
+                        );
+                    }
+                    stack.push((target.as_str(), false));
                 }
-                stack.push((target, false));
             }
         }
     }
-    Ok(())
+    Ok(routes)
 }
+
+#[cfg(test)]
+mod dynamic_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,157 @@
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Plugin sandbox"
+msgstr "Plugin-Sandbox"
+
+msgid "Scenario"
+msgstr "Szenario"
+
+msgid "Reset with scenario"
+msgstr "Mit Szenario zurücksetzen"
+
+msgid "VM profiles"
+msgstr "VM-Profile"
+
+msgid "Refresh profiles"
+msgstr "Profile aktualisieren"
+
+msgid "Recent calls"
+msgstr "Letzte Aufrufe"
+
+msgid "Implemented RPCs"
+msgstr "Implementierte RPCs"
+
+msgid "Local fixtures"
+msgstr "Lokale Testdaten"
+
+msgid "Loading profiles…"
+msgstr "Profile werden geladen…"
+
+msgid "Profiles"
+msgstr "Profile"
+
+msgid "Unable to load sandbox"
+msgstr "Sandbox konnte nicht geladen werden"
+
+msgid "Error"
+msgstr "Fehler"
+
+msgid "Reset clears all unsaved fixture changes."
+msgstr "Zurücksetzen verwirft alle Änderungen an den Testdaten."
+
+msgid "Resetting sandbox…"
+msgstr "Sandbox wird zurückgesetzt…"
+
+msgid "Plugins"
+msgstr "Plugins"
+
+msgid "Search plugins"
+msgstr "Plugins suchen"
+
+msgid "Additional providers"
+msgstr "Weitere Anbieter"
+
+msgid "Other contracts"
+msgstr "Weitere Verträge"
+
+msgid "Private"
+msgstr "Privat"
+
+msgid "Local"
+msgstr "Lokal"
+
+msgid "No matches"
+msgstr "Keine Treffer"
+
+msgid "Operation"
+msgstr "Aktion"
+
+msgid "Run request"
+msgstr "Anfrage ausführen"
+
+msgid "Request"
+msgstr "Anfrage"
+
+msgid "Load example"
+msgstr "Beispiel laden"
+
+msgid "Response"
+msgstr "Antwort"
+
+msgid "Client example"
+msgstr "Client-Beispiel"
+
+msgid "Run a request to inspect its response."
+msgstr "Führe eine Anfrage aus, um die Antwort zu sehen."
+
+msgid "Running…"
+msgstr "Läuft…"
+
+msgid "No calls yet"
+msgstr "Noch keine Aufrufe"
+
+msgid "Local adapter"
+msgstr "Lokaler Adapter"
+
+msgid "Existing tag workflow"
+msgstr "Bestehender Tag-Workflow"
+
+msgid "Separate contract fixture"
+msgstr "Separate Vertragssimulation"
+
+msgid "Use test data only. No provider credentials are needed."
+msgstr "Nur Testdaten verwenden. Zugangsdaten sind nicht erforderlich."
+
+msgid "Release plan"
+msgstr "Release-Plan"
+
+msgid "Local release files prepared"
+msgstr "Release-Dateien lokal vorbereitet"
+
+msgid "No local release plan for this revision"
+msgstr "Kein lokaler Release-Plan für diese Revision"
+
+msgid "Existing tag workflow retained"
+msgstr "Bisheriger Tag-Workflow bleibt erhalten"
+
+msgid "Source release via release-please"
+msgstr "Quellcode-Release über release-please"
+
+msgid "The repository flags its dependency lock for review."
+msgstr "Das Repository markiert seine Lockdatei zur Prüfung."
+
+msgid "Publishing is disabled here."
+msgstr "Veröffentlichungen sind hier deaktiviert."
+
+msgid "Copy code"
+msgstr "Code kopieren"
+
+msgid "Copied"
+msgstr "Kopiert"
+
+msgid "Back to plugins"
+msgstr "Zurück zu Plugins"
+
+msgid "Watching for changes"
+msgstr "Änderungen werden automatisch geladen"
+
+msgid "Building changes…"
+msgstr "Änderungen werden gebaut…"
+
+msgid "Build failed. Previous version active. Check the terminal."
+msgstr "Build fehlgeschlagen. Die vorige Version läuft weiter. Details im Terminal."
+
+msgid "Reconnecting…"
+msgstr "Verbindung wird wiederhergestellt…"
+
+msgid "Open UI lab"
+msgstr "UI-Labor öffnen"
+
+msgid "Format JSON"
+msgstr "JSON formatieren"
+
+msgid "Run with Ctrl or Cmd + Enter"
+msgstr "Mit Strg oder Cmd + Enter ausführen"

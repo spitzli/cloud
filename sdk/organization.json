@@ -1,0 +1,276 @@
+[
+  {
+    "name": ".github",
+    "commit": "b2b23688bbfa86838ee0ec6a3d92cec707f640a2",
+    "branch": "main",
+    "role": "tooling",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "app-domains",
+    "commit": "0dd75e5aae03c24ea4561657a94225f91205583b",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "adapter",
+    "tag": "v0.1.0",
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "archives",
+    "commit": "ac4b34786d1ddb5f3f04969f8d28a71bd11eadbf",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.3.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "billing",
+    "commit": "1ed1db705cc2bff4a7b4e5bc5a63e69812844285",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "buildkit",
+    "commit": "1b740ffb64c924756f0549ff5eaf0fabab74675f",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "adapter",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "cloudflare",
+    "commit": "15a65e5c5d9101df6681d98c6ea989830c5d427f",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": [
+      "r2"
+    ]
+  },
+  {
+    "name": "dedicated-vm",
+    "commit": "ffd8d533f7d393e971173a9ea1c4ac34a40f4862",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "adapter",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "docker",
+    "commit": "01e2a89df56bbcd12b9bebae5f219bd47ceb392a",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": "v0.1.0",
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "echo-demo",
+    "commit": "3f17a99cc98461367b37a08a58d57bb2c158eecd",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "github-repository",
+    "commit": "b915b104f2135fc5ae6f963eab38a03d1993430d",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "hetzner",
+    "commit": "d9f2892c5853125a8ba392166f9dbbd3f6655f91",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": [
+      "hetzner-dns"
+    ]
+  },
+  {
+    "name": "hosting",
+    "commit": "eb3841c7ac8ba40116378c47648a12f26ebf63ce",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "kubernetes",
+    "commit": "dae47e4f4d81577dae4cef1bb0910a12e505635f",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": "v0.1.0",
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "lumaserv-compute",
+    "commit": "4ddb5a43adb2a56c055fd90b13924df8b76ca2b2",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "mail",
+    "commit": "e20c784b504c9571bdaa3134a80ceac283dccad2",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.3.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "mail-relay",
+    "commit": "568272129489acbe61afc98ff9de777a8ca6e419",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "neon",
+    "commit": "985d21dbbf84382f29c778182e7a5268b8462508",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.4",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "object-storage",
+    "commit": "d37a6dfe4998eabb1fb6581f6f039bcc882fa049",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.5.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "postgres",
+    "commit": "294f1138af2da0e5491c302d1a02213a5c46f6db",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "action",
+    "tag": "v0.1.0",
+    "workflow": "tag-gated",
+    "aliases": []
+  },
+  {
+    "name": "project-status",
+    "commit": "cc00c11e14e98ed26f734b8b903de29fcd4a8a9e",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": "v0.1.1",
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "rabbitmq",
+    "commit": "8a2ab5ab0bcad09adfa252df53398d6c675a7194",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": "v0.2.0",
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "release-checklist",
+    "commit": "42a739203c50bbcb0298a593e7418882f899d0dc",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "ui",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "sdk",
+    "commit": "162b8426cca7a970885c68f6ece3a772b62236bb",
+    "branch": "main",
+    "role": "tooling",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "stripe",
+    "commit": "e558bbec2f0c7d3f0a9df08391e453d714474154",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "template",
+    "commit": "7bf0eb0eb3a6408ac9773b45dd5cbc7d68f2d3b2",
+    "branch": "main",
+    "role": "tooling",
+    "kind": "service",
+    "tag": null,
+    "workflow": "ci",
+    "aliases": []
+  },
+  {
+    "name": "ui",
+    "commit": "38f88f0a584b1edd63021b16c44a81ba418379f8",
+    "branch": "main",
+    "role": "tooling",
+    "kind": "service",
+    "tag": null,
+    "workflow": "none",
+    "aliases": []
+  },
+  {
+    "name": "zitadel",
+    "commit": "0b6a571d52dcf6bc5e2dfea48b3bb6b9907f2acd",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "service",
+    "tag": "v0.1.0",
+    "workflow": "none",
+    "aliases": []
+  }
+]
