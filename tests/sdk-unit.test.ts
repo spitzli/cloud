@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fromJsonString } from '@bufbuild/protobuf';
-import { CloudError, appId, client, operationId, projectId, type Transport } from '@spitzli/cloud';
+import { iamClient, storageClient, CloudError, appId, client, operationId, projectId, type Transport } from '@spitzli/cloud';
 
 const id = '9223372036854775807';
 const project = projectId(id);
@@ -44,4 +44,30 @@ test('preserves 64-bit decimals and rejects malformed IDs', () => {
   expect(() => appId('01')).toThrow(TypeError);
   expect(() => projectId('not-an-id')).toThrow(TypeError);
   expect(() => appId('00000000-0000-0000-0000-000000000000')).toThrow(TypeError);
+});
+
+test('IAM and storage accept legacy cursors and bounded pages without losing IDs or signals', async () => {
+  const requests: string[] = [];
+  const { signal } = new AbortController();
+  const options = {
+    accessToken: () => 'test',
+    fetch: (url: URL, init: RequestInit) => {
+      expect(init.signal).toBe(signal);
+      requests.push(url.search);
+      return Promise.resolve(Response.json({ items: [] }));
+    },
+  };
+  const iam = iamClient('https://api.example', options);
+  const files = storageClient('https://api.example', options);
+  const file = 'f'.repeat(32);
+  await iam.listGroups(id, id, signal);
+  await iam.listPolicyProjects({ after: id, pageSize: 1 }, signal);
+  await files.listAreas(id, { pageSize: 50 }, signal);
+  await files.list({ workspace: id, area: id }, { after: file, pageSize: 3 }, signal);
+  await files.listAreas(id, undefined, signal);
+  expect(requests).toEqual([`?after=${id}`, `?after=${id}&pageSize=1`, '?pageSize=50', `?after=${file}&pageSize=3`, '']);
+  for (const pageSize of [0, 51, 1.5, NaN]) {
+    expect(() => iam.listPolicyProjects({ pageSize })).toThrow(RangeError);
+  }
+  expect(requests).toHaveLength(5);
 });

@@ -1928,6 +1928,18 @@
               "pattern": "^[1-9][0-9]{0,18}$"
             },
             "description": "Pagination cursor returned by the previous page."
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "description": "Maximum number of items to return."
           }
         ],
         "responses": {
@@ -2066,6 +2078,18 @@
               "pattern": "^[0-9a-f]{32}$"
             },
             "description": "Pagination cursor returned by the previous page."
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "description": "Maximum number of items to return."
           }
         ],
         "responses": {
@@ -2438,6 +2462,103 @@
           },
           "503": {
             "description": "A required backend or storage placement is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/account/mcp-delegations": {
+      "get": {
+        "operationId": "listMcpDelegations",
+        "summary": "List account MCP delegations in ascending ID order",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "description": "Exclusive cursor from X-Next-Cursor."
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "description": "Maximum number of items to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delegations visible to the signed-in account.",
+            "headers": {
+              "X-Next-Cursor": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                },
+                "description": "Last returned ID. Present only when more delegations exist."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "clientId",
+                      "projectIds",
+                      "expiresAt",
+                      "revoked",
+                      "active"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "projectIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                      },
+                      "expiresAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "description": "Unix time in seconds."
+                      },
+                      "revoked": {
+                        "type": "boolean"
+                      },
+                      "active": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor or page size."
+          },
+          "401": {
+            "description": "Account authentication required."
+          },
+          "403": {
+            "description": "Account access denied."
           }
         }
       }

@@ -1,3 +1,5 @@
+import { pageQuery, type PageOptions } from './pagination.js';
+
 /** Account-authenticated file transfers over HTTP. File contents stay streamable. */
 export type StoredFile = { id: string; name: string; sizeBytes: string; sha256: string };
 export type FilePage = { items: StoredFile[]; nextCursor?: string };
@@ -39,15 +41,15 @@ export function storageClient(baseUrl: string, options: {
     return response;
   }
   return {
-    async listAreas(workspace: string, after?: string, signal?: AbortSignal): Promise<FileAreaPage> {
-      const cursor = after === undefined ? '' : `?after=${decimal(after)}`;
+    async listAreas(workspace: string, page?: string | PageOptions, signal?: AbortSignal): Promise<FileAreaPage> {
+      const cursor = pageQuery(page, decimal);
       return (await send(areas(workspace) + cursor, { signal })).json() as Promise<FileAreaPage>;
     },
     async getArea(area: FileArea, signal?: AbortSignal): Promise<FileAreaInfo> {
       return (await send(areaPath(area), { signal })).json() as Promise<FileAreaInfo>;
     },
-    async list(area: FileArea, after?: string, signal?: AbortSignal): Promise<FilePage> {
-      const cursor = after === undefined ? '' : `?after=${fileId(after)}`;
+    async list(area: FileArea, page?: string | PageOptions, signal?: AbortSignal): Promise<FilePage> {
+      const cursor = pageQuery(page, fileId);
       return (await send(header(area) + cursor, { signal })).json() as Promise<FilePage>;
     },
     async get(area: FileArea, file: string, signal?: AbortSignal): Promise<StoredFile> {

@@ -63,6 +63,8 @@ struct Filter {
     offering: Option<String>,
     organization: Option<String>,
     after: Option<String>,
+    #[serde(rename = "pageSize")]
+    page_size: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +181,11 @@ async fn instances(
     else {
         return reply(StatusCode::BAD_REQUEST, "invalid filter");
     };
+    let Ok(page) =
+        spitzli_storage::pagination::PageRequest::new(after.unwrap_or(0), filter.page_size)
+    else {
+        return reply(StatusCode::BAD_REQUEST, "invalid pageSize");
+    };
     let state = filter.state.filter(|value| !value.is_empty());
     let offering = filter.offering.filter(|value| !value.is_empty());
     if state.as_ref().is_some_and(|value| value.len() > 16)
@@ -192,7 +199,7 @@ async fn instances(
             state.as_deref(),
             offering.as_deref(),
             organization,
-            after.unwrap_or(0),
+            page.after,
         )
         .await
     {
@@ -200,9 +207,9 @@ async fn instances(
             for item in &mut items {
                 fill_grace(item, grace);
             }
-            let next_cursor = (items.len() > 50).then(|| {
-                items.truncate(50);
-                items[49]["id"].clone()
+            let next_cursor = (items.len() > page.size()).then(|| {
+                items.truncate(page.size());
+                items[page.size() - 1]["id"].clone()
             });
             (
                 [("cache-control", "no-store")],

@@ -137,6 +137,8 @@ fn file_id(raw: &str) -> Result<FileId> {
 #[serde(deny_unknown_fields)]
 struct Cursor {
     after: Option<String>,
+    #[serde(rename = "pageSize")]
+    page_size: Option<u32>,
 }
 
 async fn list(
@@ -153,7 +155,10 @@ async fn list(
     }
     let page = files
         .store
-        .list_files(access.db(), query.after.as_deref())
+        .list_files(
+            access.db(),
+            spitzli_storage::pagination::PageRequest::new(query.after.as_deref(), query.page_size)?,
+        )
         .await?;
     Ok((StatusCode::OK, Json(page)).into_response())
 }

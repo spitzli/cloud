@@ -67,6 +67,8 @@ pub enum Command {
         organization: String,
         #[arg(long, value_parser = crate::resource_id)]
         after: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=50))]
+        page_size: Option<u32>,
     },
     /// Create a group in an organization.
     CreateGroup {
@@ -151,6 +153,8 @@ pub enum Command {
         project: String,
         #[arg(long,value_parser = crate::resource_id)]
         after: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=50))]
+        page_size: Option<u32>,
     },
     /// Test the signed-in account's effective project permissions.
     Test {
@@ -204,10 +208,12 @@ impl Command {
             Self::Groups {
                 organization,
                 after,
+                page_size,
             } => invoke!(
                 list_groups,
                 w::ListGroupsRequest {
                     organization,
+                    page_size,
                     after: after.unwrap_or_default(),
                 }
             ),
@@ -317,10 +323,15 @@ impl Command {
                     scopes: vec!["apps.read".into()],
                 }
             ),
-            Self::ServiceAccountApps { project, after } => invoke!(
+            Self::ServiceAccountApps {
+                project,
+                after,
+                page_size,
+            } => invoke!(
                 list_service_account_apps,
                 w::ListServiceAccountAppsRequest {
                     project,
+                    page_size,
                     after: after.unwrap_or_default()
                 }
             ),

@@ -50,12 +50,13 @@ fn id(value: &str, field: &'static str) -> Result<i64> {
     wire::id::parse(value).ok_or_else(|| Error::invalid(field))
 }
 
-fn after(value: &str) -> Result<i64> {
-    if value.is_empty() {
-        Ok(0)
+fn page(value: &str, size: Option<u32>) -> Result<spitzli_storage::pagination::PageRequest> {
+    let after = if value.is_empty() {
+        0
     } else {
-        id(value, "after")
-    }
+        id(value, "after")?
+    };
+    spitzli_storage::pagination::PageRequest::new(after, size)
 }
 
 fn target(resource: Option<w::Resource>, effect: i32) -> Result<iam::PolicyTarget> {
@@ -256,7 +257,10 @@ impl rpc::Iam for IamRpc {
         ProjectPage,
         |store, account, request| {
             let result = store
-                .list_iam_projects(&account, after(&request.after).map_err(status)?)
+                .list_iam_projects(
+                    &account,
+                    page(&request.after, request.page_size).map_err(status)?,
+                )
                 .await
                 .map_err(status)?;
             serve(w::ProjectPage {
@@ -443,7 +447,7 @@ impl rpc::Iam for IamRpc {
                 .list_iam_groups(
                     &account,
                     id(&request.organization, "organization").map_err(status)?,
-                    after(&request.after).map_err(status)?,
+                    page(&request.after, request.page_size).map_err(status)?,
                 )
                 .await
                 .map_err(status)?;
@@ -617,7 +621,7 @@ impl rpc::Iam for IamRpc {
         }
         let input: w::ListServiceAccountAppsRequest = input(request.bytes())?;
         let project = Project(id(&input.project, "project").map_err(status)?);
-        let cursor = after(&input.after).map_err(status)?;
+        let cursor = page(&input.after, input.page_size).map_err(status)?;
         let correlation = request_id().map_err(status)?;
         let result = self
             .store

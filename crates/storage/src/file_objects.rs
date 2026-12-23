@@ -1,4 +1,5 @@
 //! Customer file metadata and provider cleanup. Placements and leases are internal.
+use crate::pagination::PageRequest;
 use crate::{domain::Result, identity::AccountActor};
 use serde::Serialize;
 
@@ -63,7 +64,11 @@ pub trait FileObjectStore: Send + Sync {
         lease: &str,
     ) -> Result<FileObject>;
     async fn abandon_file(&self, access: FileAccess<'_>, id: &str, lease: &str) -> Result<()>;
-    async fn list_files(&self, access: FileAccess<'_>, after: Option<&str>) -> Result<FilePage>;
+    async fn list_files(
+        &self,
+        access: FileAccess<'_>,
+        page: PageRequest<Option<&str>>,
+    ) -> Result<FilePage>;
     async fn get_file(&self, access: FileAccess<'_>, id: &str) -> Result<FileObject>;
     async fn read_file(
         &self,

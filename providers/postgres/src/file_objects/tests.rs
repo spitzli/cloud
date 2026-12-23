@@ -113,7 +113,10 @@ async fn exercise(admin_dsn: &str, api_dsn: &str, worker_dsn: &str) -> anyhow::R
             .await
             .is_err()
     );
-    expect_code(api.list_files(other, None).await, FailureCode::NotFound);
+    expect_code(
+        api.list_files(other, PageRequest::new(None, None)?).await,
+        FailureCode::NotFound,
+    );
     expect_code(
         api.reserve_file(access, "bad", "file", 67_108_865, DIGEST)
             .await,
@@ -185,7 +188,11 @@ async fn exercise(admin_dsn: &str, api_dsn: &str, worker_dsn: &str) -> anyhow::R
         matches!(restarted.reserve_file(access,key,"file",16,DIGEST).await?,UploadAdmission::Committed(replay) if replay.id==file.id && replay.sha256==DIGEST)
     );
     assert_eq!(
-        restarted.list_files(access, None).await?.items[0].id,
+        restarted
+            .list_files(access, PageRequest::new(None, None)?)
+            .await?
+            .items[0]
+            .id,
         file.id
     );
     assert_eq!(

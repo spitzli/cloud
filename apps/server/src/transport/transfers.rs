@@ -59,7 +59,7 @@ async fn list(
     Query(cursor): Query<Cursor>,
 ) -> HttpResult<impl IntoResponse> {
     let actor = identity.account(&headers).await?;
-    let transfers = store.list_transfers(&actor, cursor.after()?).await?;
+    let transfers = store.list_transfers(&actor, cursor.page()?).await?;
     Ok(([("cache-control", "no-store")], Json(transfers)))
 }
 

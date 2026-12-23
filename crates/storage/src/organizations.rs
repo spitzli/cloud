@@ -1,5 +1,6 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use crate::workspaces::AccountPage;
 use serde::Serialize;
 
@@ -110,7 +111,7 @@ pub trait OrganizationStore: Send + Sync {
     async fn organizations(
         &self,
         actor: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<Organization>>;
     async fn organization(&self, actor: &AccountActor, id: i64) -> Result<Organization>;
     async fn create_organization(
@@ -145,13 +146,13 @@ pub trait OrganizationStore: Send + Sync {
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OwnedWorkspace>>;
     async fn organization_members(
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OrganizationMember>>;
     async fn change_organization_member(
         &self,
@@ -165,7 +166,7 @@ pub trait OrganizationStore: Send + Sync {
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OrganizationInvitation>>;
     async fn invite_organization_member(
         &self,
