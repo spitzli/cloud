@@ -1,5 +1,6 @@
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspace_roles::*;
 use tokio_postgres::GenericClient;
 use wire::cloud::FailureCode;
@@ -50,7 +51,7 @@ impl WorkspaceRoleStore for PostgresStore {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<RoleCatalog> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -61,14 +62,14 @@ impl WorkspaceRoleStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT id,name,permissions,revision,disabled_at IS NOT NULL FROM workspace_roles
-             WHERE workspace=$1 AND id>$2 ORDER BY id LIMIT 51",
-                &[&workspace, &after],
+             WHERE workspace=$1 AND id>$2 ORDER BY id LIMIT $3",
+                &[&workspace, &page.after, &page.fetch_limit()],
             )
             .await
             .map_err(sql_error)?;
         let custom = rows
             .iter()
-            .take(50)
+            .take(page.size())
             .map(|row| {
                 Ok(WorkspaceRole {
                     id: row.try_get::<_, i64>(0).map_err(sql_error)?.to_string(),
@@ -109,7 +110,7 @@ impl WorkspaceRoleStore for PostgresStore {
             .into_iter()
             .map(|row| row.try_get(0).map_err(sql_error))
             .collect::<Result<Vec<_>>>()?;
-        let next_cursor = if rows.len() > 50 {
+        let next_cursor = if rows.len() > page.size() {
             custom.last().map(|role| role.id.clone())
         } else {
             None

@@ -216,7 +216,7 @@ async fn list_projects(
     Query(cursor): Query<Cursor>,
 ) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
-    let page = store.list_iam_projects(&account, cursor.after()?).await?;
+    let page = store.list_iam_projects(&account, cursor.page()?).await?;
     Ok(([("cache-control", "no-store")], Json(page)))
 }
 
@@ -254,7 +254,7 @@ async fn groups(
 ) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let list = store
-        .list_iam_groups(&account, workspace_id(&org)?, cursor.after()?)
+        .list_iam_groups(&account, workspace_id(&org)?, cursor.page()?)
         .await?;
     Ok(([("cache-control", "no-store")], Json(list)))
 }

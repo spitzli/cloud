@@ -1,3 +1,5 @@
+import { pageQuery, type PageOptions } from './pagination.js';
+
 /** Account-authenticated IAM policies on organizations, workspaces and projects. */
 export type IamResource = {
   scope: 'organizations' | 'workspaces' | 'projects';
@@ -83,14 +85,14 @@ export function iamClient(baseUrl: string, options: {
       send<ProjectIamTags>(resourcePath({ scope: 'projects', id: project }, 'iam-tags'), 'GET', undefined, signal),
     setProjectTags: (project: string, replacement: ProjectIamTags, signal?: AbortSignal) =>
       send<ProjectIamTags>(resourcePath({ scope: 'projects', id: project }, 'iam-tags'), 'PUT', replacement, signal),
-    listGroups: (organization: string, after?: string, signal?: AbortSignal) =>
-      send<IamGroups>(groups(organization) + (after === undefined ? '' : `?after=${decimal(after)}`), 'GET', undefined, signal),
+    listGroups: (organization: string, page?: string | PageOptions, signal?: AbortSignal) =>
+      send<IamGroups>(groups(organization) + pageQuery(page, decimal), 'GET', undefined, signal),
     createGroup: (organization: string, name: string, signal?: AbortSignal) =>
       send<IamGroup>(groups(organization), 'POST', { name }, signal),
     setGroupMembers: (organization: string, group: string, replacement: Pick<IamGroup, 'etag' | 'members'>, signal?: AbortSignal) =>
       send<IamGroup>(groups(organization) + '/' + decimal(group), 'PUT', replacement, signal),
-    listPolicyProjects: (after?: string, signal?: AbortSignal) =>
-      send<IamProjects>('/v1/account/iam-projects' + (after === undefined ? '' : `?after=${decimal(after)}`), 'GET', undefined, signal),
+    listPolicyProjects: (page?: string | PageOptions, signal?: AbortSignal) =>
+      send<IamProjects>('/v1/account/iam-projects' + pageQuery(page, decimal), 'GET', undefined, signal),
     getInheritedIamPolicies: (target: IamResource, signal?: AbortSignal) =>
       send<InheritedIamPolicy[]>(resourcePath(target, 'iam-inherited-policies'), 'GET', undefined, signal),
     queryGrantableRoles: (target: IamResource, signal?: AbortSignal) =>

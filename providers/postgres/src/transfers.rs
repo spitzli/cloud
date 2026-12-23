@@ -1,6 +1,7 @@
 use crate::pool_error;
 use crate::sql_error;
 use deadpool_postgres::Transaction;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::transfers::*;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
@@ -76,21 +77,25 @@ impl PostgresStore {
 
 #[async_trait::async_trait]
 impl TransferStore for PostgresStore {
-    async fn list_transfers(&self, actor: &AccountActor, after: i64) -> Result<TransferPage> {
+    async fn list_transfers(
+        &self,
+        actor: &AccountActor,
+        page: PageRequest,
+    ) -> Result<TransferPage> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = account(&tx, actor).await?;
         let rows = tx
             .query(
                 "SELECT * FROM public.list_resource_transfers(NULL,$1)",
-                &[&after],
+                &[&page.after],
             )
             .await
             .map_err(sql_error)?;
         let items = rows.iter().map(transfer).collect::<Result<Vec<_>>>()?;
         Ok(TransferPage {
             principal: principal.to_string(),
-            page: AccountPage::new(items, |item| &item.id),
+            page: AccountPage::new(page, items, |item| &item.id),
         })
     }
 

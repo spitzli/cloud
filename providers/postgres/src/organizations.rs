@@ -3,6 +3,7 @@ use crate::sql_error;
 use deadpool_postgres::Transaction;
 use sha2::{Digest, Sha256};
 pub(super) use spitzli_storage::organizations::*;
+use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
 
@@ -414,7 +415,7 @@ impl OrganizationStore for PostgresStore {
     async fn organizations(
         &self,
         actor: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<Organization>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -422,12 +423,12 @@ impl OrganizationStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.list_cloud_organizations(NULL,$1)",
-                &[&after],
+                &[&page.after],
             )
             .await
             .map_err(sql_error)?;
         let items = rows.iter().map(organization).collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn organization(&self, actor: &AccountActor, id: i64) -> Result<Organization> {
@@ -595,7 +596,7 @@ impl OrganizationStore for PostgresStore {
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OwnedWorkspace>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -604,7 +605,7 @@ impl OrganizationStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.list_organization_workspaces($1,$2)",
-                &[&id, &after],
+                &[&id, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -618,14 +619,14 @@ impl OrganizationStore for PostgresStore {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn organization_members(
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OrganizationMember>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -634,7 +635,7 @@ impl OrganizationStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.list_organization_members($1,$2)",
-                &[&id, &after],
+                &[&id, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -648,7 +649,7 @@ impl OrganizationStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.principal))
+        Ok(AccountPage::new(page, items, |item| &item.principal))
     }
 
     async fn change_organization_member(
@@ -689,7 +690,7 @@ impl OrganizationStore for PostgresStore {
         &self,
         actor: &AccountActor,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<OrganizationInvitation>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -701,7 +702,7 @@ impl OrganizationStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.list_organization_invitations($1,$2)",
-                &[&id, &after],
+                &[&id, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -717,7 +718,7 @@ impl OrganizationStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn invite_organization_member(

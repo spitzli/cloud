@@ -1,8 +1,7 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use serde::Serialize;
-
-pub const PAGE_LIMIT: usize = 50;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,13 +38,8 @@ pub struct AccountPage<T> {
 }
 
 impl<T> AccountPage<T> {
-    pub fn new(mut items: Vec<T>, id: impl FnOnce(&T) -> &String) -> Self {
-        let next_cursor = if items.len() > PAGE_LIMIT {
-            items.truncate(PAGE_LIMIT);
-            items.last().map(id).cloned()
-        } else {
-            None
-        };
+    pub fn new(request: PageRequest, mut items: Vec<T>, id: impl FnOnce(&T) -> &String) -> Self {
+        let next_cursor = request.finish(&mut items, id);
         Self { items, next_cursor }
     }
 }
@@ -60,14 +54,14 @@ pub trait WorkspaceStore: Send + Sync {
     async fn list_account_workspaces(
         &self,
         account: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<Workspace>>;
     async fn account_workspace(&self, account: &AccountActor, id: i64) -> Result<Workspace>;
     async fn list_workspace_projects(
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<WorkspaceProject>>;
     async fn create_workspace_project(
         &self,

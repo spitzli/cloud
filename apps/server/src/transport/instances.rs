@@ -97,7 +97,7 @@ async fn list(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .instances(&actor, id(&org, "organization")?, cursor.after()?, grace)
+            .instances(&actor, id(&org, "organization")?, cursor.page()?, grace)
             .await?,
     ))
 }
@@ -278,7 +278,7 @@ async fn events(
                 &actor,
                 id(&org, "organization")?,
                 id(&instance, "instance")?,
-                cursor.after()?,
+                cursor.page()?,
             )
             .await?,
     ))

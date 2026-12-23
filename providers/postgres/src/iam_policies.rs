@@ -5,6 +5,7 @@ use crate::{
     pool_error, sql_error,
 };
 pub(super) use spitzli_storage::iam_policies::*;
+use spitzli_storage::pagination::PageRequest;
 use spitzli_storage::workspaces::AccountPage;
 use wire::cloud::FailureCode;
 
@@ -480,7 +481,7 @@ impl IamPolicyStore for PostgresStore {
         &self,
         account: &AccountActor,
         org: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<IamGroup>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -501,7 +502,7 @@ impl IamPolicyStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.iam_list_groups($1,$2)",
-                &[&org, &after],
+                &[&org, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -518,7 +519,7 @@ impl IamPolicyStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |group| &group.id))
+        Ok(AccountPage::new(page, items, |group| &group.id))
     }
 
     async fn set_iam_group_members(
@@ -588,7 +589,7 @@ impl IamPolicyStore for PostgresStore {
     async fn list_iam_projects(
         &self,
         account: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<
         spitzli_storage::workspaces::AccountPage<spitzli_storage::workspaces::WorkspaceProject>,
     > {
@@ -601,7 +602,7 @@ impl IamPolicyStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT id,name,icon FROM public.iam_list_projects($1)",
-                &[&after],
+                &[&page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -615,7 +616,7 @@ impl IamPolicyStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |project| &project.id))
+        Ok(AccountPage::new(page, items, |project| &project.id))
     }
 
     async fn inherited_iam_policies(

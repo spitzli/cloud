@@ -1,3 +1,4 @@
+use super::accounts::Cursor;
 use super::http::HttpResult;
 use std::sync::Arc;
 
@@ -8,7 +9,6 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use serde::Deserialize;
 
 use super::accounts::{request_id, workspace_id};
 use crate::{domain::Error, identity::Identity, storage::file_areas::FileAreaStore};
@@ -23,12 +23,6 @@ pub fn router(store: Arc<dyn FileAreaStore>, identity: Identity) -> Router {
         .with_state((store, identity))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cursor {
-    after: Option<String>,
-}
-
 async fn list(
     State((store, identity)): State<(Arc<dyn FileAreaStore>, Identity)>,
     Path(workspace): Path<String>,
@@ -37,12 +31,10 @@ async fn list(
 ) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
-    let after = query.after.as_deref().map_or(Ok(0), |value| {
-        wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
-    })?;
+    let page = query.page()?;
     let request = request_id()?;
     let page = store
-        .list_file_areas(&account, workspace_id(&workspace)?, after, &request)
+        .list_file_areas(&account, workspace_id(&workspace)?, page, &request)
         .await?;
     Ok((
         [

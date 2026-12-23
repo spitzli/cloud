@@ -12,6 +12,7 @@ export { BuildState, FailureCode, OperationState, ResourceState } from './gen/sp
 export { Code, ConnectError, connectClient, type ConnectClientOptions } from './connect.js';
 export * as iamProto from './gen/spitzli/iam/v1/iam_pb.js';
 
+export type { PageOptions } from './pagination.js';
 export { StorageError, storageClient, type FileArea, type FileAreaInfo, type FileAreaPage, type FilePage, type StoredFile } from './storage.js';
 export { IamError, iamClient, type CustomIamRole, type IamBinding, type IamEffect, type IamGroup, type IamGroups, type IamOptions, type IamPolicy, type IamProjects, type IamResource, type InheritedIamPolicy, type ProjectIamTags, type PermissionDecision } from './iam.js';
 

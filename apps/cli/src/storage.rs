@@ -30,6 +30,8 @@ pub enum Command {
         area: Area,
         #[arg(long,value_parser=file_id)]
         after: Option<String>,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=50))]
+        page_size: Option<u32>,
     },
     /// Get file metadata.
     Get {
@@ -169,10 +171,16 @@ impl Command {
         ))?;
         let get = |url: &str| client.get(url).bearer_auth(token);
         match self {
-            Self::List { after, .. } => {
+            Self::List {
+                after, page_size, ..
+            } => {
                 let mut url = url;
                 if let Some(cursor) = after {
                     url.query_pairs_mut().append_pair("after", &cursor);
+                }
+                if let Some(size) = page_size {
+                    url.query_pairs_mut()
+                        .append_pair("pageSize", &size.to_string());
                 }
                 output::print(format, &json::<Page>(get(url.as_str())).await?)
             }

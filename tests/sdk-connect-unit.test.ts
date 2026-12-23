@@ -59,3 +59,24 @@ test('native SDK reads standard gRPC Failure details and older raw details', () 
   expect(grpcFailure(toBinary(FailureSchema, failure), 'an unrelated gRPC error')).toBeUndefined();
   expect(grpcFailure(Uint8Array.of(0xff), description)).toBeUndefined();
 });
+
+test('IAM Connect carries optional page sizes and resumes with the exact returned cursor', async () => {
+  const cursor = '9223372036854775806';
+  const bodies: unknown[] = [];
+  const { iam } = connectClient('https://console.example', {
+    fetch: async (_input, init) => {
+      bodies.push(await new Response(init?.body).json());
+      return Response.json(bodies.length === 1 ? { nextCursor: cursor } : {});
+    },
+  });
+  const first = await iam.listIamProjects({ pageSize: 1 });
+  expect(first.nextCursor).toBe(cursor);
+  const last = await iam.listIamProjects({ after: first.nextCursor });
+  expect(last.nextCursor).toBeUndefined();
+  await iam.listGroups({ organization: '7', pageSize: 3 });
+  await iam.listServiceAccountApps({ project: '9', pageSize: 50 });
+  expect(bodies).toEqual([
+    { pageSize: 1 }, { after: cursor },
+    { organization: '7', pageSize: 3 }, { project: '9', pageSize: 50 },
+  ]);
+});

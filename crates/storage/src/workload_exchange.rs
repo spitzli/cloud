@@ -1,6 +1,7 @@
 use crate::domain::Project;
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use serde::Serialize;
 use wire::cloud as w;
 
@@ -64,7 +65,7 @@ pub trait WorkloadExchangeStore: Send + Sync {
         &self,
         credential: WorkloadCredential<'_>,
         project: Project,
-        after: i64,
+        page: PageRequest,
         request_id: &str,
     ) -> Result<w::AppPage>;
 }

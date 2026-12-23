@@ -1,5 +1,6 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use crate::workspace_roles::RoleAssignment;
 use serde::Serialize;
 
@@ -54,7 +55,7 @@ pub trait WorkspaceMemberStore: Send + Sync {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<MemberPage>;
     async fn revoke_workspace_member(
         &self,

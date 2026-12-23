@@ -1,3 +1,4 @@
+use super::accounts::Cursor;
 use super::http::HttpResult;
 use axum::{
     Json, Router,
@@ -25,12 +26,6 @@ pub(super) fn router() -> Router<Accounts> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cursor {
-    after: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Assignment {
     role: ProjectRole,
 }
@@ -46,12 +41,9 @@ async fn list(
     Query(cursor): Query<Cursor>,
 ) -> HttpResult<impl IntoResponse> {
     let account = identity.account(&headers).await?;
-    let after = cursor
-        .after
-        .as_deref()
-        .map_or(Ok(0), |value| id(value, "after"))?;
+    let page = cursor.page()?;
     let page = store
-        .list_project_iam_members(&account, id(&project, "project")?, after)
+        .list_project_iam_members(&account, id(&project, "project")?, page)
         .await?;
     Ok(([("cache-control", "no-store")], Json(page)))
 }

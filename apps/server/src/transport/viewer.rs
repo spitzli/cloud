@@ -248,7 +248,7 @@ async fn events(
                 &actor,
                 id(&org, "organization")?,
                 id(&instance, "instance")?,
-                cursor.after()?,
+                cursor.page()?,
             )
             .await?,
     ))

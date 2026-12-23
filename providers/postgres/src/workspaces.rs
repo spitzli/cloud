@@ -1,5 +1,6 @@
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspaces::*;
 use wire::cloud::FailureCode;
 
@@ -101,7 +102,7 @@ impl WorkspaceStore for PostgresStore {
     async fn list_account_workspaces(
         &self,
         account: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<Workspace>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -113,11 +114,11 @@ impl WorkspaceStore for PostgresStore {
              LEFT JOIN personal_workspaces p ON p.workspace=w.id
              LEFT JOIN workspace_ownership ownership ON ownership.workspace=w.id
              WHERE w.id>$1 ORDER BY w.id LIMIT $2",
-                &[&after, &((PAGE_LIMIT + 1) as i64)],
+                &[&page.after, &page.fetch_limit()],
             )
             .await.map_err(sql_error)?;
         let items = rows.iter().map(workspace).collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |workspace| &workspace.id))
+        Ok(AccountPage::new(page, items, |workspace| &workspace.id))
     }
 
     async fn account_workspace(&self, account: &AccountActor, id: i64) -> Result<Workspace> {
@@ -142,7 +143,7 @@ impl WorkspaceStore for PostgresStore {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<WorkspaceProject>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -153,7 +154,7 @@ impl WorkspaceStore for PostgresStore {
                 "SELECT p.id,p.name,p.icon FROM organizations w LEFT JOIN LATERAL (
                 SELECT id,name,icon FROM projects WHERE organization=w.id AND id>$2 ORDER BY id LIMIT $3
              ) p ON true WHERE w.id=$1 ORDER BY p.id",
-                &[&workspace, &after, &((PAGE_LIMIT + 1) as i64)],
+                &[&workspace, &page.after, &page.fetch_limit()],
             )
             .await.map_err(sql_error)?;
         if rows.is_empty() {
@@ -170,7 +171,7 @@ impl WorkspaceStore for PostgresStore {
                 icon: row.try_get(2).map_err(sql_error)?,
             });
         }
-        Ok(AccountPage::new(items, |project| &project.id))
+        Ok(AccountPage::new(page, items, |project| &project.id))
     }
 
     async fn create_workspace_project(

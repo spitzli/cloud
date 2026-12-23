@@ -1,3 +1,5 @@
+import { pageSize } from './account-pagination-reference.mjs';
+
 const decimal = { type: 'string', pattern: '^[1-9][0-9]{0,18}$' };
 const fileId = { type: 'string', pattern: '^[0-9a-f]{32}$' };
 const digest = { type: 'string', pattern: '^[0-9a-f]{64}$' };
@@ -28,7 +30,7 @@ const areaSchema = { $ref: '#/components/schemas/FileArea' };
 export const filePaths = {
   [areas]: {
     get: describe('listFileAreas', 'List registered workspace file areas', [
-      workspace, parameter('after', 'query', decimal, 'Pagination cursor returned by the previous page.', false),
+      workspace, parameter('after', 'query', decimal, 'Pagination cursor returned by the previous page.', false), pageSize,
     ], { 200: json('Registered file areas.', { $ref: '#/components/schemas/FileAreaPage' }) }),
   },
   [`${areas}/{area}`]: {
@@ -38,7 +40,7 @@ export const filePaths = {
   },
   [collection]: {
     get: describe('listFiles', 'List files in a workspace file area', [
-      workspace, area, parameter('after', 'query', fileId, 'Pagination cursor returned by the previous page.', false),
+      workspace, area, parameter('after', 'query', fileId, 'Pagination cursor returned by the previous page.', false), pageSize,
     ], { 200: json('Committed files.', { $ref: '#/components/schemas/StoredFilePage' }) }),
     post: {
       ...describe('uploadFile', 'Upload and commit a file', [
