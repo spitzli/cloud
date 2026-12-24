@@ -35,6 +35,11 @@ function readNumber(value: unknown): number {
   return value;
 }
 
+function clientAddress(project: string): string {
+  const id = BigInt(project);
+  return `10.${[16n, 8n, 0n].map(shift => (id >> shift) & 255n).join('.')}`;
+}
+
 const payload = JSON.stringify({ name: 'bench', image });
 const maylilyEpochMs = Date.UTC(2026, 0, 1);
 
@@ -49,7 +54,8 @@ export async function benchmarkPostgres(ctx: Context) {
   async function create(core: Core, project: string, key: string) {
     const start = performance.now();
     const response = await fetch(`${core.origin}/v1/projects/${project}/apps`, {
-      method: 'POST', headers: { ...headers, 'idempotency-key': key }, body: payload,
+      // One client address per project keeps the load below Core's per-client rate limit.
+      method: 'POST', headers: { ...headers, 'idempotency-key': key, 'x-real-ip': clientAddress(project) }, body: payload,
       signal: AbortSignal.timeout(10_000),
     });
     if (response.status !== 202) throw new Error(`Benchmark create returned HTTP ${response.status}`);

@@ -37,6 +37,12 @@ issuer and keep the authorization and token endpoints on its origin.
 bun apps/console/server.ts /etc/spitzli/console.json
 ```
 
+Core limits requests per client address. The Console forwards the address of
+its TCP peer. Behind a reverse proxy that peer is always loopback, so all users
+share one limit. Configure the proxy to overwrite `X-Real-IP` with the client
+address, then set `"trustProxyIp": true`. Never enable it while the proxy passes
+a client-supplied `X-Real-IP` through; clients could then evade the limit.
+
 ## Account settings
 
 `/account/settings` saves appearance and language for one year in the host's

@@ -17,6 +17,8 @@ export type ConsoleConfig = {
   branding?: Branding;
   accounts?: AccountSignInConfig;
   uiPlugins?: UiPluginRegistry;
+  /** The reverse proxy overwrites X-Real-IP, so a loopback peer's value is trusted. */
+  trustProxyIp?: boolean;
 };
 
 export type AccountSignInConfig = {
@@ -115,6 +117,7 @@ export function loadConfig(file: string): ConsoleConfig {
     accounts = { clientId: account.clientId, scopes: account.scopes,
       registrationOrganization: account.registrationOrganization, registration: account.registration };
   }
+  if (input.trustProxyIp !== undefined && typeof input.trustProxyIp !== "boolean") throw new Error("Invalid Console proxy trust");
   const origin = exactOrigin(required("origin"), false);
   return {
     origin,
@@ -124,6 +127,7 @@ export function loadConfig(file: string): ConsoleConfig {
     issuer: exactIssuer(required("issuer")),
     clientId: required("clientId"),
     scopes: required("scopes"),
+    trustProxyIp: input.trustProxyIp === true,
     bind, port, accounts, branding: parseBranding(input.branding),
     key: Buffer.from(raw, "hex"),
   };

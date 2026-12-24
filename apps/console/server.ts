@@ -7,6 +7,7 @@ import { accountRegistration, authorizationCode, clearCookie, loadConfig, now, o
 import { browserBridge, pluginTarget, pluginPage, contributionLinks } from "./plugin-view.js";
 import { declaredTool, declaredValues, projectToolScript, releaseDigest, toolView, type Tool } from "./plugin-tool.js";
 import { accountManagement } from "./account-management.js";
+import { clientIpForwarding } from "./client-ip.js";
 import { copyScript, escaping as e, fail, go, id, page, withShell } from "./view.js";
 
 const SESSION = "__Host-spitzli-session";
@@ -464,5 +465,10 @@ if (import.meta.main) {
   const file = Bun.argv[2];
   if (!file) throw new Error("Usage: bun apps/console/server.ts PATH_TO_CONFIG_JSON");
   const config = loadConfig(file);
-  Bun.serve({ hostname: config.bind, port: config.port, maxRequestBodySize: 4096, fetch: createConsole(config) });
+  const forwarding = clientIpForwarding(config, fetch);
+  const handle = createConsole(config, forwarding.fetcher);
+  Bun.serve({
+    hostname: config.bind, port: config.port, maxRequestBodySize: 4096,
+    fetch: (request, server) => forwarding.run(request, server.requestIP(request)?.address, () => handle(request)),
+  });
 }
