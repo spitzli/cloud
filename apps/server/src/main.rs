@@ -908,6 +908,7 @@ async fn run() -> anyhow::Result<()> {
     let store: Arc<dyn CoreStore> = Arc::new(
         PostgresStore::open(&dsn, offering)
             .await?
+            .with_pool_size(database_pool_size()?)
             .with_organization_only(config.organization_only)
             .await?
             .with_replica_limit(max_replicas)
@@ -1415,6 +1416,18 @@ async fn provider_capabilities(provider: &dyn Provider) -> anyhow::Result<Option
         "incompatible provider capability"
     );
     Ok(Some(caps))
+}
+
+/// Connections one API process may open. PostgreSQL's `max_connections` must
+/// cover all processes.
+fn database_pool_size() -> anyhow::Result<usize> {
+    let Ok(raw) = env::var("CLOUD_DB_POOL_SIZE") else {
+        return Ok(spitzli_postgres::DEFAULT_POOL_SIZE);
+    };
+    raw.parse()
+        .ok()
+        .filter(|size| (1..=64).contains(size))
+        .ok_or_else(|| anyhow::anyhow!("CLOUD_DB_POOL_SIZE must be 1–64"))
 }
 
 fn provider_instance() -> anyhow::Result<String> {

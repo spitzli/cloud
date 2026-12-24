@@ -95,6 +95,7 @@ pub struct PostgresStore {
 }
 
 const OLTP_SESSION_OPTIONS: &str = "-c TimeZone=UTC -c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000 -c jit=off -c max_parallel_workers_per_gather=0";
+pub const DEFAULT_POOL_SIZE: usize = 8;
 const DEFAULT_APPLICATION_NAME: &str = "spitzli-server";
 
 fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
@@ -123,7 +124,7 @@ fn open_pool(dsn: &str) -> anyhow::Result<Pool> {
         .runtime(Runtime::Tokio1)
         .wait_timeout(Some(Duration::from_secs(2)))
         .create_timeout(Some(Duration::from_secs(2)))
-        .max_size(8)
+        .max_size(DEFAULT_POOL_SIZE)
         .build()?)
 }
 
@@ -193,6 +194,12 @@ impl PostgresStore {
     pub async fn with_read_dsn(mut self, read_dsn: &str) -> anyhow::Result<Self> {
         self.read_pool = runtime_pool(read_dsn, "spitzli_api").await?;
         Ok(self)
+    }
+
+    /// Change how many connections the primary pool may open.
+    pub fn with_pool_size(self, size: usize) -> Self {
+        self.pool.resize(size);
+        self
     }
 
     pub fn write_pool(&self) -> &Pool {
