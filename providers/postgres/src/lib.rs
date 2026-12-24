@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use deadpool_postgres::{Manager, Pool, Runtime};
 use iam::{Evaluator, known_role};
-use tokio_postgres::{GenericClient, NoTls, Row};
+use tokio_postgres::{NoTls, Row};
 use wire::cloud as w;
 
 pub(crate) mod app_domains;
@@ -32,10 +32,12 @@ use crate::{
     storage::builds::BuildSources,
 };
 
+use cached::Cached as _;
 use spitzli_storage::ControlStore;
 
 mod app_builds;
 mod build_logs;
+mod cached;
 pub mod domain_routes;
 mod extensions;
 pub(crate) mod github_console;
@@ -297,7 +299,7 @@ impl PostgresStore {
         principal: i64,
         project: &Project,
     ) -> Result<()> {
-        tx.query_one(
+        tx.query_one_cached(
             "SELECT set_config('cloud.project',$1,true), set_config('cloud.principal',$2,true)",
             &[&project.0.to_string(), &principal.to_string()],
         )
@@ -333,7 +335,7 @@ impl PostgresStore {
         action: &str,
     ) -> Result<(Vec<String>, bool)> {
         let locked: bool = tx
-            .query_one(
+            .query_one_cached(
                 "SELECT public.iam_lock_project_policies($1,$2)",
                 &[&project.0, &principal],
             )
@@ -345,7 +347,7 @@ impl PostgresStore {
             return Err(w::FailureCode::Forbidden.into());
         }
         let rows = tx
-            .query(
+            .query_cached(
                 "SELECT role,denial,custom_granted FROM public.iam_resolve_project_action($1,$2,$3)",
                 &[&project.0, &principal, &action],
             )
@@ -436,7 +438,7 @@ impl PostgresStore {
         let principal = Self::bind_actor(tx, actor, "apps.read", Some(project))
             .await?
             .ok_or(w::FailureCode::Forbidden)?;
-        tx.query_opt(
+        tx.query_opt_cached(
             "SELECT id FROM projects WHERE id=$1 FOR SHARE",
             &[&project.0],
         )
@@ -453,10 +455,10 @@ fn project_setting(project: Option<&Project>) -> String {
 }
 
 async fn bind_project(
-    db: &tokio_postgres::Transaction<'_>,
+    db: &deadpool_postgres::Transaction<'_>,
     project: Option<&Project>,
 ) -> Result<()> {
-    db.query_one(
+    db.query_one_cached(
         "SELECT set_config('cloud.project',$1,true)",
         &[&project_setting(project)],
     )
@@ -515,13 +517,13 @@ impl ControlStore for PostgresStore {
         let Some(principal) = Self::bind_actor(&tx, actor, action, None).await? else {
             return Ok(false);
         };
-        tx.query_one("SELECT set_config('cloud.account_listing','1',true)", &[])
+        tx.query_one_cached("SELECT set_config('cloud.account_listing','1',true)", &[])
             .await
             .map_err(sql_error)?;
         let mut after = 0_i64;
         loop {
             let projects = tx
-                .query(
+                .query_cached(
                     "SELECT projects.id FROM projects
                  WHERE projects.id>$1
                    AND ($2::bytea IS NULL OR EXISTS (
@@ -637,9 +639,9 @@ impl ControlStore for PostgresStore {
                 expected,
                 spec,
             } => {
-                let generation = next_generation(&*tx, &project, app, expected).await?;
+                let generation = next_generation(&tx, &project, app, expected).await?;
                 if tx
-                    .execute(
+                    .execute_cached(
                         "UPDATE apps SET generation=$3, image=$4, replicas=$5, state=1,
                         http_port=COALESCE($6::integer,http_port), readiness_path=COALESCE($7,readiness_path)
                      WHERE project=$1 AND id=$2 AND ($6::integer IS NULL OR provider=$8)",
@@ -662,8 +664,8 @@ impl ControlStore for PostgresStore {
                 (app, generation, snowflake::reserve(&tx).await?)
             }
             Change::Delete { app, expected } => {
-                let generation = next_generation(&*tx, &project, app, expected).await?;
-                tx.execute(
+                let generation = next_generation(&tx, &project, app, expected).await?;
+                tx.execute_cached(
                     "UPDATE apps SET generation=$3, state=1 WHERE project=$1 AND id=$2",
                     &[&project.0, &app, &generation],
                 )
@@ -714,8 +716,9 @@ impl ControlStore for PostgresStore {
         let tx = db.transaction().await.map_err(sql_error)?;
         self.authorize_app_read(&tx, actor, &project).await?;
         let row = tx
-            .query_opt(
-                "SELECT * FROM apps WHERE project=$1 AND id=$2",
+            .query_opt_cached(
+                "SELECT id,name,image,replicas,http_port,readiness_path,generation,observed_generation,state
+                 FROM apps WHERE project=$1 AND id=$2",
                 &[&project.0, &app.0],
             )
             .await
@@ -735,7 +738,8 @@ impl ControlStore for PostgresStore {
         let tx = db.transaction().await.map_err(sql_error)?;
         self.authorize_app_read(&tx, actor, &project).await?;
         let rows = tx.query(
-            &tx.prepare_cached("SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT $4").await.map_err(sql_error)?,
+            &tx.prepare_cached("SELECT id,name,image,replicas,http_port,readiness_path,generation,observed_generation,state
+                 FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT $4").await.map_err(sql_error)?,
             &[&project.0, &after, &i32::from(w::ResourceState::Deleted), &(i64::from(size) + 1)],
         ).await.map_err(sql_error)?;
         let limit = size as usize;
@@ -765,7 +769,7 @@ impl ControlStore for PostgresStore {
         let principal = Self::bind_actor(&tx, actor, "apps.read", Some(&project))
             .await?
             .ok_or(w::FailureCode::Forbidden)?;
-        tx.query_opt(
+        tx.query_opt_cached(
             "SELECT id FROM projects WHERE id=$1 FOR SHARE",
             &[&project.0],
         )
@@ -774,7 +778,7 @@ impl ControlStore for PostgresStore {
         self.authorize(&tx, principal, &project, "apps.read")
             .await?;
         let row = tx
-            .query_opt(
+            .query_opt_cached(
                 "SELECT app, state, attempts, failure FROM operations WHERE project=$1 AND id=$2",
                 &[&project.0, &id.0],
             )
@@ -800,7 +804,7 @@ impl ControlStore for PostgresStore {
             .ok_or(w::FailureCode::Forbidden)?;
         self.authorize(&tx, principal, &project, "apps.read")
             .await?;
-        let info = tx.query_opt(
+        let info = tx.query_opt_cached(
             "SELECT o.app, o.state, (SELECT max(cursor) FROM outbox e WHERE e.project=o.project AND e.operation=o.id) AS latest
              FROM operations o WHERE o.project=$1 AND o.id=$2",
             &[&project.0, &id.0],
@@ -809,10 +813,18 @@ impl ControlStore for PostgresStore {
         if after > latest {
             return Err(w::FailureCode::CursorInvalid.into());
         }
-        let rows = tx.query(
-            "SELECT * FROM outbox WHERE project=$1 AND operation=$2 AND cursor>$3 ORDER BY cursor LIMIT 32",
-            &[&project.0, &id.0, &i32::try_from(after).map_err(|_| w::FailureCode::CursorInvalid)?],
-        ).await.map_err(sql_error)?;
+        let rows = tx
+            .query_cached(
+                "SELECT event_id,cursor,state,attempts,failure FROM outbox
+             WHERE project=$1 AND operation=$2 AND cursor>$3 ORDER BY cursor LIMIT 32",
+                &[
+                    &project.0,
+                    &id.0,
+                    &i32::try_from(after).map_err(|_| w::FailureCode::CursorInvalid)?,
+                ],
+            )
+            .await
+            .map_err(sql_error)?;
         let app = info.try_get("app").map_err(sql_error)?;
         let events = rows
             .iter()
@@ -928,13 +940,13 @@ async fn append_event(
 }
 
 async fn next_generation(
-    db: &impl GenericClient,
+    db: &deadpool_postgres::Transaction<'_>,
     project: &Project,
     app: i64,
     expected: i64,
 ) -> Result<i64> {
     let row = db
-        .query_opt(
+        .query_opt_cached(
             "SELECT generation, state FROM apps WHERE project=$1 AND id=$2 FOR UPDATE",
             &[&project.0, &app],
         )
