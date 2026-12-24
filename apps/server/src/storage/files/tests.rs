@@ -315,6 +315,7 @@ async fn s3_direct_and_proxy() {
             .unwrap();
     }
     let allowed = Arc::new(AtomicBool::new(true));
+    let s3 = opendal_file_provider::S3Client::new().unwrap();
     let make_area = |scope: FileScope, direct: Option<DirectTransferConfig>| {
         let config = serde_json::json!({"backends":{"test-s3":{
             "backend":"s3", "endpoint":endpoint.as_str(), "bucket":"file-fixture",
@@ -328,7 +329,7 @@ async fn s3_direct_and_proxy() {
         FileArea::new(
             scope,
             14,
-            OpenDalBackend::from_registry(&registry, "test-s3", &root, "file-key").unwrap(),
+            OpenDalBackend::from_registry(&registry, "test-s3", &root, "file-key", &s3).unwrap(),
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()
@@ -647,6 +648,7 @@ async fn sftp_streams_and_jail() {
     let key_file = PathBuf::from(get_env("FILE_FIXTURE_SSH_KEY"));
     let other_key = PathBuf::from(get_env("FILE_FIXTURE_SSH_OTHER_KEY"));
     let allowed = Arc::new(AtomicBool::new(true));
+    let s3 = opendal_file_provider::S3Client::new().unwrap();
     let make_area = |scope, endpoint: &str, user, key_file: &Path| {
         let config = serde_json::json!({"backends":{"test-sftp":{
             "backend":"sftp", "endpoint":endpoint,
@@ -657,7 +659,8 @@ async fn sftp_streams_and_jail() {
         FileArea::new(
             scope,
             2 * 1024 * 1024,
-            OpenDalBackend::from_registry(&registry, "test-sftp", "/files", "file-key").unwrap(),
+            OpenDalBackend::from_registry(&registry, "test-sftp", "/files", "file-key", &s3)
+                .unwrap(),
             Box::new(Grants(allowed.clone())),
         )
         .unwrap()

@@ -16,7 +16,7 @@ use axum::{
     routing::get,
 };
 use futures_util::{StreamExt, TryStreamExt};
-use opendal_file_provider::OpenDalBackend;
+use opendal_file_provider::{OpenDalBackend, S3Client};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use sha2::{Digest, Sha256};
 use spitzli_file_storage::{FileBackend, FileBody, FileId};
@@ -52,11 +52,16 @@ struct Files {
     store: Arc<dyn FileObjectStore>,
     identity: Identity,
     secrets: Arc<FsPath>,
+    s3: S3Client,
     transfers: Arc<Semaphore>,
 }
 
-pub fn router(store: Arc<dyn FileObjectStore>, identity: Identity, secrets: PathBuf) -> Router {
-    Router::new()
+pub fn router(
+    store: Arc<dyn FileObjectStore>,
+    identity: Identity,
+    secrets: PathBuf,
+) -> Result<Router> {
+    Ok(Router::new()
         .route(AREAS, get(list).post(upload))
         .route(OBJECT, get(metadata).delete(remove))
         .route(CONTENT, get(download))
@@ -65,8 +70,9 @@ pub fn router(store: Arc<dyn FileObjectStore>, identity: Identity, secrets: Path
             store,
             identity,
             secrets: Arc::from(secrets),
+            s3: S3Client::new()?,
             transfers: Arc::new(Semaphore::new(16)),
-        })
+        }))
 }
 
 #[derive(Clone)]
@@ -308,7 +314,7 @@ async fn upload(
         } => (file, placement, lease),
     };
     let result = timeout(TRANSFER_BUDGET, async {
-        let backend = backend(placement, &files.secrets).await?;
+        let backend = backend(placement, &files.secrets, &files.s3).await?;
         let permit = backend.write_permit()?;
         let id = file_id(&file.id)?;
         let checked = file_body(
@@ -358,7 +364,7 @@ async fn download(
         .map_err(|_| Error::from(FailureCode::Busy))?;
     let (object, placement) = files.store.read_file(access.db(), &file).await?;
     let size: u64 = size(&object)?;
-    let backend = backend(placement, &files.secrets).await?;
+    let backend = backend(placement, &files.secrets, &files.s3).await?;
     let source = backend.read(id).await?;
     let checked = file_body(files.store, access.clone(), file, source, size, None);
     let stream = async_stream::stream! {
@@ -441,7 +447,12 @@ fn file_body(
     })
 }
 
-async fn backend(placement: FilePlacement, secrets: &FsPath) -> Result<OpenDalBackend> {
+async fn backend(
+    placement: FilePlacement,
+    secrets: &FsPath,
+    s3: &S3Client,
+) -> Result<OpenDalBackend> {
+    let s3 = s3.clone();
     let directory = secrets.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut registry = placement
@@ -469,6 +480,7 @@ async fn backend(placement: FilePlacement, secrets: &FsPath) -> Result<OpenDalBa
             &placement.backend_instance,
             &placement.assigned_root,
             &placement.credential_ref,
+            &s3,
         )
     })
     .await
@@ -480,6 +492,7 @@ pub async fn run_cleanup(
     secrets: PathBuf,
     mut stop: watch::Receiver<()>,
 ) -> anyhow::Result<()> {
+    let s3 = S3Client::new().map_err(|_| anyhow::anyhow!("S3 client unavailable"))?;
     loop {
         let job = tokio::select! {
             biased;
@@ -493,7 +506,7 @@ pub async fn run_cleanup(
             }
         };
         let operation = timeout(Duration::from_secs(25), async {
-            let backend = backend(job.placement.clone(), &secrets).await?;
+            let backend = backend(job.placement.clone(), &secrets, &s3).await?;
             let id = file_id(&job.id)?;
             backend.delete(id).await?;
             match backend.size(id).await {

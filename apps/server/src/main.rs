@@ -1057,7 +1057,7 @@ async fn run() -> anyhow::Result<()> {
                         store.clone(),
                         identity.clone(),
                         secrets,
-                    ));
+                    )?);
                 }
             }
             if let Some(token_file) = config
