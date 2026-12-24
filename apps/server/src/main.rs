@@ -1243,15 +1243,26 @@ async fn run() -> anyhow::Result<()> {
     outcome
 }
 
+fn http_builder() -> hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioExecutor> {
+    use hyper_util::rt::{TokioExecutor, TokioTimer};
+
+    let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+    // Hyper panics on every HTTP/1 connection if a timeout is set without a timer.
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
+        .max_buf_size(HTTP_MAX_HEADER_BYTES);
+    builder
+}
+
 async fn serve_http(
     address: SocketAddr,
     router: Router,
     mut stop: watch::Receiver<()>,
 ) -> std::io::Result<()> {
     use hyper_util::{
-        rt::{TokioExecutor, TokioIo},
-        server::{conn::auto::Builder as AutoBuilder, graceful::GracefulShutdown},
-        service::TowerToHyperService,
+        rt::TokioIo, server::graceful::GracefulShutdown, service::TowerToHyperService,
     };
     use tower::ServiceExt as _;
 
@@ -1264,11 +1275,7 @@ async fn serve_http(
     let router = router
         .layer(middleware::from_fn_with_state(limiter, rate_limit_http))
         .layer(middleware::from_fn(catch_panic_http));
-    let mut builder = AutoBuilder::new(TokioExecutor::new());
-    builder
-        .http1()
-        .header_read_timeout(HTTP_HEADER_READ_TIMEOUT)
-        .max_buf_size(HTTP_MAX_HEADER_BYTES);
+    let builder = http_builder();
     let graceful = GracefulShutdown::new();
 
     loop {
@@ -1522,5 +1529,33 @@ async fn operator_reveal_store()
             spitzli_postgres::OperatorInstanceReveal::open(&dsn).await?,
         ))),
         Err(_) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    #[tokio::test]
+    async fn http1_connections_are_served_with_the_header_timeout() {
+        let (mut client, server) = tokio::io::duplex(4096);
+        let service = hyper_util::service::TowerToHyperService::new(
+            Router::new().route("/", get(|| async { "ok" })),
+        );
+        let connection = tokio::spawn(async move {
+            http_builder()
+                .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(server), service)
+                .await
+                .is_ok()
+        });
+        client
+            .write_all(b"GET / HTTP/1.1\r\nhost: core\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(connection.await.unwrap());
     }
 }
