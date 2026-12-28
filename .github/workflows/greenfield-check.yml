@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -33,3 +33,18 @@ jobs:
       - run: bunx --no-install playwright install --with-deps --only-shell chromium
       - run: just check
       - run: just test-instances
+      - name: Exercise public API transports and the instance worker
+        run: just test-api test-instance-worker
+      - name: Exercise extension lifecycle, SDK bundle and configuration
+        run: just test-extension-sdk test-config
+      - name: Check standalone SDK starters in Chromium
+        run: bun --no-env-file tools/check-development-cli.mjs --all-labs
+      - name: Exercise private plugin controls against disposable PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler postgresql-client python3-grpcio python3-protobuf
+          docker pull postgres:18-alpine
+          PATH="/usr/bin:$PATH" /usr/bin/python3 -c 'import grpc, google.protobuf'
+          cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
+          /usr/bin/python3 -B tests/plugin_control.py
+          /usr/bin/python3 -B tests/plugin_control_native.py
