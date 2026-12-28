@@ -89,11 +89,17 @@ file lives outside this bundle. Bind it as described in the
 For the demo use a loopback socket, installation 123, a dedicated credential
 and the notes.greet grant. The complete integration test builds and loads
 a fresh copy of the package and creates disposable databases. It requires
-Node 24, Bun, Chromium, protoc, Python 3.11+ with websockets, grpcio and
-protobuf, psql, Docker with postgres:18-alpine, OpenSSL and socat.
+Node 24, Bun, Chromium, protoc, Python 3.11+ with grpcio, protobuf and
+websockets 15.0.1, psql, Docker with postgres:18-alpine, OpenSSL and socat.
+The WebSocket client uses `proxy=None` to keep both test connections on
+loopback. With Python's venv module, grpcio and protobuf installed by your
+system package manager, run the same checks as CI from the repository root.
 
 ```sh
-just test-plugin-control
+python3 -m venv --system-site-packages target/plugin-control-venv
+target/plugin-control-venv/bin/python -m pip install websockets==15.0.1
+docker pull postgres:18-alpine
+PATH="$PWD/target/plugin-control-venv/bin:$PATH" just test-plugin-control
 ```
 
 The test issues short-lived local staff identities. It verifies descriptor

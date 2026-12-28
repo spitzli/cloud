@@ -44,12 +44,14 @@ jobs:
       - name: Exercise private plugin controls against disposable PostgreSQL
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler postgresql-client python3-grpcio python3-protobuf
+          sudo apt-get install -y protobuf-compiler postgresql-client python3-grpcio python3-protobuf python3-venv openssl socat
+          # Keep Ubuntu's gRPC and protobuf bindings. The WS/WSS client needs proxy=None.
+          venv="$RUNNER_TEMP/plugin-control"
+          /usr/bin/python3 -m venv --system-site-packages "$venv"
+          "$venv/bin/python" -m pip install --only-binary=:all: --no-deps websockets==15.0.1
+          "$venv/bin/python" -c 'import grpc, google.protobuf; from websockets.sync.client import connect'
           docker pull postgres:18-alpine
-          PATH="/usr/bin:$PATH" /usr/bin/python3 -c 'import grpc, google.protobuf'
-          cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
-          /usr/bin/python3 -B tests/plugin_control.py
-          /usr/bin/python3 -B tests/plugin_control_native.py
+          PATH="$venv/bin:$PATH" just test-plugin-control
 
   stripe-cli:
     runs-on: ubuntu-24.04
