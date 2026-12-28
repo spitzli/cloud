@@ -120,7 +120,7 @@ and acceptance evidence.
 
 Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugin/template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
 
-The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
+The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. For the Svelte components use [packages/ui](../packages/ui/README.md) or the CLI scaffold. The separate UI v0.1.0 snapshot contains the DOM helpers, builder and bridge. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
 
 See [the verified Buf module inventory](buf-modules.md) for all releases. Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. Publish the version label through [Core release](release.md) on `main`.
 
@@ -129,11 +129,8 @@ the published modules and pinned dependencies for consumers. Keep RPC
 documentation in leading comments immediately above each declaration so
 Buf can attach the description to the method.
 
-The Buf publish workflow is restricted to `main` and schema-related changes.
-Set the `BUF_TOKEN` GitHub Actions secret to a limited-access Buf token
-that can publish the Spitzli modules. The publisher uses a stable source URL
-so repeating a push of identical module content reuses the same commits.
-
+Full registry publication uses the `BUF_TOKEN` secret in the `core-release`
+environment. A GitHub-only run skips Buf, npm and crates.io.
 
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.
 

@@ -47,6 +47,16 @@ a catalog-only `tabularium.json` bound to the exact source revision.
 Verify listing and registry admission separately. A GitHub source release
 does not publish packages to a language registry or activate a plugin.
 
+## Verify public listings
+
+After reviewing the public inventory, run `node tools/check-plugin-catalog.mjs`.
+This reads every page at [Cloud Plugins](https://plugins.spitzli.cloud/plugins)
+and compares the approved repository and version with the reviewed Git tags.
+It exits with a nonzero status for missing entries and mismatches. Some plugins
+need another catalog kind or operator approval. A matching listing still needs
+artifact verification before installation. Private integrations and authoring
+tools are excluded.
+
 ## Native builds and recovery
 
 Native publishers retain their existing checks, managed builder and applicable
