@@ -16,16 +16,20 @@ const MAX_TOTAL_PAGE_BYTES = 16 * 1024 * 1024;
 const MAX_PROJECT = 9223372036854775807n;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
+export type UiPageSlot = "operator_pages" | "account_pages";
+
 type Contribution = Readonly<{
   plugin: string;
   id: string;
   title: string;
-  slot: "project_tools";
-}>;
-
-export type UiContribution = Contribution & (
+  translations?: Readonly<{ de: string }>;
+}> & (
   Readonly<{ type: "link"; href: string }> | Readonly<{ type: "page"; src: string; releaseDigest: string }>
 );
+
+export type UiPanelContribution = Contribution & Readonly<{ slot: UiPageSlot; releaseDigest: string }>;
+type ProjectContribution = Contribution & Readonly<{ slot: "project_tools" }>;
+export type UiContribution = ProjectContribution | UiPanelContribution;
 
 export type UiArtifact = Readonly<{
   html: string;
@@ -35,7 +39,8 @@ export type UiArtifact = Readonly<{
 
 export type UiPluginRegistry = Readonly<{
   origin?: string;
-  forProject: (project: string) => readonly UiContribution[];
+  forProject: (project: string) => readonly ProjectContribution[];
+  forSlot: (slot: UiPageSlot) => readonly UiPanelContribution[];
   artifact: (sha256: string) => UiArtifact | undefined;
 }>;
 
@@ -61,6 +66,16 @@ function text(value: unknown, limit: number, label: string, match?: RegExp): str
     || [...value].length > limit || (match && !match.test(value))
   ) throw new Error(`Invalid UI plugin ${label}`);
   return value;
+}
+
+function panelSlot(value: unknown): UiPageSlot {
+  if (value !== "operator_pages" && value !== "account_pages") throw new Error("Unsupported UI plugin panel slot");
+  return value;
+}
+
+function translations(value: unknown): Readonly<{ de: string }> {
+  const localized = object(value, ["de"], "translations");
+  return Object.freeze({ de: text(localized.de, 80, "German title") });
 }
 
 function projectId(value: unknown): string {
@@ -153,15 +168,18 @@ export function loadUiPlugins(input: unknown, directory: string, consoleOrigin: 
   const origin = config.origin === undefined ? undefined : pageOrigin(config.origin, consoleOrigin);
   const releases = list(config.releases, 32, "releases");
   const enabled = new Set<string>();
-  const entries: { projects: Set<string>; contribution: UiContribution }[] = [];
+  const entries: { projects: Set<string>; contribution: ProjectContribution }[] = [];
+  const panels: UiPanelContribution[] = [];
   const artifacts = new Map<string, UiArtifact>();
   let totalPageBytes = 0;
 
   for (const release of releases) {
-    const approval = object(release, ["manifest", "sha256", "projects"], "release approval");
+    const approval = object(release, ["manifest", "sha256", "projects", "slots"], "release approval");
     const manifestFile = realpathSync(resolve(directory, text(approval.manifest, 512, "manifest path")));
     const digest = text(approval.sha256, 64, "manifest digest", UI_PLUGIN_DIGEST);
-    const approvedProjects = list(approval.projects, 256, "project allowlist").map(projectId);
+    const approvedProjects = approval.projects === undefined ? [] : list(approval.projects, 256, "project allowlist").map(projectId);
+    const approvedSlots = approval.slots === undefined ? [] : list(approval.slots, 2, "panel slots").map(panelSlot);
+    if (new Set(approvedSlots).size !== approvedSlots.length) throw new Error("Duplicate UI plugin panel slot");
     const projects = new Set(approvedProjects);
     if (projects.size !== approvedProjects.length) throw new Error("Duplicate UI plugin project ID");
     const bytes = approvedBytes(manifestFile, MAX_MANIFEST_BYTES, digest);
@@ -178,17 +196,21 @@ export function loadUiPlugins(input: unknown, directory: string, consoleOrigin: 
 
     const ids = new Set<string>();
     for (const entry of list(manifest.contributions, 16, "contributions")) {
-      const contribution = object(entry, ["id", "title", "slot", "type", "href", "artifact"], "contribution");
+      const contribution = object(entry, ["id", "title", "translations", "slot", "type", "href", "artifact"], "contribution");
       const id = text(contribution.id, 64, "contribution ID", UI_PLUGIN_ID);
       const title = text(contribution.title, 80, "title");
-      if (ids.has(id) || contribution.slot !== "project_tools") {
-        throw new Error("Duplicate UI plugin contribution ID or unsupported slot");
-      }
+      if (ids.has(id)) throw new Error("Duplicate UI plugin contribution ID");
       ids.add(id);
-      const common = { plugin, id, title, slot: "project_tools" as const };
+      const slot = contribution.slot === "project_tools" ? "project_tools" : panelSlot(contribution.slot);
+      if (slot === "project_tools" ? !projects.size : !approvedSlots.includes(slot)) {
+        throw new Error("Unapproved UI plugin slot");
+      }
+      const common = { plugin, id, title,
+        ...(contribution.translations === undefined ? {} : { translations: translations(contribution.translations) }) };
+      let item: Contribution;
       if (contribution.type === "link" && !Object.hasOwn(contribution, "artifact")) {
         const href = safeLink(contribution.href);
-        entries.push({ projects, contribution: Object.freeze({ ...common, type: "link", href }) });
+        item = { ...common, type: "link", href };
       } else if (contribution.type === "page" && !Object.hasOwn(contribution, "href")) {
         if (!origin) throw new Error("UI plugin page requires a separate artifact origin");
         const artifact = object(contribution.artifact, ["entry", "sha256"], "artifact");
@@ -201,9 +223,14 @@ export function loadUiPlugins(input: unknown, directory: string, consoleOrigin: 
           if (totalPageBytes > MAX_TOTAL_PAGE_BYTES) throw new Error("UI plugin pages exceed the total byte limit");
           artifacts.set(sha256, loadArtifact(decode(bytes)));
         }
-        entries.push({ projects, contribution: Object.freeze({ ...common, type: "page", src: `${origin}/ui/${sha256}/`, releaseDigest: digest }) });
+        item = { ...common, type: "page", src: `${origin}/ui/${sha256}/`, releaseDigest: digest };
       } else {
         throw new Error("Invalid UI plugin contribution type or fields");
+      }
+      if (slot === "project_tools") {
+        entries.push({ projects, contribution: Object.freeze({ ...item, slot }) });
+      } else {
+        panels.push(Object.freeze({ ...item, slot, releaseDigest: digest }));
       }
     }
   }
@@ -213,6 +240,7 @@ export function loadUiPlugins(input: unknown, directory: string, consoleOrigin: 
     forProject: (project: string) => entries
       .filter(entry => entry.projects.has(project))
       .map(entry => entry.contribution),
+    forSlot: (slot: UiPageSlot) => panels.filter(entry => entry.slot === slot),
     artifact: (sha256: string) => artifacts.get(sha256),
   });
 }

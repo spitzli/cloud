@@ -20,7 +20,13 @@ export async function buildPlugin(entrypoint: string, plugins: Bun.BunPlugin[] =
   if (!result.success || result.outputs.length !== 1 || artifact?.kind !== 'entry-point' || !artifact.path.endsWith('.js')) {
     throw new Error('A Spitzli UI page must compile into one self-contained JavaScript entry');
   }
-  const script = (await artifact.text()).replace(/\r\n?/g, '\n');
+  return pluginDocument(await artifact.text());
+}
+
+/** Wrap one browser script in the exact document and hash profile accepted by the Console. */
+export function pluginDocument(source: string): PluginDocument {
+  const script = source.replace(/\r\n?/g, '\n');
+  if (!script.trim()) throw new Error('Empty UI plugin script');
   if (hasUnsafeInlineScript(script)) {
     throw new Error('JavaScript entry contains an HTML script marker or NUL byte');
   }

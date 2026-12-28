@@ -80,7 +80,7 @@
   },
   "$defs": {
     "versionRange": { "type": "string", "minLength": 1, "maxLength": 128, "description": "SemVer range checked by the host." },
-    "backendKind": { "enum": ["identity", "hosting", "vm", "cluster", "dns", "bucket", "queue", "support", "payment", "billing", "extension"] },
+    "backendKind": { "enum": ["identity", "hosting", "vm", "cluster", "dns", "bucket", "queue", "support", "payment", "billing", "invoicing", "accounting", "tax", "metering", "entitlements", "extension", "ai", "backup", "build", "cache", "certificate", "container_registry", "database", "git", "mail", "network", "notification", "observability", "pubsub", "registrar", "secrets", "stream"] },
     "contract": {
       "type": "string",
       "maxLength": 200,
@@ -109,6 +109,7 @@
             "required": { "type": "boolean" }
           }
         },
+        "contractVersion": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/version" },
         "service": { "$ref": "#/$defs/contract" },
         "artifact": { "$ref": "#/$defs/backendArtifact" },
         "descriptor": { "$ref": "urn:spitzli:contracts:plugin:manifest:v1:ui-plugin#/$defs/artifact" },
@@ -157,6 +158,13 @@
         },
         "kind": { "anyOf": [{ "$ref": "#/$defs/backendKind" }, { "const": "ui" }] },
         "version": { "$ref": "#/$defs/versionRange" },
+        "contract": { "$ref": "#/$defs/versionRange" },
+        "multiple": { "type": "boolean", "default": false },
+        "optional": { "type": "boolean", "default": false },
+        "capabilities": {
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/capability" }
+        },
         "capability": { "$ref": "#/$defs/capability" }
       }
     },

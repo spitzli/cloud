@@ -94,20 +94,38 @@ organization. Core pins them by commit in [`plugins.lock.json`](plugins.lock.jso
 | [rabbitmq](https://github.com/cloud-plugin/rabbitmq) | queue | Durable event delivery through RabbitMQ |
 | [hetzner](https://github.com/cloud-plugin/hetzner) | vm · dns | Hetzner Cloud servers and Hetzner DNS |
 | [cloudflare](https://github.com/cloud-plugin/cloudflare) | dns · bucket | Cloudflare DNS, proxy, tunnels and EU R2 buckets |
+| [billing](https://github.com/cloud-plugin/billing) | billing | Subscription, usage and invoice records |
+| [stripe](https://github.com/cloud-plugin/stripe) | payment | Stripe test accounts and Checkout |
 | [dedicated-vm](https://github.com/cloud-plugin/dedicated-vm) | runner | Provisions one VM per offering instance with k3s and Helm |
 | [project-status](https://github.com/cloud-plugin/project-status) | extension | Sample provider and end-to-end test plugin |
 | [release-checklist](https://github.com/cloud-plugin/release-checklist) | UI | Example UI-only plugin in a sandbox |
 
+### Use a plugin from the CLI
+
+Use `spitzli addon list` and `spitzli addon describe ID` to discover
+installed actions and grants. The [CLI guide](apps/cli/README.md) covers
+operator access, lifecycle changes, the private Stripe test listener and
+project-scoped reads. A generated SDK alone does not grant CLI access.
+
 ### Write your own
 
-1. Start from the **[plugin template](https://github.com/cloud-plugin/template)**:
-   `cloud-plugin new` scaffolds a plugin with typed settings and a
-   declarative UI.
-2. Build against the **[Provider SDK](https://github.com/cloud-plugin/sdk)**,
-   the contracts on [Buf](https://buf.build/spitzli/cloud) and the
-   **[Spitzli UI](https://github.com/cloud-plugin/ui)** library.
-3. Run `just test-plugin DIR PROVIDER` to install and call it against a
-   disposable Core.
+For a standalone SvelteKit page, run `spitzli plugin create my-tool`.
+The [Backup Planner](examples/backup-planner/README.md) shows how to use
+`@spitzli/ui` and test the built page against the Console security policy.
+
+For a Rust project read, [install the same CLI](https://docs.spitzli.cloud/developers/cli#install-the-cli)
+and choose a namespace.
+
+```sh
+spitzli plugin create invoice-status --namespace acme.invoices.v1
+cd invoice-status
+spitzli plugin test
+```
+
+The CLI bundles the [Rust template](https://github.com/cloud-plugin/template).
+Run `spitzli plugin dev` to try the read or `spitzli plugin descriptor` after
+editing the schema. See the [provider integration test](docs/development.md#scaffold-and-validate-an-independent-provider)
+for grant checks against a disposable Core.
 
 Plugins can declare feature switches, so operators turn single
 capabilities on or off (for example VM snapshots or DNS proxying), and
@@ -137,7 +155,7 @@ See [`examples/saas`](examples/saas/README.md) for the protocol.
 
 ## Quick start
 
-You need Docker on Linux, Rust 1.98, Bun 1.4, Node 22+, the PostgreSQL
+You need Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, the PostgreSQL
 client tools, OpenSSL and [just](https://github.com/casey/just).
 
 ```sh
@@ -179,3 +197,26 @@ The Core server and consoles are licensed under
 plugin tooling use [Apache-2.0](LICENSES/Apache-2.0.txt), so plugins and
 clients can use any license. The [license map](LICENSING.md) has the
 details.
+
+## Plugin SDKs and local UI development
+
+Use the [Rust CLI](apps/cli/README.md#local-plugin-development) with Bun to create a
+standalone SvelteKit project. The installed CLI includes the development kit.
+
+```sh
+spitzli plugin create my-plugin
+cd my-plugin
+spitzli plugin dev
+```
+
+
+Start the Svelte lab and the API workbench with `bun run dev` after installing the
+workspace dependencies. The [sandbox guide](packages/sandbox/README.md)
+covers the local panel, Connect transport and optional native Rust provider.
+See [plugin clients](sdk/README.md) for Node, Rust, code generation and releases.
+
+Run `bun run plugins:test` to exercise the advertised RPCs and local actions in
+Chromium, test Node gRPC clients and check that unsupported methods return
+`UNIMPLEMENTED`. Run `bun run cli:check --all-labs` to open every SDK starter
+from a standalone CLI installation. Both checks use disposable fixtures.
+They require Playwright Chromium and make no live provider calls.

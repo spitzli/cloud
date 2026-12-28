@@ -1,0 +1,46 @@
+{
+  "title": "Notes",
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "example.notes",
+    "version": "1.0.0",
+    "backend": [{
+      "id": "notes",
+      "kind": "extension",
+      "contractVersion": "1.0.0",
+      "service": "example.notes.v1.Notes",
+      "capabilities": ["notes.greet"]
+    }],
+    "permissions": [{"scope": "installation", "capability": "notes.greet"}],
+    "settings": {
+      "schemaVersion": 1,
+      "message": "example.notes.v1.Settings",
+      "scopes": ["installation"]
+    },
+    "actions": [{
+      "id": "greet",
+      "component": "notes",
+      "method": "example.notes.v1.Notes.Greet",
+      "scope": "installation",
+      "effect": "write",
+      "capability": "notes.greet"
+    }]
+  },
+  "defaults": {"prefix": "Default "},
+  "schemas": {
+    "greet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {"name": {"type": "string", "title": "Name", "minLength": 1, "maxLength": 128}}
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prefix"],
+      "properties": {"prefix": {"type": "string", "title": "Greeting prefix", "maxLength": 128}}
+    }
+  },
+  "labels": {"greet": "Greet"},
+  "translations": {"de": {"Greet": "Begrüßen", "Notes": "Notizen", "Name":"Name", "Greeting prefix": "Begrüßung"}}
+}

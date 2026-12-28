@@ -94,3 +94,55 @@ pub trait FileCleanupStore: Send + Sync {
     async fn finish_file_cleanup(&self, claim: &FileCleanup) -> Result<()>;
     async fn fail_file_cleanup(&self, claim: &FileCleanup) -> Result<()>;
 }
+
+/// Safe to persist in plugin JSON records. A reference conveys no authority.
+/// Host code must bind access to the currently approved workspace and area.
+/// Streaming still runs through the Workspace File API and its chunk checks.
+#[derive(Clone, Debug, serde::Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PluginFileRef {
+    pub workspace: String,
+    pub area: String,
+    pub file: String,
+    pub sha256: String,
+}
+
+impl PluginFileRef {
+    pub async fn capture(
+        store: &dyn FileObjectStore,
+        access: FileAccess<'_>,
+        id: &str,
+    ) -> Result<Self> {
+        access.account.actor().require_active()?;
+        let file = store.get_file(access, id).await?;
+        store.check_file_read(access, id).await?;
+        Ok(Self {
+            workspace: access.workspace.to_string(),
+            area: access.area.to_string(),
+            file: file.id,
+            sha256: file.sha256,
+        })
+    }
+
+    /// Check the caller and checksum afresh. Never return credentials, provider
+    /// placement, or a cached signed transfer URL to a plugin.
+    pub async fn resolve(
+        &self,
+        store: &dyn FileObjectStore,
+        access: FileAccess<'_>,
+    ) -> Result<FileObject> {
+        use wire::cloud::FailureCode;
+        access.account.actor().require_active()?;
+        if wire::id::parse(&self.workspace) != Some(access.workspace)
+            || wire::id::parse(&self.area) != Some(access.area)
+        {
+            return Err(FailureCode::Forbidden.into());
+        }
+        let current = store.get_file(access, &self.file).await?;
+        if current.sha256 != self.sha256 || current.id != self.file {
+            return Err(FailureCode::Forbidden.into());
+        }
+        store.check_file_read(access, &self.file).await?;
+        Ok(current)
+    }
+}

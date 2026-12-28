@@ -1,0 +1,25 @@
+{
+  "name": "@spitzli/plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/plugin"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

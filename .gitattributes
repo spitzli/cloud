@@ -1,0 +1,6 @@
+sdk/rust/*/descriptor.bin binary linguist-generated=true
+sdk/rust/*/src/lib.rs linguist-generated=true
+sdk/rust/*/build.rs linguist-generated=true
+packages/providers/** linguist-generated=true
+packages/sandbox/src/services.ts linguist-generated=true
+packages/sandbox/src/validators.* linguist-generated=true

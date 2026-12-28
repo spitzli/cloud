@@ -27,14 +27,23 @@ pub(super) fn router() -> Router<Admin> {
 async fn staff<'a>(
     admin: &'a Admin,
     headers: &HeaderMap,
-) -> Result<IdentityBinding<'a>, StatusCode> {
+) -> Result<(IdentityBinding<'a>, IdentityManagement), StatusCode> {
     let staff = authorize(admin, headers)
         .await?
         .ok_or(StatusCode::FORBIDDEN)?;
-    if !backend(admin)?.permits(staff.subject()) {
+    let binding = backend(admin)?;
+    if !super::operator_iam::managed(admin) && !binding.permits(staff.subject()) {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(staff)
+    if let Some(adapter) = &binding.delegated {
+        let auth = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let scoped = adapter(staff.issuer(), auth).map_err(|_| StatusCode::FORBIDDEN)?;
+        return Ok((staff, scoped));
+    }
+    Ok((staff, binding.clone()))
 }
 
 fn backend(admin: &Admin) -> Result<&IdentityManagement, StatusCode> {
@@ -104,11 +113,8 @@ fn setting(scope: String, group: String, choice: Selection) -> SettingKey {
 }
 
 async fn catalog(State(admin): State<Admin>, headers: HeaderMap) -> Response {
-    if let Err(status) = staff(&admin, &headers).await {
-        return rejected(status);
-    }
-    match backend(&admin) {
-        Ok(provider) => match provider.catalog().await {
+    match staff(&admin, &headers).await {
+        Ok((_, provider)) => match provider.catalog().await {
             Ok(catalog) => ([(header::CACHE_CONTROL, "no-store")], Json(catalog)).into_response(),
             Err(error) => rejected(status(error)),
         },
@@ -122,11 +128,8 @@ async fn read(
     Path((scope, group)): Path<(String, String)>,
     Query(choice): Query<Selection>,
 ) -> Response {
-    if let Err(status) = staff(&admin, &headers).await {
-        return rejected(status);
-    }
-    let provider = match backend(&admin) {
-        Ok(provider) => provider,
+    let (_, provider) = match staff(&admin, &headers).await {
+        Ok(pair) => pair,
         Err(status) => return rejected(status),
     };
     let setting = setting(scope, group, choice);
@@ -162,12 +165,8 @@ async fn change(
     choice: Selection,
     patch: Option<Value>,
 ) -> Response {
-    let staff = match staff(&admin, &headers).await {
-        Ok(staff) => staff,
-        Err(status) => return rejected(status),
-    };
-    let provider = match backend(&admin) {
-        Ok(provider) => provider,
+    let (staff, provider) = match staff(&admin, &headers).await {
+        Ok(pair) => pair,
         Err(status) => return rejected(status),
     };
     let setting = setting(scope, group, choice);

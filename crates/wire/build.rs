@@ -179,16 +179,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     plugin_prost.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
     tonic_prost_build::configure()
         .include_file("plugin_modules.rs")
+        .file_descriptor_set_path(out.join("plugin_contracts.bin"))
         .extern_path(".spitzli.provider.common.v1", "crate::provider_common")
         .compile_with_config(
             plugin_prost,
             &[
-                format!("{source}/spitzli/provider/queue/v1/queue.proto"),
+                format!("{source}/spitzli/provider/queue/v1/publisher.proto"),
+                format!("{source}/spitzli/provider/runtime/v1/runtime.proto"),
+                format!("{source}/spitzli/provider/database/v1/database.proto"),
+                format!("{source}/spitzli/provider/accounting/v1/accounting.proto"),
+                format!("{source}/spitzli/provider/tax/v1/tax.proto"),
+                format!("{source}/spitzli/provider/support/v1/support.proto"),
+                format!("{source}/spitzli/provider/mail/v1/mail.proto"),
+                format!("{source}/spitzli/provider/notification/v1/notification.proto"),
+                format!("{source}/spitzli/provider/backup/v1/backup.proto"),
+                format!("{source}/spitzli/provider/git/v1/git.proto"),
+                format!("{source}/spitzli/provider/build/v1/build.proto"),
+                format!("{source}/spitzli/provider/container_registry/v1/container_registry.proto"),
+                format!("{source}/spitzli/provider/observability/v1/observability.proto"),
+                format!("{source}/spitzli/provider/secrets/v1/secrets.proto"),
+                format!("{source}/spitzli/provider/pubsub/v1/pubsub.proto"),
+                format!("{source}/spitzli/provider/stream/v1/stream.proto"),
+                format!("{source}/spitzli/provider/registrar/v1/registrar.proto"),
+                format!("{source}/spitzli/provider/certificate/v1/certificate.proto"),
+                format!("{source}/spitzli/provider/network/v1/network.proto"),
+                format!("{source}/spitzli/provider/ai/v1/ai.proto"),
+                format!("{source}/spitzli/provider/cache/v1/cache.proto"),
                 format!("{source}/spitzli/provider/vm/v1/vm.proto"),
                 format!("{source}/spitzli/provider/cluster/v1/cluster.proto"),
                 format!("{source}/spitzli/provider/dns/v1/dns.proto"),
                 format!("{source}/spitzli/provider/bucket/v1/bucket.proto"),
                 format!("{source}/spitzli/plugin/events/v1/events.proto"),
+                format!("{source}/spitzli/plugin/control/v1/gateway.proto"),
             ],
             &[source.to_owned()],
         )?;

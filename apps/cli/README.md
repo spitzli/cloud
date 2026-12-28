@@ -1,6 +1,5 @@
 # Spitzli CLI
 
-Build `target/debug/spitzli` with `cargo build --locked -p spitzli-cli`.
 The Apps, Builds and Operations commands and flags are generated from the
 public Protobuf descriptor and the checked CLI mapping. Distribution commands
 wrap the existing builder from inside a Spitzli Cloud checkout.
@@ -28,6 +27,128 @@ Use `--session-file` for separate profiles and `auth logout` to remove one
 saved session. For CI, supply your scoped bearer credential in a private file
 via `--token-file` and set `--endpoint` explicitly. `--ca-file` supports local
 certificates.
+
+
+## Install the CLI
+
+For the **v0.1.0** Linux release (x86-64 or ARM64 with glibc), copy this
+command once the [release assets](https://github.com/spitzli/cloud/releases/tag/v0.1.0)
+are available.
+
+```bash
+curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.1.0/install.sh | sh
+```
+
+The installer checks the archive against the release's `SHA256SUMS` and
+writes `spitzli` to `~/.local/bin`. If needed, add that directory with
+`export PATH="$HOME/.local/bin:$PATH"`. Set `SPITZLI_INSTALL_DIR` to pick
+another destination. Run `spitzli --version` to check your installation.
+
+To run the same binary via npm without installing it on your PATH, use
+the launcher from the GitHub release. Replace `--version` with any CLI
+arguments. The first run downloads and verifies the binary and caches it
+for that version.
+
+```bash
+npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.1.0/spitzli-cli-0.1.0.tgz spitzli --version
+```
+
+Registry publication is separate. Once version 0.1.0 is published to the
+respective registry, use `cargo install --locked spitzli-cli --version 0.1.0`
+or `npx --yes @spitzli/cli@0.1.0 --version`.
+
+## Local plugin development
+
+These commands run before login and do not need a Cloud account. Use a
+Unix host with Bun 1.4.3. The first run outside the Cloud
+checkout expands the bundled development kit under the user's private cache
+and installs its locked dependencies. Additional packages may be downloaded
+on first use. A Cloud clone and Node.js are unnecessary for a standalone
+SvelteKit UI. Rust extensions need rustup, Cargo and the pinned Buf
+dependencies. Use only trusted source directories and synthetic data.
+
+```sh
+spitzli doctor
+spitzli plugin create weather-card
+cd weather-card
+spitzli plugin dev
+```
+
+Open the printed UI URL. Edit `src/routes/+page.svelte`. The development
+preview uses project 42 and keeps the checklist state during component edits.
+The workbench uses its own loopback port. Stop both foreground processes
+with Ctrl+C, then run
+
+```sh
+spitzli plugin test
+spitzli plugin build
+spitzli plugin validate
+```
+
+The build produces `dist/manifest.json` and `dist/index.html`. The Console
+loader validates the manifest and single-page artifact, including the HTML
+digest. The separate validate command checks the artifact already on disk,
+building it only if absent. After source edits run build explicitly. The
+approved host supplies the project over the isolated UI bridge in production.
+The preview does not grant live permissions.
+
+### Background sandbox
+
+```sh
+spitzli sandbox start --all
+spitzli sandbox status --plugin hetzner --output json
+spitzli sandbox reset --plugin stripe --scenario empty
+spitzli sandbox stop
+```
+
+The CLI controls one instance per private development home. Override
+`SPITZLI_DEV_HOME` with a short, owner-only directory for independent
+instances. The default is `$XDG_CACHE_HOME/spitzli/dev` or
+`~/.cache/spitzli/dev`. The control socket is separate from the workbench
+HTTP port. Inspect `sandbox.log` there for startup failures. Commands do
+not stop unrelated servers or foreground previews.
+
+Use `--plugins billing,stripe` for one shared group. In `--all` mode each
+plugin has its own fixture state and gRPC port. An unqualified reset
+discards all groups' changes. Use `--watch` to reload handlers and
+`--origin http://localhost:5173` for an external Connect-Web UI. To launch
+an integrated preview use `spitzli sandbox start --all --ui --port 4401 --ui-port 5173`.
+Omit port flags for available loopback ports.
+
+### UI lab and client generation
+
+- `spitzli ui dev` starts the SvelteKit lab with the Hetzner example and the workbench.
+- `spitzli ui lab stripe` creates or reopens one typed fixture and Svelte component using a matching SDK. Workbench starter files live under `apps/console/ui/lab/<id>` in the active runtime. Outside a checkout this is a versioned cache. Move your work to a project before changing CLI versions.
+- `spitzli sdk update --plugins hetzner,stripe` installs the bundled browser and Node SDK packages into a standalone UI project as local development dependencies. Keep the approved frame's network restrictions intact. SDK updates use the version shipped with the CLI.
+- `spitzli sdk generate` regenerates existing provider packages in the Cloud checkout. In a separate project with `buf.yaml` it writes Protobuf-ES bindings to `.spitzli/generated`. It also refreshes the pinned Rust template descriptor when present. Add `--watch` to follow edits under `proto/`. Treat generated files as disposable.
+
+### Rust extensions and native providers
+
+```sh
+spitzli plugin create weather-status --namespace acme.weather.v1
+cd weather-status
+spitzli plugin test
+spitzli plugin validate
+spitzli plugin dev --native
+```
+
+A namespace selects the bundled Rust template. Use `--kind extension`
+to generate an example namespace, or `--template DIR` with an extension
+to read a trusted local template. The CLI derives the title and defaults
+to version 0.1.0. Override with `--name` or `--version`. Run
+`spitzli plugin descriptor` to refresh the digest or add `--check` to
+verify it without writing. The native extension workbench calls the compiled
+provider's single project read with synthetic project 42. A failed rebuild
+leaves the previous provider running. Use `spitzli sdk generate` after
+schema edits to update the pinned descriptor. Core installation and
+authorization are separate checks. Run `just test-plugin DIR PROVIDER` in
+a Cloud checkout when testing those boundaries.
+
+Outside a template extension `--native` selects the local Hetzner simulator.
+Use `spitzli plugin dev --native-source /path/to/cloud-plugin-hetzner`
+for your own compatible checkout. See the [provider prerequisites](../../tools/hetzner-sandbox/README.md).
+The native simulator requires its pinned Rust toolchain and a warmed Cargo cache.
+
 
 ## Spitzli Cloud login and accounts
 
@@ -87,9 +208,96 @@ Standard command groups follow public Core contracts. The
 API for workspace files. The configured S3 or SFTP provider handles the
 bytes behind Core.
 
-The extension integration test uses a hidden diagnostic subcommand to verify
-release pinning and authorization through Core against Project Status. It does
-not represent the public command layout.
+### Project extension commands
+
+A Rust extension can contribute one unary project read with `cli.command` in
+its release manifest. The extension scaffold calls it `read`. From the
+scaffold directory, after an administrator installs and approves those exact
+artifacts, use a Core account with the corresponding project permission.
+
+```sh
+spitzli extension-read acme.weather.v1 read --project "$PROJECT_ID"
+```
+
+The defaults are `manifest.yml` and `descriptor.bin`. Supply `--manifest` and
+`--descriptor` for files elsewhere. The [Project Status example](../../examples/m5-project-status/manifest.yml)
+uses `example.projectstatus.v1 status`. The CLI checks the command, namespace,
+descriptor digest and RPC shape, then sends the manifest digest to Core for
+release matching. Core checks authorization. No plugin executable runs in the CLI.
+
+### Operator addons
+
+On a trusted operator host, `addon` discovers actions and input schemas from
+the private Core plugin catalog on every invocation. It works with approved
+releases declaring actions, such as [Notes](../../examples/plugin-control/release.json).
+Use the private HTTPS origin or an HTTP loopback IP. Supply dedicated staff
+credentials in files owned by your user with mode 0400 or 0600. The CLI
+keeps these separate from your Cloud account and never follows redirects.
+
+```sh
+export SPITZLI_OPERATOR_ORIGIN=http://127.0.0.1:8090
+export SPITZLI_OPERATOR_TOKEN_FILE=/run/secrets/operator/access
+spitzli addon list
+spitzli addon describe "$INSTALLATION_ID"
+spitzli addon manage "$INSTALLATION_ID" diagnostics
+```
+
+Select an active, callable installation. Use a granted action name and the
+JSON object specified by its `inputSchema`. Core validates the input.
+For the Notes example, `greet` is a write. Use its current revision and
+save the operation ID before submitting.
+
+```sh
+printf '%s\n' '{"name":"World"}' > greet.json
+OPERATION_ID=$(openssl rand -hex 16)
+spitzli addon run "$INSTALLATION_ID" greet --input greet.json \
+  --revision "$REVISION" --operation-id "$OPERATION_ID" --confirm
+```
+
+Only retry the exact same request with that ID. Recheck state after a
+timeout or revision conflict. Read actions generate their own operation ID
+when omitted. Lifecycle changes through `addon manage` require the same
+write flags plus a fresh MFA proof in `SPITZLI_OPERATOR_STEP_UP_FILE`.
+Supply the [method fields](../operator/plugin-client.ts) in `--input` without
+`method`, `revision` or `operationId`. Use provisioned aliases for secret slots.
+
+### Native Stripe test plugin
+
+Stripe's standalone billing plugin exposes a separate private API. On its
+host, point the CLI at its loopback listener and select its **operator**
+token file. Keep Stripe API keys, webhook secrets and the Billing service
+token out of the CLI. This requires a configured test installation.
+
+```sh
+export SPITZLI_STRIPE_ORIGIN=http://127.0.0.1:8790
+export SPITZLI_STRIPE_OPERATOR_TOKEN_FILE=/run/secrets/stripe/operator
+spitzli addon stripe
+spitzli addon stripe status
+spitzli addon stripe products_list
+spitzli addon stripe configuration_get
+```
+
+The first command lists supported schemas from `/billing/describe`.
+For a settings update, copy the [sample input](../../examples/stripe-cli/settings.json)
+to `settings.json`, set the current settings revision and review both flags.
+
+```sh
+spitzli addon stripe settings --input settings.json --confirm
+```
+
+`products_create` and `configuration_replace` also require a JSON file and
+confirmation. A configuration replacement needs the complete editable
+document with its original revision. Reload on HTTP 409. OAuth, payment
+sessions and subscription changes stay with the operator and Billing flows.
+
+### Test the standalone Stripe bridge
+
+The `stripe-cli` CI job checks out [Stripe v0.1.0](https://github.com/cloud-plugin/stripe/releases/tag/v0.1.0)
+next to Cloud. Build both debug binaries, pull `postgres:18-alpine` in a
+local Docker daemon and run `python3 -B tests/stripe_cli.py ../stripe`.
+The test discovers six actions and checks a settings change, missing
+confirmation and a stale revision. It uses synthetic credentials and a
+disposable database. It does not submit a payment.
 
 ## Set a project and workspace
 

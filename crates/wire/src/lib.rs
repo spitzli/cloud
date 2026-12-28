@@ -36,6 +36,13 @@ mod plugin_generated {
     include!(concat!(env!("OUT_DIR"), "/plugin_modules.rs"));
 }
 
+/// Private typed adapters under providers::<kind>::v1. The existing
+/// single-provider aliases remain available for current plugin authors.
+pub use plugin_generated::spitzli::provider as providers;
+
+/// Private plugins and providers, separate from the public Cloud catalog.
+pub const PLUGIN_DESCRIPTORS: &[u8] = tonic::include_file_descriptor_set!("plugin_contracts");
+
 pub mod queue {
     pub use super::plugin_generated::spitzli::provider::queue::v1::*;
 }

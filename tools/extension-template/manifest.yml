@@ -1,0 +1,16 @@
+namespace: example.projectnotice.v1
+version: 0.1.0
+descriptor_sha256: d5f1998248f7ca75f14707da4f986758ba5e442ef982d621d3e8af3bb269f21d
+rpc: /example.projectnotice.v1.Plugin/Read
+permission: example.projectnotice.v1.project_notice.read
+cli:
+  command: read
+rest: /v1/projects/{project_id}/extensions/example.projectnotice.v1/project_notice
+websocket: example.projectnotice.v1.project_notice
+mcp: example_projectnotice_v1_project_notice
+configuration: example.projectnotice.v1.Configuration
+ui:
+  - slot: installation_settings
+    title: Project notice
+  - slot: project_tools
+    title: Project notice

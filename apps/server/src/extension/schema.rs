@@ -59,7 +59,7 @@ fn message_ref(message: MessageDescriptor, pending: &mut Vec<MessageDescriptor>)
     json!({"$ref":format!("#/$defs/{name}")})
 }
 
-pub(super) fn configuration(message: MessageDescriptor) -> anyhow::Result<Value> {
+pub(crate) fn configuration(message: MessageDescriptor) -> anyhow::Result<Value> {
     let mut pending = Vec::new();
     let root = message_ref(message, &mut pending);
     let definitions = message_definitions(pending)?;

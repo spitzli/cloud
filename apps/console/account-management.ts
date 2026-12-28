@@ -1,3 +1,5 @@
+import { organizationPanels, withOrganization } from "./account-panels.js";
+import type { ConsoleConfig, Fetch } from "./auth.js";
 import { t } from "./i18n.js";
 import {
   iamGroupsView, iamProjectTagsView, iamPoliciesView, iamProjectsView, issuedView, organizationView, overview, projectIamView, redeemView, transfersView, workspaceIamView, workspaceView,
@@ -79,9 +81,11 @@ export async function accountManagement(
   origin: string,
   core: Core,
   expired: () => Response,
+  billing?:ConsoleConfig["customerBilling"], fetcher:Fetch=fetch,
 ): Promise<Response> {
   const parts = url.pathname.slice("/account".length).split("/").slice(1);
   const [scope, resource, action, actor, command] = parts;
+  const panels = organizationPanels({ customerBilling: billing });
 
   function check(response: Response): Response {
     if (!response.ok) throw new AccountFailure(response.status === 401 ? expired() : fail(response.status, true));
@@ -130,7 +134,7 @@ export async function accountManagement(
     ]);
     // Keep the account overview usable while older Core deployments upgrade.
     const available = organizations.status === 404 ? undefined : await check(organizations).json() as Page<Organization>;
-    return overview(workspaces, available, url.searchParams, invited);
+    return overview(workspaces, available, url.searchParams, invited, panels);
   }
 
   // The invitation panel is optional: 404 (no invitation, or a Core without customer
@@ -158,7 +162,7 @@ export async function accountManagement(
       get<Page<Member>>(path + "/members" + cursor(url, "memberAfter")),
       get<Page<Invitation>>(path + "/invitations" + cursor(url, "inviteAfter")),
     ]);
-    return organizationView(info, workspaces, url.searchParams, members, invitations);
+    return withOrganization(info, () => organizationView(info, workspaces, url.searchParams, members, invitations, panels));
   }
 
   async function workspacePage(workspace: string, iam: boolean): Promise<Response> {
@@ -357,7 +361,16 @@ export async function accountManagement(
       ? (scope === "organization-invitations" ? "organization" : "workspace") : undefined;
     const instances = scope === "organizations" && action === "instances"
       ? (form?: FormData) => instancesPage(core, expired, routeId(resource), parts.slice(3), url, form) : undefined;
+    const panel = scope === "organizations" && parts.length === 3
+      ? panels.find(item => item.segment === action) : undefined;
+    const openPanel = panel ? async (form?: FormData) => {
+      const org = routeId(resource);
+      const info = await get<Organization>(API + "/organizations/" + org);
+      if (info.id !== org || !panel.permits(info.role)) return fail(403, true);
+      return withOrganization(info, () => panel.render(info, fetcher, form));
+    } : undefined;
     if (request.method === "GET") {
+      if (openPanel) return await openPanel();
       if (instances) return await instances();
       if (!parts.length) return await overviewPage();
       if (scope === "iam-projects" && parts.length === 1) {
@@ -387,6 +400,7 @@ export async function accountManagement(
     if (request.headers.get("origin") !== origin) return fail(403, true);
     if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return invalid();
     const form = await request.formData().catch(invalid);
+    if (openPanel) return await openPanel(form);
     if (instances) return await instances(form);
     if (invitation) return await accept(invitation, form);
     if (scope === "customer-setup" && resource === "start" && parts.length === 2) {

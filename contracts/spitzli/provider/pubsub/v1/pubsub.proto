@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package spitzli.provider.pubsub.v1;
+
+import "spitzli/provider/queue/v1/queue.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Fan-out to already authorized subscribers. Topic bindings prevent
+// subscribers from selecting a foreign namespace or callback endpoint.
+service PubSub {
+  // Read available delivery and ordering guarantees.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Publish one event. The message ID must equal the operation ID.
+  rpc Publish(Publication) returns (spitzli.provider.runtime.v1.Receipt);
+  // Create or update a durable, scope-bound subscription.
+  rpc Subscribe(Subscription) returns (spitzli.provider.runtime.v1.Receipt);
+  // End delivery to a selected subscription revision.
+  rpc Unsubscribe(Unsubscription) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read the result of a publication or subscription change.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message Publication {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string topic_binding_id = 2;
+  spitzli.provider.queue.v1.QueueMessage message = 3;
+}
+message Subscription {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string subscription_id = 2;
+  string topic_binding_id = 3;
+  string consumer_binding_id = 4;
+}
+message Unsubscription {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string subscription_id = 2;
+}

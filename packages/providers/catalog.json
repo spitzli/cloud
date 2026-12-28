@@ -1,0 +1,129 @@
+{
+  "project-status": [
+    "ProjectStatus"
+  ],
+  "billing": [
+    "Billing",
+    "Metering",
+    "Entitlements",
+    "Invoicing"
+  ],
+  "stripe": [
+    "Payment",
+    "Billing"
+  ],
+  "plugin-control": [
+    "PluginControl",
+    "PluginAction"
+  ],
+  "plugin-events": [
+    "EventConsumer"
+  ],
+  "accounting": [
+    "Accounting"
+  ],
+  "ai": [
+    "Inference"
+  ],
+  "backup": [
+    "Backups"
+  ],
+  "r2": [
+    "Buckets"
+  ],
+  "object-storage": [
+    "Buckets"
+  ],
+  "build": [
+    "Builds"
+  ],
+  "cache": [
+    "Cache"
+  ],
+  "certificate": [
+    "Certificates"
+  ],
+  "rancher": [
+    "Clusters"
+  ],
+  "container-registry": [
+    "ContainerRegistry"
+  ],
+  "database": [
+    "Databases"
+  ],
+  "neon": [
+    "Databases"
+  ],
+  "postgres": [
+    "Databases"
+  ],
+  "cloudflare": [
+    "Dns"
+  ],
+  "hetzner-dns": [
+    "Dns"
+  ],
+  "github-repository": [
+    "SourceControl"
+  ],
+  "hosting": [
+    "Container",
+    "WorkloadLogs",
+    "DomainRoutes"
+  ],
+  "docker": [
+    "Container",
+    "WorkloadLogs"
+  ],
+  "kubernetes": [
+    "Container",
+    "WorkloadLogs",
+    "DomainRoutes"
+  ],
+  "zitadel": [
+    "IdentityProvider"
+  ],
+  "mail": [
+    "MailDelivery"
+  ],
+  "mail-relay": [
+    "MailDelivery"
+  ],
+  "network": [
+    "Networks"
+  ],
+  "notification": [
+    "Notifications"
+  ],
+  "observability": [
+    "Observability"
+  ],
+  "pubsub": [
+    "PubSub"
+  ],
+  "rabbitmq": [
+    "Publisher"
+  ],
+  "registrar": [
+    "DomainRegistrar"
+  ],
+  "secrets": [
+    "SecretBindings"
+  ],
+  "stream": [
+    "Streams"
+  ],
+  "support": [
+    "Support"
+  ],
+  "tax": [
+    "Tax"
+  ],
+  "hetzner": [
+    "VirtualMachines"
+  ],
+  "lumaserv-compute": [
+    "VirtualMachines"
+  ]
+}

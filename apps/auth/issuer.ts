@@ -1,3 +1,4 @@
+import { formPage } from "./pages";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
@@ -123,14 +124,8 @@ export function createIssuer(settings: Settings, pool: Pool, sendCode: (email: s
     if (request.method === "GET") {
       if (path === basePath + "/.well-known/openid-configuration") return metadata(request, true);
       if (path === "/.well-known/oauth-authorization-server" + basePath || path === basePath + "/.well-known/oauth-authorization-server") return metadata(request, false);
-      if (path === "/login" || path === "/consent" || path === "/login.js") {
-        const file = path === "/login.js" ? "login.js" : path === "/consent" ? "consent.html" : "login.html";
-        return new Response(Bun.file(new URL(file, import.meta.url)), { headers: {
-          "Content-Type": file.endsWith(".js") ? "text/javascript" : "text/html; charset=utf-8",
-          "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-        } });
-      }
+      const page = formPage(path);
+      if (page) return page;
     }
     const route = path.slice(basePath.length);
     if (!path.startsWith(basePath + "/") || !publicRoutes.has(`${request.method} ${route}`)) {

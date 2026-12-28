@@ -86,23 +86,23 @@ export async function pluginBrowserEvidence(ctx: Context) {
       const identityUrl = `${operator.origin}/identity?scope=${ctx.identityOrganization}`;
       await staff.page.goto(identityUrl);
       await heading(staff.page, 'Identität verwalten');
-      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+      await staff.page.locator('form.identity-settings').waitFor({state:'visible'});
       const mfa = staff.page.getByRole('checkbox', { name: 'MFA verlangen', exact: true });
       assert.equal(await mfa.isChecked(), false);
       await stale.goto(identityUrl);
-      await stale.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+      await stale.locator('form.identity-settings').waitFor({state:'visible'});
       await mfa.check();
       await staff.page.getByRole('button', { name: 'Speichern', exact: true }).click();
       await heading(staff.page, 'Identität verwalten');
-      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+      await staff.page.locator('form.identity-settings').waitFor({state:'visible'});
       assert.equal(await mfa.isChecked(), true);
-      await staff.page.keyboard.press('Escape');
+      assert.equal(await staff.page.getByRole('dialog').count(), 0);
       await stale.getByRole('button', { name: 'Speichern', exact: true }).click();
       await stale.getByText('Die Einstellung wurde inzwischen geändert.', { exact: false }).waitFor();
       await staff.page.getByRole('button', { name: 'Standardeinstellung wiederherstellen' }).click();
       await staff.page.getByRole('dialog').getByRole('button', { name: 'Standardeinstellung wiederherstellen' }).click();
       await heading(staff.page, 'Identität verwalten');
-      await staff.page.getByRole('button', { name: 'Einstellungen bearbeiten' }).click();
+      await staff.page.locator('form.identity-settings').waitFor({state:'visible'});
       assert.equal(await mfa.isChecked(), false);
     }
 

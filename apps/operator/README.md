@@ -1,5 +1,7 @@
 # Spitzli Cloud operator panel
 
+For the installation-scoped staff directory, roles and service tokens, see [Operator IAM](iam.md).
+
 The first setup page shows the database connection and configuration
 revision. Staff can edit provisioning concurrency and choose a configured
 storage backend as the default for an existing purpose. Workspace overrides
@@ -93,6 +95,31 @@ Login V2 translations, token lifetimes, code generators and SMTP sender
 details. Existing external login providers can be assigned to login
 policies. Organization policy overrides can be reset where Zitadel offers
 that operation.
+
+For interactive ZITADEL administration, configure the embedded provider on
+the private config-serve process. Use the actual numeric ZITADEL API project
+ID from this issuer for `operator_identity.identity_api_audience`. Keep the
+dedicated Operator resource audience and client ID unchanged. Request
+`urn:zitadel:iam:org:project:id:zitadel:aud` alongside the existing audience
+and resource owner scopes in the Operator and account OIDC clients. Sign in
+again after changing scopes. The product API client keeps its original scopes.
+
+```yaml
+identity_management:
+  provider: zitadel_staff
+  origin: https://auth.example.com
+  subjects: [STAFF_SUBJECT_ALLOWED_TO_MANAGE_IDENTITY]
+  allow_instance_settings: true
+  login_redirect_origins: [https://console.example.com]
+```
+
+This mode binds the verified staff authorization to a single request.
+The provider origin must match the staff issuer. The existing subject and
+home organization checks and the user's own ZITADEL permissions apply.
+No service token is needed for administration. The separate invitation
+credential retains its original scope. The account screens use the signed-in
+user's Auth API under `/auth/v1/users/me`. Their forms cannot choose a target
+user. Passkey enrollment requires native WebAuthn JSON support.
 
 Configure the adapter on the private `config-serve` process with its own
 short-lived or rotatable Zitadel management credential:
@@ -692,7 +719,7 @@ GRANT EXECUTE ON FUNCTION
   operator_list_instances(text,text,bigint,bigint), operator_read_instance(bigint),
   operator_read_instance_viewer(bigint), operator_grant_instance_viewer(bigint,text,text,boolean),
   operator_revoke_instance_viewer(bigint,text), operator_instance_viewer_ticket(bigint,bytea,text,text),
-  operator_revoke_unlisted_viewer_grants(text,text[],text),
+  read_operator_iam(),operator_revoke_unlisted_viewer_grants(text,text[],text),
   operator_resume_instance_delete(bigint,text)
 TO your_config_service_role;
 ```
@@ -761,3 +788,295 @@ Apply migration 0072 after 0071 for instance display names. The operator
 list resolves the name from the instance revision in the authorized catalog.
 The customer API returns it with the list and detail data. Both retain slugs
 as identifiers.
+
+## Stripe sandbox (optional)
+
+Add this field to the **operator** configuration only. Place the Stripe service
+in the same network namespace and keep the billing port off public ingress.
+
+```json
+{
+  "stripePlugin": {
+    "origin": "http://127.0.0.1:8099",
+    "tokenFile": "/run/secrets/stripe-operator-token"
+  }
+}
+```
+
+Use a dedicated random 32-byte value encoded as 64 lowercase hex characters.
+The regular file must be owned by the operator service user and private
+(mode 0600 or 0400). Configure the same value as the plugin operator token.
+Keep the Stripe API key in the plugin only.
+
+Set the Connect redirect URI in Stripe and the plugin to the exact public
+operator origin followed by its optional base path and
+`/plugins/stripe/connect/oauth/callback`. For example, use
+`https://console.example/operator/plugins/stripe/connect/oauth/callback`
+when mounted under `/operator`. Exclude callback query strings from access
+logs. The operator forwards the callback to the private plugin. Keep the
+same plugin process running throughout the ten-minute authorization flow.
+
+Under **Plugins → Stripe sandbox**, named staff can authorize or disconnect
+the installation's Stripe test account and control Checkout and customer
+portal availability. A revision conflict reloads the current settings.
+Omit the field to remove the operator integration. This does not revoke
+an existing grant. Disconnect through the panel first if that is intended.
+
+When the plugin enables its catalog, this page lists test products and lets
+authorized operators create a monthly EUR price including tax. Select direct
+sale with hosted Checkout or Stripe Elements. Managed Payments (MoR) requires
+hosted Checkout without Connect and is subject to Stripe eligibility. Creating
+a product starts no subscription. If the result is uncertain, use **Retry this
+request** to preserve the same details and idempotency key. Check the catalog
+before starting any new request for that product.
+
+**Edit configuration** reads the current sandbox configuration and validates
+its field list against the private `/billing/describe` response. The JSON form
+replaces `/billing/configuration` in full. Keep the revision unchanged, select
+the matching server-side alias under `credentials`, and confirm the update.
+Never paste keys or file paths. Configure key files, database, network and
+TLS bindings at deployment. An active OAuth connection must be disconnected
+before changing accounts. To change terms, publish another offer revision.
+After a conflict, review the latest saved data before editing again.
+
+## Billing operator
+
+Open **Plugins → Billing** (`/plugins/billing/manage`). The page uses Core's
+operator gateway. Named staff can read the policy and replace it with a
+fresh MFA login and the displayed revision. The gateway needs its local
+Billing address, installation ID and separate service credential. No billing
+credential is passed to the browser or stored in the operator UI.
+
+Enable the policy, set the provisioned installation ID, and allow `describe`
+to discover the action schemas. Only operations allowed by the policy and
+reported by the plugin appear. Allow `snapshot` for current billing revisions
+and the settings template. Choose an action, load its schema and edit the
+request JSON. Writes require explicit confirmation. Preserve the operation
+ID and payload across retries and check the audit history after timeouts.
+Private Checkout and Portal links are never displayed by this editor.
+Use a trusted checkout client to consume the session directly.
+
+### Operator plugin localization
+
+Stripe, Billing and the plugin list use English
+when neither a locale cookie, a supported browser language nor branding
+selects a language. The rest of the console keeps its existing locale policy.
+Use English gettext literals for Stripe and Billing copy and keep provider data unchanged.
+Run `python3 apps/operator/locale/compile.py` with GNU gettext including
+TypeScript support. Translate new strings in `apps/operator/locale/de.po`
+and rerun until msgfmt and msgcmp pass. The generated TypeScript catalog
+is compiled from the MO file and bundled into the operator.
+
+## Declarative installation management
+
+When Core advertises `controlPlane: true` in the operator plugin list,
+the panel reads the approved installation catalog using the signed-in staff
+identity. Open **Plugins**, then select an installation. The route is
+`/plugins/control/<decimal installation ID>` relative to the operator mount.
+An unconfigured gateway leaves the existing extension and product pages
+available. These controls are absent from the customer Console. Project tools
+continue to require their own project approval.
+
+* Install an available release. Installation starts disabled. A disabled
+  installation supports configuration, dependency binding, release changes
+  and retirement. Every secret slot requires an approved server-side alias.
+  Review the replacement settings on upgrade. Rebind dependencies and grant
+  only the permissions needed by the selected release before activation.
+* Active installations expose the actions covered by current grants. Read
+  and write actions require an explicit submission. Writes also require
+  confirmation. A diagnostics request checks availability and dependencies.
+  The gateway handles authorization and validates every submitted payload.
+* All lifecycle changes require a fresh MFA proof. The panel checks CSRF,
+  origin, current revision and release digest. An ambiguous response displays
+  the operation ID. Check the original operation before considering a retry.
+  The same ID and exact original request are required to retry a write.
+* Configuration and action forms support strings, booleans, enums, numbers
+  and structured JSON inputs. IDs must be strings. Optional blank inputs
+  are omitted. Maps, arrays and composite schemas use a JSON textarea.
+  Top-level inputs must declare properties. Use a separate secret slot for
+  credentials. The host does not display raw private errors or load a
+  plugin-supplied script. See the [declarative UI contract](../../contracts/spitzli/plugin/ui/v1/README.md).
+
+### Private Node 24 and Bun client
+
+The server-side module `apps/operator/plugin-client.ts` exports
+`operatorClient({origin, accessToken, stepUp})`, `operationId()` and command
+types. Methods are `catalog()`, `openapi()` and `execute(id, command)`.
+The catalog supplies the action names, JSON Schemas and release pins.
+The client sends a step-up token only for lifecycle and configuration writes.
+Keep it on trusted machines. Do not bundle this client into a public app.
+
+The CLI accepts the same origin and credentials via
+`SPITZLI_OPERATOR_ORIGIN`, `SPITZLI_OPERATOR_TOKEN_FILE` and
+`SPITZLI_OPERATOR_STEP_UP_FILE`. Use a private HTTPS origin or an HTTP
+loopback origin. Both files must be owned by the current user, with mode
+0400 or 0600. The CLI never takes secrets as command-line arguments.
+Run from the checkout using Bun or Node 24.
+
+```sh
+bun apps/operator/plugin-cli.ts catalog
+node apps/operator/plugin-cli.ts describe 123
+node apps/operator/plugin-cli.ts operation-id
+bun apps/operator/plugin-cli.ts diagnostics 123 < diagnostics.json
+node apps/operator/plugin-cli.ts configure 123 --confirm < change.json
+```
+
+A request file contains the JSON body without the method name. For example,
+after reading the catalog, replace the example revision, operation ID and
+field names with the approved values:
+
+```json
+{
+  "operationId": "c0a6087dfe8343a4b91bf70dda3de786",
+  "revision": 4,
+  "settings": {"days": 7},
+  "secrets": {"archive": "archive-eu"}
+}
+```
+
+Use a new ID for every distinct operation. The CLI requires `--confirm`
+for lifecycle changes and writes. It does not retry automatically.
+Output is private operator data. Store it only in authorized locations.
+
+Run `bun test apps/operator/plugin-control.test.ts` to check the UI, CLI
+and SDK against local fixtures. The `tests/plugin_control_ui.ts` script
+additionally requires the disposable Core gateway integration fixture.
+
+### Plugin pages and settings
+
+The [UI release contract](../console/README.md#account-and-operator-pages)
+separates operator and customer page approvals. Native registrations in
+native-panels.ts provide the operator route, localized navigation, inventory
+and status for ZITADEL, Billing and Stripe. OAuth callbacks are never offered
+as pages. The organization panel registry checks the current owner role before
+displaying or calling customer billing. Native writes keep the existing CSRF,
+origin, revision and step-up requirements.
+
+GET /plugins/pages.json is relative to the operator mount. The native list
+contains trusted links and items contains approved UI-only contributions.
+The settings service remains the authenticated Core API at
+GET and PUT /v1/operator/plugins/{namespace}/{instance}. Use the exact ETag
+returned on read as If-Match for updates. UI-only releases cannot select a
+native handler or write settings through their display context.
+
+### Infrastructure settings
+
+Enable providerSettings only on deployments with the private settings directory
+and startup renderer. Each configured service in managedServices has an inline
+form under /plugins/{provider}/settings, relative to the Operator mount. The
+provider IDs are hetzner, cloudflare and dedicated-vm. GET the same route with
+the .json suffix for the active values, desired settings, revision and pending
+state. Use the same staff session, exact Origin, response ETag as If-Match and
+X-CSRF-Token from the GET response for a JSON PUT. Submit the settings object
+alone. A stale revision returns 412. A deployment baseline change invalidates
+the stored override. Review it and use the explicit defaults action.
+
+Every request checks current named staff status. Installation settings are
+single-writer and tied to the same deployment baseline. New values are picked
+up by the init container during a management pod rollout. A save never restarts
+a running service. Hetzner accepts approved OS images and supported European
+locations, Cloudflare retains instance addressing, and the runner retains
+the pinned K3s and Helm downloads. Token files, network bindings, firewall
+and DNS zone ownership remain deployment-managed.
+
+### Hetzner server type suggestions
+
+GET /plugins/hetzner/server-types.json is relative to the Operator mount. The
+route uses the same named-staff check as the settings form, with a new access
+decision on every request. The server reads the deployment's Hetzner API key
+and requests the paginated /v1/server_types catalog. Only server names,
+architecture, CPU, memory, disk and location metadata reach the form. Results
+are shared within one installation for 60 seconds. A failed request allows
+manual entry and does not replace the saved type.
+
+Every advertised architecture is included. Locations without capacity and
+deprecated offers stay visible with a status label. Availability is an
+indicator and does not reserve capacity. Both existing and new profiles can
+be searched by type or architecture. An optional runnerArchitectures array in
+operator.json, for example ["x86","arm"], enables installation-specific
+warnings. Omit it when the runner makes no architecture declaration. The
+warning never filters the catalog. See the [Hetzner API changelog](https://docs.hetzner.cloud/changelog).
+
+Use **Add profile** on the Hetzner settings page to add one or more VM
+profiles before saving. Each row has its own server type search, location
+and approved image. A valid unique name can be selected as the default in
+the same save. **Remove draft** only discards an unsaved row. Names use
+lowercase letters, digits and internal hyphens, with a 63-character limit.
+The existing 32-profile limit applies across all rows. Without JavaScript
+the optional single-profile form remains available. Saving writes the
+configuration for the next management rollout and does not provision a VM.
+
+### Live Cloudflare settings
+
+Enable cloudflareLive together with providerSettings and a compatible
+Cloudflare DNS binary. Use /plugins/cloudflare/settings on the Operator
+mount. Credentials are write-only. Leave the field blank to keep the current
+credential or select the deployment token to return to the original binding.
+The active state never returns a token or a file path.
+
+All routes require an authenticated named staff member. For JSON mutations
+use the exact Origin, credentials and X-CSRF-Token from the settings GET.
+Use If-Match from the GET on writes. These operator routes are relative to the
+mount and respond with private, non-cacheable results.
+
+| Method | Route | Request |
+| --- | --- | --- |
+| GET | /plugins/cloudflare/settings.json | Read current settings, ETag and CSRF header |
+| POST | /plugins/cloudflare/zones.json | List accessible zones with an optional replacement token |
+| POST | /plugins/cloudflare/test.json | Test zone, suffix and optional token without changing DNS |
+| PUT | /plugins/cloudflare/settings.json | Apply zone, suffix, features and optional token, or reset with {"reset":true} |
+
+Use a zone ID for zone, a fully qualified domain for suffix and an array
+for features. Address management is required for the instance lifecycle.
+Optional features are proxy, records and tunnel. Supply token or
+useDeploymentToken=true, never both. The read-only test checks access to
+the selected active zone and the DNS record list. It cannot certify edit
+rights. Cloudflare must grant the required permissions separately.
+
+To change the address domain, migrate or retire active instances first and
+update active Dedicated VM offerings to use the intended address_domain.
+Quiesce provisioning while coordinating this change. A provider update does
+not edit an offering or move records. A mismatched active offering or an
+undeleted instance blocks changing the DNS target. An ordinary token rotation
+or feature edit keeps the target and does not require migrating instances.
+
+### Live compute, sandbox payments and discovery
+
+The operator page at /plugins displays a searchable release directory alongside
+native integrations and the Core-approved installations. The directory
+contains documentation and links. Its search is local. Repository presence
+alone never installs code or assigns permissions. Use the actual installed
+controls for approved instances. Links and runtime state come from the same
+validated installation catalog.
+
+With computeLive enabled, Hetzner and Dedicated VM settings take effect on new
+requests. The existing settings.json GET and PUT routes keep their scoped
+operator authentication, CSRF, exact Origin and revision checks. POST to the
+same JSON route for a non-persisting probe, with the same headers as PUT.
+Use {"rollback":true} or {"reset":true} as a PUT body to restore the previous
+binding or the deployment defaults. The provider rechecks access before
+applying the selected revision. Cloudflare also supports the rollback action
+on its settings route. Revisions increase on rollback. A backup of the
+configuration directory is useful only with its corresponding encryption keys.
+
+The Hetzner token is write-only. An empty credential keeps the existing binding.
+The deployment firewall must be accessible to a replacement credential.
+The server catalog uses the active token. New server image names are restricted
+to approved deployment images. K3s channels and Helm versions are validated.
+Changed Helm releases require the SHA-256 from the official release endpoint.
+Changes to installation tools affect fresh installations only. Neither saving
+nor checking settings provisions a machine.
+
+The Stripe setup and rotation page and its /plugins/stripe/settings.json
+endpoint are sandbox-only. Read the current ETag and X-CSRF-Token from the
+authenticated GET. POST tests a key and PUT applies a profile. No credential
+is returned to the browser. Actual Stripe Connect requires consent, a separate
+signed webhook, Billing configuration and a matching grant. Billing policy
+changes still require a fresh MFA proof.
+
+The live store in live-store.ts is shared by the four native integrations.
+Use one dedicated provider volume, path, validator and encryption context
+per installation. Runtime documents have owner-only permissions on tmpfs.
+Only the management process receives the persistent encryption key.
+The previous binding is retained in the encrypted file for one-step recovery.
+The unprivileged provider receives only its own current document.

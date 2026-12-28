@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+// Private operator transport for dynamically approved installations. Browser and
+// CLI clients use the same schema documents as the REST and MCP adapters.
+package spitzli.plugin.control.v1;
+
+// Operator-only discovery and invocation. Core authenticates each call, validates
+// the pinned schemas and rechecks the installation and its dependencies.
+service OperatorGateway {
+  // List approved releases, current grants, action schemas and effective settings.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  // Execute a control-plane transition or a declared operation.
+  rpc Dispatch(DispatchRequest) returns (DispatchResponse);
+}
+message CatalogRequest {}
+message CatalogResponse {
+  bytes catalog_json = 1;
+}
+message DispatchRequest {
+  string installation_id = 1;
+  string method = 2;
+  bytes request_json = 3;
+}
+message DispatchResponse {
+  bytes result_json = 1;
+}

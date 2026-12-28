@@ -1,10 +1,10 @@
 # Contributing to Spitzli Cloud
 
-Greenfield development happens on [`feat/refactor`](https://github.com/spitzli/cloud/tree/feat/refactor).
+Greenfield development happens on [`main`](https://github.com/spitzli/cloud/tree/main).
 Use that branch as the base for Greenfield changes.
 
 ```sh
-git clone --branch feat/refactor https://github.com/spitzli/cloud.git
+git clone --branch main https://github.com/spitzli/cloud.git
 cd cloud
 just plugin-sources
 bun install --frozen-lockfile
@@ -17,7 +17,7 @@ The pinned Rust toolchain is in `rust-toolchain.toml`. See the
 for Docker, PostgreSQL and the acceptance fixtures.
 
 Open an [issue](https://github.com/spitzli/cloud/issues) to report a bug or
-propose a change. Submit a pull request against `feat/refactor` and include
+propose a change. Submit a pull request against `main` and include
 the linked issue when there is one, the reason for the change and the checks
 you ran.
 

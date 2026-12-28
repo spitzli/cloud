@@ -31,15 +31,27 @@ impl Actor {
 
 pub struct IdentityBinding<'a> {
     issuer: &'a str,
-    subject: &'a str,
+    subject: std::borrow::Cow<'a, str>,
 }
 
 impl<'a> IdentityBinding<'a> {
     pub fn issuer(&self) -> &'a str {
         self.issuer
     }
-    pub fn subject(&self) -> &'a str {
-        self.subject
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    pub fn owned(issuer: &'a str, subject: String) -> anyhow::Result<Self> {
+        validate_issuer(issuer)?;
+        anyhow::ensure!(
+            (1..=256).contains(&subject.len()),
+            "invalid identity subject"
+        );
+        Ok(Self {
+            issuer,
+            subject: subject.into(),
+        })
     }
 
     pub fn new(issuer: &'a str, subject: &'a str) -> anyhow::Result<Self> {
@@ -48,7 +60,10 @@ impl<'a> IdentityBinding<'a> {
             (1..=256).contains(&subject.len()),
             "invalid identity subject"
         );
-        Ok(Self { issuer, subject })
+        Ok(Self {
+            issuer,
+            subject: subject.into(),
+        })
     }
 }
 

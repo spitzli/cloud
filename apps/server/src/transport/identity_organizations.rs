@@ -268,7 +268,7 @@ async fn access<'a>(
         .organization_connector
         .as_ref()
         .ok_or_else(unavailable_capability)?;
-    if !connector.subjects.contains(actor.subject()) {
+    if !super::operator_iam::managed(admin) && !connector.subjects.contains(actor.subject()) {
         return Err(reply(
             StatusCode::FORBIDDEN,
             "identity organization access denied",

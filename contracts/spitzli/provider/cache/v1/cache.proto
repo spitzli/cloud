@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package spitzli.provider.cache.v1;
+
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Reconstructible byte cache scoped by installation and optional project.
+service Cache {
+  // Read a bounded value. Missing or expired keys have no value field.
+  rpc Get(Read) returns (Entry);
+  // Atomically replace one entry and its relative expiry.
+  rpc Put(Write) returns (Applied);
+  // Evict one key. An absent key is a successful eviction.
+  rpc Evict(Eviction) returns (Applied);
+}
+message Read {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string key = 2;
+  uint32 max_bytes = 3;
+}
+message Entry {
+  optional bytes value = 1;
+}
+message Write {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string key = 2;
+  bytes value = 3;
+  uint64 ttl_ms = 4;
+}
+message Eviction {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string key = 2;
+}
+message Applied {}

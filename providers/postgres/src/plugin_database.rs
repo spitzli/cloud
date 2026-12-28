@@ -17,6 +17,7 @@ use tokio_postgres::Transaction;
 use url::Url;
 
 const JOB_SCHEMA: &str = include_str!("../../../crates/provider/src/jobs/schema.sql");
+const RUNTIME_SCHEMA: &str = include_str!("plugin_runtime/schema.sql");
 const MAX_SECRET: usize = 4096;
 
 #[derive(Deserialize)]
@@ -165,6 +166,53 @@ pub async fn provision(
         }
     }
 
+    if jobs_ready.is_some() {
+        // Preserve the installed jobs checksum on upgrade. The bootstrap
+        // advisory lock serializes both the registry and each migration.
+        tx.batch_execute(
+            "CREATE TABLE IF NOT EXISTS spitzli_plugin_admin.runtime_migrations (
+                installation text PRIMARY KEY REFERENCES spitzli_plugin_admin.installations,
+                checksum text NOT NULL
+            )",
+        )
+        .await?;
+        let checksum = hex::encode(Sha256::digest(RUNTIME_SCHEMA));
+        if let Some(row) = tx
+            .query_opt(
+                "SELECT checksum FROM spitzli_plugin_admin.runtime_migrations
+                                      WHERE installation=$1",
+                &[&installation],
+            )
+            .await?
+        {
+            ensure!(
+                row.get::<_, &str>(0) == checksum,
+                "plugin runtime migration checksum changed"
+            );
+        } else {
+            tx.batch_execute(&format!(
+                "SET LOCAL ROLE {migration_role};
+                 SET LOCAL search_path TO {schema}, pg_catalog, pg_temp;
+                 {RUNTIME_SCHEMA}
+                 REVOKE ALL ON spitzli_runtime_identity FROM {runtime_role};
+                 GRANT SELECT ON spitzli_runtime_identity TO {runtime_role};
+                 REVOKE UPDATE,DELETE ON spitzli_runtime_receipts,spitzli_runtime_webhooks FROM {runtime_role};"
+            )).await.context("apply private plugin runtime migration")?;
+            tx.execute(
+                "INSERT INTO spitzli_runtime_identity VALUES (true,$1,$2::name)",
+                &[&installation, &runtime_role],
+            )
+            .await?;
+            tx.batch_execute("RESET ROLE; SET LOCAL search_path TO pg_catalog,pg_temp;")
+                .await?;
+            tx.execute(
+                "INSERT INTO spitzli_plugin_admin.runtime_migrations VALUES ($1,$2)",
+                &[&installation, &checksum],
+            )
+            .await?;
+        }
+    }
+
     tx.commit().await?;
     // Stored passwords survive a crash between the PostgreSQL commit and
     // publishing the mountable credentials. Repeating provisioning repairs it.
@@ -190,7 +238,7 @@ pub async fn provision(
     })
 }
 
-fn admin_url(secret: &str) -> anyhow::Result<Url> {
+pub(super) fn admin_url(secret: &str) -> anyhow::Result<Url> {
     let url =
         Url::parse(secret.trim()).map_err(|_| anyhow::anyhow!("invalid plugin database URL"))?;
     let database = url.path().strip_prefix('/').unwrap_or_default();
@@ -401,7 +449,7 @@ fn private_directory(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_secret(path: &Path) -> anyhow::Result<String> {
+pub(super) fn read_secret(path: &Path) -> anyhow::Result<String> {
     let fd = rustix::fs::open(
         path,
         rustix::fs::OFlags::RDONLY

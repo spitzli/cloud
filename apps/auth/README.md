@@ -8,6 +8,7 @@ Use Bun 1.4.3, a dedicated PostgreSQL database and a sending mailbox on a TLS-en
 
 ```sh
 bun install --frozen-lockfile
+bun run build
 export SPITZLI_AUTH_ORIGIN=https://auth.example.com
 export SPITZLI_AUTH_CONSOLE_ORIGIN=https://console.example.com
 export SPITZLI_AUTH_MAIL_FROM=login@example.com
@@ -53,6 +54,21 @@ Registration defaults to closed. To enable public registration intentionally, se
 
 This profile covers customer product and account sign-in. Staff access requires a separately configured identity provider with stronger authentication such as MFA. Passkeys, federated enterprise login, delegated MCP grants and directory management remain outside this customer profile. Existing deployments with an explicitly configured issuer keep their identity bindings. Changing the issuer of an established installation requires a separate identity migration.
 
+## Develop the browser pages
+
+The login and consent routes are prerendered by SvelteKit on Bun. Use
+`bun run dev` for a loopback UI preview at `/login` or `/consent`.
+The preview does not run the issuer. Use test data only. The production
+forms load one external script from the issuer's own `/login.js` route.
+Bun compiles that script from `src/lib/login.ts` during prerendering.
+Client routing and inline scripts stay disabled under the existing CSP.
+
+After UI edits run `bun run test:ui`. This builds the pages and checks
+both forms in Chromium with local synthetic responses. Deploy
+`dist/login.html`, `dist/consent.html` and `dist/login.js` alongside the
+issuer sources. Run `bun run start` after building. The server checks its
+assets at startup. Database migration and admission remain independent.
+
 ## Qualify
 
 From a repository checkout with the Rust toolchain, Docker and OpenSSL installed:
@@ -61,6 +77,7 @@ From a repository checkout with the Rust toolchain, Docker and OpenSSL installed
 bun install --frozen-lockfile
 bunx --no-install playwright install chromium
 bun run check
+bun run test:ui
 ./qualify.sh
 ```
 

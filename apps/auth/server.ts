@@ -1,3 +1,4 @@
+import { assertBuiltPages } from "./pages";
 import { isIP } from "node:net";
 import { Pool } from "pg";
 import nodemailer from "nodemailer";
@@ -38,6 +39,7 @@ if (command === "migrate" || command === "admit") {
       throw new Error("Sign-in mail delivery failed");
     }
   });
+  await assertBuiltPages();
   await checkReadiness(settings, pool, handle);
   const trustProxy = process.env.SPITZLI_AUTH_TRUST_LOCAL_PROXY_IP === "true";
   const server = Bun.serve({

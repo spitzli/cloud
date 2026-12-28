@@ -203,7 +203,31 @@ async fn exercise(admin_dsn: &str, api_dsn: &str, worker_dsn: &str) -> anyhow::R
         restarted.check_file_read(other, &file.id).await,
         FailureCode::NotFound,
     );
+    // A reference carries only workspace/area/file and checksum. Capture and
+    // resolution both require current account access, including on retries.
+    let reference = PluginFileRef::capture(&restarted, access, &file.id).await?;
+    assert_eq!(reference.resolve(&restarted, access).await?.id, file.id);
+    expect_code(
+        reference.resolve(&restarted, other).await,
+        FailureCode::NotFound,
+    );
+    let mut stale = reference.clone();
+    stale.sha256 = "0".repeat(64);
+    expect_code(
+        stale.resolve(&restarted, access).await,
+        FailureCode::Forbidden,
+    );
+    expect_code(
+        reference
+            .resolve(&restarted, FileAccess { area: 14, ..access })
+            .await,
+        FailureCode::Forbidden,
+    );
     restarted.delete_file(access, &file.id).await?;
+    expect_code(
+        reference.resolve(&restarted, access).await,
+        FailureCode::NotFound,
+    );
     expect_code(
         restarted.check_file_read(access, &file.id).await,
         FailureCode::NotFound,

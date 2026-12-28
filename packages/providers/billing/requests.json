@@ -1,0 +1,1240 @@
+{
+  "actions": {
+    "add_credit": {
+      "$defs": {
+        "Credit": {
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string"
+            },
+            "amount": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "account",
+            "amount",
+            "reference"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Credit"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "audit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Empty",
+      "type": "object"
+    },
+    "cancel": {
+      "$defs": {
+        "Subject": {
+          "additionalProperties": false,
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "subscription"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Subject"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "change_plan": {
+      "$defs": {
+        "Change": {
+          "additionalProperties": false,
+          "properties": {
+            "seats": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "subscription": {
+              "type": "string"
+            },
+            "tariff": {
+              "$ref": "#/$defs/Selection"
+            }
+          },
+          "required": [
+            "subscription",
+            "tariff",
+            "seats"
+          ],
+          "type": "object"
+        },
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "offer": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "offer",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Change"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "checkout": {
+      "$defs": {
+        "Subject": {
+          "additionalProperties": false,
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "subscription"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Subject"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "close_period": {
+      "$defs": {
+        "Subject": {
+          "additionalProperties": false,
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "subscription"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Subject"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "configure": {
+      "$defs": {
+        "Automation": {
+          "additionalProperties": false,
+          "properties": {
+            "period_close_delay_seconds": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reconcile_seconds": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "Coupon": {
+          "additionalProperties": false,
+          "properties": {
+            "discount_bps": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expires_at": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "max_redemptions": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "periods": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tariff": {
+              "$ref": "#/$defs/Selection"
+            }
+          },
+          "required": [
+            "tariff",
+            "discount_bps",
+            "periods",
+            "expires_at",
+            "max_redemptions"
+          ],
+          "type": "object"
+        },
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "offer": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "offer",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "Settings": {
+          "additionalProperties": false,
+          "properties": {
+            "automation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Automation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "coupons": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Coupon"
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "grace_days": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "invoice_terms_days": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "providers": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "retired_offers": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "uniqueItems": true
+            },
+            "suspended_accounts": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "enabled",
+            "providers",
+            "invoice_terms_days",
+            "grace_days"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Settings"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "describe": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Empty",
+      "type": "object"
+    },
+    "entitlement": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "subscription": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscription"
+      ],
+      "title": "Subject",
+      "type": "object"
+    },
+    "invoices": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Empty",
+      "type": "object"
+    },
+    "portal": {
+      "$defs": {
+        "Subject": {
+          "additionalProperties": false,
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "subscription"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Subject"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "publish_offer": {
+      "$defs": {
+        "Aggregation": {
+          "oneOf": [
+            {
+              "enum": [
+                "sum",
+                "max",
+                "last"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "average",
+              "description": "Arithmetic mean of equally weighted samples. Round only the final line.",
+              "type": "string"
+            }
+          ]
+        },
+        "Binding": {
+          "additionalProperties": false,
+          "properties": {
+            "offer": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "provider",
+            "offer",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "Charge": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Flat amount for one complete month or year.",
+              "properties": {
+                "amount": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "recurring",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "amount"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Billed once on activation, even for a partial first period.",
+              "properties": {
+                "amount": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "one_time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "amount"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "included": {
+                  "default": 0,
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": {
+                  "const": "seats",
+                  "type": "string"
+                },
+                "unit_amount": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "unit_amount"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "aggregation": {
+                  "$ref": "#/$defs/Aggregation"
+                },
+                "included": {
+                  "default": 0,
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "metric": {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
+                  "type": "string"
+                },
+                "type": {
+                  "const": "metered",
+                  "type": "string"
+                },
+                "unit_amount": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "metric",
+                "aggregation",
+                "unit_amount"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Graduated pricing. The included units are removed before applying tiers.",
+              "properties": {
+                "aggregation": {
+                  "$ref": "#/$defs/Aggregation"
+                },
+                "included": {
+                  "default": 0,
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "metric": {
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
+                  "type": "string"
+                },
+                "tiers": {
+                  "items": {
+                    "$ref": "#/$defs/Tier"
+                  },
+                  "maxItems": 128,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "type": {
+                  "const": "tiered",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "metric",
+                "aggregation",
+                "tiers"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Interval": {
+          "enum": [
+            "month",
+            "year",
+            "once"
+          ],
+          "type": "string"
+        },
+        "Offer": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "limits": {
+              "additionalProperties": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "payment": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Binding"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "plan": {
+              "$ref": "#/$defs/Plan"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "trial_days": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "revision",
+            "name",
+            "plan",
+            "trial_days",
+            "limits"
+          ],
+          "type": "object"
+        },
+        "Plan": {
+          "additionalProperties": false,
+          "properties": {
+            "charges": {
+              "description": "Use an explicit zero amount for a free plan.",
+              "items": {
+                "$ref": "#/$defs/Charge"
+              },
+              "maxItems": 128,
+              "minItems": 1,
+              "type": "array"
+            },
+            "currency": {
+              "pattern": "^[a-z]{3}$",
+              "type": "string"
+            },
+            "discount_amount": {
+              "default": 0,
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "discount_bps": {
+              "default": 0,
+              "description": "Percentage of the subtotal, in basis points. Applied before discount_amount.",
+              "format": "uint16",
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "interval": {
+              "$ref": "#/$defs/Interval"
+            },
+            "version": {
+              "description": "Pricing schema version, independent of the catalog revision.",
+              "format": "uint32",
+              "maximum": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "version",
+            "currency",
+            "interval",
+            "charges"
+          ],
+          "type": "object"
+        },
+        "Tier": {
+          "additionalProperties": false,
+          "properties": {
+            "unit_amount": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "up_to": {
+              "description": "Cumulative upper bound in billable units. Only the last tier is unbounded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "unit_amount"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Offer"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "quote": {
+      "$defs": {
+        "Proration": {
+          "additionalProperties": false,
+          "properties": {
+            "period": {
+              "format": "uint64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "used": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "used",
+            "period"
+          ],
+          "type": "object"
+        },
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "offer": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "offer",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "Usage": {
+          "additionalProperties": false,
+          "properties": {
+            "first_period": {
+              "default": false,
+              "type": "boolean"
+            },
+            "metrics": {
+              "additionalProperties": {
+                "items": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "default": {},
+              "description": "Samples for this period in chronological order. Missing metrics count as zero.",
+              "type": "object"
+            },
+            "prepaid": {
+              "default": 0,
+              "description": "Available prepaid balance in the same currency as the plan.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "proration": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Proration"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Scales recurring and seat charges only. Metered data covers actual consumption."
+            },
+            "seats": {
+              "default": 0,
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "coupon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tariff": {
+          "$ref": "#/$defs/Selection"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "tariff",
+        "usage"
+      ],
+      "title": "Preview",
+      "type": "object"
+    },
+    "reconcile": {
+      "$defs": {
+        "Subject": {
+          "additionalProperties": false,
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "subscription"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Subject"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "record_usage": {
+      "$defs": {
+        "Reading": {
+          "additionalProperties": false,
+          "properties": {
+            "metric": {
+              "type": "string"
+            },
+            "observed_at": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "subscription": {
+              "type": "string"
+            },
+            "units": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "subscription",
+            "observed_at",
+            "metric",
+            "units"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Reading"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "register_account": {
+      "$defs": {
+        "Account": {
+          "additionalProperties": false,
+          "properties": {
+            "buyer_kind": {
+              "$ref": "#/$defs/Buyer"
+            },
+            "country": {
+              "type": "string"
+            },
+            "currency": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/Scope"
+            },
+            "scope_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "scope",
+            "scope_id",
+            "currency",
+            "country",
+            "buyer_kind"
+          ],
+          "type": "object"
+        },
+        "Buyer": {
+          "enum": [
+            "consumer",
+            "business"
+          ],
+          "type": "string"
+        },
+        "Scope": {
+          "enum": [
+            "organization",
+            "workspace",
+            "project",
+            "app"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Account"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "settle_invoice": {
+      "$defs": {
+        "Settlement": {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "currency": {
+              "type": "string"
+            },
+            "invoice": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "invoice",
+            "amount",
+            "currency",
+            "reference"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Settlement"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    },
+    "snapshot": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Empty",
+      "type": "object"
+    },
+    "subscribe": {
+      "$defs": {
+        "Enrollment": {
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string"
+            },
+            "coupon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "seats": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tariff": {
+              "$ref": "#/$defs/Selection"
+            }
+          },
+          "required": [
+            "id",
+            "account",
+            "tariff",
+            "seats"
+          ],
+          "type": "object"
+        },
+        "Selection": {
+          "additionalProperties": false,
+          "properties": {
+            "offer": {
+              "type": "string"
+            },
+            "revision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "offer",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Enrollment"
+        },
+        "expected_revision": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "pattern": "^[a-zA-Z0-9_-]{16,96}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "expected_revision",
+        "data"
+      ],
+      "title": "Write",
+      "type": "object"
+    }
+  },
+  "version": 1
+}

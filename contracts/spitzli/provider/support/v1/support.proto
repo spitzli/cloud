@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package spitzli.provider.support.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/common/v1/common.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Personal support inbox. Resolve the person from the verified actor.
+// An installation grant gives no access to another person's conversations.
+service Support {
+  // Discover available personal inbox capabilities.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Open an ephemeral session for the authenticated person.
+  rpc OpenSession(SessionRequest) returns (Session);
+  // End the current actor's provider session on logout or account switch.
+  rpc CloseSession(CloseRequest) returns (Closed);
+  // Page through the current actor's cases.
+  rpc ListCases(CaseQuery) returns (CasePage);
+  // Append a message to the actor's case, or open a new case.
+  rpc SendMessage(MessageRequest) returns (spitzli.provider.runtime.v1.Receipt);
+  // Reconcile message submission using the original operation.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message SessionRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string locale = 2;
+}
+message Session {
+  string session_id = 1;
+  // A short-lived, actor-bound server-side handoff. Never include a browser token.
+  string handoff_binding_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+message CloseRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string session_id = 2;
+}
+message Closed {
+  bool closed = 1;
+}
+message CaseQuery {
+  spitzli.provider.runtime.v1.Call call = 1;
+  spitzli.provider.common.v1.PageRequest page = 2;
+}
+message CasePage {
+  repeated Case items = 1;
+  string next_cursor = 2;
+}
+message Case {
+  string case_id = 1;
+  string subject = 2;
+  bool resolved = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}
+message MessageRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  oneof destination {
+    string case_id = 2;
+    string new_subject = 3;
+  }
+  string text = 4;
+  repeated spitzli.provider.runtime.v1.Artifact attachments = 5;
+}

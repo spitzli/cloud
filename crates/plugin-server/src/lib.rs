@@ -1,5 +1,6 @@
 //! Shared private runtime for plugins with Tonic services and Axum HTTP probes.
 
+pub mod auth;
 pub mod cache;
 pub mod secrets;
 
@@ -26,7 +27,7 @@ use tonic::{
 const DRAIN_LIMIT: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]
-struct Credential(String);
+pub(crate) struct Credential(String);
 
 impl Interceptor for Credential {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
@@ -83,6 +84,8 @@ pub struct PluginServer {
     routes: Routes,
     credential: Credential,
     operator: Option<Router>,
+    gateway: Option<Credential>,
+    operator_credential: Option<Credential>,
     services: usize,
 }
 
@@ -98,6 +101,8 @@ impl PluginServer {
             routes: Routes::default(),
             credential,
             operator: None,
+            gateway: None,
+            operator_credential: None,
             services: 0,
         })
     }
@@ -119,6 +124,14 @@ impl PluginServer {
             !self.credential.accepts(credential.0.as_bytes()),
             "operator and RPC credentials must differ"
         );
+        ensure!(
+            !self
+                .gateway
+                .as_ref()
+                .is_some_and(|gateway| gateway.accepts(credential.0.as_bytes())),
+            "gateway and operator credentials must differ"
+        );
+        self.operator_credential = Some(credential.clone());
         let routes = routes.layer(middleware::from_fn_with_state(credential, operator_auth));
         self.operator = Some(Router::new().nest("/v1/operator", routes));
         Ok(self)
@@ -144,6 +157,47 @@ impl PluginServer {
             .add_service(InterceptedService::new(service, self.credential.clone()));
         self.services += 1;
         self
+    }
+
+    /// Mount a delegated gRPC service on its own gateway-only credential.
+    /// The interceptor authenticates the peer. The handler must call
+    /// auth::require with its own action, target and write classification.
+    pub fn add_gateway_service<S, B>(mut self, token: &str, service: S) -> anyhow::Result<Self>
+    where
+        S: tonic::codegen::Service<
+                HttpRequest<tonic::body::Body>,
+                Response = HttpResponse<B>,
+                Error = Infallible,
+            > + NamedService
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Future: Send + 'static,
+        B: axum::body::HttpBody<Data = axum::body::Bytes> + Send + 'static,
+        B::Error: Into<axum::BoxError>,
+    {
+        let credential = Credential::new(token)?;
+        ensure!(
+            !self.credential.accepts(credential.0.as_bytes())
+                && !self
+                    .operator_credential
+                    .as_ref()
+                    .is_some_and(|operator| operator.accepts(credential.0.as_bytes())),
+            "use a dedicated gateway credential"
+        );
+        ensure!(
+            self.gateway
+                .as_ref()
+                .is_none_or(|gateway| gateway.accepts(credential.0.as_bytes())),
+            "gateway services on a listener must use the same credential"
+        );
+        self.gateway = Some(credential.clone());
+        self.routes = self
+            .routes
+            .add_service(InterceptedService::new(service, auth::Gateway(credential)));
+        self.services += 1;
+        Ok(self)
     }
 
     pub async fn serve(self, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+bun run build
 if [[ -z "${AUTH_TEST_CORE:-}" ]]; then
   cargo build --locked -p server
   export AUTH_TEST_CORE="$PWD/../../target/debug/server"

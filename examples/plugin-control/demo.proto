@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package example.notes.v1;
+
+// This descriptor supplies the input and output types of an approved action.
+// The private transport is spitzli.plugin.control.v1.PluginAction.
+service Notes {
+  // Greet one person using the installation's current prefix.
+  rpc Greet(Input) returns (Output);
+}
+
+message Input {
+  string name = 1;
+}
+message Output {
+  string greeting = 1;
+}
+message Settings {
+  string prefix = 1;
+}

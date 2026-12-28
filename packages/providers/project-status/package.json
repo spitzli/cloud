@@ -1,0 +1,34 @@
+{
+  "name": "@spitzli/project-status",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Generated example.projectstatus.v1 contract family for Spitzli Cloud. The package name does not imply a deployed provider or full method support.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/providers/project-status"
+  },
+  "exports": {
+    ".": {
+      "types": "./example/projectstatus/v1/project_status_pb.d.ts",
+      "default": "./example/projectstatus/v1/project_status_pb.js"
+    },
+    "./node": {
+      "types": "./node.d.ts",
+      "default": "./node.js"
+    }
+  },
+  "files": [
+    "spitzli",
+    "example",
+    "node.js",
+    "node.d.ts"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-node": "2.3.2"
+  }
+}

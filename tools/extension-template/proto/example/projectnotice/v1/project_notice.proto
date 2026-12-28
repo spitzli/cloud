@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package example.projectnotice.v1;
+
+import "spitzli/cloud/v1/cloud.proto";
+
+// A plugin declares exactly one service with one unary read.
+// Core authorizes the caller for the project before it forwards the request.
+service Plugin {
+  rpc Read(ReadRequest) returns (ReadResponse);
+}
+
+// Core fills the project field. Other input fields are not supported.
+message ReadRequest {
+  spitzli.cloud.v1.ProjectId project = 1;
+}
+
+message ReadResponse {
+  string notice = 1;
+  Severity severity = 2;
+  string project = 3;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+}
+
+// Non-secret settings. Operators edit them per provider instance in the
+// operator panel; Core passes them to the provider with each request.
+// Keep credentials in the provider's deployment configuration instead.
+message Configuration {
+  string message = 1;
+  Severity severity = 2;
+  bool show_project = 3;
+}

@@ -1,7 +1,8 @@
+import { personalSecurity } from "./account-panels.js";
 import type { ConsoleConfig, Fetch } from "./auth.js";
 import { t } from "./i18n.js";
 import { preferences } from "./preferences.js";
-import { escaping as e, help, page } from "./view.js";
+import { escaping as e, fail, help, page } from "./view.js";
 
 // Sessions contain only the access token for this lookup. Missing profile
 // scopes or an unavailable issuer must not block local preferences or logout.
@@ -17,26 +18,26 @@ async function identity(issuer: string, token: string, fetcher: Fetch) {
       if (fields.length) return `<p>${e(t("signedInAs", { who: [...new Set(fields)].join(" · ") }))}</p>`;
     }
   } catch {
-    // The profile is also accessible directly through the issuer below.
+    // Keep local preferences available.
   }
   return `<p class="notice">${e(t("profileUnavailable"))}</p>`;
 }
 
 function radios(name: string, options: Record<string, string>, selected: string) {
-  return Object.entries(options).map(([value, label]) =>
-    `<label><input type="radio" name="${name}" value="${value}"${value === selected ? " checked" : ""}>${label}</label>`).join("");
+  return '<div class="preference-choices">' + Object.entries(options).map(([value, label]) =>
+    `<label><input type="radio" name="${name}" value="${value}"${value === selected ? " checked" : ""}>${label}</label>`).join("") + "</div>";
 }
 
 export async function settingsPage(request: Request, config: ConsoleConfig, fetcher: Fetch,
   session: { accessToken: string; csrf?: string }) {
   const { theme, locale } = preferences(request, config.branding);
-  const issuer = e(config.issuer);
-  const profile = issuer + "/ui/console/users/me";
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const path = personalSecurity.path(session);
+  if (path !== url.pathname) return fail(403, true);
   const themes = { system: t("themeSystem"), light: t("themeLight"), dark: t("themeDark") };
   const locales = { de: "Deutsch", en: "English", auto: t("localeBrowser") };
   return page(t("accountSettings"), `
-    <section><form method="post" action="${e(path)}">
+    <section class="account-preferences"><form method="post" action="${e(path)}">
       ${session.csrf ? `<input type="hidden" name="csrf" value="${e(session.csrf)}">` : ""}
       <fieldset><legend>${e(t("appearance"))}</legend>
         ${radios("theme", config.branding?.colorScheme === "light" ? { light: themes.light } : themes, theme)}
@@ -46,12 +47,8 @@ export async function settingsPage(request: Request, config: ConsoleConfig, fetc
       </fieldset>
       <button type="submit">${e(t("save"))}</button>
     </form></section>
-    <section><h2>${e(t("accountSecurity"))}</h2>
+    <section><h2>${e(personalSecurity.title())}</h2>
       ${await identity(config.issuer, session.accessToken, fetcher)}
-      <nav aria-label="${e(t("identityAccount"))}">
-        <a href="${profile}">${e(t("profile"))}</a>
-        <a href="${profile}?id=security">${e(t("passwordMfaPasskeys"))}</a>
-        <a href="${issuer}/ui/v2/login/accounts">${e(t("browserSessions"))}</a>
-      </nav>
+      ${await personalSecurity.render(config, session, fetcher, url)}
     </section>`, 200, { logout: session.csrf ? { csrf: session.csrf } : true });
 }

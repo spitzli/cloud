@@ -22,24 +22,58 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["offerings"],
+                  "required": [
+                    "offerings"
+                  ],
                   "properties": {
                     "offerings": {
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["id", "version", "slug", "name", "visibility", "saasMode", "activeRevision", "revisions"],
+                        "required": [
+                          "id",
+                          "version",
+                          "slug",
+                          "name",
+                          "visibility",
+                          "saasMode",
+                          "activeRevision",
+                          "revisions"
+                        ],
                         "properties": {
-                          "id": { "type": "string" },
-                          "version": { "type": "integer", "minimum": 1 },
-                          "slug": { "type": "string" },
-                          "name": { "type": "string" },
-                          "visibility": { "enum": ["operator_invite", "catalog"] },
-                          "saasMode": { "type": "boolean" },
-                          "activeRevision": { "type": ["integer", "null"] },
+                          "id": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "visibility": {
+                            "enum": [
+                              "operator_invite",
+                              "catalog"
+                            ]
+                          },
+                          "saasMode": {
+                            "type": "boolean"
+                          },
+                          "activeRevision": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
                           "revisions": {
                             "type": "array",
-                            "items": { "$ref": "#/components/schemas/OfferingRevision" }
+                            "items": {
+                              "$ref": "#/components/schemas/OfferingRevision"
+                            }
                           }
                         }
                       }
@@ -49,7 +83,9 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/Failure" }
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
         }
       }
     },
@@ -59,7 +95,15 @@
         "summary": "Edit an offering as a named staff member",
         "description": "Supply the version from listOfferings and at least one editable field. Edits and activations advance the version. The slug is immutable. Existing instances keep their revisions. Setting saasMode to true atomically replaces the current SaaS offering, advancing both versions and auditing both edits under one request ID. Any revision with database-viewer blocks enablement (saasViewer). To disable without replacement, deactivate the plan first (saasPlanActive).",
         "parameters": [
-          { "name": "offering", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" } }
+          {
+            "name": "offering",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -69,12 +113,29 @@
                 "type": "object",
                 "additionalProperties": false,
                 "minProperties": 2,
-                "required": ["expectedVersion"],
+                "required": [
+                  "expectedVersion"
+                ],
                 "properties": {
-                  "expectedVersion": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
-                  "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-                  "visibility": { "enum": ["operator_invite", "catalog"] },
-                  "saasMode": { "type": "boolean" }
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "visibility": {
+                    "enum": [
+                      "operator_invite",
+                      "catalog"
+                    ]
+                  },
+                  "saasMode": {
+                    "type": "boolean"
+                  }
                 }
               }
             }
@@ -87,32 +148,66 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["id", "version"],
-                  "properties": { "id": { "type": "string" }, "version": { "type": "integer" } }
+                  "required": [
+                    "id",
+                    "version"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    }
+                  }
                 }
               }
             }
           },
-          "400": { "description": "Invalid name, visibility or version, or no fields supplied." },
-          "403": { "description": "A named staff identity is required." },
-          "404": { "description": "Unknown offering." },
+          "400": {
+            "description": "Invalid name, visibility or version, or no fields supplied."
+          },
+          "403": {
+            "description": "A named staff identity is required."
+          },
+          "404": {
+            "description": "Unknown offering."
+          },
           "409": {
             "description": "Stale version or incompatible SaaS configuration.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["code", "error"],
+                  "required": [
+                    "code",
+                    "error"
+                  ],
                   "properties": {
-                    "error": { "type": "string" },
-                    "code": { "enum": ["offeringVersion", "saasPlanActive", "saasPlan", "saasPlanMismatch", "instanceSecrets", "saasViewer"] }
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "enum": [
+                        "offeringVersion",
+                        "saasPlanActive",
+                        "saasPlan",
+                        "saasPlanMismatch",
+                        "instanceSecrets",
+                        "saasViewer"
+                      ]
+                    }
                   }
                 }
               }
             }
           },
-          "422": { "description": "Malformed edit object, including unknown fields or a missing expectedVersion." },
-          "default": { "$ref": "#/components/responses/Failure" }
+          "422": {
+            "description": "Malformed edit object, including unknown fields or a missing expectedVersion."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
         }
       }
     },
@@ -125,7 +220,10 @@
             "name": "offering",
             "in": "path",
             "required": true,
-            "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" }
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
           }
         ],
         "requestBody": {
@@ -135,16 +233,28 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["spec"],
-                "properties": { "spec": { "$ref": "#/components/schemas/OfferingSpec" } }
+                "required": [
+                  "spec"
+                ],
+                "properties": {
+                  "spec": {
+                    "$ref": "#/components/schemas/OfferingSpec"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
-          "201": { "description": "Created a draft. Returns the offering ID and revision number." },
-          "400": { "description": "Invalid specification, including a deletion grace outside the configured installation bounds." },
-          "default": { "$ref": "#/components/responses/Failure" }
+          "201": {
+            "description": "Created a draft. Returns the offering ID and revision number."
+          },
+          "400": {
+            "description": "Invalid specification, including a deletion grace outside the configured installation bounds."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
         }
       }
     },
@@ -866,6 +976,578 @@
           }
         }
       }
+    },
+    "/v1/operator/me": {
+      "get": {
+        "operationId": "getOperatorAccess",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Check my operator access",
+        "description": "Returns the current subject, revision and effective operator permissions. Does not grant customer access.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        }
+      }
+    },
+    "/v1/operator/iam": {
+      "get": {
+        "operationId": "getOperatorIam",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Read staff access",
+        "description": "Returns a revision and an authorized view of staff, groups, roles and activity. Only owners see invitations and machine identities.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeOperatorIam",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Change operator access",
+        "description": "Only an active owner with recent MFA can change the directory. Use the quoted revision from the current view. An invitation code or service token is returned once. Never log the response.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          },
+          "400": {
+            "description": "Invalid command."
+          },
+          "409": {
+            "description": "Conflicting revision, duplicate entry or protected owner."
+          },
+          "412": {
+            "description": "Reload the directory and review the new revision."
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Quoted directory revision"
+          },
+          {
+            "in": "header",
+            "name": "x-spitzli-step-up",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Fresh operator ID token with MFA"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "invite"
+                      },
+                      "email": {
+                        "type": "string",
+                        "format": "email"
+                      },
+                      "role": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "expiresAt": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Expiry as Unix seconds. Owners must have permanent access."
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "email",
+                      "role"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "member"
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "uniqueItems": true
+                      },
+                      "expiresAt": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Expiry as Unix seconds. Owners must have permanent access."
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "subject",
+                      "role",
+                      "groups"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "group"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "name",
+                      "role"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "role"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "uniqueItems": true
+                      },
+                      "deny": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "uniqueItems": true
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "name",
+                      "permissions"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "service"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "operator.billing.read",
+                            "operator.offerings.read",
+                            "operator.instances.read"
+                          ]
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "expiresAt": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "name",
+                      "permissions",
+                      "expiresAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "rotateService"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      "expiresAt": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "expiresAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "removeService"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "removeGroup"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "removeRole"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "resend"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "revokeInvite"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "remove"
+                      },
+                      "subject": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "subject"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "suspend"
+                      },
+                      "subject": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "subject"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "reactivate"
+                      },
+                      "subject": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "subject"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operator/iam/accept": {
+      "post": {
+        "operationId": "acceptOperatorInvitation",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Accept a staff invitation",
+        "description": "Sign in through the operator client with a verified address in the staff organization. The one-time code is submitted in the request body.",
+        "responses": {
+          "204": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operator/automation/instances": {
+      "get": {
+        "operationId": "readOperatorAutomationInstances",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Read instances summary",
+        "description": "Instance IDs, states, offerings and revisions. Use nextCursor as after for the next page.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "automationBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/operator/automation/offerings": {
+      "get": {
+        "operationId": "readOperatorAutomationOfferings",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Read offerings summary",
+        "description": "Offering IDs, slugs and active revisions.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "automationBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/operator/automation/billing": {
+      "get": {
+        "operationId": "readOperatorAutomationBilling",
+        "tags": [
+          "Operator IAM"
+        ],
+        "summary": "Read billing summary",
+        "description": "Billing policy revision, enabled flag and grant count. No customer data.",
+        "responses": {
+          "200": {
+            "description": "Completed. All responses are private and non-cacheable."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Access denied."
+          },
+          "503": {
+            "description": "The installation or identity service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "automationBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -873,6 +1555,11 @@
       "operatorBearer": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "automationBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Expiring operator service token with explicit read scopes."
       }
     },
     "parameters": {
@@ -930,10 +1617,18 @@
     "schemas": {
       "OfferingRevision": {
         "type": "object",
-        "required": ["revision", "spec", "deleteGraceSeconds"],
+        "required": [
+          "revision",
+          "spec",
+          "deleteGraceSeconds"
+        ],
         "properties": {
-          "revision": { "type": "integer" },
-          "spec": { "$ref": "#/components/schemas/OfferingSpec" },
+          "revision": {
+            "type": "integer"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/OfferingSpec"
+          },
           "deleteGraceSeconds": {
             "type": "integer",
             "minimum": 0,
@@ -944,34 +1639,66 @@
       },
       "OfferingField": {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
-          "id": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
           "label": {
-            "type": "string", "minLength": 1, "maxLength": 100,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
             "description": "Optional customer-visible label. Use nonblank text without control characters. Values are still keyed by ID."
           }
         }
       },
       "OfferingSpec": {
         "type": "object",
-        "required": ["schema", "fields", "deploy", "target"],
+        "required": [
+          "schema",
+          "fields",
+          "deploy",
+          "target"
+        ],
         "properties": {
-          "schema": { "type": "integer", "const": 1 },
-          "fields": { "type": "array", "items": { "$ref": "#/components/schemas/OfferingField" } },
-          "generated": { "type": "array", "items": { "$ref": "#/components/schemas/OfferingField" } },
-          "deploy": { "type": "object" },
-          "target": { "type": "object" },
+          "schema": {
+            "type": "integer",
+            "const": 1
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfferingField"
+            }
+          },
+          "generated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfferingField"
+            }
+          },
+          "deploy": {
+            "type": "object"
+          },
+          "target": {
+            "type": "object"
+          },
           "lifecycle": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["delete_grace"],
+            "required": [
+              "delete_grace"
+            ],
             "properties": {
               "delete_grace": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 2592000,
-                "examples": [604800],
+                "examples": [
+                  604800
+                ],
                 "description": "Whole seconds before teardown. Installation bounds default to 3600–2592000. Zero requires a minimum of zero. Omit lifecycle to inherit the installation default at deletion time."
               }
             }

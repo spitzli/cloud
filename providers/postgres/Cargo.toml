@@ -19,9 +19,12 @@ pbkdf2 = { version = "0.12", features = ["hmac"] }
 tempfile = "3"
 rustix = { version = "1", features = ["fs", "process"] }
 async-trait.workspace = true
+chrono = "0.4.42"
+croner = "=3.0.1"
 deadpool-postgres.workspace = true
 getrandom.workspace = true
 iam.workspace = true
+jsonschema.workspace = true
 maylily.workspace = true
 provider.workspace = true
 serde.workspace = true

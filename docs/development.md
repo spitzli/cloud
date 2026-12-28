@@ -56,7 +56,7 @@ Better Auth OIDC login by email code and matching Core/Console configuration.
 
 ## Quick start
 
-Requirements are Docker on Linux, Rust 1.98.1, Bun 1.4.3, Node 22+, PostgreSQL client tools, OpenSSL and Just.
+Requirements are Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, PostgreSQL client tools, OpenSSL and Just.
 
 ```sh
 just plugin-sources
@@ -118,22 +118,19 @@ HTTP-specific APIs. Providers continue to use an independent gRPC service.
 The Spitzli vault holds project plans, architecture decisions, operations notes
 and acceptance evidence.
 
-Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugin/template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
+Plugin authors start with `spitzli plugin create`. The CLI bundles the [Rust template](https://github.com/cloud-plugin/template), and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
 
-The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
+The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. For the Svelte components use [packages/ui](../packages/ui/README.md) or the CLI scaffold. The separate UI v0.1.0 snapshot contains the DOM helpers, builder and bridge. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
 
-Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. `just buf-public-push` publishes them through an authorized Buf session.
+See [the verified Buf module inventory](buf-modules.md) for all releases. Plugins can import the public Cloud schema from [buf.build/spitzli/cloud](https://buf.build/spitzli/cloud) with a pinned commit in `buf.lock`. The plugin and provider interfaces are also available as [common](https://buf.build/spitzli/common), [hosting](https://buf.build/spitzli/hosting), [identity](https://buf.build/spitzli/identity), [queue](https://buf.build/spitzli/queue), [control](https://buf.build/spitzli/control) and [events](https://buf.build/spitzli/events). Run `just buf-public-check` to validate the public modules. Publish the version label through [Core release](release.md) on `main`.
 
 The Core repository is the source of truth for the Protobuf files. Buf serves
 the published modules and pinned dependencies for consumers. Keep RPC
 documentation in leading comments immediately above each declaration so
 Buf can attach the description to the method.
 
-The Buf publish workflow is restricted to `main` and schema-related changes.
-Set the `BUF_TOKEN` GitHub Actions secret to a limited-access Buf token
-that can publish the Spitzli modules. The publisher uses a stable source URL
-so repeating a push of identical module content reuses the same commits.
-
+Full registry publication uses the `BUF_TOKEN` secret in the `core-release`
+environment. A GitHub-only run skips Buf, npm and crates.io.
 
 Run `just bundle` to build the contract and SDK archive in `target/`. The crate `provider` contains the typed Rust authoring API. `cargo build --locked -p remote-provider` builds the separately runnable gRPC provider example.
 
@@ -154,25 +151,10 @@ Start the [SvelteKit console scaffold](../apps/console/ui/README.md) with
 
 ## Package releases
 
-The [crates.io workflow](../.github/workflows/publish-crates.yml) and
-[npm workflow](../.github/workflows/publish-npm.yml) publish individual packages
-from version tags with Trusted Publishing. Match the package version in the
-tag. Publish the Rust SDK before any CLI version that depends on it.
-
-| Package | Tag prefix | GitHub environment |
-| --- | --- | --- |
-| `spitzli-cloud-sdk` | `crates/spitzli-cloud-sdk/v` | `crates-release` |
-| `spitzli-cli` | `crates/spitzli-cli/v` | `crates-release` |
-| `@spitzli/cloud` | `npm/cloud/v` | `npm-release` |
-| `@spitzli/ui` | `npm/ui/v` | `npm-release` |
-
-For each new package, publish the first approved version through a maintainer
-account, then register `spitzli/cloud`, the matching workflow filename and
-environment on its registry settings page. Enable direct publish in npm's
-trusted publisher configuration. Restrict the release environments and tag
-patterns to the release maintainers. Prerelease versions use npm's `beta`
-tag. When a CLI beta depends on an SDK beta, update both its normal and
-build dependency to that SDK prerelease and refresh `Cargo.lock`.
+Run [Core release](../.github/workflows/core-release.yml) from Actions on
+`main`. Leave publication disabled to rehearse the version, changelog, CLI
+builds and package checks. A push to a branch or tag does not publish.
+Read the [release procedure](release.md) before publishing.
 
 Run `cargo publish --dry-run --locked -p spitzli-cloud-sdk -p spitzli-cli`
 to verify both crate archives together. Run `just bundle` for installable
@@ -229,3 +211,86 @@ reports.
 
 Core uses AGPL-3.0-only. Public contracts, SDKs and reusable plugin tooling
 use Apache-2.0. See the [component license map](../LICENSING.md).
+
+## Start from the installed CLI
+
+Use `spitzli doctor`, then `spitzli plugin create my-plugin`, `cd my-plugin`
+and `spitzli plugin dev`. This creates a SvelteKit page and runs the web
+build and preview on Bun. Use `spitzli sandbox start --all` for a separate
+background API sandbox. [CLI reference](../apps/cli/README.md#local-plugin-development)
+covers SDKs, the private control socket and the Rust extension path.
+
+## Develop a plugin from the Cloud checkout
+
+Use the [plugin workbench](../packages/sandbox/README.md) to work on a
+screen before provisioning infrastructure. For the full walkthrough, see
+[Create a plugin](https://docs.spitzli.cloud/developers/create-a-plugin).
+
+### Choose the integration point
+
+| Task | Entry point | Test |
+| --- | --- | --- |
+| Add one authorized project read | [Rust extension template](https://github.com/cloud-plugin/template) | `just test-plugin DIR PROVIDER` |
+| Build a project page without a backend | [Svelte checklist](../examples/ui-only-plugin/README.md) | `just test-extension` |
+| Write a trusted host component | [Plugin context](../packages/plugin/README.md) | `bun test packages/plugin` |
+| Implement a provider adapter | [Service catalog](../packages/providers/catalog.json) and [input contracts](../packages/providers/sources.json) | `bun run plugins:test` plus adapter integration tests |
+| Exercise the actual VM provider against fake infrastructure | [Native sandbox](../tools/hetzner-sandbox/README.md) | `node tools/plugin-dev/check.mjs --native --rust-client` |
+
+### Start with a synthetic request
+
+Start both the Svelte lab and the workbench with `bun run dev`. For a
+custom screen, use `bun run plugin:lab stripe` or another generated SDK ID.
+See [one-command development](../packages/sandbox/README.md#one-command-development)
+for source paths, handler resets and error recovery.
+
+To start only the static workbench, run `bun run plugin:all --port 4400` from the repository root. Open
+`http://127.0.0.1:4400/?plugin=hetzner`. Select **VirtualMachines.ListProfiles**
+and submit an empty object. Use **Client example** to switch between the
+Connect-Web and Node implementations. Your UI receives its destinations from
+the host. Keep route prefixes, role checks and provider credentials out of
+individual components. Preserve the existing isolated frame handshake for
+third-party UI contributions.
+
+### Scaffold and validate an independent provider
+
+With the [installed CLI](https://docs.spitzli.cloud/developers/cli#install-the-cli),
+Bun and rustup, start from any directory.
+
+```bash
+spitzli plugin create invoice-status --namespace acme.invoices.v1
+cd invoice-status
+spitzli plugin test
+spitzli plugin descriptor --check
+```
+
+For the optional Core integration test use Docker and a prepared Cloud checkout.
+
+```bash
+spitzli plugin build
+export PLUGIN="$PWD"
+cd /path/to/cloud
+just test-plugin "$PLUGIN" "$PLUGIN/target/release/invoice-status-provider"
+```
+
+The generated `Read` takes one typed project ID. The manifest declares its
+permission and maps the read into Core's supported transports. If a schema
+changes, regenerate its descriptor before validation. Check provider
+approval and the project grant separately from local UI rendering.
+
+### Add a service to the workbench
+
+1. Review the upstream commit and its transport. For Protobuf, add the
+   contract and its Buf module, then update [the generator](../tools/plugin-sdks.mjs).
+   For a local action, route a fixture through
+   [the workbench inventory](../tools/plugin-dev/organization.ts).
+2. Keep the fixture state inside a factory. Register typed handlers in
+   [the sandbox](../packages/sandbox/src/index.ts). Cover a default read,
+   a denied request, reset and any revision or retry rules. Leave unsupported
+   methods unimplemented. Use synthetic data with no upstream fallback.
+3. Run [the SDK generation checks](../sdk/README.md) and
+   `node tools/plugin-dev/check-all.mjs`. Verify the intended example with
+   the browser, then test the real provider separately.
+4. In the public docs checkout, add the guide under `plugins/`, link it
+   from the catalog and navigation, and run `node scripts/plugin-reference.mjs
+   "$CLOUD_ROOT" --write`. Regenerate the public REST, WebSocket and MCP
+   downloads through the separate reference importer.

@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package spitzli.provider.certificate.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/plugin/control/v1/control.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Certificate lifecycle for verified domain bindings and managed key slots.
+service Certificates {
+  // Report supported validation methods and issuing profiles.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Order or renew the exact verified names at the expected revision.
+  rpc Issue(Issuance) returns (spitzli.provider.runtime.v1.Receipt);
+  // Return certificate validity and its target binding without private material.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Certificate);
+  // Revoke an exact issuance under an approved policy.
+  rpc Revoke(Revocation) returns (spitzli.provider.runtime.v1.Receipt);
+  // Retrieve issuance or revocation status.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message Issuance {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string certificate_id = 2;
+  repeated string verified_domain_ids = 3;
+  string issuer_profile_id = 4;
+  string validation_binding_id = 5;
+  spitzli.plugin.control.v1.SecretBinding destination = 6;
+}
+message Certificate {
+  string certificate_id = 1;
+  uint64 revision = 2;
+  string serial_number = 3;
+  repeated string ascii_names = 4;
+  google.protobuf.Timestamp valid_from = 5;
+  google.protobuf.Timestamp valid_until = 6;
+  spitzli.plugin.control.v1.SecretBinding destination = 7;
+  bool revoked = 8;
+}
+message Revocation {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string certificate_id = 2;
+  string serial_number = 3;
+  string reason_code = 4;
+}

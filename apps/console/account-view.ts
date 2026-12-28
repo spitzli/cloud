@@ -1,3 +1,4 @@
+import { organizationLinks, type OrganizationPanel } from "./account-panels.js";
 import { locale, t } from "./i18n.js";
 import { confirmation, singleLine, empty as emptyState, escaping as e, id, page } from "./view.js";
 import type { CustomIamRole, IamEffect, IamGroup, IamOptions, IamPolicy, InheritedIamPolicy, ProjectIamTags } from "@spitzli/cloud";
@@ -133,12 +134,13 @@ function setupSection(setup: CustomerSetup | undefined): string {
     : `<section><h2>${e(setup.name)}</h2><p>${t("setupHasStarted")}</p><a href="${instances}">${t("viewInstances")}</a></section>`;
 }
 
-export function overview(workspaces: Page<Workspace>, organizations: Page<Organization> | undefined, current: URLSearchParams, setup?: CustomerSetup): Response {
+export function overview(workspaces: Page<Workspace>, organizations: Page<Organization> | undefined, current: URLSearchParams, setup?: CustomerSetup, panels: readonly OrganizationPanel[] = []): Response {
   const nav = `<nav aria-label="${t("account")}"><a href="/account/iam-projects">${t("iamProjectAccess")}</a>
     <a data-drawer-link href="/account/workspace-invitations/accept">${t("redeemWorkspaceInvitation")}</a>${organizations
     ? `<a data-drawer-link href="/account/organization-invitations/accept">${t("redeemOrganizationInvitation")}</a><a href="/account/transfers">${t("transfers")}</a>` : ""}</nav>`;
   const organizationsSection = organizations ? `<section><h2>${t("organizations")}</h2>${linkList(
-    organizations.items.filter(org => id(org.id)).map(org => `<a href="/account/organizations/${org.id}">${e(org.name)}</a>`),
+    organizations.items.filter(org => id(org.id)).map(org => `<div class="bill-line"><a href="/account/organizations/${org.id}">${e(org.name)}</a>${organizationLinks(panels, org).map(link =>
+      `<a href="${e(link.href)}">${e(link.title)}</a>`).join("")}</div>`),
     t("noOrganizations"),
   )}${more("/account", organizations.nextCursor, "orgAfter", current)}<details><summary>${t("createOrganization")}</summary>${form("/account/organizations/new", organizationFields(), t("createOrganization"), "actions")}</details></section>` : "";
   const workspacesSection = `<section><h2>${t("yourWorkspaces")}</h2>${workspaceList(workspaces)}${more("/account", workspaces.nextCursor, "workspaceAfter", current)}${organizations
@@ -163,7 +165,7 @@ function invitationForm(path: string, roles: readonly Option[]): string {
   return form(path, labelInput(t("inviteesEmailAddress"), "email", "", "type=email maxlength=254 required") + roleSelect(roles), t("createInvitation"), "actions");
 }
 
-export function organizationView(org: Organization, workspaces: Page<Workspace>, current: URLSearchParams, members?: Page<Member>, invitations?: Page<Invitation>): Response {
+export function organizationView(org: Organization, workspaces: Page<Workspace>, current: URLSearchParams, members?: Page<Member>, invitations?: Page<Invitation>, panels: readonly OrganizationPanel[] = []): Response {
   const path = `/account/organizations/${org.id}`;
   const owner = org.role === "owner";
   const canManage = owner || org.role === "admin";
@@ -186,7 +188,9 @@ export function organizationView(org: Organization, workspaces: Page<Workspace>,
       ? buttonForm(`${path}/invitations/${item.id}/revoke`, t("revokeInvitation")) : ""}</div>`).join("");
   const inviteSection = invitations ? `<section><h2>${t("invitations")}</h2>${invitationRows || `<p>${t("noInvitationsYet")}</p>`}${more(path, invitations.nextCursor, "inviteAfter", current)}${canManage
     ? `<details><summary>${t("inviteMember")}</summary>${invitationForm(path + "/invitations/new", invites)}</details>` : ""}</section>` : "";
-  return accountPage(org.name, summary + owned + roster + inviteSection +
+  const sections = organizationLinks(panels, org).map(link =>
+    `<section><h2>${e(link.title)}</h2><a href="${e(link.href)}">${e(link.description)}</a></section>`).join("");
+  return accountPage(org.name, summary + sections + owned + roster + inviteSection +
     (owner ? `<section><h2>${t("iamPolicies")}</h2><a href="${path}/iam-policies">${t("managePolicies")}</a> <a href="${path}/iam-groups">${t("manageGroups")}</a></section>` : ""));
 }
 

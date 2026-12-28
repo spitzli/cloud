@@ -1,0 +1,354 @@
+name: Core release
+# Manual and main only. See docs/release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish after approval. Leave off to rehearse the plan and build.
+        type: boolean
+        default: false
+      github_only:
+        description: Publish CLI and SDK archives to GitHub only. Disable for registry publication.
+        type: boolean
+        default: true
+      resume_version:
+        description: Finish an interrupted version, for example 0.1.0. Leave empty for a new release.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ARCHIVES_ONLY: ${{ inputs.github_only }}
+  NODE_VERSION: '26.15.1'
+  RUST_VERSION: '1.100.0'
+
+jobs:
+  plan:
+    if: github.repository == 'spitzli/cloud' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: tools/core-release
+      - run: bun test ./tools/core-release/core-release.test.mjs
+      - name: Plan the version and check the release gate
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+          RESUME_VERSION: ${{ inputs.resume_version }}
+          RELEASE_ENABLED: ${{ vars.SPITZLI_CORE_RELEASE }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: node tools/core-release/core-release.mjs plan "$RUNNER_TEMP/plan"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/plan/notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  verify:
+    needs: plan
+    uses: ./.github/workflows/plugin-sdks.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
+  # Runs all build tools and third-party code. It has no credentials beyond read access.
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      # The release commit and the release tooling are separate checkouts, so a
+      # tooling fix on main can still finish an already reserved version.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: automation
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: source
+      - run: bun run contracts:check && bun tools/plugin-sources.ts
+        working-directory: source
+      - name: Stamp the version and build every package
+        working-directory: source
+        run: node ../automation/tools/core-release/core-release.mjs build "$RELEASE_VERSION" "$RELEASE_SHA" "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          overwrite: true
+
+  binaries:
+    needs: [plan, build]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: automation
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: Build the CLI archive
+        working-directory: source
+        run: |
+          node ../automation/tools/core-release/core-release.mjs apply "$RUNNER_TEMP/release"
+          bun tools/plugin-sources.ts
+          node ../automation/tools/core-release/core-release.mjs binary "$TARGET" "$RUNNER_TEMP/cli"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-cli-${{ matrix.target }}
+          path: ${{ runner.temp }}/cli/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  # Jobs from here on hold credentials. They only run Node built-ins, the
+  # registry clients and artifacts that were verified above.
+  reserve:
+    needs: [plan, verify, build, binaries]
+    if: inputs.publish && !inputs.github_only && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: core-release
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+      - name: Check credentials and reserve the version tag
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HAS_NPM_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN != '' }}
+          HAS_CRATES_TOKEN: ${{ secrets.CRATES_BOOTSTRAP_TOKEN != '' }}
+          HAS_BUF_TOKEN: ${{ secrets.BUF_TOKEN != '' }}
+        run: node tools/core-release/core-release.mjs reserve "$RUNNER_TEMP/release"
+
+  buf:
+    needs: [plan, reserve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: core-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
+        with:
+          version: '1.76.0'
+          setup_only: true
+      - name: Push the public Protobuf modules
+        env:
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          BUF_BIN: buf
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+        run: bash tools/buf-public-modules.sh publish
+
+  npm:
+    needs: [plan, reserve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: core-release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+      - name: Publish the verified npm archives
+        env:
+          NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: node tools/core-release/core-release.mjs publish-npm "$RUNNER_TEMP/release"
+
+  crates:
+    needs: [plan, reserve]
+    runs-on: ubuntu-24.04
+    # New crate names are limited to one per ten minutes after a burst of five.
+    timeout-minutes: 355
+    environment: core-release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: automation
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: Restore the stamped sources
+        id: mode
+        working-directory: source
+        run: |
+          node ../automation/tools/core-release/core-release.mjs apply "$RUNNER_TEMP/release"
+          bun tools/plugin-sources.ts
+          node ../automation/tools/core-release/core-release.mjs crates-auth "$RUNNER_TEMP/release"
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+        id: auth
+        if: steps.mode.outputs.oidc == 'true'
+      - name: Publish the verified crates
+        working-directory: source
+        env:
+          CRATES_TRUSTED_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES_BOOTSTRAP_TOKEN: ${{ secrets.CRATES_BOOTSTRAP_TOKEN }}
+        run: node ../automation/tools/core-release/core-release.mjs publish-crates "$RUNNER_TEMP/release"
+
+  github:
+    needs: [plan, build, binaries, verify, buf, npm, crates]
+    if: >-
+      always() && !cancelled() && inputs.publish && github.ref == 'refs/heads/main' &&
+      needs.plan.result == 'success' && needs.verify.result == 'success' &&
+      needs.build.result == 'success' && needs.binaries.result == 'success' &&
+      (inputs.github_only || (needs.buf.result == 'success' && needs.npm.result == 'success' && needs.crates.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: tools/core-release
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-packages
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: release-cli-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cli
+      - name: Verify archives and publish the GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/core-release/core-release.mjs finish "$RUNNER_TEMP/release" "$RUNNER_TEMP/notes/notes.md" "$RUNNER_TEMP/cli"

@@ -1,0 +1,28 @@
+
+¯
+)spitzli/provider/cluster/v1/cluster.protospitzli.provider.cluster.v1'spitzli/provider/common/v1/common.proto"
+InspectRequest"K
+InspectResponse
+provider (	Rprovider
+	reachable (R	reachable"
+ClusterRequest'
+installation_id (	RinstallationIdD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext"6
+ClusterRegistration
+external_id (	R
+externalId"I
+FleetObservation
+git_repo (	RgitRepo
+revision (	Rrevision2Ð
+Clustersd
+Inspect+.spitzli.provider.cluster.v1.InspectRequest,.spitzli.provider.cluster.v1.InspectResponses
+EnsureRegistration+.spitzli.provider.cluster.v1.ClusterRequest0.spitzli.provider.cluster.v1.ClusterRegistrationi
+EnsureFleet+.spitzli.provider.cluster.v1.ClusterRequest-.spitzli.provider.cluster.v1.FleetObservationbproto3
+»
+'spitzli/provider/common/v1/common.protospitzli.provider.common.v1"/
+RequestContext
+
+request_id (	R	requestId";
+PageRequest
+cursor (	Rcursor
+limit (Rlimitbproto3

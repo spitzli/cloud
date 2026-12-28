@@ -3,7 +3,7 @@
   "plugins": {
     "app-domains": {
       "repository": "https://github.com/cloud-plugin/app-domains.git",
-      "commit": "e1440360cf848560ad17423589b496000fce4642"
+      "commit": "2683beec58c801a0f506972b5c338b136f0f8821"
     },
     "buildkit": {
       "repository": "https://github.com/cloud-plugin/buildkit.git",
@@ -29,7 +29,7 @@
     },
     "zitadel": {
       "repository": "https://github.com/cloud-plugin/zitadel.git",
-      "commit": "a197f7bf323b25d8834dcaf185600ea54c9a8945",
+      "commit": "db3c8f18c6cc74525a96c2e6f8e6779d730776b2",
       "crate": "provider"
     }
   }

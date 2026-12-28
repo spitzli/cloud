@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package spitzli.provider.runtime.v1;
+
+import "spitzli/plugin/control/v1/control.proto";
+import "spitzli/provider/common/v1/common.proto";
+
+// Private request bindings. Core supplies the authenticated invocation
+// separately. The provider compares its verified scope and request ID on
+// every call and refuses a missing or inconsistent binding.
+message Call {
+  string installation_id = 1;
+  spitzli.plugin.control.v1.Scope scope = 2;
+  spitzli.provider.common.v1.RequestContext context = 3;
+}
+
+// Keep operation_id stable across retries. A different payload under the
+// same installation, action, scope and operation ID is a conflict.
+// Versioned updates require the latest observed expected_revision.
+message Change {
+  Call call = 1;
+  string operation_id = 2;
+  optional uint64 expected_revision = 3;
+}
+
+message ProviderInfo {
+  string contract_version = 1;
+  repeated string capabilities = 2;
+  repeated string regions = 3;
+}
+
+message Lookup {
+  Call call = 1;
+  string resource_id = 2;
+}
+
+message OperationQuery {
+  Call call = 1;
+  string operation_id = 2;
+}
+
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_ACCEPTED = 1;
+  PHASE_RUNNING = 2;
+  PHASE_SUCCEEDED = 3;
+  PHASE_REJECTED = 4;
+  PHASE_CANCELLED = 5;
+  PHASE_RECONCILING = 6;
+}
+
+// Persist before acknowledging a durable action. Reconciliation is a
+// nonterminal state. No upstream body or credential belongs in reason_code.
+message Receipt {
+  string operation_id = 1;
+  Phase phase = 2;
+  string resource_id = 3;
+  uint64 revision = 4;
+  string reason_code = 5;
+  optional uint32 retry_after_seconds = 6;
+}
+
+// Pinned, scoped file reference. The adapter resolves approved objects
+// via its deployment binding and verifies the digest before consumption.
+message Artifact {
+  string area_id = 1;
+  string object_id = 2;
+  bytes sha256 = 3;
+  uint64 size_bytes = 4;
+}
+
+message Money {
+  string currency = 1;
+  int64 minor_units = 2;
+}

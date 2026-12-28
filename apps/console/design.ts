@@ -22,7 +22,12 @@ export function designStyles(): string {
   // The compact resource glyph is muted in lists. The sidebar needs a
   // fully opaque mask for both white and active brand-colored strokes.
   const app = readFileSync(join(dirname(file), "assets/console/app.svg"), "utf8").replace('opacity="0.6"', 'opacity="1"');
+  const providers = ["hetzner", "cloudflare", "stripe", "zitadel"].map(name => {
+    const svg = readFileSync(join(import.meta.dir, "provider-logos", name + ".svg"), "utf8");
+    return `.provider-mark[data-provider="${name}"] { --provider-logo: ${asset(svg)} }`;
+  }).join("\n");
   return `${css}
+${providers}
 .rail .sz-icon[data-icon="app"] { --sz-glyph: ${asset(app)} }
 :root {
   --brand-logo: ${asset(logo.replace('fill="white"', 'fill="#1a1a20"'))};

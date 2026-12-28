@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package spitzli.provider.stream.v1;
+
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Append-only ordered records with consumer-specific checkpoints.
+service Streams {
+  // Read available retention and partition capabilities.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Append a batch in order with one stable batch identity.
+  rpc Append(Batch) returns (OffsetRange);
+  // Read a bounded batch from an explicit partition and absolute offset.
+  rpc Read(ReadRequest) returns (Records);
+  // Advance one consumer's checkpoint monotonically at the expected revision.
+  rpc Commit(Checkpoint) returns (Committed);
+}
+message Partition {
+  string topic_binding_id = 1;
+  uint32 partition = 2;
+}
+message Record {
+  bytes key = 1;
+  bytes value = 2;
+  string content_type = 3;
+}
+message Batch {
+  spitzli.provider.runtime.v1.Change change = 1;
+  Partition target = 2;
+  repeated Record items = 3;
+}
+message OffsetRange {
+  uint64 first = 1;
+  uint64 next = 2;
+}
+message ReadRequest {
+  spitzli.provider.runtime.v1.Call call = 1;
+  Partition target = 2;
+  uint64 offset = 3;
+  uint32 limit = 4;
+  uint32 max_bytes = 5;
+}
+message Records {
+  OffsetRange offsets = 1;
+  repeated Record items = 2;
+  uint64 high_watermark = 3;
+}
+message Checkpoint {
+  spitzli.provider.runtime.v1.Change change = 1;
+  Partition target = 2;
+  string consumer_binding_id = 3;
+  uint64 next_offset = 4;
+}
+message Committed {
+  uint64 next_offset = 1;
+  uint64 revision = 2;
+}

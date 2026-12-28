@@ -29,11 +29,12 @@ use crate::{
 
 #[derive(Clone)]
 pub(super) struct Admin {
+    pub(super) control: Option<Arc<super::plugin_control::Catalog>>,
     pub(super) organization_connector:
         Option<super::identity_organizations::ExternalOrganizationConnector>,
     pub(super) settings: Arc<dyn InstallationStore>,
     credential: Option<Arc<[u8]>>,
-    operator: Option<OperatorIdentity>,
+    pub(super) operator: Option<OperatorIdentity>,
     pub(super) saas: Arc<super::saas::Catalog>,
     plugins: Arc<BTreeMap<String, OperatorPlugin>>,
     pub(super) identity_management: Option<crate::identity_management::IdentityManagement>,
@@ -86,6 +87,24 @@ pub fn operator_router(
         .map(|plugin| (plugin.contract.namespace().to_owned(), plugin))
         .collect();
 
+    let control = std::env::var_os("CLOUD_PLUGIN_CATALOG")
+        .map(|path| super::plugin_control::Catalog::open(Path::new(&path)).map(Arc::new))
+        .transpose()?;
+    anyhow::ensure!(
+        control.is_none() || operator.is_some(),
+        "plugin control requires operator identity"
+    );
+    let admin = Admin {
+        control,
+        saas: Arc::new(saas),
+        settings,
+        credential,
+        operator,
+        plugins: Arc::new(plugins),
+        identity_management,
+        organization_connector,
+    };
+    super::plugin_control::startup(&admin);
     Ok(Router::new()
         .route("/v1/operator/config", get(snapshot).put(replace))
         .route(
@@ -100,17 +119,16 @@ pub fn operator_router(
         .merge(super::identity_settings::router())
         .merge(super::identity_organizations::router())
         .merge(super::offerings::router())
+        .merge(super::billing::router())
+        .merge(super::plugin_control::router())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .merge(super::saas::router())
-        .with_state(Admin {
-            saas: Arc::new(saas),
-            settings,
-            credential,
-            operator,
-            plugins: Arc::new(plugins),
-            identity_management,
-            organization_connector,
-        }))
+        .route_layer(axum::middleware::from_fn_with_state(
+            admin.clone(),
+            super::operator_iam::enforce,
+        ))
+        .merge(super::operator_iam::router())
+        .with_state(admin))
 }
 
 pub(super) fn service_credential(token_file: &Path) -> anyhow::Result<Arc<[u8]>> {
@@ -144,7 +162,12 @@ pub(super) async fn authorize<'a>(
         return Ok(None);
     }
     let staff = admin.operator.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
-    match staff.authorize(headers).await {
+    if super::operator_iam::managed(admin) {
+        return super::operator_iam::check(admin, headers, "operator.console.read")
+            .await
+            .map(Some);
+    }
+    match staff.verified_staff(headers).await.map(|(actor, _)| actor) {
         Ok(actor) => {
             tracing::debug!(
                 staff_issuer = actor.issuer(),
@@ -260,7 +283,11 @@ async fn plugin_catalog(State(admin): State<Admin>, headers: HeaderMap) -> Respo
     }
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "items": items })),
+        Json(if admin.control.is_some() {
+            json!({"items":items,"controlPlane":true})
+        } else {
+            json!({"items":items})
+        }),
     )
         .into_response()
 }

@@ -10,7 +10,7 @@ bash tools/package-npm.sh client "$work/packages/client"
 bash tools/package-npm.sh ui "$work/packages/ui"
 cp -R packages/client/src packages/client/examples "$work/packages/client/"
 cp -R crates/cloud-sdk/src crates/cloud-sdk/schema crates/cloud-sdk/Cargo.toml crates/cloud-sdk/build.rs crates/cloud-sdk/README.md crates/cloud-sdk/LICENSE crates/cloud-sdk/NOTICE "$work/crates/cloud-sdk/"
-cp examples/ui-only-plugin/{build.ts,page.ts,ReleaseChecklist.svelte,package.json,README.md} "$work/examples/ui-only-plugin/"
+cp -R examples/ui-only-plugin/{.gitignore,plugin.test.ts,isolated-page.ts,build.ts,plugin.json,vite.config.ts,tsconfig.json,src,package.json,README.md} "$work/examples/ui-only-plugin/"
 ui_archive="$(npm pack "$work/packages/ui" --pack-destination "$work/examples/ui-only-plugin" --ignore-scripts --silent)"
 bun - "$work/examples/ui-only-plugin/package.json" "$ui_archive" <<'JS'
 const [examplePath, archive] = process.argv.slice(2);

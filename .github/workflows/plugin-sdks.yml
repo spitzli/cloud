@@ -1,0 +1,83 @@
+name: Plugin SDKs
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/spitzli/**'
+      - 'contracts/example/**'
+      - 'tools/plugin-org*.py'
+      - 'sdk/organization.json'
+      - 'packages/providers/**'
+      - 'packages/plugin/**'
+      - 'packages/sandbox/**'
+      - 'sdk/**'
+      - 'tools/plugin-*'
+      - 'tools/plugin-release/**'
+      - 'tools/extension-template/**'
+      - 'tools/plugin-dev/**'
+      - 'apps/console/ui/**'
+      - 'apps/plugin-workbench/**'
+      - 'apps/console/shell/**'
+      - 'examples/ui-only-plugin/**'
+      - 'apps/cli/**'
+      - 'tools/cli-*'
+      - 'tools/hetzner-sandbox/**'
+      - 'tests/plugin-sdk-node.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/plugin-sdks.yml'
+      - 'tools/pack-plugin-sdks.mjs'
+      - 'tools/sdk-consumer.ts'
+  workflow_dispatch:
+  # Core release verifies its planned commit with the same job.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-sdks-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    # The release workflow calls this with a ref and always needs a result.
+    if: github.repository == 'spitzli/cloud' && (inputs.ref || (github.ref == 'refs/heads/main' && vars.SPITZLI_PLUGIN_SDK_CI == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bunx --no-install playwright install --with-deps --only-shell chromium
+      - run: bun run plugins:check && bun run typecheck && bun run lint && bun run plugins:test
+      - run: bun run web:check && bun run web:build
+      - run: bun tools/plugin-sources.ts && bun run cli:check --all-labs
+      - run: bun run plugins:test:watch
+      - run: bun run plugins:pack
+      - run: cargo package --locked --workspace --manifest-path sdk/rust/Cargo.toml
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: cloud-plugin/hetzner
+          ref: d9f2892c5853125a8ba392166f9dbbd3f6655f91
+          path: .sandbox/cloud-plugin-hetzner
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 fetch --locked --manifest-path .sandbox/cloud-plugin-hetzner/Cargo.toml
+          node tools/hetzner-sandbox/check-bridge.mjs
+          node tools/hetzner-sandbox/check-working.mjs
+          node tools/plugin-dev/check.mjs --native --rust-client

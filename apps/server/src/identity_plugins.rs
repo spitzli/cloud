@@ -14,7 +14,8 @@ use server::{
     identity::IdentityBinding,
     identity_management::IdentityManagement,
     plugin_registry::{
-        PluginInstallation, PluginKind, PluginManifest, validate_selected_dependencies,
+        DependencyTargets, PluginInstallation, PluginKind, PluginManifest,
+        validate_selected_dependencies,
     },
     transport::identity_organizations::ExternalOrganizationConnector,
 };
@@ -29,7 +30,7 @@ pub struct Installation {
     issuer: String,
     token_file: PathBuf,
     #[serde(default)]
-    dependencies: BTreeMap<String, String>,
+    dependencies: BTreeMap<String, DependencyTargets>,
 }
 
 impl Installation {
@@ -174,11 +175,14 @@ impl Registry {
                 bindings: settings.dependencies.clone(),
             };
             for requirement in &entry.manifest.requires {
-                let target = entry.dependency(requirement);
-                let (dependency, _) = configs.get_key_value(target).with_context(|| {
-                    format!("identity plugin {id:?} requires unavailable installation {target:?}")
-                })?;
-                pending.push(dependency.as_str());
+                for target in entry.dependencies(requirement)? {
+                    let (dependency, _) = configs.get_key_value(target).with_context(|| {
+                        format!(
+                            "identity plugin {id:?} requires unavailable installation {target:?}"
+                        )
+                    })?;
+                    pending.push(dependency.as_str());
+                }
             }
             installations.insert(id.clone(), entry);
             live.insert(
@@ -330,6 +334,13 @@ pub fn embedded_management(
     config: zitadel_identity_provider::management::ManagementConfig,
 ) -> anyhow::Result<IdentityManagement> {
     let management = zitadel_identity_provider::management::IdentityManagement::open(config)?;
+    bind_management(management)
+}
+#[cfg(feature = "zitadel")]
+pub(crate) fn bind_management(
+    management: zitadel_identity_provider::management::IdentityManagement,
+) -> anyhow::Result<IdentityManagement> {
+    let delegated = management.needs_staff().then(|| management.clone());
     let provider_key = management.provider_key().to_owned();
     let subjects = management.subjects().clone();
     let issuer = management
@@ -343,5 +354,9 @@ pub fn embedded_management(
         Some(management),
         None,
     )?);
-    IdentityManagement::new(provider, provider_key, subjects)
+    let mut binding = IdentityManagement::new(provider, provider_key, subjects)?;
+    if let Some(adapter) = delegated {
+        binding.bind_staff(move |issuer, auth| bind_management(adapter.for_staff(issuer, auth)?));
+    }
+    Ok(binding)
 }

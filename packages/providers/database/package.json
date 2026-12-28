@@ -1,0 +1,33 @@
+{
+  "name": "@spitzli/database",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Generated spitzli.provider.database.v1 contract family for Spitzli Cloud. The package name does not imply a deployed provider or full method support.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spitzli/cloud.git",
+    "directory": "packages/providers/database"
+  },
+  "exports": {
+    ".": {
+      "types": "./spitzli/provider/database/v1/database_pb.d.ts",
+      "default": "./spitzli/provider/database/v1/database_pb.js"
+    },
+    "./node": {
+      "types": "./node.d.ts",
+      "default": "./node.js"
+    }
+  },
+  "files": [
+    "spitzli",
+    "node.js",
+    "node.d.ts"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.3.2",
+    "@connectrpc/connect-node": "2.3.2"
+  }
+}

@@ -1,3 +1,5 @@
+import { identityLabel } from "./identity-labels.js";
+import { gettext } from "./stripe-gettext.js";
 import { t } from "../console/i18n.js";
 import { identityHelp } from "./identity-help.js";
 import { escaping as e, help, helpHeading, helpLabel, page } from "../console/view.js";
@@ -27,7 +29,7 @@ const route = "/identity";
 const api = "/v1/operator/identity";
 const revisionFormat = /^[0-9a-f]{64}$/;
 
-function result(status: number): Response {
+function result(status: number, root = false): Response {
   const details: Record<number, string> = {
     400: t("invalidIdentityInput"),
     401: t("staffSignInRequired"),
@@ -38,7 +40,7 @@ function result(status: number): Response {
     422: t("identityRejected"),
     502: t("identityUnconfirmed"),
   };
-  return page(t("manageIdentity"), `<section><p>${e(details[status] ?? t("identityUnavailable"))}</p></section>`, status, { parent: { href: route, label: t("backToIdentitySettings") } });
+  return page(t("manageIdentity"), `<section><p>${e(details[status] ?? t("identityUnavailable"))}</p></section>`, status, { parent: root ? {href:"/plugins",label:gettext("Back to plugins")} : { href: route, label: t("backToIdentitySettings") } });
 }
 
 function selected(catalog: Catalog, input: URLSearchParams): Select | undefined {
@@ -75,6 +77,7 @@ function select(name: string, label: string, options: Option[], selected: string
 }
 
 function input(catalog: Catalog, field: Field, value: unknown): string {
+  field = { ...field, label: identityLabel(field.label) };
   const key = "field." + field.key;
   const description = identityHelp(field);
   const name = `name="${e(key)}" id="${e(key)}"`;
@@ -140,26 +143,27 @@ function view(catalog: Catalog, selection: Select, snapshot: Snapshot, session: 
   const scopes = `<form method="get" action="${route}">${scope}<button type="submit" class="secondary">${t("openScope")}</button></form>`;
   const groups = catalog.groups.filter(group => selection.scope === "instance" || !group.instance_only).map(group => {
     const location = new URLSearchParams({ scope: selection.scope, group: group.id });
-    return `<a href="${route}?${e(location.toString())}"${group.id === selection.group.id ? ' aria-current="page"' : ""}>${e(group.title)}</a>`;
+    return `<a href="${route}?${e(location.toString())}"${group.id === selection.group.id ? ' aria-current="page"' : ""}>${e(identityLabel(group.title))}</a>`;
   }).join("");
   const groupOptions = selection.locale || selection.variant ? `<form method="get" action="${route}" class="identity-filters">
     <input type="hidden" name="scope" value="${e(selection.scope)}"><input type="hidden" name="group" value="${e(selection.group.id)}">
     ${selection.locale ? select("locale", t("language"), catalog.languages.map(id => ({ id, label: id })), selection.locale, t("languageHelp")) : ""}
-    ${selection.variant ? select("variant", t("variantType"), selection.group.variants, selection.variant, t("variantHelp")) : ""}
+    ${selection.variant ? select("variant", t("variantType"), selection.group.variants.map(item => ({ ...item, label: identityLabel(item.label) })), selection.variant, t("variantHelp")) : ""}
     <button class="secondary" type="submit">${t("openSelection")}</button></form>` : "";
   const formFields = snapshot.fields.map(field => input(catalog, field, snapshot.settings[field.key])).join("");
   const hidden = `<input type="hidden" name="csrf" value="${e(session.csrf)}"><input type="hidden" name="revision" value="${e(snapshot.revision)}">`;
   const inherited = snapshot.inherited && selection.scope !== "instance"
     ? `<p class="notice">${t("inheritedSettingsHint")}</p>` : "";
-  const providerLink = catalog.providerConsole && /^https?:\/\//.test(catalog.providerConsole)
-    ? ` <a href="${e(catalog.providerConsole)}">${t("zitadelAdmin")}</a>` : "";
-  return page(t("manageIdentity"), `${providerLink ? `<nav>${providerLink}</nav>` : ""}
+  return page(t("manageIdentity"), `
     <div class="identity-layout"><aside class="identity-nav">${scopes}<nav aria-label="${t("identitySettings")}">${groups}</nav></aside>
-    <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p>${helpHeading(snapshot.label, selection.scope === "instance"
+    <section class="identity-panel"><p class="notice">${e(options.find(option => option.id === selection.scope)?.label ?? "")}</p>${helpHeading(identityLabel(snapshot.label), selection.scope === "instance"
       ? t("instanceSettingsHelp")
       : t("organizationSettingsHelp"))}
       ${groupOptions}${inherited}
-      <form data-drawer="${t("editSettings")}" method="post" action="${e(viewUrl(selection))}">${hidden}${formFields}<button type="submit">${t("save")}</button></form>
+      <form class="identity-settings" method="post" action="${e(viewUrl(selection))}">${hidden}
+        ${formFields}
+        <div class="identity-save"><button type="submit">${t("save")}</button></div>
+      </form>
       ${snapshot.can_reset && !snapshot.inherited
       ? `<details data-confirm><summary>${t("restoreDefault")}</summary><p>${t("thisWillRemoveYourOverride")}</p><form method="post" action="${e(viewUrl(selection))}">${hidden}<button class="secondary" type="submit" name="reset" value="true">${t("restoreDefault")}</button></form></details>` : ""}
     </section></div>`, 200, { parent: { href: "/setup", label: t("backToInstallation") } });
@@ -188,7 +192,16 @@ export async function identitySettings(
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
   const resultCatalog = await core(api);
-  if (!resultCatalog.ok) return result(resultCatalog.status);
+  if (resultCatalog.status===404 && !form && config.managedServices?.includes("zitadel")) {
+    const staff=await core((config.operatorIam?"/v1/operator/me":"/v1/operator/saas"));
+    if (!staff.ok || (await staff.json() as {namedStaff:boolean}).namedStaff!==true) return result(403,true);
+    return page(gettext("Identity"),`<section><h2>ZITADEL</h2><p class="notice">${t("identityNotConfigured")}</p></section>
+      <section class="provider-list"><h2>${gettext("Account and access")}</h2>
+        <a class="pc-item" href="/settings"><span><strong>${gettext("Personal security")}</strong><small>${gettext("Password, MFA, passkeys and active sessions")}</small></span>→</a>
+        <a class="pc-item" href="/customers"><span><strong>${t("customers")}</strong><small>${gettext("Invite customers and review their access")}</small></span>→</a>
+      </section>`,200,{parent:{href:"/plugins",label:gettext("Back to plugins")}});
+  }
+  if (!resultCatalog.ok) return result(resultCatalog.status,true);
   const catalog = await resultCatalog.json() as Catalog;
   const selection = selected(catalog, requestUrl.searchParams);
   if (!selection) return result(400);

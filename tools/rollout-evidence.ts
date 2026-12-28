@@ -20,12 +20,13 @@ type Context = {
   neighbor: string;
   adminDsn: string;
   issuer: ReturnType<typeof startIssuer>;
-  run(command: string[], extra?: Settings, quiet?: boolean): string;
-  launch(command: string[], extra: Settings): Promise<Child>;
-  port(): Promise<number>;
-  until(label: string, check: () => boolean | Promise<boolean>): Promise<void>;
+  run(this: void, command: string[], extra?: Settings, quiet?: boolean): string;
+  launch(this: void, command: string[], extra: Settings): Promise<Child>;
+  port(this: void): Promise<number>;
+  until(this: void, label: string, check: () => boolean | Promise<boolean>): Promise<void>;
   runtimeDatabase(dsn: string): Settings;
-  log(message: string): void;
+  snapshotDatabase(source: string): (target: string) => void;
+  log(this: void, message: string): void;
   previousServer?: string;
 };
 
@@ -105,6 +106,11 @@ export async function rolloutEvidence(ctx: Context) {
        SELECT ${project},principal,'viewer' FROM identities WHERE subject IN ('developer-b','developer-c')`);
   sql("INSERT INTO identities (issuer,subject,principal) SELECT issuer,'developer-alias',principal FROM identities WHERE subject='developer-a'");
   const app = await accepted(await create(first.address, project, 'developer-a', 'rollout-first'));
+  const appId = (receipt: typeof app) => {
+    const id = asRecord(receipt.body.app).value;
+    assert(typeof id === 'string' && /^[0-9]+$/.test(id), 'expected a decimal app ID');
+    return id;
+  };
   const outside = await accepted(await create(second.address, extraProject, 'developer-c', 'rollout-other'));
   const operation = asRecord(app.body.operation).value;
   const outsideOperation = asRecord(outside.body.operation).value;
@@ -202,7 +208,7 @@ export async function rolloutEvidence(ctx: Context) {
   assert.throws(() => reconcile('1', true));
   sql(`UPDATE operations SET lease_until=NULL WHERE project=${project} AND id=${operation}`);
   assert.throws(() => reconcile('2', true));
-  assert.throws(() => reconcile('1', true, base.CLOUD_DSN!));
+  assert.throws(() => reconcile('1', true, base.CLOUD_DSN));
   const audit = reconcile('1');
   assert.match(audit, /^[0-9]+$/);
   const alreadyDue = reconcile('1');
@@ -214,7 +220,7 @@ export async function rolloutEvidence(ctx: Context) {
   const recovery = await launch([server, 'worker'], base);
   await until('read-only provider reconciliation', async () => await operationState(app.location, 'developer-a') === 'OPERATION_STATE_SUCCEEDED');
   await stop(recovery);
-  assert.equal(sql(`SELECT count(*) FROM fixture_allocations WHERE id='${asRecord(app.body.app).value}'`, base.FIXTURE_DSN!), '1');
+  assert.equal(sql(`SELECT count(*) FROM fixture_allocations WHERE id='${appId(app)}'`, base.FIXTURE_DSN), '1');
   await stop(second.child);
   log('audited provider observation rejected leased and stale operations and recovered a single allocation');
 
@@ -247,7 +253,7 @@ printf '{"commit":"%s","image":"%s@sha256:${'a'.repeat(64)}"}\n' "$2" "$3"
     await (await api(buildApi.address, another.location, 'developer-a')).json()).state === 'OPERATION_STATE_SUCCEEDED');
   await stop(provision);
   const buildRequest = async (target: typeof app, key: string) => accepted(await api(
-    buildApi.address, `${paths(project)}/${asRecord(target.body.app).value}/builds`,
+    buildApi.address, `${paths(project)}/${appId(target)}/builds`,
     'developer-a', { commit }, key, 1));
   const firstBuild = await buildRequest(app, 'drain-current');
   const queuedBuild = await buildRequest(another, 'drain-next');
@@ -286,8 +292,7 @@ printf '{"commit":"%s","image":"%s@sha256:${'a'.repeat(64)}"}\n' "$2" "$3"
     const receipt = await accepted(await create(before.address, oldProject, 'rollout-version', 'version-fixture'));
     await stop(before.child, 'SIGINT');
 
-    const dump = resolve(dir, 'before-upgrade.pgdump');
-    run(['pg_dump', '--format=custom', '--file', dump, upgradeDsn]);
+    const restore = ctx.snapshotDatabase('cloud_upgrade');
     run([server, 'migrate'], { CLOUD_ADMIN_DSN: upgradeDsn });
     const afterVersion = sql('SELECT max(version) FROM cloud_schema', upgradeDsn);
     assert(Number(afterVersion) > Number(beforeVersion), 'previous binary must precede the target version');
@@ -304,7 +309,7 @@ printf '{"commit":"%s","image":"%s@sha256:${'a'.repeat(64)}"}\n' "$2" "$3"
       assert.equal(await incompatible.exited, 1);
       assert.match(await new Response(incompatible.stderr).text(), /schema version does not match/);
     } finally { clearTimeout(timeout); }
-    run(['pg_restore', '--exit-on-error', '--dbname', restoreDsn, dump]);
+    restore('cloud_rollback');
     assert.equal(sql('SELECT max(version) FROM cloud_schema', restoreDsn), beforeVersion);
     const rollback = await launchApi(ctx.runtimeDatabase(restoreDsn), previous);
     assert.deepEqual(await accepted(await create(rollback.address, oldProject, 'rollout-version', 'version-fixture')), receipt);

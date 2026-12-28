@@ -1,0 +1,2843 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: stripe 0.1.0\n"
+"PO-Revision-Date: 2026-12-20 00:00+0100\n"
+"Last-Translator: Spitzli Development\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ../../api-reference.ts:100
+msgid "Back to installation"
+msgstr "Zurück zur Installation"
+
+#: ../../console/self-service.ts:49
+msgid "Your current session needs a second factor. Sign in again and complete multi-factor authentication to manage your account."
+msgstr "Für deine aktuelle Sitzung ist ein zweiter Faktor erforderlich. Melde dich erneut mit Mehrfaktor-Authentifizierung an, um dein Konto zu verwalten."
+
+#: ../../console/self-service.ts:50
+msgid "Sign in again to manage your account."
+msgstr "Melde dich erneut an, um dein Konto zu verwalten."
+
+#: ../../console/self-service.ts:51
+msgid "This session does not have permission to manage your account."
+msgstr "Diese Sitzung hat keine Berechtigung zur Kontoverwaltung."
+
+#: ../../console/self-service.ts:52 ../billing.ts:49 ../operator-iam.ts:144
+#: ../operator-iam.ts:309 ../operator-iam.ts:439
+msgid "Sign in again"
+msgstr "Erneut anmelden"
+
+#: ../../console/self-service.ts:55
+msgid "Account settings are temporarily unavailable. Try again in a moment."
+msgstr "Die Kontoeinstellungen sind vorübergehend nicht verfügbar. Versuche es gleich noch einmal."
+
+#: ../../console/self-service.ts:65
+msgid "Authenticator setup QR code"
+msgstr "QR-Code zur Einrichtung der Authentifizierungs-App"
+
+#: ../../console/self-service.ts:83
+msgid "Remove"
+msgstr "Entfernen"
+
+#: ../../console/self-service.ts:84 ../billing.ts:97 ../billing.ts:288
+msgid "Could not load this section."
+msgstr "Dieser Abschnitt konnte nicht geladen werden."
+
+#: ../../console/self-service.ts:86 ../../console/self-service.ts:93
+#: ../../console/self-service.ts:139
+msgid "Verification code"
+msgstr "Bestätigungscode"
+
+#: ../../console/self-service.ts:86 ../../console/self-service.ts:93
+#: ../../console/self-service.ts:139
+msgid "Verify"
+msgstr "Bestätigen"
+
+#: ../../console/self-service.ts:87 ../operator-iam.ts:300
+#: ../infrastructure.ts:174
+msgid "Changes saved."
+msgstr "Änderungen gespeichert."
+
+#: ../../console/self-service.ts:89
+msgid "First name"
+msgstr "Vorname"
+
+#: ../../console/self-service.ts:90
+msgid "Last name"
+msgstr "Nachname"
+
+#: ../../console/self-service.ts:91
+msgid "Display name"
+msgstr "Anzeigename"
+
+#: ../../console/self-service.ts:92 ../operator-iam.ts:148
+msgid "Email address"
+msgstr "E-Mail-Adresse"
+
+#: ../../console/self-service.ts:92
+msgid "New email address"
+msgstr "Neue E-Mail-Adresse"
+
+#: ../../console/self-service.ts:92
+msgid "Send verification code"
+msgstr "Bestätigungscode senden"
+
+#: ../../console/self-service.ts:94
+msgid "Resend code"
+msgstr "Code erneut senden"
+
+#: ../../console/self-service.ts:95
+msgid "Change password"
+msgstr "Passwort ändern"
+
+#: ../../console/self-service.ts:96
+msgid "Current password"
+msgstr "Aktuelles Passwort"
+
+#: ../../console/self-service.ts:96
+msgid "New password"
+msgstr "Neues Passwort"
+
+#: ../../console/self-service.ts:97
+msgid "Repeat new password"
+msgstr "Neues Passwort wiederholen"
+
+#: ../../console/self-service.ts:98 ../../console/self-service.ts:135
+msgid "Authenticator app"
+msgstr "Authentifizierungs-App"
+
+#: ../../console/self-service.ts:98
+msgid "Disable authenticator app"
+msgstr "Authentifizierungs-App deaktivieren"
+
+#: ../../console/self-service.ts:98
+msgid "Cancel setup"
+msgstr "Einrichtung abbrechen"
+
+#: ../../console/self-service.ts:98
+msgid "Set up authenticator app"
+msgstr "Authentifizierungs-App einrichten"
+
+#: ../../console/self-service.ts:99 ../../console/self-service.ts:148
+msgid "Passkeys"
+msgstr "Passkeys"
+
+#: ../../console/self-service.ts:99
+msgid "Passkey"
+msgstr "Passkey"
+
+#: ../../console/self-service.ts:100
+msgid "Passkey name"
+msgstr "Passkey-Name"
+
+#: ../../console/self-service.ts:100 ../../console/self-service.ts:149
+msgid "Add passkey"
+msgstr "Passkey hinzufügen"
+
+#: ../../console/self-service.ts:101
+msgid "Browser"
+msgstr "Browser"
+
+#: ../../console/self-service.ts:101
+msgid "No browser sessions reported."
+msgstr "Keine Browsersitzungen gemeldet."
+
+#: ../../console/self-service.ts:102
+msgid "Authorized applications"
+msgstr "Autorisierte Anwendungen"
+
+#: ../../console/self-service.ts:102
+msgid "No refresh tokens."
+msgstr "Keine Aktualisierungstoken."
+
+#: ../../console/self-service.ts:114
+msgid "The change could not be confirmed. Check your account before trying again."
+msgstr "Die Änderung konnte nicht bestätigt werden. Prüfe dein Konto vor einem erneuten Versuch."
+
+#: ../../console/self-service.ts:136
+msgid "Scan this QR code with your authenticator app, then enter the six-digit code."
+msgstr "Scanne diesen QR-Code mit deiner Authentifizierungs-App und gib dann den sechsstelligen Code ein."
+
+#: ../../console/self-service.ts:137
+msgid "Enter the setup key manually"
+msgstr "Einrichtungsschlüssel manuell eingeben"
+
+#: ../../console/self-service.ts:138
+msgid "Enter this setup key in your authenticator app and confirm the six-digit code."
+msgstr "Gib diesen Einrichtungsschlüssel in deiner Authentifizierungs-App ein und bestätige den sechsstelligen Code."
+
+#: ../../console/self-service.ts:150
+msgid "Passkey registration failed or was cancelled."
+msgstr "Die Passkey-Registrierung ist fehlgeschlagen oder wurde abgebrochen."
+
+#: ../stripe.ts:13 ../billing.ts:15 ../stripe-bootstrap.ts:24
+#: ../infrastructure.ts:184 ../infrastructure.ts:225
+#: ../cloudflare-settings.ts:68 ../cloudflare-view.ts:84 ../identity.ts:43
+#: ../identity.ts:202
+msgid "Back to plugins"
+msgstr "Zu den Plugins"
+
+#: ../stripe.ts:32 ../stripe-configuration.ts:89 ../native-panels.ts:101
+msgid "Direct API key"
+msgstr "Direkt über API-Schlüssel"
+
+#: ../stripe.ts:32 ../native-panels.ts:102 ../infrastructure.ts:25
+#: ../infrastructure.ts:36
+msgid "Connected"
+msgstr "Verbunden"
+
+#: ../stripe.ts:32
+msgid "Disconnected"
+msgstr "Nicht verbunden"
+
+#: ../stripe.ts:34
+msgid "Disconnect"
+msgstr "Verbindung trennen"
+
+#: ../stripe.ts:34
+msgid "Stripe Connect will revoke access to this test account. Checkout and the customer portal will become unavailable."
+msgstr "Stripe Connect widerruft den Zugriff für dieses Testkonto. Checkout und Kundenportal sind danach nicht mehr verfügbar."
+
+#: ../stripe.ts:34
+msgid "Revoke access"
+msgstr "Zugriff widerrufen"
+
+#: ../stripe.ts:36 ../stripe.ts:149
+msgid "Connect Stripe"
+msgstr "Stripe verbinden"
+
+#: ../stripe.ts:37
+msgid "Configuration has changed. Check the current values before saving."
+msgstr "Die Konfiguration wurde zwischenzeitlich geändert. Prüfe die aktuellen Werte vor dem Speichern."
+
+#: ../stripe.ts:37
+msgid "Stripe could not confirm the change. Check the connection status and try again."
+msgstr "Stripe konnte die Änderung nicht bestätigen. Prüfe den Verbindungsstatus und versuche es erneut."
+
+#: ../stripe.ts:38 ../stripe.ts:104 ../stripe.ts:158 ../stripe-products.ts:102
+#: ../billing.ts:91 ../billing.ts:144 ../stripe-bootstrap.ts:151
+#: ../native-panels.ts:93
+msgid "Stripe sandbox"
+msgstr "Stripe-Sandbox"
+
+#: ../stripe.ts:40
+msgid "These settings apply to the entire installation. All payments use test mode."
+msgstr "Diese Einstellungen gelten für die gesamte Installation. Alle Zahlungen laufen im Testmodus."
+
+#: ../stripe.ts:41 ../stripe-bootstrap.ts:109
+msgid "Stripe account"
+msgstr "Stripe-Konto"
+
+#: ../stripe.ts:43
+msgid "Offer revisions"
+msgstr "Angebotsversionen"
+
+#: ../stripe.ts:44
+msgid "Mapped customers"
+msgstr "Zugeordnete Kunden"
+
+#: ../stripe.ts:46
+msgid "Plugin settings"
+msgstr "Plugin-Einstellungen"
+
+#: ../stripe.ts:47
+msgid "Stripe settings saved."
+msgstr "Stripe-Einstellungen gespeichert."
+
+#: ../stripe.ts:48 ../billing.ts:86 ../infrastructure.ts:180
+msgid "Save settings"
+msgstr "Einstellungen speichern"
+
+#: ../stripe.ts:50
+msgid "Enable Checkout"
+msgstr "Checkout aktivieren"
+
+#: ../stripe.ts:51
+msgid "Enable customer portal"
+msgstr "Kundenportal aktivieren"
+
+#: ../stripe.ts:99 ../stripe.ts:105 ../native-panels.ts:100
+msgid "Setup required"
+msgstr "Einrichtung erforderlich"
+
+#: ../stripe.ts:99 ../stripe-bootstrap.ts:104
+msgid "Test mode"
+msgstr "Testmodus"
+
+#: ../stripe.ts:106
+msgid "Test payments are off. No Stripe account is connected."
+msgstr "Testzahlungen sind deaktiviert. Es ist kein Stripe-Konto verbunden."
+
+#: ../stripe.ts:107
+msgid "Prepare a sandbox profile"
+msgstr "Sandbox-Profil vorbereiten"
+
+#: ../stripe.ts:107
+msgid "Mount a test API key and a webhook signing secret on the payment service. Never paste secrets into the portal."
+msgstr "Hinterlege einen Test-API-Schlüssel und das Signaturgeheimnis für Webhooks beim Zahlungsdienst. Gib im Portal keine geheimen Schlüssel ein."
+
+#: ../stripe.ts:108
+msgid "Choose your connection"
+msgstr "Verbindung auswählen"
+
+#: ../stripe.ts:108
+msgid "Use a direct account for Managed Payments. For Connect, register this callback URL in Stripe."
+msgstr "Verwende für Managed Payments ein direktes Konto. Für Connect hinterlegst du diese Rückrufadresse bei Stripe."
+
+#: ../stripe.ts:110
+msgid "Verify the connection"
+msgstr "Verbindung prüfen"
+
+#: ../stripe.ts:110
+msgid "After the profile is installed, reload this page to connect Stripe and enable the checkout or customer portal."
+msgstr "Lade diese Seite nach der Einrichtung des Profils neu. Dann kannst du Stripe verbinden und den Checkout oder das Kundenportal aktivieren."
+
+#: ../stripe.ts:111
+msgid "Check connection"
+msgstr "Verbindung prüfen"
+
+#: ../stripe.ts:112 ../billing.ts:16 ../native-panels.ts:74
+#: ../native-panels.ts:76 ../../console/account-panels.ts:48
+#: ../../console/billing.ts:43
+msgid "Billing"
+msgstr "Abrechnung"
+
+#: ../stripe.ts:149
+msgid "Approve read and write access at Stripe within ten minutes."
+msgstr "Bestätige den Lese- und Schreibzugriff bei Stripe innerhalb von zehn Minuten."
+
+#: ../stripe.ts:150 ../../console/billing.ts:58
+msgid "Continue to Stripe"
+msgstr "Weiter zu Stripe"
+
+#: ../stripe.ts:158 ../stripe-bootstrap.ts:153 ../stripe-bootstrap.ts:163
+#: ../stripe-bootstrap.ts:234
+msgid "The Stripe plugin is unavailable."
+msgstr "Das Stripe-Plugin ist nicht erreichbar."
+
+#: ../stripe-products.ts:16 ../stripe-products.ts:53
+msgid "Direct sale"
+msgstr "Direktverkauf"
+
+#: ../stripe-products.ts:16 ../stripe-products.ts:54
+msgid "Managed Payments (MoR)"
+msgstr "Managed Payments (MoR)"
+
+#: ../stripe-products.ts:17 ../stripe-products.ts:57
+msgid "Hosted by Stripe"
+msgstr "Bei Stripe gehostet"
+
+#: ../stripe-products.ts:28
+msgid "No products yet."
+msgstr "Noch keine Produkte angelegt."
+
+#: ../stripe-products.ts:30 ../stripe-products.ts:45
+msgid "Product name"
+msgstr "Produktname"
+
+#: ../stripe-products.ts:30 ../stripe-products.ts:46
+msgid "Monthly price in EUR"
+msgstr "Monatspreis in EUR"
+
+#: ../stripe-products.ts:31 ../stripe-products.ts:52
+msgid "Sales model"
+msgstr "Verkaufsmodell"
+
+#: ../stripe-products.ts:31 ../stripe-products.ts:56
+msgid "Checkout experience"
+msgstr "Checkout-Variante"
+
+#: ../stripe-products.ts:32 ../stripe-products.ts:49
+msgid "Stripe tax code"
+msgstr "Stripe-Steuercode"
+
+#: ../stripe-products.ts:44
+msgid "This creates a test product with a monthly price. No subscription will be started."
+msgstr "Du legst ein Testprodukt mit einem monatlichen Preis an. Es wird kein Abonnement abgeschlossen."
+
+#: ../stripe-products.ts:48
+msgid "Enter 0.50 to 999,999.99 EUR without thousands separators."
+msgstr "0,50 bis 999.999,99 EUR. Gib den Betrag ohne Tausendertrennzeichen ein."
+
+#: ../stripe-products.ts:51
+msgid "Find the matching product category at Stripe and enter its code, starting with txcd_ followed by eight digits."
+msgstr "Wähle die passende Produktkategorie bei Stripe und übernimm den Code mit txcd_ und acht Ziffern."
+
+#: ../stripe-products.ts:60
+msgid "Only direct sales are available here with Stripe Connect."
+msgstr "Mit Stripe Connect ist hier nur der Direktverkauf verfügbar."
+
+#: ../stripe-products.ts:60
+msgid "Managed Payments requires hosted Checkout without Stripe Connect here. Stripe determines account eligibility."
+msgstr "Managed Payments ist hier nur mit gehostetem Checkout ohne Stripe Connect verfügbar. Stripe prüft, ob dein Konto dafür zugelassen ist."
+
+#: ../stripe-products.ts:61 ../stripe-products.ts:74 ../stripe-products.ts:100
+msgid "Create product"
+msgstr "Produkt anlegen"
+
+#: ../stripe-products.ts:66
+msgid "Products"
+msgstr "Produkte"
+
+#: ../stripe-products.ts:72
+msgid "Test product and monthly price saved."
+msgstr "Testprodukt und Monatspreis gespeichert."
+
+#: ../stripe-products.ts:75
+msgid "Connect the Stripe account before creating products."
+msgstr "Verbinde zuerst das Stripe-Konto, um Produkte anzulegen."
+
+#: ../stripe-products.ts:77
+msgid "The product catalog could not be loaded."
+msgstr "Der Produktkatalog konnte nicht geladen werden."
+
+#: ../stripe-products.ts:101
+msgid "Check product catalog"
+msgstr "Produktkatalog prüfen"
+
+#: ../stripe-products.ts:113
+msgid "This combination is unavailable. Check the sales model and Checkout experience."
+msgstr "Diese Kombination ist nicht verfügbar. Prüfe Verkaufsmodell und Checkout-Variante."
+
+#: ../stripe-products.ts:113
+msgid "Check the product name, monthly price and tax code."
+msgstr "Prüfe Produktname, Monatspreis und Steuercode."
+
+#: ../stripe-products.ts:118
+msgid "This request is already in use. Check the catalog before creating another product."
+msgstr "Dieser Auftrag ist bereits belegt. Prüfe den Katalog, bevor du ein weiteres Produkt anlegst."
+
+#: ../stripe-products.ts:129
+msgid "Product creation is unconfirmed. Retry this request with the same details. Starting a new request could create a second product."
+msgstr "Stripe hat die Anlage noch nicht bestätigt. Wiederhole denselben Auftrag mit unveränderten Daten. Ein neuer Auftrag kann ein zweites Produkt anlegen."
+
+#: ../stripe-products.ts:133
+msgid "Retry this request"
+msgstr "Denselben Auftrag wiederholen"
+
+#: ../stripe-configuration.ts:83
+msgid "Stripe configuration is unavailable or has an unsupported format."
+msgstr "Die Stripe-Konfiguration ist nicht verfügbar oder hat ein nicht unterstütztes Format."
+
+#: ../stripe-configuration.ts:85 ../stripe-configuration.ts:104
+msgid "Stripe configuration"
+msgstr "Stripe-Konfiguration"
+
+#: ../stripe-configuration.ts:86
+msgid "Configuration revision"
+msgstr "Konfigurationsversion"
+
+#: ../stripe-configuration.ts:87
+msgid "Edit configuration"
+msgstr "Konfiguration bearbeiten"
+
+#: ../stripe-configuration.ts:88
+msgid "Select a server-side credential alias in credentials. Each alias fixes the account and connection type. Never enter secret keys or file paths."
+msgstr "Wähle unter credentials einen serverseitig hinterlegten Alias. Jeder Alias legt Konto und Verbindungsart fest. Gib keine geheimen Schlüssel oder Dateipfade ein."
+
+#: ../stripe-configuration.ts:90
+msgid "Replace the entire configuration. Keep existing offer revisions unchanged and disconnect OAuth before switching accounts."
+msgstr "Die gesamte Konfiguration wird ersetzt. Lass vorhandene Angebotsversionen unverändert und trenne vor einem Kontowechsel die OAuth-Verbindung."
+
+#: ../stripe-configuration.ts:94
+msgid "Configuration JSON"
+msgstr "Konfiguration als JSON"
+
+#: ../stripe-configuration.ts:95
+msgid "Replace all Stripe settings and customer mappings for this installation."
+msgstr "Alle Stripe-Einstellungen und Kundenzuordnungen dieser Installation ersetzen."
+
+#: ../stripe-configuration.ts:96
+msgid "Save configuration"
+msgstr "Konfiguration speichern"
+
+#: ../stripe-configuration.ts:105
+msgid "Review configuration"
+msgstr "Konfiguration prüfen"
+
+#: ../stripe-configuration.ts:106
+msgid "Check the Stripe account, alias, URLs, offers and customer mappings."
+msgstr "Prüfe Stripe-Konto, Alias, URLs, Angebote und Kundenzuordnungen."
+
+#: ../stripe-configuration.ts:107
+msgid "Configuration changed or conflicts with an existing binding. Reload before editing."
+msgstr "Die Konfiguration wurde geändert oder widerspricht einer vorhandenen Zuordnung. Lade die Seite vor dem Bearbeiten neu."
+
+#: ../stripe-configuration.ts:108 ../stripe-bootstrap.ts:226
+msgid "Stripe did not confirm the configuration. Check the current revision before retrying."
+msgstr "Stripe hat die Konfiguration nicht bestätigt. Prüfe vor einem erneuten Versuch die aktuelle Version."
+
+#: ../billing.ts:44
+msgid "Review billing"
+msgstr "Abrechnung prüfen"
+
+#: ../billing.ts:48
+msgid "Sign in again with MFA before changing the billing policy."
+msgstr "Melde dich erneut mit MFA an, bevor du die Abrechnungsrichtlinie änderst."
+
+#: ../billing.ts:64
+msgid "Billing accounts"
+msgstr "Abrechnungskonten"
+
+#: ../billing.ts:64
+msgid "Plans"
+msgstr "Tarife"
+
+#: ../billing.ts:65
+msgid "Subscriptions"
+msgstr "Abonnements"
+
+#: ../billing.ts:65 ../billing.ts:107 ../billing.ts:280
+msgid "Billing records"
+msgstr "Abrechnungen"
+
+#: ../billing.ts:69 ../billing.ts:161
+msgid "Available providers"
+msgstr "Verfügbare Anbieter"
+
+#: ../billing.ts:72
+msgid "Provider access also requires a matching grant. Saving these settings does not start a subscription."
+msgstr "Anbieter benötigen zusätzlich eine passende Freigabe. Beim Speichern wird kein Abonnement gestartet."
+
+#: ../billing.ts:76
+msgid "Billing settings"
+msgstr "Abrechnungseinstellungen"
+
+#: ../billing.ts:77
+msgid "These settings apply to all billing accounts."
+msgstr "Diese Einstellungen gelten für alle Abrechnungskonten."
+
+#: ../billing.ts:78
+msgid "Enable billing"
+msgstr "Abrechnung aktivieren"
+
+#: ../billing.ts:80
+msgid "Payment term in days"
+msgstr "Zahlungsziel in Tagen"
+
+#: ../billing.ts:81
+msgid "Time from invoice issue to payment due date."
+msgstr "Zeitraum vom Rechnungsdatum bis zur Fälligkeit."
+
+#: ../billing.ts:82
+msgid "Grace period in days"
+msgstr "Kulanzfrist in Tagen"
+
+#: ../billing.ts:83
+msgid "Additional time after the payment due date."
+msgstr "Zusätzliche Frist nach dem Fälligkeitstermin."
+
+#: ../billing.ts:86
+msgid "Discard changes"
+msgstr "Änderungen verwerfen"
+
+#: ../billing.ts:88
+msgid "Billing overview"
+msgstr "Abrechnungsübersicht"
+
+#: ../billing.ts:88
+msgid "Enabled"
+msgstr "Aktiviert"
+
+#: ../billing.ts:88 ../billing.ts:128 ../billing.ts:131 ../billing.ts:278
+#: ../native-panels.ts:81 ../../console/billing.ts:24
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: ../billing.ts:89
+msgid "The current policy does not provide an overview. Check the policy and service availability."
+msgstr "Die Übersicht ist nicht verfügbar. Prüfe die Richtlinie und die Erreichbarkeit des Dienstes."
+
+#: ../billing.ts:102
+msgid "Settings updated"
+msgstr "Einstellungen geändert"
+
+#: ../billing.ts:106 ../billing.ts:163
+msgid "Operation"
+msgstr "Aktion"
+
+#: ../billing.ts:106 ../infrastructure.ts:175 ../cloudflare-view.ts:47
+msgid "Revision"
+msgstr "Revision"
+
+#: ../billing.ts:106
+msgid "Date (UTC)"
+msgstr "Datum (UTC)"
+
+#: ../billing.ts:106
+msgid "Invoice"
+msgstr "Rechnung"
+
+#: ../billing.ts:106
+msgid "Billing account"
+msgstr "Abrechnungskonto"
+
+#: ../billing.ts:106
+msgid "Due date"
+msgstr "Fällig am"
+
+#: ../billing.ts:107 ../billing.ts:280 ../operator-iam.ts:93
+#: ../operator-iam.ts:285 ../../console/view.ts:153
+msgid "Activity"
+msgstr "Aktivität"
+
+#: ../billing.ts:109
+msgid "No billing activity yet."
+msgstr "Noch keine Abrechnungsaktivitäten."
+
+#: ../billing.ts:109
+msgid "No invoices yet."
+msgstr "Noch keine Rechnungen."
+
+#: ../billing.ts:121
+msgid "Edit policy"
+msgstr "Richtlinie bearbeiten"
+
+#: ../billing.ts:122
+msgid "Enter the installation ID as a string. Allow describe to load available operations. Core limits each grant to the selected account, scope and offer revision."
+msgstr "Gib die Installations-ID als Zeichenkette ein. Erlaube describe, um verfügbare Aktionen zu laden. Core begrenzt jede Freigabe auf das gewählte Konto, den Geltungsbereich und die Angebotsversion."
+
+#: ../billing.ts:124
+msgid "Policy JSON"
+msgstr "Richtlinie als JSON"
+
+#: ../billing.ts:125
+msgid "Apply this policy to the installation. Fresh MFA is required."
+msgstr "Diese Richtlinie auf die Installation anwenden. Eine aktuelle MFA-Anmeldung ist erforderlich."
+
+#: ../billing.ts:126
+msgid "Save policy"
+msgstr "Richtlinie speichern"
+
+#: ../billing.ts:127
+msgid "Installation policy"
+msgstr "Installationsrichtlinie"
+
+#: ../billing.ts:128 ../native-panels.ts:81
+msgid "Policy approved"
+msgstr "Richtlinie freigegeben"
+
+#: ../billing.ts:129
+msgid "Policy revision"
+msgstr "Richtlinienversion"
+
+#: ../billing.ts:131
+msgid "Set up billing"
+msgstr "Abrechnung einrichten"
+
+#: ../billing.ts:132
+msgid "Start with account and invoice management. No payment provider or paid subscription is activated by this step."
+msgstr "Richte zuerst die Konten- und Rechnungsverwaltung ein. Dabei wird weder ein Zahlungsanbieter aktiviert noch ein kostenpflichtiges Abo abgeschlossen."
+
+#: ../billing.ts:133
+msgid "Approve billing administration"
+msgstr "Abrechnungsverwaltung freigeben"
+
+#: ../billing.ts:134
+msgid "Confirm with a recent multi-factor sign-in. You can set up MFA in your account settings."
+msgstr "Bestätige die Freigabe mit einer aktuellen Mehrfaktor-Anmeldung. MFA kannst du in deinen Kontoeinstellungen einrichten."
+
+#: ../billing.ts:135 ../identity.ts:200
+msgid "Personal security"
+msgstr "Persönliche Sicherheit"
+
+#: ../billing.ts:138
+msgid "Allow billing administration for this installation using fresh MFA."
+msgstr "Abrechnungsverwaltung für diese Installation mit aktueller MFA-Bestätigung freigeben."
+
+#: ../billing.ts:139
+msgid "Approve administration"
+msgstr "Verwaltung freigeben"
+
+#: ../billing.ts:140
+msgid "Set payment terms"
+msgstr "Zahlungsbedingungen festlegen"
+
+#: ../billing.ts:141
+msgid "After approval, choose the payment term and grace period before enabling billing."
+msgstr "Lege nach der Freigabe das Zahlungsziel und die Kulanzfrist fest, bevor du die Abrechnung aktivierst."
+
+#: ../billing.ts:142
+msgid "Test online payments"
+msgstr "Onlinezahlungen testen"
+
+#: ../billing.ts:143
+msgid "Optional. You can manage invoices without connecting Stripe."
+msgstr "Optional. Du kannst Rechnungen auch ohne Stripe verwalten."
+
+#: ../billing.ts:160
+msgid "Billing operations"
+msgstr "Abrechnungsaktionen"
+
+#: ../billing.ts:165
+msgid "Load schema"
+msgstr "Schema laden"
+
+#: ../billing.ts:166
+msgid "Request schema"
+msgstr "Anfrageschema"
+
+#: ../billing.ts:167
+msgid "Use integer minor units and string IDs. Never enter access keys or session data."
+msgstr "Verwende ganze Beträge in der kleinsten Währungseinheit und IDs als Zeichenketten. Gib keine Zugangsschlüssel oder Sitzungsdaten ein."
+
+#: ../billing.ts:169
+msgid "Request JSON"
+msgstr "Anfrage als JSON"
+
+#: ../billing.ts:170
+msgid "Confirm this operation"
+msgstr "Aktion bestätigen"
+
+#: ../billing.ts:171
+msgid "Keep the operation ID and request unchanged when retrying an unconfirmed write."
+msgstr "Behalte die Vorgangs-ID und alle Anfragedaten bei, wenn du einen unbestätigten Schreibvorgang wiederholst."
+
+#: ../billing.ts:172
+msgid "Run operation"
+msgstr "Aktion ausführen"
+
+#: ../billing.ts:172
+msgid "Read data"
+msgstr "Daten lesen"
+
+#: ../billing.ts:184
+msgid "The revision has changed. Check the latest policy and billing data before retrying."
+msgstr "Die Version hat sich geändert. Prüfe vor dem nächsten Versuch die aktuelle Richtlinie und die Abrechnungsdaten."
+
+#: ../billing.ts:185
+msgid "Billing did not confirm the request. Check the audit history before retrying a write."
+msgstr "Die Abrechnung hat die Anfrage nicht bestätigt. Prüfe vor dem erneuten Schreiben das Auditprotokoll."
+
+#: ../billing.ts:225
+msgid "Disable billing?"
+msgstr "Abrechnung deaktivieren?"
+
+#: ../billing.ts:226
+msgid "Disabling billing suspends subscriber access. It does not cancel payment agreements."
+msgstr "Beim Deaktivieren der Abrechnung wird der Zugang für Abonnenten ausgesetzt. Zahlungsvereinbarungen bleiben bestehen."
+
+#: ../billing.ts:228 ../operator-iam.ts:396 ../secret-field.ts:13
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: ../billing.ts:229
+msgid "Disable billing"
+msgstr "Abrechnung deaktivieren"
+
+#: ../billing.ts:235
+msgid "Enter a JSON object without credentials or unsafe numbers."
+msgstr "Gib ein JSON-Objekt ohne Zugangsdaten ein. Verwende nur sicher darstellbare ganze Zahlen."
+
+#: ../billing.ts:259
+msgid "The billing service is unavailable. The installation policy can still be edited."
+msgstr "Der Abrechnungsdienst ist nicht erreichbar. Du kannst die Installationsrichtlinie weiterhin bearbeiten."
+
+#: ../billing.ts:273
+msgid "Result"
+msgstr "Ergebnis"
+
+#: ../billing.ts:279 ../../console/view.ts:102 ../../console/view.ts:133
+#: ../../console/view.ts:138
+msgid "Overview"
+msgstr "Übersicht"
+
+#: ../billing.ts:280
+msgid "Advanced"
+msgstr "Erweitert"
+
+#: ../billing.ts:297
+msgid "Billing settings saved."
+msgstr "Abrechnungseinstellungen gespeichert."
+
+#: ../inventory.ts:26 ../infrastructure.ts:302
+msgid "Provision and update dedicated customer instances"
+msgstr "Dedizierte Kundeninstanzen bereitstellen und aktualisieren"
+
+#: ../inventory.ts:26 ../inventory.ts:28 ../operator-iam.ts:241
+#: ../infrastructure.ts:183 ../cloudflare-view.ts:83
+msgid "Instances"
+msgstr "Instanzen"
+
+#: ../inventory.ts:27 ../infrastructure.ts:301
+msgid "Compute and server profiles for virtual machines"
+msgstr "Rechenleistung und Serverprofile für virtuelle Maschinen"
+
+#: ../inventory.ts:27 ../operator-iam.ts:240 ../infrastructure.ts:183
+#: ../cloudflare-view.ts:67 ../cloudflare-view.ts:83
+msgid "Offerings"
+msgstr "Angebote"
+
+#: ../inventory.ts:28 ../infrastructure.ts:302
+msgid "DNS records and addresses for customer instances"
+msgstr "DNS-Einträge und Adressen für Kundeninstanzen"
+
+#: ../inventory.ts:29
+msgid "Billing and payments"
+msgstr "Abrechnung und Zahlungen"
+
+#: ../inventory.ts:30
+msgid "Infrastructure and identity"
+msgstr "Infrastruktur und Identität"
+
+#: ../operator-iam.ts:26
+msgid "Owner"
+msgstr "Inhaber"
+
+#: ../operator-iam.ts:26
+msgid "Administrator"
+msgstr "Administrator"
+
+#: ../operator-iam.ts:27
+msgid "Support"
+msgstr "Support"
+
+#: ../operator-iam.ts:27
+msgid "Finance"
+msgstr "Finanzen"
+
+#: ../operator-iam.ts:28
+msgid "Infrastructure"
+msgstr "Infrastruktur"
+
+#: ../operator-iam.ts:28
+msgid "Auditor"
+msgstr "Prüfer"
+
+#: ../operator-iam.ts:31
+msgid "Open the operator console"
+msgstr "Betreiberkonsole öffnen"
+
+#: ../operator-iam.ts:32
+msgid "View installation settings"
+msgstr "Installationseinstellungen ansehen"
+
+#: ../operator-iam.ts:33
+msgid "Change installation settings"
+msgstr "Installationseinstellungen ändern"
+
+#: ../operator-iam.ts:34
+msgid "View customers"
+msgstr "Kunden ansehen"
+
+#: ../operator-iam.ts:35
+msgid "Manage customers"
+msgstr "Kunden verwalten"
+
+#: ../operator-iam.ts:36
+msgid "Invite customers"
+msgstr "Kunden einladen"
+
+#: ../operator-iam.ts:37
+msgid "View sign-in policies"
+msgstr "Anmelderichtlinien ansehen"
+
+#: ../operator-iam.ts:38
+msgid "Change sign-in policies"
+msgstr "Anmelderichtlinien ändern"
+
+#: ../operator-iam.ts:39
+msgid "View billing"
+msgstr "Abrechnung ansehen"
+
+#: ../operator-iam.ts:40
+msgid "Manage billing"
+msgstr "Abrechnung verwalten"
+
+#: ../operator-iam.ts:41
+msgid "Change the billing policy"
+msgstr "Abrechnungsrichtlinie ändern"
+
+#: ../operator-iam.ts:42
+msgid "View Stripe settings"
+msgstr "Stripe-Einstellungen ansehen"
+
+#: ../operator-iam.ts:43
+msgid "Manage Stripe"
+msgstr "Stripe verwalten"
+
+#: ../operator-iam.ts:44
+msgid "Replace Stripe credentials"
+msgstr "Stripe-Zugangsdaten ersetzen"
+
+#: ../operator-iam.ts:45
+msgid "View infrastructure"
+msgstr "Infrastruktur ansehen"
+
+#: ../operator-iam.ts:46
+msgid "Manage infrastructure"
+msgstr "Infrastruktur verwalten"
+
+#: ../operator-iam.ts:47
+msgid "Replace infrastructure credentials"
+msgstr "Infrastruktur-Zugangsdaten ersetzen"
+
+#: ../operator-iam.ts:48
+msgid "View plugins"
+msgstr "Plugins ansehen"
+
+#: ../operator-iam.ts:49
+msgid "Manage plugins"
+msgstr "Plugins verwalten"
+
+#: ../operator-iam.ts:50
+msgid "View offerings"
+msgstr "Angebote ansehen"
+
+#: ../operator-iam.ts:51
+msgid "Manage offerings"
+msgstr "Angebote verwalten"
+
+#: ../operator-iam.ts:52
+msgid "View instances"
+msgstr "Instanzen ansehen"
+
+#: ../operator-iam.ts:53
+msgid "Reveal instance secrets"
+msgstr "Instanzgeheimnisse anzeigen"
+
+#: ../operator-iam.ts:54
+msgid "Manage instances"
+msgstr "Instanzen verwalten"
+
+#: ../operator-iam.ts:55
+msgid "Use the approved database viewer"
+msgstr "Freigegebenen Datenbankzugriff nutzen"
+
+#: ../operator-iam.ts:56
+msgid "Manage updates"
+msgstr "Updates verwalten"
+
+#: ../operator-iam.ts:57
+msgid "View operator access"
+msgstr "Betreiberrechte ansehen"
+
+#: ../operator-iam.ts:58
+msgid "Manage operator access"
+msgstr "Betreiberrechte verwalten"
+
+#: ../operator-iam.ts:59
+msgid "View activity"
+msgstr "Aktivitäten ansehen"
+
+#: ../operator-iam.ts:62
+msgid "Service account created"
+msgstr "Dienstkonto erstellt"
+
+#: ../operator-iam.ts:63
+msgid "Service account token rotated"
+msgstr "Dienstkonto-Token ersetzt"
+
+#: ../operator-iam.ts:64
+msgid "Service account removed"
+msgstr "Dienstkonto entfernt"
+
+#: ../operator-iam.ts:65
+msgid "Invitation created"
+msgstr "Einladung erstellt"
+
+#: ../operator-iam.ts:66
+msgid "Invitation renewed"
+msgstr "Einladung erneuert"
+
+#: ../operator-iam.ts:67
+msgid "Invitation revoked"
+msgstr "Einladung widerrufen"
+
+#: ../operator-iam.ts:68
+msgid "Invitation accepted"
+msgstr "Einladung angenommen"
+
+#: ../operator-iam.ts:69
+msgid "Access changed"
+msgstr "Zugriff geändert"
+
+#: ../operator-iam.ts:70
+msgid "Access suspended"
+msgstr "Zugriff gesperrt"
+
+#: ../operator-iam.ts:71
+msgid "Access restored"
+msgstr "Zugriff wiederhergestellt"
+
+#: ../operator-iam.ts:72
+msgid "Access removed"
+msgstr "Zugriff entzogen"
+
+#: ../operator-iam.ts:73
+msgid "Role saved"
+msgstr "Rolle gespeichert"
+
+#: ../operator-iam.ts:74
+msgid "Group saved"
+msgstr "Gruppe gespeichert"
+
+#: ../operator-iam.ts:75
+msgid "Group removed"
+msgstr "Gruppe entfernt"
+
+#: ../operator-iam.ts:76
+msgid "Role removed"
+msgstr "Rolle entfernt"
+
+#: ../operator-iam.ts:80
+msgid "No expiry"
+msgstr "Unbefristet"
+
+#: ../operator-iam.ts:91 ../../console/view.ts:148
+msgid "Team & invitations"
+msgstr "Team & Einladungen"
+
+#: ../operator-iam.ts:91 ../operator-iam.ts:176 ../operator-iam.ts:181
+#: ../operator-iam.ts:201 ../../console/view.ts:149
+msgid "Groups"
+msgstr "Gruppen"
+
+#: ../operator-iam.ts:91 ../operator-iam.ts:229 ../../console/view.ts:150
+msgid "Roles & permissions"
+msgstr "Rollen & Rechte"
+
+#: ../operator-iam.ts:92 ../operator-iam.ts:253 ../operator-iam.ts:281
+#: ../operator-iam.ts:383 ../../console/view.ts:151
+msgid "Service accounts"
+msgstr "Dienstkonten"
+
+#: ../operator-iam.ts:96
+msgid "Operator access"
+msgstr "Betreiberzugriff"
+
+#: ../operator-iam.ts:101
+msgid "No permissions"
+msgstr "Keine Berechtigungen"
+
+#: ../operator-iam.ts:102
+msgid "Denied permissions"
+msgstr "Verweigerte Berechtigungen"
+
+#: ../operator-iam.ts:106
+msgid "Role"
+msgstr "Rolle"
+
+#: ../operator-iam.ts:107
+msgid "Choose a role"
+msgstr "Rolle auswählen"
+
+#: ../operator-iam.ts:113
+msgid "Access ends (UTC, optional)"
+msgstr "Zugriff endet (UTC, optional)"
+
+#: ../operator-iam.ts:132
+msgid "Previous page"
+msgstr "Vorherige Seite"
+
+#: ../operator-iam.ts:134
+msgid "Next page"
+msgstr "Nächste Seite"
+
+#: ../operator-iam.ts:143
+msgid "Sign in again with MFA before preparing an invitation."
+msgstr "Melde dich erneut mit MFA an, bevor du eine Einladung erstellst."
+
+#: ../operator-iam.ts:146
+msgid "Invite operator"
+msgstr "Betreiber einladen"
+
+#: ../operator-iam.ts:150
+msgid "The invitation is valid for up to seven days. The optional end date limits access after acceptance."
+msgstr "Die Einladung gilt bis zu sieben Tage. Das optionale Enddatum begrenzt den Zugriff nach der Annahme."
+
+#: ../operator-iam.ts:151
+msgid "Review access"
+msgstr "Zugriff prüfen"
+
+#: ../operator-iam.ts:152
+msgid "Invitations"
+msgstr "Einladungen"
+
+#: ../operator-iam.ts:156
+msgid "Code expires"
+msgstr "Code gültig bis"
+
+#: ../operator-iam.ts:157 ../operator-iam.ts:264
+msgid "Access ends"
+msgstr "Zugriff endet"
+
+#: ../operator-iam.ts:158
+msgid "Replace invitation code"
+msgstr "Einladungscode ersetzen"
+
+#: ../operator-iam.ts:159
+msgid "The previous code will stop working."
+msgstr "Der bisherige Code wird ungültig."
+
+#: ../operator-iam.ts:160
+msgid "Create new code"
+msgstr "Neuen Code erstellen"
+
+#: ../operator-iam.ts:161
+msgid "Revoke invitation"
+msgstr "Einladung widerrufen"
+
+#: ../operator-iam.ts:161
+msgid "The invitation code will stop working."
+msgstr "Der Einladungscode wird ungültig."
+
+#: ../operator-iam.ts:162
+msgid "No pending invitations."
+msgstr "Keine offenen Einladungen."
+
+#: ../operator-iam.ts:167
+msgid "Operators"
+msgstr "Betreiber"
+
+#: ../operator-iam.ts:168
+msgid "Manage access to this installation. Customer project roles are managed separately."
+msgstr "Hier verwaltest du den Zugriff auf diese Installation. Rollen für Kundenprojekte werden separat verwaltet."
+
+#: ../operator-iam.ts:173 ../../console/billing.ts:23
+msgid "Suspended"
+msgstr "Gesperrt"
+
+#: ../operator-iam.ts:173 ../operator-iam.ts:264 ../../console/billing.ts:23
+msgid "Expired"
+msgstr "Abgelaufen"
+
+#: ../operator-iam.ts:175
+msgid "User ID"
+msgstr "Benutzer-ID"
+
+#: ../operator-iam.ts:177 ../operator-iam.ts:391 ../operator-iam.ts:448
+msgid "Effective permissions"
+msgstr "Wirksame Berechtigungen"
+
+#: ../operator-iam.ts:178
+msgid "Edit access"
+msgstr "Zugriff bearbeiten"
+
+#: ../operator-iam.ts:183
+msgid "Save access"
+msgstr "Zugriff speichern"
+
+#: ../operator-iam.ts:184
+msgid "Restore access"
+msgstr "Zugriff wiederherstellen"
+
+#: ../operator-iam.ts:185
+msgid "Suspend access"
+msgstr "Zugriff sperren"
+
+#: ../operator-iam.ts:185
+msgid "Access will stop until you restore it. The assigned role and groups will be kept."
+msgstr "Der Zugriff wird bis zur erneuten Freigabe gesperrt. Rolle und Gruppen bleiben erhalten."
+
+#: ../operator-iam.ts:186
+msgid "Remove operator"
+msgstr "Betreiber entfernen"
+
+#: ../operator-iam.ts:186
+msgid "This person will lose operator access. Their sign-in account will remain."
+msgstr "Diese Person verliert den Betreiberzugriff. Das Anmeldekonto bleibt bestehen."
+
+#: ../operator-iam.ts:191
+msgid "Name"
+msgstr "Name"
+
+#: ../operator-iam.ts:192
+msgid "ID"
+msgstr "ID"
+
+#: ../operator-iam.ts:195
+msgid "Use lowercase letters, digits and internal hyphens, periods or underscores for the permanent ID."
+msgstr "Verwende für die feste ID Kleinbuchstaben und Ziffern. Dazwischen sind Bindestriche, Punkte und Unterstriche erlaubt."
+
+#: ../operator-iam.ts:200
+msgid "Save group"
+msgstr "Gruppe speichern"
+
+#: ../operator-iam.ts:202
+msgid "Members inherit the group role. Assign people from the team tab."
+msgstr "Mitglieder erben die Gruppenrolle. Weise Personen im Bereich Team zu."
+
+#: ../operator-iam.ts:203
+msgid "Create group"
+msgstr "Gruppe erstellen"
+
+#: ../operator-iam.ts:207
+msgid "Members"
+msgstr "Mitglieder"
+
+#: ../operator-iam.ts:209
+msgid "Remove group"
+msgstr "Gruppe entfernen"
+
+#: ../operator-iam.ts:210
+msgid "All members will lose the permissions inherited from this group."
+msgstr "Alle Mitglieder verlieren die über diese Gruppe erteilten Rechte."
+
+#: ../operator-iam.ts:211
+msgid "No groups yet."
+msgstr "Noch keine Gruppen."
+
+#: ../operator-iam.ts:216
+msgid "Saving affects everyone with this role and revokes pending invitations for it."
+msgstr "Beim Speichern ändern sich die Rechte aller Personen mit dieser Rolle. Offene Einladungen für diese Rolle werden widerrufen."
+
+#: ../operator-iam.ts:217
+msgid "Console access is included. A denial overrides grants from all groups."
+msgstr "Der Konsolenzugriff ist enthalten. Ein Verbot hat Vorrang vor den Freigaben aller Gruppen."
+
+#: ../operator-iam.ts:220
+msgid "Not assigned"
+msgstr "Nicht zugewiesen"
+
+#: ../operator-iam.ts:221
+msgid "Allow"
+msgstr "Erlauben"
+
+#: ../operator-iam.ts:222
+msgid "Deny"
+msgstr "Verbieten"
+
+#: ../operator-iam.ts:224
+msgid "Save role"
+msgstr "Rolle speichern"
+
+#: ../operator-iam.ts:230
+msgid "Create role"
+msgstr "Rolle erstellen"
+
+#: ../operator-iam.ts:232
+msgid "Built-in"
+msgstr "Vordefiniert"
+
+#: ../operator-iam.ts:232
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+#: ../operator-iam.ts:233
+msgid "Permissions"
+msgstr "Berechtigungen"
+
+#: ../operator-iam.ts:235
+msgid "Edit role"
+msgstr "Rolle bearbeiten"
+
+#: ../operator-iam.ts:236
+msgid "Remove role"
+msgstr "Rolle entfernen"
+
+#: ../operator-iam.ts:236
+msgid "Only unused roles can be removed."
+msgstr "Nur ungenutzte Rollen können entfernt werden."
+
+#: ../operator-iam.ts:242
+msgid "Billing summary only"
+msgstr "Nur Abrechnungsübersicht"
+
+#: ../operator-iam.ts:247
+msgid "Token expires (UTC, up to 90 days)"
+msgstr "Token läuft ab (UTC, bis zu 90 Tage)"
+
+#: ../operator-iam.ts:254
+msgid "Use these read-only tokens for the automation API. Configure provider credentials in the corresponding plugin."
+msgstr "Diese Tokens erlauben Lesezugriff auf die Automatisierungs-API. Zugangsdaten für Anbieter verwaltest du im jeweiligen Plugin."
+
+#: ../operator-iam.ts:255
+msgid "Create service account"
+msgstr "Dienstkonto erstellen"
+
+#: ../operator-iam.ts:257
+msgid "Choose at least one endpoint"
+msgstr "Wähle mindestens einen Endpunkt"
+
+#: ../operator-iam.ts:260
+msgid "Create token"
+msgstr "Token erstellen"
+
+#: ../operator-iam.ts:268 ../operator-iam.ts:270
+msgid "Rotate token"
+msgstr "Token ersetzen"
+
+#: ../operator-iam.ts:269
+msgid "The current token will stop working immediately. The new token keeps the same permissions."
+msgstr "Das aktuelle Token wird sofort ungültig. Das neue Token behält dieselben Berechtigungen."
+
+#: ../operator-iam.ts:272
+msgid "Remove service account"
+msgstr "Dienstkonto entfernen"
+
+#: ../operator-iam.ts:272
+msgid "Removing this service account immediately revokes its token."
+msgstr "Wenn du dieses Dienstkonto entfernst, wird sein Token sofort ungültig."
+
+#: ../operator-iam.ts:273
+msgid "No service accounts yet."
+msgstr "Noch keine Dienstkonten."
+
+#: ../operator-iam.ts:277
+msgid "Service account token"
+msgstr "Dienstkonto-Token"
+
+#: ../operator-iam.ts:278
+msgid "Copy this token now and store it securely. It is shown only once. Use it as a bearer token in the Authorization header."
+msgstr "Kopiere das Token jetzt und bewahre es sicher auf. Es wird nur einmal angezeigt. Nutze es als Bearer-Token im Authorization-Header."
+
+#: ../operator-iam.ts:279 ../infrastructure.ts:148 ../cloudflare-view.ts:34
+#: ../cloudflare-view.ts:49
+msgid "API token"
+msgstr "API-Token"
+
+#: ../operator-iam.ts:289
+msgid "No changes recorded."
+msgstr "Keine Änderungen protokolliert."
+
+#: ../operator-iam.ts:299 ../../console/view.ts:152
+msgid "Sign-in policies"
+msgstr "Anmelderichtlinien"
+
+#: ../operator-iam.ts:304
+msgid "Access changed or the entry is in use. Review the current team before trying again."
+msgstr "Rechte wurden geändert oder der Eintrag wird verwendet. Prüfe das aktuelle Team und versuche es erneut."
+
+#: ../operator-iam.ts:305
+msgid "You do not have permission for this change or your MFA sign-in is no longer recent."
+msgstr "Dir fehlt die Berechtigung für diese Änderung oder deine MFA-Anmeldung ist nicht mehr aktuell."
+
+#: ../operator-iam.ts:306
+msgid "Check the ID, role and expiry. Owners need permanent access and at least one must remain."
+msgstr "Prüfe ID, Rolle und Ablaufdatum. Inhaber brauchen unbefristeten Zugriff. Mindestens ein Inhaber muss verbleiben."
+
+#: ../operator-iam.ts:307
+msgid "Operator access is temporarily unavailable. Review the team before retrying."
+msgstr "Die Zugriffsverwaltung ist vorübergehend nicht verfügbar. Prüfe vor einem erneuten Versuch das Team."
+
+#: ../operator-iam.ts:310 ../operator-iam.ts:320
+msgid "Back to team"
+msgstr "Zurück zum Team"
+
+#: ../operator-iam.ts:314
+msgid "Share the invitation"
+msgstr "Einladung weitergeben"
+
+#: ../operator-iam.ts:315
+msgid "Send the address and code privately to the invited operator. No email was sent. The code is shown only once."
+msgstr "Gib Adresse und Code vertraulich an die eingeladene Person weiter. Es wurde keine E-Mail verschickt. Der Code wird nur einmal angezeigt."
+
+#: ../operator-iam.ts:316
+msgid "Sign-in address"
+msgstr "Anmeldeadresse"
+
+#: ../operator-iam.ts:318 ../operator-iam.ts:442
+msgid "Invitation code"
+msgstr "Einladungscode"
+
+#: ../operator-iam.ts:382
+msgid "Choose an endpoint and an expiry within 90 days."
+msgstr "Wähle einen Endpunkt und ein Ablaufdatum innerhalb von 90 Tagen."
+
+#: ../operator-iam.ts:389
+msgid "Review invitation"
+msgstr "Einladung prüfen"
+
+#: ../operator-iam.ts:392
+msgid "Create a single-use invitation code. You need a recent MFA sign-in to continue."
+msgstr "Erstelle einen einmalig nutzbaren Einladungscode. Dafür ist eine aktuelle MFA-Anmeldung erforderlich."
+
+#: ../operator-iam.ts:395
+msgid "Create invitation"
+msgstr "Einladung erstellen"
+
+#: ../operator-iam.ts:437
+msgid "Accept operator invitation"
+msgstr "Betreibereinladung annehmen"
+
+#: ../operator-iam.ts:438
+msgid "Could not confirm your invitation. Check your account and ask the sender for a current code."
+msgstr "Die Einladung konnte nicht bestätigt werden. Prüfe dein Konto und frage nach einem aktuellen Code."
+
+#: ../operator-iam.ts:440
+msgid "Use the account with the verified email address on the invitation."
+msgstr "Verwende das Konto mit der bestätigten E-Mail-Adresse der Einladung."
+
+#: ../operator-iam.ts:443
+msgid "Accept invitation"
+msgstr "Einladung annehmen"
+
+#: ../operator-iam.ts:447 ../../console/view.ts:147 ../../console/view.ts:226
+msgid "My access"
+msgstr "Mein Zugriff"
+
+#: ../operator-iam.ts:449
+msgid "These permissions apply to this operator console. Access to customer projects is managed separately."
+msgstr "Diese Rechte gelten für die Betreiberkonsole. Zugriffe auf Kundenprojekte werden separat verwaltet."
+
+#: ../stripe-bootstrap.ts:103
+msgid "Connect callback URL"
+msgstr "Connect-Rückruf-URL"
+
+#: ../stripe-bootstrap.ts:104
+msgid "Sandbox credentials"
+msgstr "Sandbox-Zugangsdaten"
+
+#: ../stripe-bootstrap.ts:105
+msgid "The Stripe plugin confirmed the new sandbox credentials."
+msgstr "Das Stripe-Plugin hat die neuen Sandbox-Zugangsdaten bestätigt."
+
+#: ../stripe-bootstrap.ts:106
+msgid "Leave a secret blank to keep it. The account and connection type are fixed after setup."
+msgstr "Lass ein Geheimnis leer, um es beizubehalten. Konto und Verbindungsart sind nach der Einrichtung festgelegt."
+
+#: ../stripe-bootstrap.ts:107
+msgid "Use a sandbox account. Checkout and customer billing stay off until you enable them separately."
+msgstr "Verwende ein Sandbox-Konto. Checkout und Kundenabrechnung bleiben deaktiviert, bis du sie separat freigibst."
+
+#: ../stripe-bootstrap.ts:110
+msgid "Sandbox API key"
+msgstr "Sandbox-API-Schlüssel"
+
+#: ../stripe-bootstrap.ts:113
+msgid "For a direct account, leave the client ID blank. For Connect, enter the target account ID and use the platform test key. Authorize the account after setup."
+msgstr "Lass die Client-ID bei einem direkten Konto leer. Für Connect gib die Zielkonto-ID und den Testschlüssel der Plattform ein. Autorisiere das Konto nach der Einrichtung."
+
+#: ../stripe-bootstrap.ts:114
+msgid "Connect development client ID (optional)"
+msgstr "Entwicklungs-Client-ID für Connect (optional)"
+
+#: ../stripe-bootstrap.ts:118
+msgid "Webhook endpoint"
+msgstr "Webhook-Endpunkt"
+
+#: ../stripe-bootstrap.ts:119
+msgid "Webhook signing secret"
+msgstr "Webhook-Signaturgeheimnis"
+
+#: ../stripe-bootstrap.ts:121
+msgid "The connection test reads the Stripe account only. Webhook delivery requires a signed test event."
+msgstr "Der Verbindungstest liest nur das Stripe-Konto. Für die Webhook-Prüfung ist ein signiertes Testereignis erforderlich."
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:41
+msgid "Testing connection..."
+msgstr "Verbindung wird geprüft ..."
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:42
+msgid "Request failed. Check the token and try again."
+msgstr "Anfrage fehlgeschlagen. Prüfe den Token und versuche es erneut."
+
+#: ../stripe-bootstrap.ts:123 ../infrastructure.ts:179 ../cloudflare-view.ts:68
+msgid "Test connection"
+msgstr "Verbindung testen"
+
+#: ../stripe-bootstrap.ts:124
+msgid "Rotate credentials"
+msgstr "Zugangsdaten wechseln"
+
+#: ../stripe-bootstrap.ts:124
+msgid "Save sandbox profile"
+msgstr "Sandbox-Profil speichern"
+
+#: ../stripe-bootstrap.ts:128
+msgid "Restore the previous sandbox credentials"
+msgstr "Vorherige Sandbox-Zugangsdaten wiederherstellen"
+
+#: ../stripe-bootstrap.ts:129
+msgid "Restore credentials"
+msgstr "Zugangsdaten wiederherstellen"
+
+#: ../stripe-bootstrap.ts:152
+msgid "Back to Stripe"
+msgstr "Zurück zu Stripe"
+
+#: ../stripe-bootstrap.ts:166 ../stripe-bootstrap.ts:167
+#: ../stripe-bootstrap.ts:172 ../stripe-bootstrap.ts:183
+#: ../infrastructure.ts:222 ../cloudflare-settings.ts:80
+#: ../cloudflare-settings.ts:81 ../cloudflare-settings.ts:91
+#: ../cloudflare-settings.ts:101
+msgid "Access denied"
+msgstr "Zugriff verweigert"
+
+#: ../stripe-bootstrap.ts:210
+msgid "Platform key verified. Connect consent is still required for the target account."
+msgstr "Plattformschlüssel geprüft. Das Zielkonto muss Connect noch autorisieren."
+
+#: ../stripe-bootstrap.ts:210
+msgid "Sandbox account verified. No changes were saved."
+msgstr "Sandbox-Konto geprüft. Es wurden keine Änderungen gespeichert."
+
+#: ../stripe-bootstrap.ts:224
+msgid "The Stripe plugin did not confirm this change. The previous credentials were restored."
+msgstr "Das Stripe-Plugin konnte die Änderung nicht bestätigen. Die bisherigen Zugangsdaten wurden wiederhergestellt."
+
+#: ../stripe-bootstrap.ts:231 ../infrastructure.ts:221
+#: ../cloudflare-settings.ts:135
+msgid "Settings changed. Reload before saving."
+msgstr "Die Einstellungen haben sich geändert. Lade die Seite vor dem Speichern neu."
+
+#: ../stripe-bootstrap.ts:232
+msgid "Check the sandbox account ID, test key and webhook signing secret."
+msgstr "Prüfe die Sandbox-Konto-ID, den Testschlüssel und das Webhook-Signaturgeheimnis."
+
+#: ../stripe-bootstrap.ts:233
+msgid "Stripe could not verify the sandbox account and test key."
+msgstr "Stripe konnte das Sandbox-Konto und den Testschlüssel nicht bestätigen."
+
+#: ../setup-help.ts:13
+msgid "Create a Neon API key"
+msgstr "Neon-API-Schlüssel erstellen"
+
+#: ../setup-help.ts:14
+msgid "Create R2 credentials"
+msgstr "R2-Zugangsdaten erstellen"
+
+#: ../setup-help.ts:15
+msgid "Register a GitHub App"
+msgstr "GitHub-App registrieren"
+
+#: ../setup-help.ts:16
+msgid "Create a project token"
+msgstr "Projekttoken erstellen"
+
+#: ../setup-help.ts:27
+msgid "Select Create Token and limit access to the target zone. Grant Zone Read and DNS Edit. Add Cloudflare Tunnel Edit only for tunnels."
+msgstr "Wähle „Token erstellen“ und beschränke den Zugriff auf die Zielzone. Erlaube das Lesen der Zone und das Bearbeiten von DNS. Erlaube das Bearbeiten von Cloudflare Tunnel nur bei Bedarf."
+
+#: ../setup-help.ts:28
+msgid "Create a Cloudflare token"
+msgstr "Cloudflare-Token erstellen"
+
+#: ../setup-help.ts:29
+msgid "Token guide"
+msgstr "Anleitung für API-Tokens"
+
+#: ../setup-help.ts:31
+msgid "Find the zone ID"
+msgstr "Zonen-ID finden"
+
+#: ../setup-help.ts:33
+msgid "Open the target project and choose Security > API tokens > Generate API token. Select Read & Write to manage servers."
+msgstr "Öffne das Zielprojekt und wähle Sicherheit > API-Tokens > API-Token generieren. Wähle zum Verwalten von Servern „Lesen und Schreiben“."
+
+#: ../setup-help.ts:34
+msgid "Open Hetzner Console"
+msgstr "Hetzner Console öffnen"
+
+#: ../setup-help.ts:36
+msgid "K3s release channels"
+msgstr "K3s-Release-Kanäle"
+
+#: ../setup-help.ts:37
+msgid "Helm releases and checksums"
+msgstr "Helm-Versionen und Prüfsummen"
+
+#: ../setup-help.ts:39
+msgid "For OAuth, register the callback URL below in your platform settings."
+msgstr "Hinterlege für OAuth die unten angezeigte Callback-URL in den Plattformeinstellungen."
+
+#: ../setup-help.ts:40
+msgid "Open Connect settings"
+msgstr "Connect-Einstellungen öffnen"
+
+#: ../setup-help.ts:42
+msgid "Select the correct sandbox and use a secret or restricted key starting with sk_test_ or rk_test_."
+msgstr "Wähle die richtige Sandbox und verwende einen geheimen oder eingeschränkten Schlüssel mit dem Präfix sk_test_ oder rk_test_."
+
+#: ../setup-help.ts:43
+msgid "Manage Stripe API keys"
+msgstr "Stripe-API-Schlüssel verwalten"
+
+#: ../setup-help.ts:45
+msgid "Add the endpoint below in the same sandbox and copy its signing secret starting with whsec_."
+msgstr "Füge den unten angezeigten Endpunkt in derselben Sandbox hinzu und kopiere sein Signaturgeheimnis mit dem Präfix whsec_."
+
+#: ../setup-help.ts:46
+msgid "Set up a webhook"
+msgstr "Webhook einrichten"
+
+#: ../secret-field.ts:13 ../infrastructure.ts:90
+msgid "Edit"
+msgstr "Bearbeiten"
+
+#: ../directory.ts:15
+msgid "Databases and storage"
+msgstr "Datenbanken und Speicher"
+
+#: ../directory.ts:17
+msgid "Connect an existing database and browse branches with a workspace Neon API key."
+msgstr "Verbinde eine bestehende Datenbank und durchsuche Branches mit dem Neon-API-Schlüssel des Arbeitsbereichs."
+
+#: ../directory.ts:19
+msgid "Maintain retained databases and rotate credentials. New database orders are disabled."
+msgstr "Verwalte erhaltene Datenbanken und erneuere Zugangsdaten. Neue Datenbankbestellungen sind deaktiviert."
+
+#: ../directory.ts:21
+msgid "Manage private buckets and application keys with a project grant and an approved S3 connection."
+msgstr "Verwalte private Buckets und Anwendungsschlüssel mit einer Projektfreigabe und einer genehmigten S3-Verbindung."
+
+#: ../directory.ts:23
+msgid "Manage buckets and lifecycle rules with a separate R2 provider and a scoped Cloudflare token."
+msgstr "Verwalte Buckets und Lebenszyklusregeln mit einem eigenen R2-Anbieter und einem beschränkten Cloudflare-Token."
+
+#: ../directory.ts:25
+msgid "Export authorized sources, logs and database snapshots with an archive runtime and project grant."
+msgstr "Exportiere freigegebene Quellen, Protokolle und Datenbank-Snapshots mit dem Archivdienst und einer Projektfreigabe."
+
+#: ../directory.ts:27
+msgid "Open a database viewer with a dedicated origin, a Core ticket and the instance tunnel."
+msgstr "Öffne die Datenbankansicht über eine eigene Domain, ein Core-Ticket und den Instanztunnel."
+
+#: ../directory.ts:29
+msgid "Compute and hosting"
+msgstr "Server und Hosting"
+
+#: ../directory.ts:31
+msgid "View server status with a read-only HTTP connection and a project mapping."
+msgstr "Prüfe den Serverstatus über eine schreibgeschützte HTTP-Verbindung mit Projektzuordnung."
+
+#: ../directory.ts:33
+msgid "Deploy and manage container applications with a registered cluster and project access."
+msgstr "Stelle Containeranwendungen in einem registrierten Cluster mit Projektzugriff bereit und verwalte sie."
+
+#: ../directory.ts:35
+msgid "Run containers on a host with a configured Docker engine."
+msgstr "Führe Container auf einem Host mit eingerichteter Docker Engine aus."
+
+#: ../directory.ts:37
+msgid "Run workloads with an approved cluster connection and namespace."
+msgstr "Führe Anwendungen mit einer freigegebenen Clusterverbindung und einem Namespace aus."
+
+#: ../directory.ts:39
+msgid "Reconcile a pinned Git repository with a registered Fleet target and a private Rancher token."
+msgstr "Gleiche einen festgelegten Git-Stand mit einem registrierten Fleet-Ziel und einem privaten Rancher-Token ab."
+
+#: ../directory.ts:41
+msgid "Reserve hostnames and reconcile routes after verifying DNS ownership."
+msgstr "Reserviere Hostnamen und gleiche Routen nach dem DNS-Eigentumsnachweis ab."
+
+#: ../directory.ts:43
+msgid "Manage DNS records with the DNS provider, a zone and a scoped project token."
+msgstr "Verwalte DNS-Einträge mit dem DNS-Anbieter, einer Zone und einem beschränkten Projekt-Token."
+
+#: ../directory.ts:45
+msgid "Builds and source code"
+msgstr "Builds und Quellcode"
+
+#: ../directory.ts:47
+msgid "Resolve commits and fetch source archives with an approved GitHub App installation."
+msgstr "Ermittle Commits und lade Quellarchive über eine genehmigte GitHub-App-Installation."
+
+#: ../directory.ts:49
+msgid "Build container images from Git with a configured BuildKit worker."
+msgstr "Baue Container-Images aus Git mit einem eingerichteten BuildKit-Worker."
+
+#: ../directory.ts:51
+msgid "Mail, content and events"
+msgstr "E-Mail, Inhalte und Ereignisse"
+
+#: ../directory.ts:53
+msgid "Manage mail domains and mailboxes after configuring delivery and gateway access."
+msgstr "Verwalte E-Mail-Domains und Postfächer nach der Einrichtung von Zustellung und Gateway-Zugriff."
+
+#: ../directory.ts:55
+msgid "Submit outgoing mail through an approved relay with a scoped sender identity."
+msgstr "Sende ausgehende E-Mails über ein freigegebenes Relay mit eingeschränkter Absenderidentität."
+
+#: ../directory.ts:57
+msgid "Edit pages and media with an isolated CMS instance and an authorized project connection."
+msgstr "Bearbeite Seiten und Medien über eine isolierte CMS-Instanz mit freigegebener Projektverbindung."
+
+#: ../directory.ts:59
+msgid "Publish Core events to a durable queue with a configured RabbitMQ connection."
+msgstr "Veröffentliche Core-Ereignisse über eine eingerichtete RabbitMQ-Verbindung in einer dauerhaften Warteschlange."
+
+#: ../directory.ts:61
+msgid "Project tools"
+msgstr "Projektwerkzeuge"
+
+#: ../directory.ts:63
+msgid "Publish a status message with a pinned provider release and a project grant."
+msgstr "Veröffentliche eine Statusmeldung mit einer festgelegten Anbieterversion und einer Projektfreigabe."
+
+#: ../directory.ts:65
+msgid "Use a local checklist after approving its UI release and project scope."
+msgstr "Nutze eine lokale Checkliste nach Freigabe der UI-Version und des Projektzugriffs."
+
+#: ../directory.ts:81
+msgid "Review installation"
+msgstr "Installation prüfen"
+
+#: ../directory.ts:90
+msgid "Source and setup"
+msgstr "Quellcode und Einrichtung"
+
+#: ../directory.ts:93
+msgid "No approved installation"
+msgstr "Keine freigegebene Installation"
+
+#: ../directory.ts:93
+msgid "Installation status unknown"
+msgstr "Installationsstatus unbekannt"
+
+#: ../directory.ts:120
+msgid "Other approved plugins"
+msgstr "Weitere freigegebene Plugins"
+
+#: ../directory.ts:122
+msgid "Plugin directory"
+msgstr "Plugin-Verzeichnis"
+
+#: ../directory.ts:123
+msgid "Source links open setup instructions. Installation controls appear only for releases approved by Core."
+msgstr "Die Quellcode-Links führen zur Einrichtung. Installationsoptionen erscheinen nur für von Core freigegebene Versionen."
+
+#: ../directory.ts:124
+msgid "Search plugins"
+msgstr "Plugins suchen"
+
+#: ../directory.ts:125
+msgid "No matching plugins."
+msgstr "Keine passenden Plugins."
+
+#: ../directory.ts:128
+msgid "Browse plugin repositories"
+msgstr "Plugin-Repositories ansehen"
+
+#: ../native-panels.ts:64
+msgid "Sign-in, customer invitations and account security"
+msgstr "Anmeldung, Kundeneinladungen und Kontosicherheit"
+
+#: ../native-panels.ts:64 ../identity.ts:198
+msgid "Identity"
+msgstr "Identität"
+
+#: ../native-panels.ts:77
+msgid "Plans, subscriptions, invoices and limits"
+msgstr "Tarife, Abonnements, Rechnungen und Kontingente"
+
+#: ../native-panels.ts:77 ../native-panels.ts:94
+msgid "Manage"
+msgstr "Verwalten"
+
+#: ../native-panels.ts:94
+msgid "Test payments, checkout and payment details"
+msgstr "Testzahlungen, Checkout und Zahlungsdaten"
+
+#: ../native-panels.ts:102
+msgid "Not connected"
+msgstr "Nicht verbunden"
+
+#: ../native-panels.ts:139 ../infrastructure.ts:25 ../infrastructure.ts:26
+#: ../infrastructure.ts:39
+msgid "Status unavailable"
+msgstr "Status nicht verfügbar"
+
+#: ../infrastructure.ts:28
+msgid "Deployment configuration"
+msgstr "Bereitstellungskonfiguration"
+
+#: ../infrastructure.ts:53
+msgid "The VM runner in this installation does not support this architecture."
+msgstr "Der VM-Runner dieser Installation unterstützt diese Architektur nicht."
+
+#: ../infrastructure.ts:54
+msgid "Checking Hetzner capacity..."
+msgstr "Hetzner-Kapazität wird geprüft ..."
+
+#: ../infrastructure.ts:54
+msgid "No matching server types."
+msgstr "Keine passenden Servertypen."
+
+#: ../infrastructure.ts:55
+msgid "Deprecated"
+msgstr "Auslaufend"
+
+#: ../infrastructure.ts:55
+msgid "Available"
+msgstr "Verfügbar"
+
+#: ../infrastructure.ts:56
+msgid "Not listed at this location"
+msgstr "An diesem Standort nicht gelistet"
+
+#: ../infrastructure.ts:56
+msgid "Currently unavailable"
+msgstr "Derzeit nicht verfügbar"
+
+#: ../infrastructure.ts:57
+msgid "Catalog unavailable. Enter a server type manually."
+msgstr "Katalog nicht erreichbar. Gib den Servertyp manuell ein."
+
+#: ../infrastructure.ts:58 ../infrastructure.ts:63
+msgid "Server type"
+msgstr "Servertyp"
+
+#: ../infrastructure.ts:61
+msgid "Search by type or architecture"
+msgstr "Nach Typ oder Architektur suchen"
+
+#: ../infrastructure.ts:62
+msgid "Show server types"
+msgstr "Servertypen anzeigen"
+
+#: ../infrastructure.ts:75
+msgid "Location"
+msgstr "Standort"
+
+#: ../infrastructure.ts:76
+msgid "Approved image"
+msgstr "Freigegebenes Image"
+
+#: ../infrastructure.ts:77 ../infrastructure.ts:112
+msgid "Default VM profile"
+msgstr "Standardprofil für VMs"
+
+#: ../infrastructure.ts:79
+msgid "Not saved yet"
+msgstr "Noch nicht gespeichert"
+
+#: ../infrastructure.ts:79
+msgid "Update profile"
+msgstr "Profil aktualisieren"
+
+#: ../infrastructure.ts:79
+msgid "Choose a unique profile name."
+msgstr "Wähle einen eindeutigen Profilnamen."
+
+#: ../infrastructure.ts:81
+msgid "New profile"
+msgstr "Neues Profil"
+
+#: ../infrastructure.ts:83
+msgid "Profile name"
+msgstr "Profilname"
+
+#: ../infrastructure.ts:89
+msgid "Add to profiles"
+msgstr "Zu den Profilen hinzufügen"
+
+#: ../infrastructure.ts:91
+msgid "Remove draft"
+msgstr "Entwurf entfernen"
+
+#: ../infrastructure.ts:94
+msgid "Add profile"
+msgstr "Profil hinzufügen"
+
+#: ../infrastructure.ts:95
+msgid "Use lowercase letters, digits and internal hyphens. Save settings to keep new profiles."
+msgstr "Verwende Kleinbuchstaben, Ziffern und Bindestriche im Namen. Speichere die Einstellungen, um neue Profile zu übernehmen."
+
+#: ../infrastructure.ts:96
+msgid "Profile limit reached."
+msgstr "Die maximale Anzahl an Profilen ist erreicht."
+
+#: ../infrastructure.ts:97
+msgid "Existing offerings can select a profile by name. Changing a profile does not resize running servers."
+msgstr "Angebote wählen ein Profil über seinen Namen aus. Profiländerungen ändern die Größe laufender Server nicht."
+
+#: ../infrastructure.ts:101 ../infrastructure.ts:118 ../cloudflare-view.ts:35
+#: ../cloudflare-view.ts:72
+msgid "DNS capabilities"
+msgstr "DNS-Funktionen"
+
+#: ../infrastructure.ts:102 ../cloudflare-view.ts:21
+msgid "Instance addresses (required)"
+msgstr "Instanzadressen (erforderlich)"
+
+#: ../infrastructure.ts:103 ../cloudflare-view.ts:22
+msgid "Allow proxied records"
+msgstr "Proxy für DNS-Einträge zulassen"
+
+#: ../infrastructure.ts:103 ../cloudflare-view.ts:23
+msgid "Allow additional DNS records"
+msgstr "Weitere DNS-Einträge zulassen"
+
+#: ../infrastructure.ts:105
+msgid "The zone and domain are tied to the installation. Changing permissions does not rewrite existing records."
+msgstr "Zone und Domain sind an die Installation gebunden. Geänderte Berechtigungen lassen bestehende Einträge unverändert."
+
+#: ../infrastructure.ts:107 ../infrastructure.ts:120 ../infrastructure.ts:177
+msgid "HTTPS health check path"
+msgstr "HTTPS-Prüfpfad"
+
+#: ../infrastructure.ts:108
+msgid "The runner checks this path after deployment. Bootstrap versions are pinned by the installation."
+msgstr "Nach der Bereitstellung prüft der Runner diesen Pfad. Die Installation legt die Bootstrap-Versionen fest."
+
+#: ../infrastructure.ts:113
+msgid "Baseline firewall"
+msgstr "Standard-Firewall"
+
+#: ../infrastructure.ts:113 ../infrastructure.ts:117
+msgid "Configured"
+msgstr "Konfiguriert"
+
+#: ../infrastructure.ts:113 ../infrastructure.ts:117
+msgid "Not set"
+msgstr "Nicht festgelegt"
+
+#: ../infrastructure.ts:117 ../cloudflare-view.ts:32 ../cloudflare-view.ts:61
+msgid "Address domain"
+msgstr "Adressdomain"
+
+#: ../infrastructure.ts:117 ../cloudflare-view.ts:33
+msgid "DNS zone"
+msgstr "DNS-Zone"
+
+#: ../infrastructure.ts:120
+msgid "Providers"
+msgstr "Anbieter"
+
+#: ../infrastructure.ts:124
+msgid "Power controls"
+msgstr "Ein- und Ausschalten"
+
+#: ../infrastructure.ts:124
+msgid "Start, stop or restart a server."
+msgstr "Server starten, stoppen oder neu starten."
+
+#: ../infrastructure.ts:125
+msgid "Resize servers"
+msgstr "Servergröße ändern"
+
+#: ../infrastructure.ts:125
+msgid "Switch a stopped server to another profile at the same location."
+msgstr "Einem gestoppten Server am selben Standort ein anderes Profil zuweisen."
+
+#: ../infrastructure.ts:126
+msgid "Server protection"
+msgstr "Serverschutz"
+
+#: ../infrastructure.ts:126
+msgid "Protect a server against deletion and rebuilding."
+msgstr "Server vor dem Löschen und Neuaufsetzen schützen."
+
+#: ../infrastructure.ts:127
+msgid "Backups"
+msgstr "Sicherungen"
+
+#: ../infrastructure.ts:127
+msgid "Turn automatic backups on or off for a server."
+msgstr "Automatische Backups für einen Server ein- oder ausschalten."
+
+#: ../infrastructure.ts:128
+msgid "Snapshots"
+msgstr "Snapshots"
+
+#: ../infrastructure.ts:128
+msgid "Create, restore and delete server snapshots."
+msgstr "Server-Snapshots erstellen, wiederherstellen und löschen."
+
+#: ../infrastructure.ts:129
+msgid "Volumes"
+msgstr "Volumes"
+
+#: ../infrastructure.ts:129
+msgid "Add, expand or remove storage volumes."
+msgstr "Speicherlaufwerke hinzufügen, vergrößern oder entfernen."
+
+#: ../infrastructure.ts:130
+msgid "Firewalls"
+msgstr "Firewalls"
+
+#: ../infrastructure.ts:130
+msgid "Manage server rules alongside the project firewall."
+msgstr "Eigene Regeln je Server zusätzlich zur Projekt-Firewall verwalten."
+
+#: ../infrastructure.ts:131
+msgid "Metrics"
+msgstr "Metriken"
+
+#: ../infrastructure.ts:131
+msgid "Read CPU, disk and network usage."
+msgstr "CPU-, Datenträger- und Netzwerkauslastung abrufen."
+
+#: ../infrastructure.ts:132
+msgid "Server catalog"
+msgstr "Serverkatalog"
+
+#: ../infrastructure.ts:132
+msgid "Look up resources and monthly prices for VM profiles."
+msgstr "Ausstattung und monatliche Preise für VM-Profile abrufen."
+
+#: ../infrastructure.ts:134
+msgid "Provider capabilities"
+msgstr "Anbieterfunktionen"
+
+#: ../infrastructure.ts:135
+msgid "Choose what the plugin can do. Saving permissions leaves existing servers and backups unchanged."
+msgstr "Wähle aus, was das Plugin tun darf. Beim Speichern bleiben bestehende Server und Backups unverändert."
+
+#: ../infrastructure.ts:146 ../cloudflare-view.ts:47
+msgid "Connection"
+msgstr "Verbindung"
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:19
+msgid "Custom API token"
+msgstr "Eigener API-Token"
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:19
+msgid "Deployment token"
+msgstr "Token aus der Bereitstellung"
+
+#: ../infrastructure.ts:147 ../cloudflare-view.ts:48
+msgid "Leave blank to keep the current token. A replacement is stored only when you save."
+msgstr "Leer lassen, um den bisherigen Token zu behalten. Der neue Token wird erst beim Speichern hinterlegt."
+
+#: ../infrastructure.ts:150 ../cloudflare-view.ts:51
+msgid "Use the deployment token again"
+msgstr "Wieder den Token aus der Bereitstellung verwenden"
+
+#: ../infrastructure.ts:151
+msgid "The connection test checks server access and the configured project firewall without creating resources."
+msgstr "Der Verbindungstest prüft den Serverzugriff und die konfigurierte Projekt-Firewall, ohne Ressourcen anzulegen."
+
+#: ../infrastructure.ts:156
+msgid "New VM installations"
+msgstr "Neue VM-Installationen"
+
+#: ../infrastructure.ts:157
+msgid "K3s channel"
+msgstr "K3s-Kanal"
+
+#: ../infrastructure.ts:158
+msgid "Helm release"
+msgstr "Helm-Version"
+
+#: ../infrastructure.ts:159
+msgid "Helm archive SHA-256"
+msgstr "SHA-256 des Helm-Archivs"
+
+#: ../infrastructure.ts:160
+msgid "A changed Helm release must match its published checksum. These versions apply when the tools are first installed."
+msgstr "Eine neue Helm-Version muss mit der veröffentlichten Prüfsumme übereinstimmen. Die Versionen gelten bei Erstinstallation der Werkzeuge."
+
+#: ../infrastructure.ts:169
+msgid "The installation changed. Reset the saved override before editing."
+msgstr "Die Installation hat sich geändert. Setze vor dem Bearbeiten die gespeicherte Anpassung zurück."
+
+#: ../infrastructure.ts:169
+msgid "Saved for the next management rollout"
+msgstr "Für den nächsten Management-Rollout gespeichert"
+
+#: ../infrastructure.ts:169 ../../console/billing.ts:22
+msgid "Active"
+msgstr "Aktiv"
+
+#: ../infrastructure.ts:170 ../cloudflare-view.ts:30
+msgid "Active configuration"
+msgstr "Aktive Konfiguration"
+
+#: ../infrastructure.ts:172
+msgid "Credentials are managed by the deployment and are never shown here."
+msgstr "Die Bereitstellung verwaltet die Zugangsdaten. Sie werden hier nicht angezeigt."
+
+#: ../infrastructure.ts:173 ../infrastructure.ts:224 ../infrastructure.ts:301
+#: ../cloudflare-settings.ts:67
+msgid "Provider settings"
+msgstr "Anbietereinstellungen"
+
+#: ../infrastructure.ts:175
+msgid "Changes apply to new requests without restarting the service."
+msgstr "Änderungen gelten für neue Anfragen ohne Neustart des Dienstes."
+
+#: ../infrastructure.ts:175
+msgid "Changes take effect on the next management rollout. Saving does not restart a service."
+msgstr "Änderungen werden beim nächsten Management-Rollout wirksam. Beim Speichern wird kein Dienst neu gestartet."
+
+#: ../infrastructure.ts:178
+msgid "Connection verified. No changes were saved."
+msgstr "Verbindung bestätigt. Keine Änderungen gespeichert."
+
+#: ../infrastructure.ts:180 ../cloudflare-view.ts:76
+msgid "Save and apply now"
+msgstr "Speichern und sofort anwenden"
+
+#: ../infrastructure.ts:181 ../cloudflare-view.ts:81
+msgid "Restore revision"
+msgstr "Revision wiederherstellen"
+
+#: ../infrastructure.ts:181 ../cloudflare-view.ts:82
+msgid "Restoring a revision also restores its credential binding."
+msgstr "Beim Wiederherstellen wird auch die damalige Zuordnung der Zugangsdaten übernommen."
+
+#: ../infrastructure.ts:182
+msgid "Use deployment defaults"
+msgstr "Installationsvorgaben übernehmen"
+
+#: ../infrastructure.ts:221 ../cloudflare-settings.ts:136
+msgid "Check the provider settings."
+msgstr "Prüfe die Anbietereinstellungen."
+
+#: ../infrastructure.ts:222
+msgid "Verification failed. Check the credentials, project or release checksum. No settings were changed."
+msgstr "Prüfung fehlgeschlagen. Prüfe Zugangsdaten, Projekt und Prüfsumme. Es wurden keine Änderungen übernommen."
+
+#: ../infrastructure.ts:222 ../cloudflare-settings.ts:70
+msgid "Provider settings unavailable"
+msgstr "Anbietereinstellungen nicht verfügbar"
+
+#: ../cloudflare-settings.ts:120
+msgid "Changing the zone or domain also requires permission to view instances and offerings."
+msgstr "Um die Zone oder Domain zu ändern, musst du auch Instanzen und Angebote ansehen dürfen."
+
+#: ../cloudflare-settings.ts:130
+msgid "Cloudflare denied access. Check the token, zone and DNS permissions."
+msgstr "Cloudflare hat den Zugriff verweigert. Prüfe Token, Zone und DNS-Berechtigungen."
+
+#: ../cloudflare-settings.ts:131
+msgid "The address domain must belong to the selected zone."
+msgstr "Die Adressdomain muss zur ausgewählten Zone gehören."
+
+#: ../cloudflare-settings.ts:132
+msgid "Activate this zone in Cloudflare before using it."
+msgstr "Aktiviere die Zone zuerst bei Cloudflare."
+
+#: ../cloudflare-settings.ts:133
+msgid "Migrate existing instances before changing the DNS zone or address domain."
+msgstr "Migriere bestehende Instanzen vor dem Wechsel der DNS-Zone oder Adressdomain."
+
+#: ../cloudflare-settings.ts:134
+msgid "Update the address domain of active Dedicated VM offerings first."
+msgstr "Aktualisiere zuerst die Adressdomain aktiver Dedicated-VM-Angebote."
+
+#: ../cloudflare-settings.ts:137
+msgid "Cloudflare could not be verified. No changes were applied."
+msgstr "Cloudflare konnte nicht geprüft werden. Es wurden keine Änderungen übernommen."
+
+#: ../cloudflare-view.ts:24
+msgid "Allow Cloudflare Tunnels"
+msgstr "Cloudflare-Tunnel zulassen"
+
+#: ../cloudflare-view.ts:37
+msgid "Cloudflare settings applied."
+msgstr "Cloudflare-Einstellungen übernommen."
+
+#: ../cloudflare-view.ts:40
+msgid "Loading zones..."
+msgstr "Zonen werden geladen ..."
+
+#: ../cloudflare-view.ts:40
+msgid "No zones found. Enter the zone ID manually."
+msgstr "Keine Zonen gefunden. Gib die Zonen-ID manuell ein."
+
+#: ../cloudflare-view.ts:41
+msgid "Zones loaded"
+msgstr "Zonen geladen"
+
+#: ../cloudflare-view.ts:42
+msgid "Zone and DNS read access verified."
+msgstr "Zone und DNS-Lesezugriff bestätigt."
+
+#: ../cloudflare-view.ts:43 ../cloudflare-view.ts:54
+msgid "Enter a zone ID manually"
+msgstr "Zonen-ID manuell eingeben"
+
+#: ../cloudflare-view.ts:43
+msgid "Load zones to use the selected token."
+msgstr "Lade die Zonen für den ausgewählten Token."
+
+#: ../cloudflare-view.ts:54
+msgid "Available zones"
+msgstr "Verfügbare Zonen"
+
+#: ../cloudflare-view.ts:55
+msgid "Load zones"
+msgstr "Zonen laden"
+
+#: ../cloudflare-view.ts:60
+msgid "Zone ID"
+msgstr "Zonen-ID"
+
+#: ../cloudflare-view.ts:65
+msgid "Use the zone domain or a subdomain such as apps.example.com. Omit the protocol and path."
+msgstr "Verwende die Domain der Zone oder eine Subdomain wie apps.example.com. Lass Protokoll und Pfad weg."
+
+#: ../cloudflare-view.ts:66
+msgid "Before changing the address domain, update active offerings and migrate existing instances."
+msgstr "Aktualisiere vor einem Wechsel der Adressdomain die aktiven Angebote und migriere bestehende Instanzen."
+
+#: ../cloudflare-view.ts:75
+msgid "Choose only the capabilities allowed by your token. A connection test does not write DNS records."
+msgstr "Wähle nur Funktionen, die dein Token erlaubt. Der Verbindungstest ändert keine DNS-Einträge."
+
+#: ../../console/account-panels.ts:49
+msgid "Subscriptions and billing history"
+msgstr "Abonnements und Abrechnungsverlauf"
+
+#: ../../console/panel-pages.ts:79 ../../console/panel-pages.ts:108
+#: ../../console/view.ts:137
+msgid "Plugin pages"
+msgstr "Plugin-Seiten"
+
+#: ../../console/panel-pages.ts:79
+msgid "No additional pages are enabled for this account."
+msgstr "Für dieses Konto sind keine weiteren Seiten freigeschaltet."
+
+#: ../../console/panel-pages.ts:98
+msgid "Open external page"
+msgstr "Externe Seite öffnen"
+
+#: ../../console/panel-pages.ts:111
+msgid "Open page"
+msgstr "Seite öffnen"
+
+#: ../identity.ts:199
+msgid "Account and access"
+msgstr "Konto und Zugriff"
+
+#: ../identity.ts:200
+msgid "Password, MFA, passkeys and active sessions"
+msgstr "Passwort, MFA, Passkeys und aktive Sitzungen"
+
+#: ../identity.ts:201
+msgid "Invite customers and review their access"
+msgstr "Kunden einladen und Zugriffe prüfen"
+
+#: ../identity-labels.ts:5
+msgid "Password sign-in"
+msgstr "Anmeldung mit Passwort"
+
+#: ../identity-labels.ts:6
+msgid "User registration"
+msgstr "Benutzerregistrierung"
+
+#: ../identity-labels.ts:7
+msgid "External sign-in providers"
+msgstr "Externe Anmeldeanbieter"
+
+#: ../identity-labels.ts:8
+msgid "Require MFA"
+msgstr "MFA verlangen"
+
+#: ../identity-labels.ts:9
+msgid "Require MFA for local sign-in only"
+msgstr "MFA nur für lokale Anmeldung verlangen"
+
+#: ../identity-labels.ts:10
+msgid "Hide password reset"
+msgstr "Passwort-Reset ausblenden"
+
+#: ../identity-labels.ts:11
+msgid "Ignore unknown usernames"
+msgstr "Unbekannte Benutzernamen ignorieren"
+
+#: ../identity-labels.ts:12
+msgid "Fallback URL after sign-in"
+msgstr "Ausweichziel nach dem Login"
+
+#: ../identity-labels.ts:13
+msgid "Domain discovery"
+msgstr "Domänenentdeckung"
+
+#: ../identity-labels.ts:14
+msgid "Disable email sign-in"
+msgstr "E-Mail-Login deaktivieren"
+
+#: ../identity-labels.ts:15
+msgid "Disable phone sign-in"
+msgstr "Telefon-Login deaktivieren"
+
+#: ../identity-labels.ts:16
+msgid "Password verification lifetime"
+msgstr "Passwort-Prüfzeit"
+
+#: ../identity-labels.ts:17
+msgid "External sign-in lifetime"
+msgstr "Prüfzeit externer Logins"
+
+#: ../identity-labels.ts:18
+msgid "MFA grace period"
+msgstr "MFA-Aufschub"
+
+#: ../identity-labels.ts:19
+msgid "Second factor lifetime"
+msgstr "Prüfzeit zweiter Faktor"
+
+#: ../identity-labels.ts:20
+msgid "MFA verification lifetime"
+msgstr "Prüfzeit MFA"
+
+#: ../identity-labels.ts:21
+msgid "Minimum length"
+msgstr "Mindestlänge"
+
+#: ../identity-labels.ts:22
+msgid "Require uppercase letters"
+msgstr "Großbuchstaben verlangen"
+
+#: ../identity-labels.ts:23
+msgid "Require lowercase letters"
+msgstr "Kleinbuchstaben verlangen"
+
+#: ../identity-labels.ts:24
+msgid "Require a number"
+msgstr "Ziffer verlangen"
+
+#: ../identity-labels.ts:25
+msgid "Require a special character"
+msgstr "Sonderzeichen verlangen"
+
+#: ../identity-labels.ts:26
+msgid "Validity in days"
+msgstr "Gültigkeit in Tagen"
+
+#: ../identity-labels.ts:27
+msgid "Warning period in days"
+msgstr "Vorwarnung in Tagen"
+
+#: ../identity-labels.ts:28
+msgid "Failed password attempts before lockout"
+msgstr "Passwortversuche bis zur Sperre"
+
+#: ../identity-labels.ts:29
+msgid "Failed OTP attempts before lockout"
+msgstr "OTP-Versuche bis zur Sperre"
+
+#: ../identity-labels.ts:30
+msgid "Append the organization domain to the login name"
+msgstr "Organisationsdomain an den Login anhängen"
+
+#: ../identity-labels.ts:31
+msgid "Verify organization domains"
+msgstr "Organisationsdomains verifizieren"
+
+#: ../identity-labels.ts:32
+msgid "Restrict SMTP sender to the instance domain"
+msgstr "SMTP-Absender an Instanzdomain binden"
+
+#: ../identity-labels.ts:33
+msgid "Privacy"
+msgstr "Datenschutz"
+
+#: ../identity-labels.ts:34
+msgid "Terms of service"
+msgstr "Nutzungsbedingungen"
+
+#: ../identity-labels.ts:35
+msgid "Help"
+msgstr "Hilfe"
+
+#: ../identity-labels.ts:36
+msgid "Documentation"
+msgstr "Dokumentation"
+
+#: ../identity-labels.ts:37
+msgid "Support address"
+msgstr "Support-Adresse"
+
+#: ../identity-labels.ts:38
+msgid "Additional link"
+msgstr "Zusätzlicher Link"
+
+#: ../identity-labels.ts:39
+msgid "Additional link label"
+msgstr "Beschriftung des zusätzlichen Links"
+
+#: ../identity-labels.ts:40
+msgid "Primary color"
+msgstr "Primärfarbe"
+
+#: ../identity-labels.ts:41
+msgid "Background color"
+msgstr "Hintergrundfarbe"
+
+#: ../identity-labels.ts:42
+msgid "Warning color"
+msgstr "Warnfarbe"
+
+#: ../identity-labels.ts:43
+msgid "Text color"
+msgstr "Schriftfarbe"
+
+#: ../identity-labels.ts:44
+msgid "Dark theme primary color"
+msgstr "Primärfarbe dunkel"
+
+#: ../identity-labels.ts:45
+msgid "Dark theme background color"
+msgstr "Hintergrundfarbe dunkel"
+
+#: ../identity-labels.ts:46
+msgid "Dark theme warning color"
+msgstr "Warnfarbe dunkel"
+
+#: ../identity-labels.ts:47
+msgid "Dark theme text color"
+msgstr "Schriftfarbe dunkel"
+
+#: ../identity-labels.ts:48
+msgid "Hide login domain"
+msgstr "Login-Domain ausblenden"
+
+#: ../identity-labels.ts:49
+msgid "Hide ZITADEL watermark"
+msgstr "Zitadel-Wasserzeichen ausblenden"
+
+#: ../identity-labels.ts:50
+msgid "Access token lifetime"
+msgstr "Gültigkeit Access-Token"
+
+#: ../identity-labels.ts:51
+msgid "ID token lifetime"
+msgstr "Gültigkeit ID-Token"
+
+#: ../identity-labels.ts:52
+msgid "Refresh token idle timeout"
+msgstr "Leerlauf Refresh-Token"
+
+#: ../identity-labels.ts:53
+msgid "Refresh token lifetime"
+msgstr "Gültigkeit Refresh-Token"
+
+#: ../identity-labels.ts:54
+msgid "Use the default organization's login settings"
+msgstr "Login-Einstellungen der Standardorganisation nutzen"
+
+#: ../identity-labels.ts:55
+msgid "Use Login V2 across the instance"
+msgstr "Login V2 instanzweit verwenden"
+
+#: ../identity-labels.ts:56
+msgid "Login V2 base URI"
+msgstr "Login-V2-Basis-URI"
+
+#: ../identity-labels.ts:57
+msgid "End a single Login V1 session"
+msgstr "Einzelne Login-V1-Sitzung beenden"
+
+#: ../identity-labels.ts:58
+msgid "Authorization check V2"
+msgstr "Berechtigungsprüfung V2"
+
+#: ../identity-labels.ts:59
+msgid "User schemas"
+msgstr "Benutzerschemas"
+
+#: ../identity-labels.ts:60
+msgid "User API V2 in the ZITADEL console"
+msgstr "Benutzer-Api V2 in der Zitadel-Konsole"
+
+#: ../identity-labels.ts:61
+msgid "Title"
+msgstr "Titel"
+
+#: ../identity-labels.ts:62
+msgid "Preview text"
+msgstr "Vorschautext"
+
+#: ../identity-labels.ts:63
+msgid "Subject"
+msgstr "Betreff"
+
+#: ../identity-labels.ts:64
+msgid "Greeting"
+msgstr "Anrede"
+
+#: ../identity-labels.ts:65
+msgid "Message"
+msgstr "Nachricht"
+
+#: ../identity-labels.ts:66
+msgid "Button"
+msgstr "Schaltfläche"
+
+#: ../identity-labels.ts:67
+msgid "Footer"
+msgstr "Fußzeile"
+
+#: ../identity-labels.ts:68
+msgid "Set up account"
+msgstr "Konto einrichten"
+
+#: ../identity-labels.ts:69
+msgid "Verify email"
+msgstr "E-Mail bestätigen"
+
+#: ../identity-labels.ts:70
+msgid "Reset password"
+msgstr "Passwort zurücksetzen"
+
+#: ../identity-labels.ts:71
+msgid "Invitation"
+msgstr "Einladung"
+
+#: ../identity-labels.ts:72
+msgid "Password change"
+msgstr "Passwortänderung"
+
+#: ../identity-labels.ts:73
+msgid "Set up a passkey"
+msgstr "Passkey einrichten"
+
+#: ../identity-labels.ts:74
+msgid "Domain claimed"
+msgstr "Domain beansprucht"
+
+#: ../identity-labels.ts:75
+msgid "Email login code"
+msgstr "Anmeldecode per E-Mail"
+
+#: ../identity-labels.ts:76
+msgid "Verify phone"
+msgstr "Telefon verifizieren"
+
+#: ../identity-labels.ts:77
+msgid "SMS login code"
+msgstr "Anmeldecode per SMS"
+
+#: ../identity-labels.ts:78
+msgid "Confirm phone"
+msgstr "Telefon bestätigen"
+
+#: ../identity-labels.ts:79
+msgid "Application secret"
+msgstr "Anwendungsgeheimnis"
+
+#: ../identity-labels.ts:80
+msgid "SMS OTP"
+msgstr "SMS-OTP"
+
+#: ../identity-labels.ts:81
+msgid "Email OTP"
+msgstr "E-Mail-OTP"
+
+#: ../identity-labels.ts:82
+msgid "Sign-in and sessions"
+msgstr "Anmeldung und Sitzungen"
+
+#: ../identity-labels.ts:83
+msgid "Authentication factors"
+msgstr "Anmeldefaktoren"
+
+#: ../identity-labels.ts:84
+msgid "Second factors"
+msgstr "Zweite Faktoren"
+
+#: ../identity-labels.ts:85
+msgid "Multi-factor methods"
+msgstr "Mehrfaktor-Methoden"
+
+#: ../identity-labels.ts:86
+msgid "Assigned sign-in providers"
+msgstr "Zugewiesene Anmeldeanbieter"
+
+#: ../identity-labels.ts:87
+msgid "Providers (instance:ID or organization:ID)"
+msgstr "Anbieter (instance:ID oder organization:ID)"
+
+#: ../identity-labels.ts:88
+msgid "Password rules"
+msgstr "Passwortregeln"
+
+#: ../identity-labels.ts:89
+msgid "Password age"
+msgstr "Passwortalter"
+
+#: ../identity-labels.ts:90
+msgid "Account lockout"
+msgstr "Kontosperre"
+
+#: ../identity-labels.ts:91
+msgid "Domain policies"
+msgstr "Domain-Richtlinien"
+
+#: ../identity-labels.ts:92
+msgid "External links"
+msgstr "Externe Links"
+
+#: ../identity-labels.ts:93
+msgid "Notification policies"
+msgstr "Benachrichtigungsregeln"
+
+#: ../identity-labels.ts:94
+msgid "Notify after a password change"
+msgstr "Nach Passwortänderung benachrichtigen"
+
+#: ../identity-labels.ts:95
+msgid "SMTP sender"
+msgstr "SMTP-Absender"
+
+#: ../identity-labels.ts:96
+msgid "Sender name"
+msgstr "Absendername"
+
+#: ../identity-labels.ts:97
+msgid "Sender address"
+msgstr "Absenderadresse"
+
+#: ../identity-labels.ts:98
+msgid "Reply-to address"
+msgstr "Antwortadresse"
+
+#: ../identity-labels.ts:99
+msgid "Provider description"
+msgstr "Anbieterbezeichnung"
+
+#: ../identity-labels.ts:100
+msgid "Branding and colors"
+msgstr "Branding und Farben"
+
+#: ../identity-labels.ts:101
+msgid "Message templates"
+msgstr "Nachrichtentexte"
+
+#: ../identity-labels.ts:102
+msgid "Login V2 text"
+msgstr "Login-V2-Texte"
+
+#: ../identity-labels.ts:103
+msgid "Overrides for this language"
+msgstr "Überschreibungen für diese Sprache"
+
+#: ../identity-labels.ts:104
+msgid "OIDC token lifetimes"
+msgstr "OIDC-Tokenlaufzeiten"
+
+#: ../identity-labels.ts:105
+msgid "Instance security"
+msgstr "Instanzsicherheit"
+
+#: ../identity-labels.ts:106
+msgid "Allow embedding in frames"
+msgstr "Einbettung in Frames erlauben"
+
+#: ../identity-labels.ts:107
+msgid "Allowed frame origins"
+msgstr "Erlaubte Frame-Ursprünge"
+
+#: ../identity-labels.ts:108
+msgid "Allow impersonation for authorized roles"
+msgstr "Impersonation für berechtigte Rollen erlauben"
+
+#: ../identity-labels.ts:109
+msgid "Registration and languages"
+msgstr "Registrierung und Sprachen"
+
+#: ../identity-labels.ts:110
+msgid "Block public organization registration"
+msgstr "Öffentliche Organisationsregistrierung sperren"
+
+#: ../identity-labels.ts:111
+msgid "Allowed languages"
+msgstr "Erlaubte Sprachen"
+
+#: ../identity-labels.ts:112
+msgid "Default language"
+msgstr "Standardsprache"
+
+#: ../identity-labels.ts:113
+msgid "Language"
+msgstr "Sprache"
+
+#: ../identity-labels.ts:114
+msgid "Default organization"
+msgstr "Standardorganisation"
+
+#: ../identity-labels.ts:115
+msgid "Organization"
+msgstr "Organisation"
+
+#: ../identity-labels.ts:116
+msgid "Instance features"
+msgstr "Instanzfunktionen"
+
+#: ../identity-labels.ts:117
+msgid "One-time codes and expiration"
+msgstr "Einmalcodes und Ablauf"
+
+#: ../identity-labels.ts:118
+msgid "Code length"
+msgstr "Codelänge"
+
+#: ../identity-labels.ts:119
+msgid "Validity"
+msgstr "Gültigkeit"
+
+#: ../identity-labels.ts:120
+msgid "Lowercase letters"
+msgstr "Kleinbuchstaben"
+
+#: ../identity-labels.ts:121
+msgid "Uppercase letters"
+msgstr "Großbuchstaben"
+
+#: ../identity-labels.ts:122
+msgid "Numbers"
+msgstr "Ziffern"
+
+#: ../identity-labels.ts:123
+msgid "Special characters"
+msgstr "Sonderzeichen"
+
+#: ../identity-labels.ts:124
+msgid "SMS text"
+msgstr "SMS-Text"
+
+#: ../../console/billing.ts:22
+msgid "Trial"
+msgstr "Testphase"
+
+#: ../../console/billing.ts:22
+msgid "Pending payment"
+msgstr "Zahlung ausstehend"
+
+#: ../../console/billing.ts:23
+msgid "Cancelled"
+msgstr "Gekündigt"
+
+#: ../../console/billing.ts:24
+msgid "Past due"
+msgstr "Überfällig"
+
+#: ../../console/billing.ts:29
+msgid "Ends on"
+msgstr "Endet am"
+
+#: ../../console/billing.ts:29
+msgid "Trial ends"
+msgstr "Testphase endet"
+
+#: ../../console/billing.ts:29
+msgid "Period ends"
+msgstr "Zeitraum endet"
+
+#: ../../console/billing.ts:31
+msgid "Monthly"
+msgstr "Monatlich"
+
+#: ../../console/billing.ts:31
+msgid "Yearly"
+msgstr "Jährlich"
+
+#: ../../console/billing.ts:31
+msgid "One-time"
+msgstr "Einmalig"
+
+#: ../../console/billing.ts:34
+msgid "Billing cycle"
+msgstr "Abrechnungszyklus"
+
+#: ../../console/billing.ts:37
+msgid "Open test checkout"
+msgstr "Test-Checkout öffnen"
+
+#: ../../console/billing.ts:37
+msgid "Manage payment details"
+msgstr "Zahlungsdaten verwalten"
+
+#: ../../console/billing.ts:57
+msgid "Continue securely"
+msgstr "Sicher fortfahren"
+
+#: ../../console/billing.ts:57
+msgid "This private link is for your session only."
+msgstr "Dieser private Link gilt nur für deine Sitzung."
+
+#: ../../console/billing.ts:64
+msgid "No plan assigned"
+msgstr "Kein Tarif zugewiesen"
+
+#: ../../console/billing.ts:64
+msgid "Your subscription will appear here once a plan is assigned to this organization."
+msgstr "Sobald dieser Organisation ein Tarif zugewiesen ist, erscheint dein Abo hier."
+
+#: ../../console/billing.ts:65
+msgid "Billing history"
+msgstr "Abrechnungsverlauf"
+
+#: ../../console/billing.ts:66
+msgid "Plan"
+msgstr "Tarif"
+
+#: ../../console/billing.ts:66
+msgid "Period"
+msgstr "Zeitraum"
+
+#: ../../console/billing.ts:66
+msgid "Amount"
+msgstr "Betrag"
+
+#: ../../console/billing.ts:66
+msgid "Payment"
+msgstr "Zahlung"
+
+#: ../../console/billing.ts:67
+msgid "Paid"
+msgstr "Bezahlt"
+
+#: ../../console/billing.ts:67
+msgid "Due"
+msgstr "Fällig am"
+
+#: ../../console/billing.ts:68
+msgid "No billing records yet."
+msgstr "Noch keine Abrechnungen vorhanden."
+
+#: ../../console/billing.ts:70
+msgid "Billing is temporarily unavailable. Check your subscription before retrying."
+msgstr "Die Abrechnung ist momentan nicht verfügbar. Prüfe dein Abo vor einem erneuten Versuch."
+
+#: ../../console/billing.ts:71
+msgid "Refresh billing"
+msgstr "Abrechnung aktualisieren"
+
+#: ../../console/server.ts:403
+msgid "Customer portal"
+msgstr "Kundenportal"
+
+#: ../../console/server.ts:403
+msgid "Manage your organization, open your applications and review your subscriptions."
+msgstr "Verwalte deine Organisation, öffne deine Anwendungen und behalte deine Abonnements im Blick."
+
+#: ../../console/server.ts:405
+msgid "New here? Use the invitation sent to your email address to set up your account."
+msgstr "Neu hier? Richte dein Konto über den Einladungslink in deiner E-Mail ein."
+
+#: ../../console/view.ts:243
+msgid "Menu"
+msgstr "Menü"
+
+#~ msgid "Actor"
+#~ msgstr "Ausgeführt von"
+
+#~ msgid "These services are part of this deployment. Open the related area to see what they manage."
+#~ msgstr "Diese Dienste sind Teil der Installation. Öffne den jeweiligen Bereich, um die zugehörigen Ressourcen zu verwalten."
+
+#~ msgid "Apply to this installation"
+#~ msgstr "Für diese Installation übernehmen"
+
+#~ msgid "New API token"
+#~ msgstr "Neuer API-Token"
+
+#~ msgid "Interactive reference"
+#~ msgstr "Interaktive Referenz"
+
+#~ msgid "More plugins"
+#~ msgstr "Weitere Plugins"
+
+#~ msgid "The open-source catalog also includes databases, storage, email and other integrations. They require separate deployment and approval."
+#~ msgstr "Im Open-Source-Katalog findest du auch Datenbanken, Speicher, E-Mail und weitere Integrationen. Sie müssen separat bereitgestellt und freigegeben werden."
+
+#~ msgid "Additional profile (optional)"
+#~ msgstr "Weiteres Profil (optional)"
+
+#~ msgid "Sign-in configured"
+#~ msgstr "Anmeldung eingerichtet"
+
+#~ msgid "Sign-in and invitations use ZITADEL. This installation manages global identity policies in the ZITADEL console."
+#~ msgstr "Anmeldung und Einladungen laufen über ZITADEL. Globale Identitätsrichtlinien verwaltest du in der ZITADEL-Konsole."
+
+#~ msgid "Open ZITADEL console"
+#~ msgstr "ZITADEL-Konsole öffnen"
+
+#~ msgid "Your ZITADEL role determines which settings you can change."
+#~ msgstr "Deine ZITADEL-Rolle bestimmt, welche Einstellungen du ändern kannst."
+
+#~ msgid "Approve the installation policy first. Billing remains off until you enable it in settings."
+#~ msgstr "Gib zuerst die Installationsrichtlinie frei. Die Abrechnung bleibt deaktiviert, bis du sie in den Einstellungen einschaltest."
+
+#~ msgid "Enable billing and allow describe to load operations."
+#~ msgstr "Aktiviere die Abrechnung und erlaube describe, um Aktionen zu laden."

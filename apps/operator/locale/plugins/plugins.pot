@@ -1,0 +1,293 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#: ../../plugin-control.ts:26
+msgid "Active"
+msgstr ""
+
+#: ../../plugin-control.ts:27
+msgid "Disabled"
+msgstr ""
+
+#: ../../plugin-control.ts:28
+msgid "Available"
+msgstr ""
+
+#: ../../plugin-control.ts:29
+msgid "Uninstalled"
+msgstr ""
+
+#: ../../plugin-control.ts:35
+msgid "Installation"
+msgstr ""
+
+#: ../../plugin-control.ts:36
+msgid "Organization"
+msgstr ""
+
+#: ../../plugin-control.ts:37
+msgid "Workspace"
+msgstr ""
+
+#: ../../plugin-control.ts:38
+msgid "Project"
+msgstr ""
+
+#: ../../plugin-control.ts:39
+msgid "Application"
+msgstr ""
+
+#: ../../plugin-control.ts:48
+msgid "Plugin installations"
+msgstr ""
+
+#: ../../plugin-control.ts:52 ../../plugin-control.ts:213
+msgid "ID"
+msgstr ""
+
+#: ../../plugin-control.ts:57
+msgid "Plugin discovery is unavailable."
+msgstr ""
+
+#: ../../plugin-control.ts:75
+msgid "I understand this permanently retires the installation."
+msgstr ""
+
+#: ../../plugin-control.ts:75
+msgid "Confirm this change"
+msgstr ""
+
+#: ../../plugin-control.ts:85 ../../plugin-fields.ts:92
+msgid "Not set"
+msgstr ""
+
+#: ../../plugin-control.ts:93
+msgid "Apply release"
+msgstr ""
+
+#: ../../plugin-control.ts:93
+msgid "Save settings"
+msgstr ""
+
+#: ../../plugin-control.ts:96
+msgid "Review every setting and secret binding before replacing the release."
+msgstr ""
+
+#: ../../plugin-control.ts:100
+msgid "Secret bindings"
+msgstr ""
+
+#: ../../plugin-control.ts:101
+msgid "Select approved aliases. Never enter a credential or a file path."
+msgstr ""
+
+#: ../../plugin-control.ts:104
+msgid "This release has no editable settings."
+msgstr ""
+
+#: ../../plugin-control.ts:115
+msgid "Scope"
+msgstr ""
+
+#: ../../plugin-control.ts:116 ../../plugin-control.ts:302
+msgid "Version"
+msgstr ""
+
+#: ../../plugin-control.ts:117
+msgid "Release digest"
+msgstr ""
+
+#: ../../plugin-control.ts:118
+msgid "Granted permissions"
+msgstr ""
+
+#: ../../plugin-control.ts:118 ../../plugin-control.ts:150
+msgid "None"
+msgstr ""
+
+#: ../../plugin-control.ts:121
+msgid "Install plugin"
+msgstr ""
+
+#: ../../plugin-control.ts:123
+msgid "Disable plugin"
+msgstr ""
+
+#: ../../plugin-control.ts:129
+msgid "Activate plugin"
+msgstr ""
+
+#: ../../plugin-control.ts:131
+msgid "Grant permissions"
+msgstr ""
+
+#: ../../plugin-control.ts:134
+msgid "This installation has been retired."
+msgstr ""
+
+#: ../../plugin-control.ts:135 ../../plugin-control.ts:157
+#: ../../plugin-control.ts:331
+msgid "Overview"
+msgstr ""
+
+#: ../../plugin-control.ts:148
+msgid "Optional"
+msgstr ""
+
+#: ../../plugin-control.ts:148
+msgid "Required"
+msgstr ""
+
+#: ../../plugin-control.ts:149
+msgid "No approved provider is available."
+msgstr ""
+
+#: ../../plugin-control.ts:153 ../../plugin-control.ts:160
+#: ../../plugin-control.ts:300
+msgid "Dependencies"
+msgstr ""
+
+#: ../../plugin-control.ts:153
+msgid "Save bindings"
+msgstr ""
+
+#: ../../plugin-control.ts:159
+msgid "Settings"
+msgstr ""
+
+#: ../../plugin-control.ts:161
+msgid "Releases"
+msgstr ""
+
+#: ../../plugin-control.ts:162
+msgid "Uninstall"
+msgstr ""
+
+#: ../../plugin-control.ts:164
+msgid "Actions"
+msgstr ""
+
+#: ../../plugin-control.ts:165
+msgid "Diagnostics"
+msgstr ""
+
+#: ../../plugin-control.ts:182
+msgid "Uninstall plugin"
+msgstr ""
+
+#: ../../plugin-control.ts:198
+msgid "Write"
+msgstr ""
+
+#: ../../plugin-control.ts:198
+msgid "Read"
+msgstr ""
+
+#: ../../plugin-control.ts:199
+msgid "Run action"
+msgstr ""
+
+#: ../../plugin-control.ts:201
+msgid "No actions have been granted."
+msgstr ""
+
+#: ../../plugin-control.ts:205
+msgid "Check connection"
+msgstr ""
+
+#: ../../plugin-control.ts:213
+msgid "Revision"
+msgstr ""
+
+#: ../../plugin-control.ts:214
+msgid "Plugin navigation"
+msgstr ""
+
+#: ../../plugin-control.ts:217 ../../plugin-control.ts:366
+msgid "Back to plugins"
+msgstr ""
+
+#: ../../plugin-control.ts:299
+msgid "Health"
+msgstr ""
+
+#: ../../plugin-control.ts:299
+msgid "Healthy"
+msgstr ""
+
+#: ../../plugin-control.ts:299
+msgid "Unhealthy"
+msgstr ""
+
+#: ../../plugin-control.ts:300
+msgid "Ready"
+msgstr ""
+
+#: ../../plugin-control.ts:300
+msgid "Unavailable"
+msgstr ""
+
+#: ../../plugin-control.ts:301
+msgid "Response time"
+msgstr ""
+
+#: ../../plugin-control.ts:327
+msgid "Verification required"
+msgstr ""
+
+#: ../../plugin-control.ts:328
+msgid "Sign in again with MFA to change this installation."
+msgstr ""
+
+#: ../../plugin-control.ts:329
+msgid "Sign in again"
+msgstr ""
+
+#: ../../plugin-control.ts:347
+msgid "Result"
+msgstr ""
+
+#: ../../plugin-control.ts:348 ../../plugin-control.ts:363
+msgid "Operation ID"
+msgstr ""
+
+#: ../../plugin-control.ts:354
+msgid "The installation changed. Reload before editing."
+msgstr ""
+
+#: ../../plugin-control.ts:356
+msgid "Access or verification was denied."
+msgstr ""
+
+#: ../../plugin-control.ts:358
+msgid "Check the fields and secret bindings."
+msgstr ""
+
+#: ../../plugin-control.ts:359
+msgid "The operation could not be confirmed. Check its status before trying again."
+msgstr ""
+
+#: ../../plugin-control.ts:361
+msgid "Plugin installation"
+msgstr ""
+
+#: ../../plugin-control.ts:364
+msgid "Reload"
+msgstr ""
+
+#: ../../plugin-fields.ts:88
+msgid "Yes"
+msgstr ""
+
+#: ../../plugin-fields.ts:88
+msgid "No"
+msgstr ""
+
+#: ../../plugin-fields.ts:92
+msgid "Choose a value"
+msgstr ""
+
+#: ../../plugin-fields.ts:191
+msgid "No displayable fields."
+msgstr ""

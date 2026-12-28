@@ -48,6 +48,17 @@ function run(cmd: string[], extra: Record<string, string> = {}, quiet = false) {
   return result.stdout.toString().trim();
 }
 
+// Keep both tools and the archive in the disposable PostgreSQL container.
+// The runner's pg_dump may be older than the server.
+function snapshotDatabase(source: string) {
+  const exec = ['docker', 'exec', '--user', 'postgres', pg];
+  const dump = `/tmp/${source}.pgdump`;
+  run([...exec, 'pg_dump', '--format=custom', '--file', dump, source]);
+  return (target: string) => {
+    run([...exec, 'pg_restore', '--exit-on-error', '--dbname', target, dump]);
+  };
+}
+
 function port(): Promise<number> {
   const server = createServer();
   return new Promise((accept, reject) => {
@@ -343,7 +354,7 @@ try {
         CREATE ROLE sandbox_config LOGIN PASSWORD '${configDsn.password}';
         GRANT USAGE ON SCHEMA public TO sandbox_config;
         GRANT SELECT ON cloud_schema,installation_config TO sandbox_config;
-        GRANT EXECUTE ON FUNCTION read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
+        GRANT EXECUTE ON FUNCTION read_operator_iam(),read_plugin_control(),plugin_control_receipt(text,text),apply_plugin_control(bigint,text,text,text,text,text,jsonb),read_billing_policy(),change_billing_policy(bigint,jsonb,text),persist_billing_decision(bigint,bigint,text,jsonb),read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
           save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations() TO sandbox_config;`]);
       const opToken = randomBytes(32).toString('hex');
       const opFile = resolve(dir, 'saas-admin.secret');
@@ -675,7 +686,7 @@ try {
     } else if (mode === 'rollout') {
       await rolloutEvidence({
         server, dir, base: { ...base, ...fixture }, publicOrigin, project, neighbor, adminDsn,
-        issuer, run, launch, port, until, runtimeDatabase, log,
+        issuer, run, launch, port, until, runtimeDatabase, snapshotDatabase, log,
         previousServer: process.argv[3] ? resolve(process.argv[3]) : undefined,
       });
       await launch(['cargo', 'test', '--locked', '-p', 'server', 'github_reports_recover_http_writes', '--', '--ignored'],
@@ -821,9 +832,8 @@ try {
       await stopChild(external);
       for (const name of ['cloud', 'fixture']) {
         run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', `${dbAuthority}/postgres`, '-c', `CREATE DATABASE ${name}_restored`]);
-        const dump = resolve(dir, `${name}.pgdump`);
-        run(['pg_dump', '--format=custom', '--file', dump, `${dbAuthority}/${name}`]);
-        run(['pg_restore', '--exit-on-error', '--dbname', `${dbAuthority}/${name}_restored`, dump]);
+        const restore = snapshotDatabase(name);
+        restore(`${name}_restored`);
       }
       const restored = { ...base, ...runtimeDatabase(`${adminDsn}_restored`) };
       await launch(providerCommand, { ...providerConfig, FIXTURE_DSN: `${fixture.FIXTURE_DSN}_restored` });
@@ -928,6 +938,7 @@ try {
         CLOUD_FORGE_BUILDER_DSN: runtimeDatabase(`${dbAuthority}/cloud_forge_migrations`).CLOUD_BUILDER_DSN,
         CLOUD_OWNER_MIGRATIONS_DSN: `${dbAuthority}/cloud_owner_migrations`,
         CLOUD_PLUGIN_DATABASE_TEST_DSN: `${dbAuthority}/cloud_plugin_schemas`,
+        SPITZLI_RUNTIME_DISPOSABLE: `${dbAuthority}/private_runtime_test`,
         CLOUD_OWNER_MIGRATIONS_API_DSN: runtimeDatabase(`${dbAuthority}/cloud_owner_migrations`).CLOUD_DSN,
       }, true);
       await stopChild(core);

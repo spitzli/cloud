@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package spitzli.provider.git.v1;
+
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Source access through a repository binding selected by Core.
+service SourceControl {
+  // Read supported forge capabilities.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Resolve a ref inside one approved repository before enqueueing a build.
+  rpc Resolve(RefRequest) returns (Commit);
+  // Materialize a pinned commit in the approved file area.
+  rpc Export(SourceExport) returns (spitzli.provider.runtime.v1.Receipt);
+  // Inspect an export and retrieve its immutable file binding.
+  rpc GetExport(spitzli.provider.runtime.v1.Lookup) returns (SourceArtifact);
+  // Publish a check against the exact repository and commit.
+  rpc ReportCheck(CheckResult) returns (spitzli.provider.runtime.v1.Receipt);
+  // Determine whether an earlier write was accepted by the forge.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message RefRequest {
+  spitzli.provider.runtime.v1.Call call = 1;
+  string repository_binding_id = 2;
+  string git_ref = 3;
+}
+message Commit {
+  string repository_binding_id = 1;
+  string object_id = 2;
+}
+message SourceExport {
+  spitzli.provider.runtime.v1.Change change = 1;
+  Commit commit = 2;
+  string destination_area_id = 3;
+}
+message SourceArtifact {
+  Commit commit = 1;
+  spitzli.provider.runtime.v1.Artifact source = 2;
+}
+enum Conclusion {
+  CONCLUSION_UNSPECIFIED = 0;
+  CONCLUSION_PENDING = 1;
+  CONCLUSION_SUCCESS = 2;
+  CONCLUSION_FAILURE = 3;
+  CONCLUSION_CANCELLED = 4;
+}
+message CheckResult {
+  spitzli.provider.runtime.v1.Change change = 1;
+  Commit commit = 2;
+  string check_name = 3;
+  string build_id = 4;
+  Conclusion conclusion = 5;
+}

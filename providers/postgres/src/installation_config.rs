@@ -176,6 +176,7 @@ pub(super) async fn bind_staff(
     staff: Option<IdentityBinding<'_>>,
 ) -> anyhow::Result<()> {
     let (issuer, subject) = staff
+        .as_ref()
         .map(|actor| (actor.issuer(), actor.subject()))
         .unwrap_or_default();
     db.query_one(
@@ -266,6 +267,143 @@ async fn validate_bound_destinations(
 
 #[async_trait::async_trait]
 impl SettingsStore for InstallationConfig {
+    async fn plugin_control(&self) -> anyhow::Result<Value> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.read_plugin_control()", &[])
+            .await?
+            .try_get(0)?)
+    }
+    async fn control_receipt(
+        &self,
+        id: &str,
+        op: &str,
+        staff: IdentityBinding<'_>,
+    ) -> anyhow::Result<Option<Value>> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        bind_staff(&*tx, Some(staff)).await?;
+        let receipt = tx
+            .query_one("SELECT public.plugin_control_receipt($1,$2)", &[&id, &op])
+            .await?
+            .try_get(0)?;
+        tx.commit().await?;
+        Ok(receipt)
+    }
+    async fn apply_control(
+        &self,
+        w: PluginControlWrite<'_>,
+        staff: IdentityBinding<'_>,
+    ) -> anyhow::Result<String> {
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        bind_staff(&*tx, Some(staff)).await?;
+        let result = tx
+            .query_one(
+                "SELECT public.apply_plugin_control($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &w.epoch,
+                    &w.id,
+                    &w.operation,
+                    &w.fingerprint,
+                    &w.request,
+                    &w.method,
+                    &w.replacement,
+                ],
+            )
+            .await?
+            .try_get(0)?;
+        tx.commit().await?;
+        Ok(result)
+    }
+    async fn read_operator_iam(&self) -> anyhow::Result<Option<Value>> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.read_operator_iam()", &[])
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn change_operator_iam(&self, v: &OperatorIamChange<'_>) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.change_operator_iam($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                &[
+                    &v.installation,
+                    &v.issuer,
+                    v.home,
+                    &v.expected,
+                    v.document,
+                    &v.viewers,
+                    &v.actor,
+                    &v.action,
+                    &v.request_id,
+                ],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn billing_policy(&self) -> anyhow::Result<Value> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT public.read_billing_policy()", &[])
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn persist_billing_decision(
+        &self,
+        policy_revision: i64,
+        billing_revision: i64,
+        subscription: &str,
+        decision: &Value,
+    ) -> anyhow::Result<bool> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one(
+                "SELECT public.persist_billing_decision($1,$2,$3,$4)",
+                &[&policy_revision, &billing_revision, &subscription, decision],
+            )
+            .await?
+            .try_get(0)?)
+    }
+
+    async fn change_billing_policy(
+        &self,
+        expected: i64,
+        policy: &Value,
+        request: &str,
+        staff: IdentityBinding<'_>,
+    ) -> Result<Value, SaveError> {
+        let mut db = self.pool.get().await.map_err(anyhow::Error::from)?;
+        let tx = db.transaction().await.map_err(anyhow::Error::from)?;
+        bind_staff(&*tx, Some(staff)).await?;
+        let value: Option<Value> = tx
+            .query_one(
+                "SELECT public.change_billing_policy($1,$2,$3)",
+                &[&expected, policy, &request],
+            )
+            .await
+            .map_err(anyhow::Error::from)?
+            .try_get(0)
+            .map_err(anyhow::Error::from)?;
+        let saved = value.ok_or(SaveError::Stale)?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        Ok(saved)
+    }
+
     async fn saas_control(&self) -> anyhow::Result<Value> {
         Ok(self
             .pool

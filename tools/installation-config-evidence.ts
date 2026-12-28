@@ -94,7 +94,7 @@ export async function testInstallationConfig(ctx: Context) {
          finish_identity_organization_binding(bigint,text,text,text,text),
          detach_identity_organization_binding(bigint,bigint,text,text,text,text,text),
          operator_archive_onboarded_organization(bigint,text,text,text,text,text,text),
-         operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_config`);
+         read_operator_iam(),operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_config`);
   const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
   const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
   const file = resolve(dir, 'configuration-seed.yml');

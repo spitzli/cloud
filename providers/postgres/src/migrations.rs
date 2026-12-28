@@ -370,6 +370,21 @@ const MIGRATIONS: &[Migration] = &[
         name: "edit_offering",
         sql: include_str!("../migrations/0073_edit_offering.sql"),
     },
+    Migration {
+        version: 74,
+        name: "billing_policy",
+        sql: include_str!("../migrations/0074_billing_policy.sql"),
+    },
+    Migration {
+        version: 75,
+        name: "plugin_control",
+        sql: include_str!("../migrations/0075_plugin_control.sql"),
+    },
+    Migration {
+        version: 76,
+        name: "operator_iam",
+        sql: include_str!("../migrations/0076_operator_iam.sql"),
+    },
 ];
 
 impl Migration {

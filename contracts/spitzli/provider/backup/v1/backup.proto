@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package spitzli.provider.backup.v1;
+
+import "google/protobuf/timestamp.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Backup inventory, integrity verification and isolated restoration.
+service Backups {
+  // Report supported resource types and restoration modes.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Initiate a snapshot at a pinned source revision.
+  rpc Create(SnapshotRequest) returns (spitzli.provider.runtime.v1.Receipt);
+  // Inspect the observed location and verification status.
+  rpc Get(spitzli.provider.runtime.v1.Lookup) returns (Snapshot);
+  // Verify one immutable snapshot without modifying its source.
+  rpc Verify(Verification) returns (spitzli.provider.runtime.v1.Receipt);
+  // Restore into a new isolated target. Refuse existing target identities.
+  rpc Restore(RestoreRequest) returns (spitzli.provider.runtime.v1.Receipt);
+  // Read backup, verification or restoration progress.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message SnapshotRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string source_binding_id = 2;
+  string repository_binding_id = 3;
+  google.protobuf.Timestamp retain_until = 4;
+  string region = 5;
+}
+message Snapshot {
+  string snapshot_id = 1;
+  string source_binding_id = 2;
+  string observed_region = 3;
+  google.protobuf.Timestamp captured_at = 4;
+  google.protobuf.Timestamp verified_at = 5;
+  uint64 size_bytes = 6;
+  bytes sha256 = 7;
+  google.protobuf.Timestamp retain_until = 8;
+}
+message Verification {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string snapshot_id = 2;
+  bytes expected_sha256 = 3;
+}
+message RestoreRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  string snapshot_id = 2;
+  bytes verified_sha256 = 3;
+  string new_target_id = 4;
+  string region = 5;
+  google.protobuf.Timestamp point_in_time = 6;
+}

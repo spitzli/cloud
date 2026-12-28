@@ -1,0 +1,134 @@
+
+í(
++spitzli/provider/identity/v1/identity.protospitzli.provider.identity.v1'spitzli/provider/common/v1/common.proto"
+DescribeRequest"®
+Description
+contract (	Rcontract
+name (	Rname
+oidc_issuer (	R
+oidcIssuerN
+capabilities (2*.spitzli.provider.identity.v1.CapabilitiesRcapabilities"€
+Capabilities&
+authentication (Rauthentication&
+administration (Radministration$
+organizations (Rorganizations;
+organization_provisioning (RorganizationProvisioning+
+directory_members (RdirectoryMembers)
+directory_groups (RdirectoryGroups6
+directory_group_members (RdirectoryGroupMembers-
+directory_accounts (RdirectoryAccounts"
+CatalogRequest"
+Catalog
+json (Rjson"j
+
+SettingKey
+scope (	Rscope
+group (	Rgroup
+locale (	Rlocale
+variant (	Rvariant"%
+SettingSnapshot
+json (Rjson"ú
+ChangeSettingRequest:
+key (2(.spitzli.provider.identity.v1.SettingKeyRkeyD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext+
+expected_revision (	RexpectedRevision
+
+patch_json (R	patchJson
+reset (Rreset"W
+ListOrganizationsRequest;
+page (2'.spitzli.provider.common.v1.PageRequestRpage"2
+OrganizationRef
+external_id (	R
+externalId"Š
+ExternalOrganization
+external_id (	R
+externalId
+name (	Rname%
+primary_domain (	RprimaryDomain
+active (Ractive"
+OrganizationPageX
+organizations (22.spitzli.provider.identity.v1.ExternalOrganizationRorganizations
+next_cursor (	R
+nextCursor"K
+$OrganizationAccountInvitationSupport#
+removal_guard (RremovalGuard"¿
+ InviteOrganizationAccountRequest)
+provisioning_key (	RprovisioningKey+
+organization_name (	RorganizationName
+email (	Remail
+
+given_name (	R	givenName
+family_name (	R
+familyNameD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext'
+send_invitation (RsendInvitation"s
+OrganizationAccountInvitation8
+external_organization_id (	RexternalOrganizationId
+subject (	Rsubject"Ë
+ RemoveOrganizationAccountRequest)
+provisioning_key (	RprovisioningKeyD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext6
+allow_verified_accounts (RallowVerifiedAccounts"p
+OrganizationAccountRemoval8
+external_organization_id (	RexternalOrganizationId
+removed (Rremoved" 
+EnsureOrganizationRequest)
+provisioning_key (	RprovisioningKey
+name (	RnameD
+context (2*.spitzli.provider.common.v1.RequestContextRcontext"z
+ListMembersRequest'
+organization_id (	RorganizationId;
+page (2'.spitzli.provider.common.v1.PageRequestRpage"&
+
+AccountRef
+subject (	Rsubject"£
+DirectoryMember
+subject (	Rsubject!
+display_name (	RdisplayName
+email (	Remail%
+email_verified (RemailVerified
+active (Ractive"v
+
+MemberPageG
+members (2-.spitzli.provider.identity.v1.DirectoryMemberRmembers
+next_cursor (	R
+nextCursor"y
+ListGroupsRequest'
+organization_id (	RorganizationId;
+page (2'.spitzli.provider.common.v1.PageRequestRpage"E
+DirectoryGroup
+external_id (	R
+externalId
+name (	Rname"r
+	GroupPageD
+groups (2,.spitzli.provider.identity.v1.DirectoryGroupRgroups
+next_cursor (	R
+nextCursor"š
+ListGroupMembersRequest'
+organization_id (	RorganizationId
+group_id (	RgroupId;
+page (2'.spitzli.provider.common.v1.PageRequestRpage2À
+IdentityProviderd
+Describe-.spitzli.provider.identity.v1.DescribeRequest).spitzli.provider.identity.v1.Description^
+Catalog,.spitzli.provider.identity.v1.CatalogRequest%.spitzli.provider.identity.v1.Catalogf
+ReadSetting(.spitzli.provider.identity.v1.SettingKey-.spitzli.provider.identity.v1.SettingSnapshotr
+ChangeSetting2.spitzli.provider.identity.v1.ChangeSettingRequest-.spitzli.provider.identity.v1.SettingSnapshot{
+ListOrganizations6.spitzli.provider.identity.v1.ListOrganizationsRequest..spitzli.provider.identity.v1.OrganizationPaget
+GetOrganization-.spitzli.provider.identity.v1.OrganizationRef2.spitzli.provider.identity.v1.ExternalOrganization
+EnsureOrganization7.spitzli.provider.identity.v1.EnsureOrganizationRequest2.spitzli.provider.identity.v1.ExternalOrganization˜
+#CheckOrganizationAccountInvitations-.spitzli.provider.identity.v1.DescribeRequestB.spitzli.provider.identity.v1.OrganizationAccountInvitationSupport˜
+InviteOrganizationAccount>.spitzli.provider.identity.v1.InviteOrganizationAccountRequest;.spitzli.provider.identity.v1.OrganizationAccountInvitation•
+RemoveOrganizationAccount>.spitzli.provider.identity.v1.RemoveOrganizationAccountRequest8.spitzli.provider.identity.v1.OrganizationAccountRemovale
+
+GetAccount(.spitzli.provider.identity.v1.AccountRef-.spitzli.provider.identity.v1.DirectoryMemberu
+ListOrganizationMembers0.spitzli.provider.identity.v1.ListMembersRequest(.spitzli.provider.identity.v1.MemberPager
+ListOrganizationGroups/.spitzli.provider.identity.v1.ListGroupsRequest'.spitzli.provider.identity.v1.GroupPages
+ListGroupMembers5.spitzli.provider.identity.v1.ListGroupMembersRequest(.spitzli.provider.identity.v1.MemberPagebproto3
+»
+'spitzli/provider/common/v1/common.protospitzli.provider.common.v1"/
+RequestContext
+
+request_id (	R	requestId";
+PageRequest
+cursor (	Rcursor
+limit (Rlimitbproto3

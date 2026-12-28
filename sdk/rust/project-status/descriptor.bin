@@ -1,0 +1,15 @@
+
+Ÿ
+-example/projectstatus/v1/project_status.protoexample.projectstatus.v1spitzli/cloud/v1/cloud.proto"I
+GetStatusRequest5
+project (2.spitzli.cloud.v1.ProjectIdRproject"+
+GetStatusResponse
+status (	Rstatus"?
+ProjectStatusConfiguration!
+status_label (	RstatusLabel2u
+ProjectStatusd
+	GetStatus*.example.projectstatus.v1.GetStatusRequest+.example.projectstatus.v1.GetStatusResponsebproto3
+[
+spitzli/cloud/v1/cloud.protospitzli.cloud.v1"!
+	ProjectId
+value (	Rvaluebproto3

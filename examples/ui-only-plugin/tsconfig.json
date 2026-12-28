@@ -1,0 +1,9 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "resolveJsonModule": true,
+    "types": ["$app/types", "bun"]
+  },
+  "include": ["src", "vite.config.ts", "build.ts", "plugin.test.ts", "isolated-page.ts"]
+}

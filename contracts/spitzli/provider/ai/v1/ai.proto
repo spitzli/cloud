@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package spitzli.provider.ai.v1;
+
+import "spitzli/provider/common/v1/common.proto";
+import "spitzli/provider/runtime/v1/runtime.proto";
+
+// Inference through approved model, region and data-handling bindings.
+// Token and cost reservations are verified before invoking an external model.
+service Inference {
+  // Discover model capabilities and runtime placement.
+  rpc Inspect(spitzli.provider.runtime.v1.Call) returns (spitzli.provider.runtime.v1.ProviderInfo);
+  // Read a page of models approved for this scope.
+  rpc ListModels(ModelQuery) returns (ModelPage);
+  // Generate one bounded response against a pinned model revision.
+  rpc Generate(Generation) returns (Completion);
+  // Create embeddings for a bounded ordered input batch.
+  rpc Embed(EmbeddingRequest) returns (Embeddings);
+  // Resolve a billed attempt after a disconnect.
+  rpc GetOperation(spitzli.provider.runtime.v1.OperationQuery) returns (spitzli.provider.runtime.v1.Receipt);
+}
+message ModelQuery {
+  spitzli.provider.runtime.v1.Call call = 1;
+  spitzli.provider.common.v1.PageRequest page = 2;
+}
+message Model {
+  string binding_id = 1;
+  string revision = 2;
+  string region = 3;
+  uint32 context_tokens = 4;
+  repeated string features = 5;
+}
+message ModelPage {
+  repeated Model models = 1;
+  string next_cursor = 2;
+}
+message ModelSelection {
+  string binding_id = 1;
+  string revision = 2;
+  string reservation_id = 3;
+}
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_USER = 1;
+  ROLE_ASSISTANT = 2;
+}
+message Turn {
+  Role role = 1;
+  string text = 2;
+}
+message Generation {
+  spitzli.provider.runtime.v1.Change change = 1;
+  ModelSelection model = 2;
+  repeated Turn turns = 3;
+  uint32 max_output_tokens = 4;
+}
+message Usage {
+  uint64 input_tokens = 1;
+  uint64 output_tokens = 2;
+  string observed_region = 3;
+}
+message Completion {
+  string text = 1;
+  Usage usage = 2;
+  string finish_reason = 3;
+}
+message EmbeddingRequest {
+  spitzli.provider.runtime.v1.Change change = 1;
+  ModelSelection model = 2;
+  repeated string inputs = 3;
+}
+message Vector {
+  repeated float values = 1;
+}
+message Embeddings {
+  repeated Vector vectors = 1;
+  Usage usage = 2;
+}
