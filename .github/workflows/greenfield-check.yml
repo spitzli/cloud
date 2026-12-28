@@ -50,3 +50,35 @@ jobs:
           cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
           /usr/bin/python3 -B tests/plugin_control.py
           /usr/bin/python3 -B tests/plugin_control_native.py
+
+  stripe-cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: cloud
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: cloud-plugin/stripe
+          ref: be385ee1847c9be05e3399d741149d17b436a867 # v0.1.0
+          path: stripe
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - working-directory: cloud
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+          rustup toolchain install 1.100.0 --profile minimal
+          bun install --frozen-lockfile --ignore-scripts
+          bun tools/plugin-sources.ts
+          cargo build --locked -p spitzli-cli
+          cargo build --locked --manifest-path ../stripe/Cargo.toml
+          docker pull postgres:18-alpine
+          python3 -B tests/stripe_cli.py ../stripe
