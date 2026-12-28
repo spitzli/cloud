@@ -5,6 +5,7 @@ use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use spitzli_cloud_sdk::{Client, v1};
 use tonic::Status;
 
+mod addon;
 mod auth;
 mod auth_callback;
 #[cfg(unix)]
@@ -76,7 +77,11 @@ enum Commands {
     Tui,
     #[command(subcommand)]
     Config(ConfigCommands),
-    #[command(name = "__extension-read", hide = true)]
+    /// Discover and invoke private operator plugin actions with dedicated credentials.
+    #[command(subcommand)]
+    Addon(addon::Command),
+    /// Call a release-pinned project read declared by an extension manifest.
+    #[command(alias = "__extension-read")]
     ExtensionRead(plugin::Invocation),
     #[command(subcommand)]
     Dist(DistCommands),
@@ -365,6 +370,15 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
             return Ok(0);
         }
         Commands::Dist(command) => return dist(command),
+        Commands::Addon(command) => {
+            let ca = cli.ca_file.map(std::fs::read).transpose()?;
+            let result =
+                tokio::time::timeout(Duration::from_secs(cli.timeout), command.run(ca.as_deref()))
+                    .await
+                    .context("addon timed out; check the operation before retrying")??;
+            output::print(cli.output, &result)?;
+            return Ok(0);
+        }
         #[cfg(unix)]
         Commands::Developer(command) => return dev::run(command, cli.output),
         Commands::Config(command) => {

@@ -24,9 +24,9 @@ const DESCRIPTOR_LIMIT: usize = 256 * 1024;
 pub struct Invocation {
     namespace: String,
     command: String,
-    #[arg(long)]
+    #[arg(long, default_value = "manifest.yml")]
     manifest: PathBuf,
-    #[arg(long)]
+    #[arg(long, default_value = "descriptor.bin")]
     descriptor: PathBuf,
 }
 

@@ -563,6 +563,8 @@ mod tests {
             .collect();
         for expected in [
             "auth login",
+            "addon run",
+            "extension-read",
             "apps list",
             "operations watch",
             "storage list",

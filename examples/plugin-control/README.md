@@ -34,6 +34,11 @@ test. Real providers must persist results alongside their external effect
 journal and reconcile unknown outcomes. The unit test covers action and
 operation binding, prefix changes and conflicting duplicate inputs.
 
+Run `just test-plugin-control` to exercise the [operator CLI](../../apps/cli/README.md#operator-addons)
+against this provider and Core. The test activates the installation using a
+short-lived MFA proof, discovers `greet`, invokes it and verifies an exact
+retry with the same operation ID. It uses disposable test credentials.
+
 ## Native lifecycle RPCs
 
 Use `spitzli.plugin.control.v1.PluginControl` on Core's private operator

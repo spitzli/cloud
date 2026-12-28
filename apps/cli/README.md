@@ -177,9 +177,87 @@ Standard command groups follow public Core contracts. The
 API for workspace files. The configured S3 or SFTP provider handles the
 bytes behind Core.
 
-The extension integration test uses a hidden diagnostic subcommand to verify
-release pinning and authorization through Core against Project Status. It does
-not represent the public command layout.
+### Project extension commands
+
+A Rust extension can contribute one unary project read with `cli.command` in
+its release manifest. The extension scaffold calls it `read`. From the
+scaffold directory, after an administrator installs and approves those exact
+artifacts, use a Core account with the corresponding project permission.
+
+```sh
+spitzli extension-read acme.weather.v1 read --project "$PROJECT_ID"
+```
+
+The defaults are `manifest.yml` and `descriptor.bin`. Supply `--manifest` and
+`--descriptor` for files elsewhere. The [Project Status example](../../examples/m5-project-status/manifest.yml)
+uses `example.projectstatus.v1 status`. The CLI checks the command, namespace,
+descriptor digest and RPC shape, then sends the manifest digest to Core for
+release matching. Core checks authorization. No plugin executable runs in the CLI.
+
+### Operator addons
+
+On a trusted operator host, `addon` discovers actions and input schemas from
+the private Core plugin catalog on every invocation. It works with approved
+releases declaring actions, such as [Notes](../../examples/plugin-control/release.json).
+Use the private HTTPS origin or an HTTP loopback IP. Supply dedicated staff
+credentials in files owned by your user with mode 0400 or 0600. The CLI
+keeps these separate from your Cloud account and never follows redirects.
+
+```sh
+export SPITZLI_OPERATOR_ORIGIN=http://127.0.0.1:8090
+export SPITZLI_OPERATOR_TOKEN_FILE=/run/secrets/operator/access
+spitzli addon list
+spitzli addon describe "$INSTALLATION_ID"
+spitzli addon manage "$INSTALLATION_ID" diagnostics
+```
+
+Select an active, callable installation. Use a granted action name and the
+JSON object specified by its `inputSchema`. Core validates the input.
+For the Notes example, `greet` is a write. Use its current revision and
+save the operation ID before submitting.
+
+```sh
+printf '%s\n' '{"name":"World"}' > greet.json
+OPERATION_ID=$(openssl rand -hex 16)
+spitzli addon run "$INSTALLATION_ID" greet --input greet.json \
+  --revision "$REVISION" --operation-id "$OPERATION_ID" --confirm
+```
+
+Only retry the exact same request with that ID. Recheck state after a
+timeout or revision conflict. Read actions generate their own operation ID
+when omitted. Lifecycle changes through `addon manage` require the same
+write flags plus a fresh MFA proof in `SPITZLI_OPERATOR_STEP_UP_FILE`.
+Supply the [method fields](../operator/plugin-client.ts) in `--input` without
+`method`, `revision` or `operationId`. Use provisioned aliases for secret slots.
+
+### Native Stripe test plugin
+
+Stripe's standalone billing plugin exposes a separate private API. On its
+host, point the CLI at its loopback listener and select its **operator**
+token file. Keep Stripe API keys, webhook secrets and the Billing service
+token out of the CLI. This requires a configured test installation.
+
+```sh
+export SPITZLI_STRIPE_ORIGIN=http://127.0.0.1:8790
+export SPITZLI_STRIPE_OPERATOR_TOKEN_FILE=/run/secrets/stripe/operator
+spitzli addon stripe
+spitzli addon stripe status
+spitzli addon stripe products_list
+spitzli addon stripe configuration_get
+```
+
+The first command lists supported schemas from `/billing/describe`.
+For a settings update, copy the [sample input](../../examples/stripe-cli/settings.json)
+to `settings.json`, set the current settings revision and review both flags.
+
+```sh
+spitzli addon stripe settings --input settings.json --confirm
+```
+
+`products_create` and `configuration_replace` also require a JSON file and
+confirmation. A configuration replacement needs the complete editable
+document with its original revision. Reload on HTTP 409. OAuth, payment
+sessions and subscription changes stay with the operator and Billing flows.
 
 ## Set a project and workspace
 

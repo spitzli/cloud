@@ -244,7 +244,7 @@ fn create(
                     Command::new("git").arg("-C").arg(&target).args([
                         "checkout",
                         "--detach",
-                        "7bf0eb0eb3a6408ac9773b45dd5cbc7d68f2d3b2",
+                        "dacfcf9d89eef29778ced5f622c6ca0afdc9d476",
                     ]),
                     "pinned template",
                 )?;

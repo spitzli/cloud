@@ -211,7 +211,25 @@ def run():
 
         call("123","activate",body(1,grants=[]),409)
         call("123","activate",body(2,grants=["other"]),403)
-        control("123","activate",2,grants=["notes.greet"])
+        # Exercise the installed CLI against the same operator and provider.
+        operator = {**ENV, "SPITZLI_OPERATOR_ORIGIN": origin,
+            "SPITZLI_OPERATOR_TOKEN_FILE": str(write(root/"access",auth["staff"])),
+            "SPITZLI_OPERATOR_STEP_UP_FILE": str(write(root/"proof",auth["fresh"]))}
+        def addon(*args):
+            reply = subprocess.run([SERVER.parent/"spitzli","--output","json","addon",*args],
+                cwd=root,env=operator,capture_output=True,check=True,timeout=15)
+            return json.loads(reply.stdout)
+        grants = write(root/"grants.json",json.dumps({"grants":["notes.greet"]}))
+        activate = ("manage","123","activate","--input",grants,"--revision","2",
+            "--operation-id",secrets.token_hex(16),"--confirm")
+        assert addon(*activate)["revision"] == 3
+        assert addon(*activate)["result"]["replayed"]
+        assert addon("describe","123")["actions"][0]["name"] == "greet"
+        greeting = write(root/"greeting.json",json.dumps({"name":"CLI"}))
+        command = ("run","123","greet","--input",greeting,"--revision","3",
+            "--operation-id",secrets.token_hex(16),"--confirm")
+        assert addon(*command)["result"]["greeting"] == "Hallo CLI"
+        assert addon(*command)["result"]["replayed"]
         assert call("123","diagnostics",body(3))["result"]["healthy"]
         greet=body(3,action="greet",input={"name":"Ada"})
         call("123","invoke",body(3,action="greet",input={"name":""}),422)

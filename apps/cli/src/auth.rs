@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -107,20 +107,19 @@ pub fn path(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     Ok(std::path::absolute(path)?)
 }
 
-fn private_read(path: &Path) -> anyhow::Result<Vec<u8>> {
-    let metadata = path
-        .symlink_metadata()
-        .context("open private credential file")?;
-    ensure!(
-        metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
-        "credential file must be a regular file readable only by its owner"
-    );
-    let file = File::open(path)?;
-    // Verify the actual opened handle before reading.
+fn private_read(path: &Path, require_owner: bool) -> anyhow::Result<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file =
+        File::from(open(path, flags, Mode::empty()).context("open private credential file")?);
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file() && metadata.permissions().mode() & 0o077 == 0,
         "credential file must be a regular file readable only by its owner"
+    );
+    ensure!(
+        !require_owner || metadata.uid() == rustix::process::geteuid().as_raw(),
+        "credential file must belong to this user"
     );
     let mut buffer = Vec::new();
     file.take((MAX_FILE_BYTES + 1) as u64)
@@ -133,8 +132,16 @@ fn private_read(path: &Path) -> anyhow::Result<Vec<u8>> {
 }
 
 pub fn read_token(path: &Path) -> anyhow::Result<String> {
-    let mut token = String::from_utf8(private_read(path)?)
-        .map_err(|_| anyhow::anyhow!("invalid credential encoding"))?;
+    decode_token(private_read(path, false)?)
+}
+
+pub fn read_operator_token(path: &Path) -> anyhow::Result<String> {
+    decode_token(private_read(path, true)?)
+}
+
+fn decode_token(bytes: Vec<u8>) -> anyhow::Result<String> {
+    let mut token =
+        String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("invalid credential encoding"))?;
     token.truncate(token.trim_end_matches(['\r', '\n']).len());
     Ok(token)
 }
@@ -150,7 +157,7 @@ fn read_sessions(path: &Path) -> anyhow::Result<Sessions> {
     {
         return Ok(Sessions::default());
     }
-    let bytes = private_read(path)?;
+    let bytes = private_read(path, false)?;
     if let Ok(store) = serde_json::from_slice::<Sessions>(&bytes) {
         return Ok(store);
     }

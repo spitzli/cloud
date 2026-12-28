@@ -218,7 +218,7 @@ export async function extensionEvidence(ctx: ExtensionContext) {
   const cli = async (project: string, release: string, expected: number, failure?: string) => {
     const child = Bun.spawn([resolve('target/debug/spitzli'), '--endpoint', `https://${ctx.grpcTarget}`,
       '--ca-file', ctx.caPath, '--token-file', userToken, '--output', 'json',
-      '__extension-read', 'example.projectstatus.v1', 'status', '--project', project,
+      'extension-read', 'example.projectstatus.v1', 'status', '--project', project,
       '--manifest', release, '--descriptor', configuration.descriptors], {
       env: ctx.env, stdout: 'pipe', stderr: 'pipe',
     });
