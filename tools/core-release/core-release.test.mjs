@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { alreadyPublished, compareVersions, credentialProblems, gateProblems, planVersion, registryState, retryTime, selectRelease, stableVersions, stampManifests } from './core-release.mjs';
+import { installer, packLauncher, alreadyPublished, compareVersions, credentialProblems, gateProblems, planVersion, registryState, retryTime, selectRelease, stableVersions, stampManifests } from './core-release.mjs';
 
 const alphas = ['v0.1.0-alpha.1', 'v0.1.0-alpha.5'];
 
@@ -123,3 +123,32 @@ describe.skipIf(!existsSync(join(import.meta.dir, 'node_modules')))('semantic-re
     expect(git('tag')).toBe('v0.1.0\nv0.1.0-alpha.5');
   }, 60_000);
 });
+
+test('the installer and npm launcher verify the same archive and preserve CLI arguments', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'cli-release-'));
+  const name = 'spitzli-v0.1.0-x86_64-unknown-linux-gnu';
+  const env = { ...process.env, PATH: temp + ':' + process.env.PATH, FIXTURE: temp,
+    SPITZLI_INSTALL_DIR: join(temp, 'my bin'), XDG_CACHE_HOME: join(temp, 'cache') };
+  const exec = (command, ...args) => execFileSync(command, args, { cwd: temp, env, encoding: 'utf8', stdio: 'pipe' });
+  const script = (file, body) => writeFileSync(join(temp, file), '#!/bin/sh\nset -eu\n' + body + '\n', { mode: 0o755 });
+  try {
+    script('uname', 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac');
+    script('curl', 'test "$6" = "https://github.com/spitzli/cloud/releases/download/v0.1.0/${6##*/}"\ncp "$FIXTURE/${6##*/}" "$8"');
+    mkdirSync(join(temp, name));
+    script(name + '/spitzli', 'if [ "$1" = --version ]; then echo "spitzli 0.1.0"; else printf "<%s>" "$@"; fi');
+    exec('tar', '-czf', name + '.tar.gz', name);
+    writeFileSync(join(temp, 'SHA256SUMS'), exec('sha256sum', name + '.tar.gz'));
+    writeFileSync(join(temp, 'install.sh'), installer('0.1.0'));
+    exec('sh', 'install.sh');
+    const installed = join(env.SPITZLI_INSTALL_DIR, 'spitzli');
+    expect(exec(installed, '--version')).toBe('spitzli 0.1.0\n');
+    const cli = packLauncher('0.1.0', temp);
+    expect(cli.filename).toBe('spitzli-cli-0.1.0.tgz');
+    exec('tar', '-xzf', cli.filename);
+    expect(exec('./package/spitzli', 'plugin', 'create', '--name', 'Invoice status')).toBe('<plugin><create><--name><Invoice status>');
+    writeFileSync(join(temp, name + '.tar.gz'), 'invalid');
+    expect(() => exec('sh', 'install.sh')).toThrow();
+    expect(exec(installed, '--version')).toBe('spitzli 0.1.0\n');
+    expect(exec('./package/spitzli', '--version')).toBe('spitzli 0.1.0\n');
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}, 30_000);

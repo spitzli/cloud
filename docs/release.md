@@ -8,9 +8,9 @@ Pushes and tags never start a release.
 | Output | Contents |
 | --- | --- |
 | crates.io | `spitzli-cli`, `spitzli-cloud-sdk` and every provider crate in `sdk/rust` |
-| npm | `@spitzli/cloud`, `@spitzli/ui`, `@spitzli/plugin`, `@spitzli/sandbox` and every provider package |
+| npm | `@spitzli/cli`, `@spitzli/cloud`, `@spitzli/ui`, `@spitzli/plugin`, `@spitzli/sandbox` and every provider package |
 | Buf | All modules in `buf.registry.yaml` with `main` and `vX.Y.Z` labels |
-| GitHub | Tag, changelog, Linux CLI archives for x86-64 and ARM64, SDK package archive, checksums |
+| GitHub | Tag, changelog, Linux CLI archives for x86-64 and ARM64, `install.sh`, npm launcher tarball, SDK package archive, checksums |
 
 Server images and the repositories in the plugin organization
 are not part of this workflow.
@@ -30,7 +30,7 @@ The changelog is the text of the GitHub Release. The API version in
 
 ## Set up once
 
-Publishing stops at the planning step if any of the first three is missing.
+The full registry release requires the first three settings below. For a GitHub-only release, select `github_only` on a verified main revision. This publishes both CLI installers, binaries and SDK archives without registry credentials.
 
 1. Protect main with a branch rule or ruleset.
 2. Create the environment `core-release`. Add required reviewers and allow

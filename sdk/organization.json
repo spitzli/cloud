@@ -1,7 +1,7 @@
 [
   {
     "name": ".github",
-    "commit": "f8a401cc5c0dbffc5308e42d59e80bb8b6c44559",
+    "commit": "6f1470561586546e1300c44d7d5f8938d9e9cb1a",
     "branch": "main",
     "role": "tooling",
     "kind": "service",
@@ -245,7 +245,7 @@
   },
   {
     "name": "template",
-    "commit": "dacfcf9d89eef29778ced5f622c6ca0afdc9d476",
+    "commit": "0c31888b0846b473b997298e80ff02ce23370c01",
     "branch": "main",
     "role": "tooling",
     "kind": "service",

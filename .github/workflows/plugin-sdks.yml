@@ -13,6 +13,7 @@ on:
       - 'sdk/**'
       - 'tools/plugin-*'
       - 'tools/plugin-release/**'
+      - 'tools/extension-template/**'
       - 'tools/plugin-dev/**'
       - 'apps/console/ui/**'
       - 'apps/plugin-workbench/**'

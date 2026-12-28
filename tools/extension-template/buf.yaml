@@ -1,0 +1,5 @@
+version: v2
+modules:
+  - path: proto
+deps:
+  - buf.build/spitzli/cloud:0a7fc04d8c394b6eae6bedcc5ece61b8

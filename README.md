@@ -113,17 +113,19 @@ For a standalone SvelteKit page, run `spitzli plugin create my-tool`.
 The [Backup Planner](examples/backup-planner/README.md) shows how to use
 `@spitzli/ui` and test the built page against the Console security policy.
 
-For a Rust extension, follow these steps.
+For a Rust project read, [install the same CLI](https://docs.spitzli.cloud/developers/cli#install-the-cli)
+and choose a namespace.
 
+```sh
+spitzli plugin create invoice-status --namespace acme.invoices.v1
+cd invoice-status
+spitzli plugin test
+```
 
-1. Start from the **[plugin template](https://github.com/cloud-plugin/template)**:
-   `cloud-plugin new` scaffolds a plugin with typed settings and a
-   declarative UI.
-2. Build against the **[Provider SDK](https://github.com/cloud-plugin/sdk)**,
-   the contracts on [Buf](https://buf.build/spitzli/cloud) and the
-   **[Spitzli UI](https://github.com/cloud-plugin/ui)** library.
-3. Run `just test-plugin DIR PROVIDER` to install and call it against a
-   disposable Core.
+The CLI bundles the [Rust template](https://github.com/cloud-plugin/template).
+Run `spitzli plugin dev` to try the read or `spitzli plugin descriptor` after
+editing the schema. See the [provider integration test](docs/development.md#scaffold-and-validate-an-independent-provider)
+for grant checks against a disposable Core.
 
 Plugins can declare feature switches, so operators turn single
 capabilities on or off (for example VM snapshots or DNS proxying), and

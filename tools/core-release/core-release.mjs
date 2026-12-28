@@ -220,6 +220,25 @@ function packCrates(version, ...flags) {
   return [...rustProviders(), ...coreCrates].map(name => ({ name, checksum: checksum(archive(name, version)) }));
 }
 
+export function installer(version) {
+  parseVersion(version);
+  return readFileSync(new URL('./install.sh', import.meta.url), 'utf8').replace('@VERSION@', version);
+}
+
+export function packLauncher(version, out) {
+  const stage = mkdtempSync(join(tmpdir(), 'spitzli-launcher-'));
+  try {
+    writeJson(join(stage, 'package.json'), {
+      name: '@spitzli/cli', version, description: 'Run the versioned Spitzli Cloud CLI for Linux',
+      license: 'Apache-2.0', repository: repositoryUrl, os: ['linux'], cpu: ['x64', 'arm64'],
+      bin: { spitzli: 'spitzli' },
+    });
+    writeFileSync(join(stage, 'spitzli'), installer(version).replace('#!/bin/sh\n', '#!/bin/sh\nset -- --exec "$@"\n'), { mode: 0o755 });
+    copyFileSync('LICENSES/Apache-2.0.txt', join(stage, 'LICENSE'));
+    return JSON.parse(execFileSync('npm', ['pack', stage, '--json', '--ignore-scripts', '--pack-destination', out], { encoding: 'utf8' }))[0];
+  } finally { rmSync(stage, { recursive: true, force: true }); }
+}
+
 function build(version, sha, out) {
   if (git(['rev-parse', 'HEAD']) !== sha) throw Error('Checkout does not match the planned commit');
   stamp(version);
@@ -236,6 +255,7 @@ function build(version, sha, out) {
       npm.push(...JSON.parse(execFileSync('npm', ['pack', stage, '--json', '--ignore-scripts', '--pack-destination', join(out, 'npm')], { encoding: 'utf8' })));
     } finally { rmSync(stage, { recursive: true, force: true }); }
   }
+  npm.push(packLauncher(version, join(out, 'npm')));
   // Sandbox pins exact versions of the providers and plugin SDK, so it goes last.
   const rank = name => ['@spitzli/plugin', '@spitzli/sandbox'].indexOf(name);
   npm.sort((a, b) => rank(a.name) - rank(b.name) || (a.name < b.name ? -1 : 1));
@@ -253,7 +273,7 @@ function build(version, sha, out) {
     npm: npm.map(({ name, filename }) => ({ name, filename, integrity: integrity(join(out, 'npm', filename)) })),
   };
   if (npm.some(item => item.version !== version)) throw Error('A package has another version');
-  if (npm.length !== rustProviders().length + 4) throw Error('Incomplete npm package set');
+  if (npm.length !== rustProviders().length + 5) throw Error('Incomplete npm package set');
   writeJson(join(out, 'manifest.json'), manifest);
   console.log(`Built ${npm.length} npm packages and ${crates.length} crates for ${version}`);
 }
@@ -481,7 +501,11 @@ async function finish(out, notes, assets) {
   const bundle = 'spitzli-sdks-' + tag + '.tar.gz';
   run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--use-compress-program=gzip -n',
     '-cf', resolve(assets, bundle), '-C', out, 'crates', 'npm']);
-  files.push('release-manifest.json', bundle);
+  const launcher = manifest.npm.find(item => item.name === '@spitzli/cli');
+  if (!launcher) throw Error('Missing npm CLI launcher');
+  copyFileSync(join(out, 'npm', launcher.filename), join(assets, launcher.filename));
+  writeFileSync(join(assets, 'install.sh'), installer(manifest.version));
+  files.push('release-manifest.json', bundle, 'install.sh', launcher.filename);
   if (process.env.ARCHIVES_ONLY === 'true')
     appendFileSync(notes, '\n\nThis run published the Linux CLI and package archives to GitHub only. Check the package registries separately for availability.\n');
   writeFileSync(join(assets, 'SHA256SUMS'), files.map(name => `${checksum(join(assets, name))}  ${name}\n`).join(''));

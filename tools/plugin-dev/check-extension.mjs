@@ -14,7 +14,7 @@ const source=resolve(process.argv[2]);
 const dir=mkdtempSync(join(tmpdir(),"ps-extension-"));
 let browser,child;
 try{
-  for(const name of ["Cargo.toml","Cargo.lock","rust-toolchain.toml","buf.yaml","buf.lock","manifest.yml","descriptor.bin","README.md","LICENSE","NOTICE","cli","provider","proto",".gitignore",".github"])
+  for(const name of ["Cargo.toml","Cargo.lock","rust-toolchain.toml","buf.yaml","buf.lock","manifest.yml","descriptor.bin","README.md","LICENSE","NOTICE","provider","proto",".gitignore",".github"])
     cpSync(join(source,name),join(dir,name),{recursive:true});
   child=spawn("bun",["--no-env-file","tools/plugin-dev.ts","--extension-dir",dir,"--watch"],
     {stdio:["ignore","pipe","pipe"],env:{...process.env,PROVIDER_TOKEN:"do-not-inherit-this-test-value"}});

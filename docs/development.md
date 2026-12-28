@@ -118,7 +118,7 @@ HTTP-specific APIs. Providers continue to use an independent gRPC service.
 The Spitzli vault holds project plans, architecture decisions, operations notes
 and acceptance evidence.
 
-Plugin authors start from [cloud-plugin/template](https://github.com/cloud-plugin/template). Its `cloud-plugin new` command creates a plugin, and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
+Plugin authors start with `spitzli plugin create`. The CLI bundles the [Rust template](https://github.com/cloud-plugin/template), and `just test-plugin DIR PROVIDER` validates, installs and calls it against disposable Core state.
 
 The plugin contracts, Rust Provider SDK and `@spitzli/ui` are developed in this repository. For the Svelte components use [packages/ui](../packages/ui/README.md) or the CLI scaffold. The separate UI v0.1.0 snapshot contains the DOM helpers, builder and bridge. Independent plugins can pin public snapshots from the [Provider SDK](https://github.com/cloud-plugin/sdk) and [Spitzli UI](https://github.com/cloud-plugin/ui) repositories in the [plugin organization](https://github.com/cloud-plugin).
 
@@ -253,25 +253,23 @@ third-party UI contributions.
 
 ### Scaffold and validate an independent provider
 
-Run the following from the repository root after installing the workspace
-dependencies. It creates a new plugin under a temporary directory. Buf
-resolves the template's pinned Cloud schema. The Core test needs Docker.
+With the [installed CLI](https://docs.spitzli.cloud/developers/cli#install-the-cli),
+Bun and rustup, start from any directory.
 
 ```bash
-export CLOUD_ROOT="$PWD"
-export PATH="$CLOUD_ROOT/node_modules/.bin:$PATH"
-export WORK="$(mktemp -d)"
-git clone https://github.com/cloud-plugin/template.git "$WORK/template"
-cd "$WORK/template"
-git checkout --detach dacfcf9d89eef29778ced5f622c6ca0afdc9d476
-cargo run --locked -p cloud-plugin -- new ../invoice-status \
-  --namespace acme.invoices.v1 --name "Invoice status" --version 0.1.0
-cd ../invoice-status
-cargo test --locked
-cargo run --locked -p cloud-plugin -- descriptor --check
-cargo build --locked -p invoice-status-provider
-cd "$CLOUD_ROOT"
-just test-plugin "$WORK/invoice-status" "$WORK/invoice-status/target/debug/invoice-status-provider"
+spitzli plugin create invoice-status --namespace acme.invoices.v1
+cd invoice-status
+spitzli plugin test
+spitzli plugin descriptor --check
+```
+
+For the optional Core integration test use Docker and a prepared Cloud checkout.
+
+```bash
+spitzli plugin build
+export PLUGIN="$PWD"
+cd /path/to/cloud
+just test-plugin "$PLUGIN" "$PLUGIN/target/release/invoice-status-provider"
 ```
 
 The generated `Read` takes one typed project ID. The manifest declares its

@@ -116,6 +116,7 @@ pub fn build(destination: &Path) -> io::Result<()> {
         "tools/plugin-validators.mjs",
         "tools/cli-project.ts",
         "tools/plugin-release",
+        "tools/extension-template",
         "tools/plugin-dev",
         "tools/hetzner-sandbox/run.py",
         "tools/hetzner-sandbox/run.sh",

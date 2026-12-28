@@ -1,6 +1,5 @@
 # Spitzli CLI
 
-Build `target/debug/spitzli` with `cargo build --locked -p spitzli-cli`.
 The Apps, Builds and Operations commands and flags are generated from the
 public Protobuf descriptor and the checked CLI mapping. Distribution commands
 wrap the existing builder from inside a Spitzli Cloud checkout.
@@ -30,6 +29,34 @@ via `--token-file` and set `--endpoint` explicitly. `--ca-file` supports local
 certificates.
 
 
+## Install the CLI
+
+For the **v0.1.0** Linux release (x86-64 or ARM64 with glibc), copy this
+command once the [release assets](https://github.com/spitzli/cloud/releases/tag/v0.1.0)
+are available.
+
+```bash
+curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.1.0/install.sh | sh
+```
+
+The installer checks the archive against the release's `SHA256SUMS` and
+writes `spitzli` to `~/.local/bin`. If needed, add that directory with
+`export PATH="$HOME/.local/bin:$PATH"`. Set `SPITZLI_INSTALL_DIR` to pick
+another destination. Run `spitzli --version` to check your installation.
+
+To run the same binary via npm without installing it on your PATH, use
+the launcher from the GitHub release. Replace `--version` with any CLI
+arguments. The first run downloads and verifies the binary and caches it
+for that version.
+
+```bash
+npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.1.0/spitzli-cli-0.1.0.tgz spitzli --version
+```
+
+Registry publication is separate. Once version 0.1.0 is published to the
+respective registry, use `cargo install --locked spitzli-cli --version 0.1.0`
+or `npx --yes @spitzli/cli@0.1.0 --version`.
+
 ## Local plugin development
 
 These commands run before login and do not need a Cloud account. Use a
@@ -37,7 +64,7 @@ Unix host with Bun 1.4.3. The first run outside the Cloud
 checkout expands the bundled development kit under the user's private cache
 and installs its locked dependencies. Additional packages may be downloaded
 on first use. A Cloud clone and Node.js are unnecessary for a standalone
-SvelteKit UI. Rust extensions need Git, rustup, Cargo and the pinned Buf
+SvelteKit UI. Rust extensions need rustup, Cargo and the pinned Buf
 dependencies. Use only trusted source directories and synthetic data.
 
 ```sh
@@ -98,15 +125,19 @@ Omit port flags for available loopback ports.
 ### Rust extensions and native providers
 
 ```sh
-spitzli plugin create weather-status --kind extension --namespace acme.weather.v1
+spitzli plugin create weather-status --namespace acme.weather.v1
 cd weather-status
 spitzli plugin test
 spitzli plugin validate
 spitzli plugin dev --native
 ```
 
-The CLI uses a pinned public Rust template. Supply `--template DIR` to use
-a trusted local copy. The native extension workbench calls the compiled
+A namespace selects the bundled Rust template. Use `--kind extension`
+to generate an example namespace, or `--template DIR` with an extension
+to read a trusted local template. The CLI derives the title and defaults
+to version 0.1.0. Override with `--name` or `--version`. Run
+`spitzli plugin descriptor` to refresh the digest or add `--check` to
+verify it without writing. The native extension workbench calls the compiled
 provider's single project read with synthetic project 42. A failed rebuild
 leaves the previous provider running. Use `spitzli sdk generate` after
 schema edits to update the pinned descriptor. Core installation and

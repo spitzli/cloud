@@ -1,4 +1,5 @@
 //! Local developer tools are dispatched before account and endpoint resolution.
+mod extension;
 mod kit;
 mod sandbox;
 use super::Format;
@@ -45,16 +46,15 @@ pub enum Kind {
 #[derive(Subcommand)]
 pub enum Plugin {
     /// Scaffold a standalone SvelteKit page or a Rust project-read extension.
-    Create {
-        path: PathBuf,
-        #[arg(long, value_enum, default_value = "ui")]
-        kind: Kind,
-        /// Namespace for a Rust extension, e.g. acme.orders.v1.
+    #[command(visible_alias = "new")]
+    Create(Create),
+    /// Refresh the Rust extension descriptor and its manifest digest.
+    Descriptor {
+        /// Check for stale files without writing them.
         #[arg(long)]
-        namespace: Option<String>,
-        /// Use a trusted local Rust template rather than fetching the pinned revision.
-        #[arg(long)]
-        template: Option<PathBuf>,
+        check: bool,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
     },
     /// Develop the current page with live updates or run a native VM provider.
     Dev(Launch),
@@ -64,6 +64,26 @@ pub enum Plugin {
     Validate,
     /// Build and verify an installable release.
     Build,
+}
+
+#[derive(Args)]
+pub struct Create {
+    path: PathBuf,
+    /// Defaults to UI, or extension when a namespace is provided.
+    #[arg(long, value_enum)]
+    kind: Option<Kind>,
+    /// Rust extension namespace, e.g. acme.orders.v1.
+    #[arg(long)]
+    namespace: Option<String>,
+    /// Rust extension display name. Defaults to the directory name with spaces.
+    #[arg(long)]
+    name: Option<String>,
+    /// Initial Rust extension version (default 0.1.0).
+    #[arg(long)]
+    version: Option<String>,
+    /// Use a trusted local Rust template in place of the bundled files.
+    #[arg(long)]
+    template: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -177,7 +197,7 @@ fn ui_project(cwd: &Path) -> bool {
     cwd.join("plugin.json").is_file() && cwd.join("package.json").is_file()
 }
 fn rust_project(cwd: &Path) -> bool {
-    cwd.join("manifest.yml").is_file() && cwd.join("cli/Cargo.toml").is_file()
+    cwd.join("manifest.yml").is_file() && cwd.join("provider/Cargo.toml").is_file()
 }
 fn ts(root: &Path, action: &str, project: &Path) -> Command {
     let mut cmd = kit::bun(root);
@@ -191,14 +211,15 @@ fn cargo(root: &Path, dir: &Path, args: &[&str]) -> Result<()> {
         .env("PATH", kit::path(root)?);
     kit::checked(&mut cmd, "Cargo")
 }
-fn create(
-    root: &Path,
-    path: &Path,
-    kind: Kind,
-    namespace: Option<String>,
-    template: Option<PathBuf>,
-) -> Result<()> {
-    let path = std::path::absolute(path)?;
+fn create(root: &Path, options: Create) -> Result<()> {
+    let path = std::path::absolute(options.path)?;
+    let kind = options.kind.unwrap_or_else(|| {
+        if options.namespace.is_some() {
+            Kind::Extension
+        } else {
+            Kind::Ui
+        }
+    });
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -218,58 +239,31 @@ fn create(
     match kind {
         Kind::Ui => {
             ensure!(
-                namespace.is_none() && template.is_none(),
+                options.namespace.is_none()
+                    && options.template.is_none()
+                    && options.name.is_none()
+                    && options.version.is_none(),
                 "Use --kind extension for Rust template options"
             );
             kit::checked(ts(root, "create", &path).arg(name), "SvelteKit scaffold")?;
             kit::install(&path, false)?;
         }
         Kind::Extension => {
-            let temp = tempfile::tempdir()?;
-            let src = if let Some(source) = template {
-                source.canonicalize()?
-            } else {
-                let target = temp.path().join("template");
-                kit::checked(
-                    Command::new("git")
-                        .args([
-                            "clone",
-                            "--no-checkout",
-                            "https://github.com/cloud-plugin/template.git",
-                        ])
-                        .arg(&target),
-                    "template checkout",
-                )?;
-                kit::checked(
-                    Command::new("git").arg("-C").arg(&target).args([
-                        "checkout",
-                        "--detach",
-                        "dacfcf9d89eef29778ced5f622c6ca0afdc9d476",
-                    ]),
-                    "pinned template",
-                )?;
-                target
-            };
-            let namespace =
-                namespace.unwrap_or_else(|| format!("example.{}.v1", name.replace('-', "")));
-            cargo(
+            let namespace = options
+                .namespace
+                .unwrap_or_else(|| format!("example.{}.v1", name.replace('-', "")));
+            let title = options.name.unwrap_or_else(|| {
+                let mut title = name.replace('-', " ");
+                title[..1].make_ascii_uppercase();
+                title
+            });
+            extension::create(
                 root,
-                &src,
-                &[
-                    "run",
-                    "--locked",
-                    "-p",
-                    "cloud-plugin",
-                    "--",
-                    "new",
-                    path.to_str().context("Expected UTF-8 path")?,
-                    "--name",
-                    &name.replace('-', " "),
-                    "--namespace",
-                    &namespace,
-                    "--version",
-                    "0.1.0",
-                ],
+                options.template.as_deref(),
+                &path,
+                &title,
+                &namespace,
+                options.version.as_deref().unwrap_or("0.1.0"),
             )?;
         }
     }
@@ -286,14 +280,13 @@ fn create(
     Ok(())
 }
 fn plugin(root: &Path, cwd: &Path, op: Plugin) -> Result<()> {
-    if let Plugin::Create {
-        path,
-        kind,
-        namespace,
-        template,
-    } = op
-    {
-        return create(root, &path, kind, namespace, template);
+    if let Plugin::Create(options) = op {
+        return create(root, options);
+    }
+    if let Plugin::Descriptor { check, dir } = op {
+        let sha = extension::descriptor(root, &dir.canonicalize()?, check)?;
+        println!("Descriptor SHA-256: {sha}");
+        return Ok(());
     }
     if let Plugin::Dev(mut options) = op {
         if rust_project(cwd) {
@@ -306,19 +299,7 @@ fn plugin(root: &Path, cwd: &Path, op: Plugin) -> Result<()> {
                     && options.fixture.is_none(),
                 "The extension selects its own service. Run plugin dev in its root without provider flags."
             );
-            cargo(
-                root,
-                cwd,
-                &[
-                    "run",
-                    "--locked",
-                    "-p",
-                    "cloud-plugin",
-                    "--",
-                    "descriptor",
-                    "--check",
-                ],
-            )?;
+            extension::descriptor(root, cwd, true)?;
             options.watch = true;
             let mut cmd = options.command(root)?;
             return Err(cmd
@@ -347,19 +328,7 @@ fn plugin(root: &Path, cwd: &Path, op: Plugin) -> Result<()> {
         return Err(cmd.exec().into());
     }
     if rust_project(cwd) {
-        cargo(
-            root,
-            cwd,
-            &[
-                "run",
-                "--locked",
-                "-p",
-                "cloud-plugin",
-                "--",
-                "descriptor",
-                "--check",
-            ],
-        )?;
+        extension::descriptor(root, cwd, true)?;
         return match op {
             Plugin::Validate => Ok(()),
             Plugin::Build => cargo(root, cwd, &["build", "--locked", "--release"]),
@@ -458,7 +427,8 @@ pub fn run(action: Commands, format: Format) -> Result<u8> {
                         if local { "project-sdk" } else { "generate" },
                         if local { &cwd } else { &root },
                     );
-                    cmd.env("PATH", kit::path(&root)?);
+                    cmd.env("PATH", kit::path(&root)?)
+                        .env("SPITZLI_CLI", env::current_exe()?);
                     if watch {
                         return Err(cmd.arg("watch").exec().into());
                     }

@@ -18,8 +18,8 @@ async function projectSdk(){
   const scratch=mkdtempSync(join(local,'generate-'));
   const dest=join(local,'generated');
   try{
-    if(existsSync(join(project,'manifest.yml'))&&existsSync(join(project,'cli/Cargo.toml'))){
-      const pin=Bun.spawn(['cargo','run','--locked','-p','cloud-plugin','--','descriptor'],{cwd:project,stdout:'inherit',stderr:'inherit'});
+    if(existsSync(join(project,'manifest.yml'))&&existsSync(join(project,'provider/Cargo.toml'))){
+      const pin=Bun.spawn([process.env.SPITZLI_CLI??'spitzli','plugin','descriptor'],{cwd:project,stdout:'inherit',stderr:'inherit'});
       if(await pin.exited!==0)throw Error("Descriptor generation failed");
     }
     const template={version:"v2",plugins:[{local:[process.execPath,"--no-env-file",join(root,"node_modules/.bin/protoc-gen-es")],
