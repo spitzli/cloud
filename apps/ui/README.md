@@ -92,9 +92,8 @@ have meaningful assertions, accessibility checks pass, and human review covers
 keyboard use and responsive behavior. Never silence a failing check to ship.
 Keep component code, stories, tokens and usage guidance in the same change.
 
-Use feature branches/PRs for collaborative changes. `feat/refactor` is currently
-the published integration branch: pushes start CI and can update the public
-workbench. Do not mix unrelated Core changes into UI commits or alter the existing
+Open pull requests against `main`. Publishing the workbench requires a manual
+dispatch on `main`. Do not mix unrelated Core changes into UI commits or alter the existing
 `packages/ui` plugin API as part of routine UI work.
 
 Editor recommendations live in this directory's `.vscode` (open `apps/ui` as an
@@ -146,12 +145,11 @@ and checks the image response and PNG dimensions.
 
 ## Hosting and Git integration
 
-`.github/workflows/ui.yml` checks pull requests and pushes to `feat/refactor`.
-Only successful checks on that branch publish
+`.github/workflows/ui.yml` checks relevant pull requests. After a successful
+manual run on `main`, the workflow publishes
 `ghcr.io/spitzli/cloud-ui:sha-<commit>` using the workflow's scoped package token.
-Core's dedicated updater validates the successful workflow for the branch head,
-resolves the image digest and updates only the UI deployment. No CI root SSH
-credentials. Initial GHCR package visibility must be public for anonymous pulls.
+Verify the deployed image digest separately. The workflow does not change
+the running deployment directly. Initial GHCR package visibility must be public for anonymous pulls.
 
 The runtime image contains only the static Storybook build, serves port 8080,
 runs as UID 65532, and needs writable `/tmp` with an otherwise read-only root.

@@ -11,9 +11,6 @@ contracts-check:
 buf-public-check:
     bash tools/buf-public-modules.sh
 
-buf-public-push:
-    bash tools/buf-public-modules.sh publish
-
 docs-check:
     bun tools/docs-check.mjs
 
@@ -159,7 +156,7 @@ test-config: plugin-sources extension-descriptor
     cargo build --locked -p server -p m5-project-status-provider -p zitadel-identity-provider
     bun tools/sandbox.ts installation-config
 
-# Validate, install, configure and call a plugin from a separate checkout, such as spitzli/cloud-plugin-template.
+# Validate, install, configure and call a plugin from a separate checkout, such as cloud-plugin/template.
 test-plugin dir provider: plugin-sources
     cargo build --locked -p server
     bun tools/sandbox.ts plugin {{quote(dir)}} {{quote(provider)}}
@@ -182,6 +179,7 @@ test-domain-routing: plugin-sources kubernetes-sandbox
 
 # Private operator gateway, isolated provider process, local IdP and disposable databases.
 test-plugin-control: plugin-sources
+    cargo build --locked -p spitzli-cli
     cargo build --locked -p server --bin server --example plugin-control-demo --example plugin-control-transports
     python3 -B tests/plugin_control.py
     python3 -B tests/plugin_control_native.py

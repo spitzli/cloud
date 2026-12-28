@@ -94,11 +94,27 @@ organization. Core pins them by commit in [`plugins.lock.json`](plugins.lock.jso
 | [rabbitmq](https://github.com/cloud-plugin/rabbitmq) | queue | Durable event delivery through RabbitMQ |
 | [hetzner](https://github.com/cloud-plugin/hetzner) | vm · dns | Hetzner Cloud servers and Hetzner DNS |
 | [cloudflare](https://github.com/cloud-plugin/cloudflare) | dns · bucket | Cloudflare DNS, proxy, tunnels and EU R2 buckets |
+| [billing](https://github.com/cloud-plugin/billing) | billing | Subscription, usage and invoice records |
+| [stripe](https://github.com/cloud-plugin/stripe) | payment | Stripe test accounts and Checkout |
 | [dedicated-vm](https://github.com/cloud-plugin/dedicated-vm) | runner | Provisions one VM per offering instance with k3s and Helm |
 | [project-status](https://github.com/cloud-plugin/project-status) | extension | Sample provider and end-to-end test plugin |
 | [release-checklist](https://github.com/cloud-plugin/release-checklist) | UI | Example UI-only plugin in a sandbox |
 
+### Use a plugin from the CLI
+
+Use `spitzli addon list` and `spitzli addon describe ID` to discover
+installed actions and grants. The [CLI guide](apps/cli/README.md) covers
+operator access, lifecycle changes, the private Stripe test listener and
+project-scoped reads. A generated SDK alone does not grant CLI access.
+
 ### Write your own
+
+For a standalone SvelteKit page, run `spitzli plugin create my-tool`.
+The [Backup Planner](examples/backup-planner/README.md) shows how to use
+`@spitzli/ui` and test the built page against the Console security policy.
+
+For a Rust extension, follow these steps.
+
 
 1. Start from the **[plugin template](https://github.com/cloud-plugin/template)**:
    `cloud-plugin new` scaffolds a plugin with typed settings and a

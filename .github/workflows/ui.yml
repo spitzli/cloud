@@ -2,8 +2,6 @@ name: UI workbench
 on:
   pull_request:
     paths: ['apps/ui/**', 'apps/plugin-workbench/**', 'apps/console/shell/**', 'apps/auth/**', 'apps/demo/**', 'apps/console/ui/**', 'packages/ui/**', 'examples/ui-only-plugin/**', 'package.json', 'bun.lock', '.github/workflows/ui.yml']
-  push:
-    branches: [feat/refactor]
   workflow_dispatch:
 
 permissions:
@@ -58,7 +56,7 @@ jobs:
 
   publish:
     needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/refactor' && github.repository == 'spitzli/cloud'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'spitzli/cloud'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

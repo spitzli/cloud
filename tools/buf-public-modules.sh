@@ -28,6 +28,9 @@ if source != selected:
 print(f"Verified all {len(source)} Cloud Protobuf files in the release workspace")
 PYTHON
 if [[ "${1:-}" == publish ]]; then
-    "${buf[@]}" push "$stage" --create --create-visibility public \
+    [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main &&
+       "${GITHUB_REPOSITORY:-}" == spitzli/cloud && "${RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        { echo 'Publish via Core release on main.' >&2; exit 1; }
+    "${buf[@]}" push "$stage" --create --create-visibility public --label main --label "v$RELEASE_VERSION" \
         --source-control-url https://github.com/spitzli/cloud
 fi
