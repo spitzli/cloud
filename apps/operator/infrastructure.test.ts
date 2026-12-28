@@ -1,3 +1,4 @@
+import { fixtureResponse } from "./fixture-response.js";
 import { test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,7 +103,7 @@ test("all provider pages render inline, and saved profiles and health checks sur
       const req=route.request();
       if(new URL(req.url()).origin!==origin)return route.abort();
       const r=await app(new Request(req.url(),{method:req.method(),headers:req.headers(),body:req.postData()}));
-      return route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())});
+      return route.fulfill(await fixtureResponse(r, origin));
     });
     for(const width of [1280,390]){
       await page.setViewportSize({width,height:900});
@@ -167,7 +168,7 @@ test("Hetzner autocomplete follows the profile location, keeps ARM and preserves
         {...metrics,name:"cx23",architecture:"x86",sites:["fsn1"],available:["fsn1"]},
       ]}});
       const r=await app(new Request(url,{headers:route.request().headers()}));
-      return route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())});
+      return route.fulfill(await fixtureResponse(r, origin));
     });
     await page.goto(origin+"/plugins/hetzner/settings");
     const existing=page.locator('[name="profile.small.type"]');
@@ -218,7 +219,7 @@ test("add several Hetzner profiles inline, discard drafts and save a new default
         {cores:2,memory:4,disk:40,deprecated:[],recommended:[],name:"cax11",architecture:"arm",sites:["fsn1"],available:["fsn1"]},
       ]}});
       const r=await app(new Request(url,{method:req.method(),headers:req.headers(),body:req.postData()}));
-      return route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())});
+      return route.fulfill(await fixtureResponse(r, origin));
     });
     await page.goto(origin+"/plugins/hetzner/settings");
     const add=page.getByRole("button",{name:"Add profile"});

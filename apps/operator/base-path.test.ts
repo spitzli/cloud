@@ -1,3 +1,4 @@
+import { fixtureResponse } from "./fixture-response.js";
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -315,7 +316,7 @@ test("password rules are visible immediately and save inline at desktop and mobi
       const req=route.request();
       if(new URL(req.url()).origin!==origin)return route.abort();
       const response=await app(new Request(req.url(), {method:req.method(),headers:{...req.headers(),cookie},body:req.postData()}));
-      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+      return route.fulfill(await fixtureResponse(response, origin));
     });
     for(const width of [1280,390]) {
       await page.setViewportSize({width,height:900});

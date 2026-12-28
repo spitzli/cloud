@@ -77,7 +77,7 @@ try {
   if (createHash('sha256').update(statusSource).digest('hex') !== '191340058d9aefc6017965216e919b683f7d89506cb38eb94b4ef8d26d58b613')
     throw Error('Review the upstream Project Status descriptor and update the pin.');
   validators(put);
-  const template = {version:'v2', plugins:[{local:['bun','--no-env-file','node_modules/.bin/protoc-gen-es'],out:tmp,opt:['target=js+dts','import_extension=js']}]};
+  const template = {version:'v2', plugins:[{strategy:'all',local:['bun','--no-env-file','node_modules/.bin/protoc-gen-es'],out:tmp,opt:['target=js+dts','import_extension=js']}]};
   execFileSync('bun',['--no-env-file','node_modules/.bin/buf','generate','--template',JSON.stringify(template),'--include-imports',
     '--path','contracts/spitzli/provider','--path','contracts/spitzli/billing','--path','contracts/spitzli/stripe','--path','contracts/spitzli/plugin'],{stdio:'inherit'});
   // Slice these SDKs by type so Docker never exports DomainRoutes and the

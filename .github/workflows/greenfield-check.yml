@@ -32,6 +32,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bunx --no-install playwright install --with-deps --only-shell chromium
       - run: just check
+      - name: Build and exercise the scaffolded Backup Planner in Chromium
+        run: bun --no-env-file examples/backup-planner/check.ts
       - run: just test-instances
       - name: Exercise public API transports and the instance worker
         run: just test-api test-instance-worker

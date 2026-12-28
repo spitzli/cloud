@@ -3,5 +3,6 @@
     "deploymentEnabled": {
       "feat/refactor": false
     }
-  }
+  },
+  "ignoreCommand": "test ! -f package.json"
 }
