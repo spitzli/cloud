@@ -56,12 +56,18 @@ if(action==='create'){
     for(const name of ['src','vite.config.ts','tsconfig.json','build.ts','.gitignore','plugin.test.ts','isolated-page.ts'])cpSync(join(template,name),join(dir,name),{recursive:true});
     const pkg=json(join(template,'package.json'));
     pkg.name=slug;
+    pkg.version='0.1.0';
+    const release=join(root,'tools/plugin-release');
+    const github=join(dir,'.github');
+    mkdirSync(join(github,'workflows'),{recursive:true});
+    cpSync(join(release,'release.yml'),join(github,'workflows/release.yml'));
+    for(const file of ['release.mjs','versions.py'])cpSync(join(release,file),join(github,file));
     (pkg.dependencies as Record<string,string>)['@spitzli/ui']='file:./.spitzli/ui';
     save(join(dir,'package.json'),pkg);
     save(join(dir,'plugin.json'),{id:"local."+slug,contribution:slug,title:slug.replaceAll('-',' '),version:'0.1.0'});
     vendor(dir);
     writeFileSync(join(dir,'.gitignore'),'\n/node_modules/\n/.env*\n',{flag:'a'});
-    writeFileSync(join(dir,'README.md'),'# '+slug+'\n\nRun `spitzli plugin dev` with Bun 1.4.3. Edit `src/routes/+page.svelte`. Use `spitzli plugin test` and `spitzli plugin build` before reviewing the artifacts under `dist/`. The standalone UI uses synthetic data. The deployed page receives the authorized project from the frame bridge. Do not include credentials.\n');
+    writeFileSync(join(dir,'README.md'),'# '+slug+'\n\nRun `spitzli plugin dev` with Bun 1.4.3. Edit `src/routes/+page.svelte`. Use `spitzli plugin test` and `spitzli plugin build` before reviewing the artifacts under `dist/`. The standalone UI uses synthetic data. The deployed page receives the authorized project from the frame bridge. Do not include credentials.\n\nFor releases, commit the generated Bun lockfile and UI sources. Use Conventional Commits. Dispatch Semantic plugin release on main to preview the changelog. Update package.json and plugin.json together in a PR, then dispatch again with publish enabled and the reviewed version without a v prefix.\n');
     if(existsSync(project))throw Error("Destination exists");
     renameSync(dir,project);
   }finally{rmSync(dir,{recursive:true,force:true})}

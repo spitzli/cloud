@@ -19,7 +19,7 @@ function parseLocal(data:unknown):Repository[] {
     const row=item as Repository;
     if(!row||!/^([a-z][a-z0-9-]{0,62})$/.test(row.name)||!/^([0-9a-f]{40})$/.test(row.commit)
         ||!["archived","plugin","tooling"].includes(row.role)||!["project-read","content","service","unknown"].includes(row.kind)
-        || !["none","ci","tag-gated"].includes(row.workflow)||!(row.tag===null||/^v[0-9]+\.[0-9]+\.[0-9]+[-a-zA-Z0-9.]*$/.test(row.tag)))throw Error("Invalid local repository");
+        || !["none","ci","tag-gated","dispatch"].includes(row.workflow)||!(row.tag===null||/^v[0-9]+\.[0-9]+\.[0-9]+[-a-zA-Z0-9.]*$/.test(row.tag)))throw Error("Invalid local repository");
     return {name:row.name,role:row.role,kind:row.kind,workflow:row.workflow,commit:row.commit,tag:row.tag,aliases:[],branch:"main"};
   });
 }

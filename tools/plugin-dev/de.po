@@ -114,11 +114,11 @@ msgstr "Release-Dateien lokal vorbereitet"
 msgid "No local release plan for this revision"
 msgstr "Kein lokaler Release-Plan für diese Revision"
 
-msgid "Existing tag workflow retained"
-msgstr "Bisheriger Tag-Workflow bleibt erhalten"
+msgid "Manual release on main"
+msgstr "Manuelles Release auf main"
 
-msgid "Source release via release-please"
-msgstr "Quellcode-Release über release-please"
+msgid "Manual release workflow pending"
+msgstr "Workflow für manuelle Releases ausstehend"
 
 msgid "The repository flags its dependency lock for review."
 msgstr "Das Repository markiert seine Lockdatei zur Prüfung."

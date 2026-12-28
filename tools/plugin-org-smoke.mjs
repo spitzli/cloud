@@ -1,50 +1,76 @@
-// Rehearse a patch bump with the same updater version as the pinned Action.
-// Only the generated version checker runs. No code from a provider is loaded.
-import {createRequire} from "node:module";
-import {execFileSync} from "node:child_process";
-import {readFileSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from "node:fs";
-import {join,resolve,dirname} from "node:path";
-import {tmpdir} from "node:os";
-import {inc} from "semver";
-import assert from "node:assert/strict";
-const root=resolve(".sandbox/release-tool/node_modules/release-please");
-const require=createRequire(import.meta.url);
-assert.equal(require(root+"/package.json").version,"17.3.0");
-const {Version}=require(root+"/build/src/version.js");
-const types=Object.fromEntries(["json","yaml","toml"].map(type=>[type,require(root+"/build/src/updaters/generic-"+type+".js")["Generic"+type[0].toUpperCase()+type.slice(1)]]));
-const {Generic}=require(root+"/build/src/updaters/generic.js");
-const work=mkdtempSync(join(tmpdir(),"plugin-versions-"));
-const read=p=>readFileSync(p,"utf8");
-const out=resolve(".sandbox/releases");
-let changes=0,locks=0,count=0;
-try{
-  for(const entry of JSON.parse(read(join(out,"inventory.json")))){
-    assert.match(entry.repository,/^[a-z0-9][a-z0-9._-]*$/);
-    const overlay=join(out,entry.repository);
-    const dest=join(work,entry.repository);
-    const config=JSON.parse(read(join(overlay,"release-please-config.json"))).packages["."];
-    const next=inc(entry.version,entry.version.includes("-")?"prerelease":"patch");
-    const version=Version.parse(next);
-    for(const field of config["extra-files"]){
-      const path=field.path;
-      assert.match(path,/^[\w./-]+$/);
-      assert.ok(!path.includes("..")&&!path.startsWith("/"));
-      const target=join(dest,path);
-      const cache=join(".sandbox/org-cache",entry.repository,path.replaceAll("/","_"));
-      let source;
-      try{source=read(join(overlay,path))}catch{source=read(cache)}
-      const updater=field.type==="generic"?new Generic({version}):new types[field.type](field.jsonpath,version);
-      const updated=updater.updateContent(source);
-      assert.notEqual(updated,source,entry.repository+" "+path);
-      mkdirSync(dirname(target),{recursive:true});
-      writeFileSync(target,updated);
-      changes++;
-      if(path==="Cargo.lock")locks++;
-    }
-    writeFileSync(join(dest,"VERSION"),next+"\n");
-    writeFileSync(join(dest,".release-please-manifest.json"),JSON.stringify({".":next}));
-    execFileSync("python3",["-I",join(overlay,".github/check-plugin-versions.py")],{cwd:dest});
-    count++;
-  }
-  console.log("Verified",count,"repositories,",changes,"version updates,",locks,"real Cargo.lock files");
-}finally{rmSync(work,{recursive:true,force:true})}
+// Exercise the real semantic-release plugins in a disposable, offline local repository.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const work = mkdtempSync(resolve('.sandbox/plugin-semantic/rehearsal-'));
+const repo = join(work, 'repo');
+const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+const read = file => readFileSync(join(work, file), 'utf8');
+const save = (path, data) => writeFileSync(join(repo, path), data);
+const commit = (version, message) => {
+  save('package.json', JSON.stringify({ version }));
+  git('add', '.');
+  git('commit', '--allow-empty', '--no-gpg-sign', '-qm', message);
+};
+function run(version, overrides = {}, failure = false) {
+  const env = {
+    ...process.env, RUNNER_TEMP: work, GITHUB_REPOSITORY: 'cloud-plugin/example',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: git('rev-parse', 'HEAD'), REQUESTED_VERSION: version, PUBLISH: 'true',
+    GITHUB_OUTPUT: join(work, 'out'), GITHUB_STEP_SUMMARY: join(work, 'summary'), ...overrides,
+  };
+  writeFileSync(env.GITHUB_OUTPUT, '');
+  const result = spawnSync(process.execPath, [join(work, 'release.mjs')], { cwd: repo, env, encoding: 'utf8' });
+  assert.equal(result.status !== 0, failure, result.stderr + result.stdout);
+  assert.equal(read('out'), failure || env.PUBLISH !== 'true' ? '' : 'tag=v' + version + '\n');
+  return result.stdout;
+}
+
+try {
+  mkdirSync(join(repo, '.github'), { recursive: true });
+  copyFileSync('tools/plugin-release/release.mjs', join(work, 'release.mjs'));
+  copyFileSync('tools/plugin-release/versions.py', join(repo, '.github/versions.py'));
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Release rehearsal');
+  commit('0.1.0', 'feat: add example');
+  run('0.1.0');
+  assert.match(read('CHANGELOG.md'), /add example/);
+  run('0.1.0', { GITHUB_REF: 'refs/heads/topic' }, true);
+  run('0.1.0', { GITHUB_EVENT_NAME: 'push' }, true);
+  run('0.1.0', { GITHUB_SHA: '0'.repeat(40) }, true);
+  run('0.2.0', {}, true);
+  git('tag', 'v0.1.0');
+  run('0.1.0', {}, true);
+  commit('0.1.0', 'fix: handle an empty page');
+  assert.match(run('', { PUBLISH: 'false' }), /proposed 0\.1\.1/);
+  run('0.1.1', {}, true);
+  commit('0.1.1', 'chore: align release version');
+  run('0.1.1');
+  assert.match(read('CHANGELOG.md'), /handle an empty page/);
+  assert.doesNotMatch(read('CHANGELOG.md'), /add example/);
+  git('tag', 'v0.1.1');
+  save('.github/catalog.json', JSON.stringify({
+    name: 'example', description: 'Demo', kind: 'service', capabilities: ['read'],
+  }));
+  commit('0.2.0', 'feat: discover examples');
+  run('0.2.0', {}, true);
+  mkdirSync(join(repo, 'assets'));
+  save('assets/icon.svg', '<svg/>');
+  save('README.md', '# Demo');
+  commit('0.2.0', 'docs: add catalog resources');
+  run('0.2.0');
+  assert.deepEqual(JSON.parse(read('tabularium.json')), {
+    name: 'example', description: 'Demo', kind: 'service', capabilities: ['read'],
+    sourceRepo: 'https://github.com/cloud-plugin/example', revision: git('rev-parse', 'HEAD'),
+    binding: 'core-distribution', catalogOnly: true, readme: 'README.md', icon: 'assets/icon.svg', version: '0.2.0',
+  });
+  git('tag', 'v0.2.0');
+  commit('1.0.0', 'feat!: require explicit scope');
+  run('1.0.0');
+  console.log('Semantic release rehearsal passed for initial, patch, minor, major, catalog and negative cases.');
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}

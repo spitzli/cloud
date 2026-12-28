@@ -1,13 +1,75 @@
-# Plugin repository release overlays
+# Releasing a plugin repository
 
-Each implementation has its own version and release history. The generated
-clients use the separate [SDK release process](RELEASE.md). This generator
-prepares local overlays for review. It has no GitHub client, publication
-step or permission to activate CI.
+Each plugin, the Rust template, the shared SDK and the UI library have
+independent versions. [Generated SDK packages](RELEASE.md) follow their
+own release process. The CLI embeds the UI scaffold workflow from
+`tools/plugin-release/`. The Rust template ships the same workflow and helpers.
 
-## Generate and inspect
+## Preview and publish
 
-Use Python 3.11+ with PyYAML. From the cloud repository run
+Use Conventional Commits. In the plugin repository, open Actions and choose
+**Semantic plugin release** (`release.yml`). Existing native publishers keep
+their workflow file (`plugin.yml`, `native-oci.yml` or `cms.yml`).
+Select **Run workflow** on `main`, leave **publish** off, and review the job
+summary. A push to a branch or tag cannot publish a release.
+
+The plan runs the semantic-release commit analyzer and release notes generator
+against the full checkout. The first stable release uses the source version,
+normally `0.1.0`. After a stable `vX.Y.Z` tag, a fix normally proposes a patch,
+a feature a minor, and a breaking change a major. With no releasable commits
+the workflow proposes no release. It never resets an existing plugin to 0.1.0.
+
+1. Update all affected source versions in a reviewed change. For UI plugins,
+   keep `package.json`, `plugin.json` and the built manifest in sync. Commit the
+   Bun lockfile and vendored UI library. For Rust plugins, update the owning
+   Cargo manifest, local entries in `Cargo.lock` and the plugin manifest.
+   Run `python3 -I .github/versions.py` from the plugin root.
+2. Merge the reviewed change, preview again on `main` and confirm the proposed
+   version. A version-only commit should use `chore:` to avoid changing the bump.
+3. Dispatch the same workflow on `main` with **publish** enabled. Enter the
+   exact approved stable version without the leading `v`. The workflow checks
+   the source version and current main SHA before creating the tag. Configure
+   the `plugin-release` environment for `main`, with reviewers where required.
+
+For example, from a new plugin with the default workflow, run the preview
+first. Run the second command only after reviewing the proposed first release.
+
+```sh
+gh workflow run release.yml --ref main
+gh workflow run release.yml --ref main -f publish=true -f version=0.1.0
+```
+
+The GitHub release includes generated notes and a downloadable `CHANGELOG.md`.
+Built UI plugins also attach `plugin.tar.gz`. A Core-distributed plugin can
+supply `.github/catalog.json` containing name, description, kind and a
+capabilities array, plus `README.md` and `assets/icon.svg`. Its release adds
+a catalog-only `tabularium.json` bound to the exact source revision.
+Verify listing and registry admission separately. A GitHub source release
+does not publish packages to a language registry or activate a plugin.
+
+## Native builds and recovery
+
+Native publishers retain their existing checks, managed builder and applicable
+registry signing checks. Before publication, qualify a Blacksmith runner and
+managed builder. Set `SPITZLI_BLACKSMITH_READY` and
+`SPITZLI_BLACKSMITH_BUILDER_READY` to `true` only after confirming the runner
+region matches `SPITZLI_BLACKSMITH_REGION`. Neon additionally requires
+`eu-central` or `eu-west`. For publishers with registry verification,
+configure `PLUGIN_REGISTRY_URL` and the trusted `PLUGIN_REGISTRY_PUBLIC_JWK`.
+Use a scoped `TABULARIUM_TOKEN` to publish or provide the matching signed
+receipt through the registry. Never treat a skipped check as evidence of a build.
+
+If publication fails after a tag or image was created, inspect the exact
+revision, digests and release assets before recovery. Never move a tag or
+overwrite assets. If only registry verification failed, rerun the failed job
+with its original artifacts once signing or admission is complete.
+
+## Audit and maintain workflow files
+
+Run these commands from the Core checkout with Python 3.11+, PyYAML and an
+authenticated GitHub CLI. Audit reads organization metadata, including private
+repositories, and compares public entries with `sdk/organization.json`. After
+reviewing changes, use `python3 tools/plugin-org.py --update-public` to refresh it.
 
 ```sh
 python3 tools/plugin-org-release.test.py
@@ -15,89 +77,21 @@ bun run plugins:audit
 bun run plugins:release-plans
 ```
 
-For an offline rehearsal against the exact release-please updaters used by
-the pinned action, install its dependencies once in the ignored tool directory.
+The generator reads the local `.sandbox/org-cache` inventory. It validates Git
+blob IDs and runs only the local version checker on copied data. It skips
+archived repositories and the organization profile. Inspect the resulting
+`.sandbox/releases/inventory.json` and each overlay before applying files to
+the same repository and revision. Keep both directories private and ignored.
+Use an empty output directory when changing inventories or removing old
+release tooling. The generator never pushes, dispatches or modifies a checkout.
+
+For an offline rehearsal, install the same pinned analysis plugins once. The
+test creates a disposable Git repository and checks initial, patch, minor,
+major and catalog releases, stale revisions and incorrect versions.
 
 ```sh
-npm install --prefix .sandbox/release-tool --ignore-scripts --no-audit --no-fund --save-exact release-please@17.3.0
+npm install --prefix .sandbox/plugin-semantic --ignore-scripts --legacy-peer-deps --no-audit --no-fund --save-exact \
+  @semantic-release/commit-analyzer@13.0.1 @semantic-release/release-notes-generator@14.1.0 \
+  conventional-changelog-conventionalcommits@9.3.0 semver@7.7.4
 node tools/plugin-org-smoke.mjs
 ```
-
-This tests a disposable version bump and the local version checker on the
-actual source files, including Cargo.lock. It never pushes tags or PRs.
-For schema validation add `--schema /path/to/config.json` with a
-locally reviewed [release-please schema](https://github.com/googleapis/release-please/blob/main/schemas/config.json)
-and the installed Node workspace dependencies. The release overlay uses
-[manifest mode](https://github.com/googleapis/release-please/blob/main/docs/manifest-releaser.md).
-
-Use the cache from `tools/plugin-org.py`. Its `repositories.list` supplies
-the authoritative list of active repositories, including private ones.
-Archived repositories and stale tree files outside the listing are ignored.
-For each
-repository it contains `<repo>.json` with the Git tree, `<repo>._tags` with
-one tag name per line, and `<repo>/<path>` with slashes in the source path
-flattened to underscores. Supply the root and workspace Cargo manifests,
-release manifests, root and extension package files, extension manifest
-sources, standalone descriptors and workflow YAML at the same revision.
-The organization profile, template, shared SDK and UI toolkit
-are excluded. Compare the inventory with the current organization before
-rollout. An incomplete list of repositories cannot be detected from individual
-trees.
-
-The local `inventory.json` records source trees, baseline versions, publisher
-ownership and standalone lockfile review flags. It and the per-repository
-overlays can contain private names and snippets. Keep the whole directory
-ignored. Refresh into an empty output directory when changing the inventory.
-Only review or copy one repository's files into that same repository, after
-checking its tree SHA against the recorded tree. Never copy the inventory.
-No existing workflow files are replaced.
-
-## Version ownership
-
-The pinned release-please action opens Conventional Commit release PRs.
-The simple strategy maintains `VERSION`, changelog and manifest state.
-Targeted extra files update the plugin version in JSON, YAML and TOML.
-Cargo workspace members keep their inherited versions. If an external
-library inherits from the parent Cloud checkout with no workspace of its
-own, its overlay replaces the version line with the plugin manifest version.
-The library still uses the parent build environment for its dependencies. Workspace members with explicit
-versions follow their own matching version fields. The Cargo.lock selector
-uses the generic TOML updater's tagged scalar values to update only local
-member packages without a registry or Git source. Auxiliary validators and
-dependency constraints retain their own versions. An extension with a literal
-TypeScript manifest receives a one-line version annotation in its overlay.
-Review that diff carefully, especially when updating the action pin.
-
-For each proposed release, run `python3 -I .github/check-plugin-versions.py`
-before merge and the repository's existing locked build and integration
-checks on an approved runner. A mismatch blocks the generated workflow.
-The checker validates local versions, but cannot repair a stale dependency
-graph, build the binary or verify artifact signatures. Resolve any
-`lockfileReview` flag by reviewing and regenerating dependencies in that
-repository before enabling releases. Confirm the initial version and existing
-tags. An untagged project starts with a 0.0.0 release manifest and uses its declared version as initial-version.
-Keep prerelease projects on their prerelease line until a deliberate switch.
-
-## Activation is separate
-
-- The generated workflow starts only on pushes to a protected default
-  branch in the matching repository after an owner enables
-  `SPITZLI_PLUGIN_AUTORELEASE`. It needs permission to open release PRs.
-  An owner must first approve the runner, location, budget and permissions.
-  Generated `ubuntu-24.04` is a runner label and gives no EU placement guarantee.
-- Repositories without a pre-existing tag publisher use release-please for
-  GitHub release creation. A source release alone does not publish images,
-  SDKs or registry admissions.
-- Where a tag publisher exists, release-please skips GitHub releases. An
-  approved version change on the default branch hands the exact source SHA
-  to that publisher via a new `v<version>` tag. The initial overlay addition
-  skips tag creation. A conflicting existing tag stops the handoff. This
-  path requires an explicitly provided, narrowly scoped repository App token
-  in `SPITZLI_PLUGIN_TAG_TOKEN` to trigger the downstream tag workflow.
-  Never embed credentials in the overlay. Keep the existing Blacksmith
-  readiness and builder readiness flags disabled. The handoff remains
-  blocked while either flag is off or no region is configured.
-- Keep merges reviewed. A missed or interrupted tag event requires checking
-  the merged PR, tag SHA and existing release before retrying the original
-  workflow. Avoid creating a second release or moving an existing tag.
-  Disable the opt-in variable to stop further automation.

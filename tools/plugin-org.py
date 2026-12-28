@@ -37,13 +37,14 @@ def inspect(repo,cache,download):
     folder.mkdir(exist_ok=True)
     def local(path):return folder/path.replace("/","_")
     workflow=[p for p in paths if p.startswith(".github/workflows/") and p.endswith((".yml",".yaml"))]
-    files=[p for p in paths if p in ("Cargo.lock","manifest.json","standalone.json","manifest.yml","package.json","Cargo.toml") or re.fullmatch(r"extensions/[^/]+/package.json",p) or p.endswith(("plugin.yml","/Cargo.toml","/manifest.ts")) or ("/" not in p and p.endswith(".yml")) or p in workflow]
+    files=[p for p in paths if p in (".github/versions.py",".github/release.mjs","scripts/plugin-release/release.mjs","scripts/finalize.mjs","plugin.json","Cargo.lock","manifest.json","standalone.json","manifest.yml","package.json","Cargo.toml") or re.fullmatch(r"extensions/[^/]+/package.json",p) or p.endswith(("plugin.yml","/Cargo.toml","/manifest.ts")) or ("/" not in p and p.endswith(".yml")) or p in workflow]
     if len({p.replace("/","_") for p in files})!=len(files): raise ValueError("Cache filename collision")
     if download:
         for path in files:
             local(path).write_text(gh("api",base+"/contents/"+path+"?ref="+tree["sha"],"-H","Accept: application/vnd.github.raw+json"))
     legacy=any(re.search(r"^  release:",local(p).read_text(),re.M) for p in workflow)
-    status="tag-gated" if legacy else ("ci" if workflow else "none")
+    manual=any("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish" in local(p).read_text() for p in workflow)
+    status="dispatch" if manual else "tag-gated" if legacy else ("ci" if workflow else "none")
     role="archived" if repo["isArchived"] else "tooling" if name in INFRA else "plugin"
     kind="action" if name in FAMILY or "manifest.json" in paths else "ui" if "page.ts" in paths else "service"
     if name in ("dedicated-vm","app-domains","buildkit"): kind="adapter"
@@ -75,7 +76,7 @@ def main():
     path=ROOT/"sdk/organization.json"
     if args.update_public:write(path,public)
     write(ROOT/".sandbox/private-repos.json",private)
-    print(f"{len(result)} repositories, {sum(x['role']=='plugin' for x in result)} active plugin repositories, {len(private)} private, {sum(x['workflow']=='tag-gated' for x in result)} with release jobs")
+    print(f"{len(result)} repositories, {sum(x['role']=='plugin' for x in result)} active plugin repositories, {len(private)} private, {sum(x['workflow'] in ('tag-gated','dispatch') for x in result)} with release jobs")
     if not path.exists() or json.loads(path.read_text())!=public:
         print("Review default-branch drift and run with --update-public to accept.")
         raise SystemExit(1)

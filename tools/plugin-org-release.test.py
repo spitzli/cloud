@@ -47,23 +47,23 @@ class ReleaseTest(unittest.TestCase):
         self.store("provider/plugin.yml", "version: 0.2.0\n")
         self.store("tools/other/Cargo.toml", '[package]\nname="unrelated"\nversion="8.0.0"')
         files, info = self.plan()
-        self.assertEqual(info["publisher"], "release-please")
-        package = json.loads(files[release["CONFIG"]])["packages"]["."]
-        changes = {obj["path"]: obj["jsonpath"] for obj in package["extra-files"]}
-        self.assertEqual(changes["Cargo.toml"], "$.workspace.package.version")
-        self.assertNotIn("provider/Cargo.toml", changes)
-        self.assertIn("!@.source", changes["Cargo.lock"])
-        self.assertIn('"provider"', changes["Cargo.lock"])
-        self.assertNotIn("unrelated", changes["Cargo.lock"])
-        self.assertIn("github.ref_protected", files[release["WORKFLOW"]])
-        self.assertNotIn("GH_TOKEN", files[release["WORKFLOW"]])
+        self.assertEqual(info["publisher"], "source-dispatch")
+        workflow = yaml.safe_load(files[release["WORKFLOW"]])
+        self.assertEqual(set(workflow[True]), {"workflow_dispatch"})
+        self.assertFalse(workflow[True]["workflow_dispatch"]["inputs"]["publish"]["default"])
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        job = workflow["jobs"]["release"]
+        self.assertIn("refs/heads/main", job["if"])
+        self.assertIn("inputs.publish", job["if"])
+        self.assertEqual(job["needs"], ["plan", "check"])
+        self.assertNotIn("GH_TOKEN", str(workflow["jobs"]["plan"]))
+        self.assertIn("git/refs", str(job))
+        self.assertIn("CHANGELOG.md", str(job))
         check = files[release["CHECK"]]
         for path in self.paths:
             target = self.repo / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((self.repo / path.replace("/", "_")).read_bytes())
-        for path in ("VERSION", release["MANIFEST"]):
-            (self.repo / path).write_text(files[path])
         subprocess.run([sys.executable, "-I", "-c", check], cwd=self.repo, check=True)
         (self.repo / "Cargo.lock").write_text('version = 4\n[[package]]\nname = "provider"\nversion = "0.1.0"\n')
         self.assertNotEqual(subprocess.run([sys.executable, "-I", "-c", check], cwd=self.repo, capture_output=True).returncode, 0)
@@ -78,27 +78,51 @@ class ReleaseTest(unittest.TestCase):
         (self.cache / "example._tags").write_text("")
         self.store("Cargo.toml",'[package]\nname = "example"\nversion.workspace = true\n')
         self.store("plugin.yml","version: 0.2.0\n")
-        files,_ = self.plan()
-        self.assertIn('version = "0.2.0"',files["Cargo.toml"])
-        self.assertEqual(json.loads(files[release["MANIFEST"]])["."],"0.0.0")
-        self.assertEqual(json.loads(files[release["CONFIG"]])["packages"]["."]["initial-version"],"0.2.0")
+        files, info = self.plan()
+        self.assertNotIn("Cargo.toml", files)
+        self.assertEqual(info["version"], "0.2.0")
 
     def test_existing_tag_workflow_retains_ownership(self):
         self.store("manifest.json", '{"version":"0.2.0","coreVersion":">=0.1.0"}')
-        workflow = ".github/workflows/publish.yml"
-        self.store(workflow, """jobs:
+        workflow = ".github/workflows/plugin.yml"
+        self.store(workflow, """name: Native plugin
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
   release:
-    if: vars.SPITZLI_BLACKSMITH_READY == 'true' && startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    if: vars.SPITZLI_BLACKSMITH_BUILDER_READY == 'true' && (startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push')
+    env:
+      PLATFORM: native
+    steps:
+      - run: |
+          gh release create "$GITHUB_REF_NAME" manifest.json --verify-tag --generate-notes
+  registry:
+    needs: release
+    if: vars.SPITZLI_BLACKSMITH_READY == 'true' && (startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push')
+    steps:
+      - run: verify-signature
 """)
         files, info = self.plan()
-        self.assertEqual(info["publisher"], "existing-tag-workflow")
-        self.assertNotIn(workflow, files)
-        job = yaml.safe_load(files[release["WORKFLOW"]])["jobs"]["release"]
-        self.assertIn("SPITZLI_BLACKSMITH_BUILDER_READY", job["if"])
-        self.assertIn("SPITZLI_PLUGIN_AUTORELEASE", job["if"])
-        self.assertTrue(job["steps"][-1]["with"]["skip-github-release"])
-        self.assertIn("SPITZLI_PLUGIN_TAG_TOKEN", files[release["WORKFLOW"]])
-        self.assertNotIn("coreVersion", files[release["CONFIG"]])
+        self.assertEqual(info["publisher"], "native-dispatch")
+        self.assertNotIn(release["WORKFLOW"], files)
+        migrated = yaml.safe_load(files[workflow])
+        self.assertEqual(set(migrated[True]), {"pull_request", "workflow_dispatch"})
+        job = migrated["jobs"]["release"]
+        for field in ("SPITZLI_BLACKSMITH_BUILDER_READY", "refs/heads/main", "inputs.publish"):
+            self.assertIn(field, job["if"])
+        self.assertNotIn("GITHUB_REF_NAME", str(job))
+        self.assertIn("RELEASE_TAG", job["env"])
+        self.assertIn("verify-signature", str(migrated["jobs"]["registry"]))
+        self.assertIn("Require qualified native runners", str(migrated["jobs"]["plan"]))
+        self.store(workflow, files[workflow])
+        self.assertEqual(self.plan()[0], files)
 
     def test_local_overlay_and_exclusions(self):
         self.store("package.json", '{"version":"0.2.0"}')
@@ -115,8 +139,8 @@ class ReleaseTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             release["generate"](self.cache, out)
         self.assertEqual(len(json.loads((out / "inventory.json").read_text())), 1)
-        self.assertIn("x-release-please-version", (out / "example" / path).read_text())
-        self.assertNotIn("x-release-please-version", (self.repo / path.replace("/", "_")).read_text())
+        self.assertTrue((out / "example" / release["WORKFLOW"]).is_file())
+        self.assertFalse((out / "example" / path).exists())
 
     def test_reject_incomplete_or_conflicting_inventory(self):
         self.store("manifest.yml", "version: 0.2.0\n")

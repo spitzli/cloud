@@ -268,9 +268,9 @@
           active.release
             ? tr('Local release files prepared') + ' · v' + active.release.version
             : tr('No local release plan for this revision'),
-          active.workflow === 'tag-gated'
-            ? tr('Existing tag workflow retained')
-            : tr('Source release via release-please'),
+          active.workflow === 'dispatch'
+            ? tr('Manual release on main')
+            : tr('Manual release workflow pending'),
           active.release?.lockfileReview ? tr('The repository flags its dependency lock for review.') : '',
           tr('Publishing is disabled here.'),
         ]
