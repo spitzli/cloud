@@ -3,6 +3,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { installExtensionSdk } from './sdk-consumer';
 import type { ExtensionContext } from './extension-evidence';
 
 export async function extensionSdkEvidence(ctx: ExtensionContext, archive: string) {
@@ -17,16 +18,7 @@ export async function extensionSdkEvidence(ctx: ExtensionContext, archive: strin
     const checksums = Bun.spawnSync(['sha256sum', '--quiet', '-c', 'SHA256SUMS'], { cwd: dir });
     assert.equal(checksums.exitCode, 0, 'archive checksum failed');
   }
-  writeFileSync(resolve(work, 'package.json'), JSON.stringify({
-    type: 'module',
-    dependencies: {
-      '@spitzli/cloud': 'file:./core/packages/client',
-      '@spitzli/project-status-client': 'file:./extension/packages/project-status-client',
-    },
-    overrides: { '@spitzli/cloud': `file:${resolve(core, 'packages/client')}` },
-  }));
-  const install = Bun.spawnSync(['bun', 'install', '--offline', '--ignore-scripts'], { cwd: work, stderr: 'inherit' });
-  assert.equal(install.exitCode, 0);
+  installExtensionSdk(work, core, extension);
 
   const node = resolve(work, 'node.mjs');
   writeFileSync(node, `

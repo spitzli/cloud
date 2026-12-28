@@ -27,6 +27,7 @@ on:
       - 'bun.lock'
       - '.github/workflows/plugin-sdks.yml'
       - 'tools/pack-plugin-sdks.mjs'
+      - 'tools/sdk-consumer.ts'
   workflow_dispatch:
   # Core release verifies its planned commit with the same job.
   workflow_call:

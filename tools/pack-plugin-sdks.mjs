@@ -1,9 +1,10 @@
 // Stage only published artifacts. Leave workspace exports, links and versions untouched.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { installSdkConsumer } from './sdk-consumer.ts';
 
 const root = dirname(import.meta.dirname);
 const { values } = parseArgs({options: { check: {type: 'boolean'}, out: {type: 'string'} }});
@@ -57,31 +58,10 @@ function stage({ src, pkg, dir, generated }) {
   if (existsSync(join(src, 'README.md'))) cpSync(join(src, 'README.md'), join(dir, 'README.md'));
 }
 
-// Supply already installed external dependencies to npm as local files. They
-// are consumed only in the temporary project and never redistributed.
-function dependencies() {
-  const paths = new Map();
-  function visit(name, from) {
-    if (versions.has(name) || paths.has(name)) return;
-    let base = from;
-    while (!existsSync(join(base, 'node_modules', name, 'package.json'))) {
-      if (base === dirname(base)) throw Error('Missing local dependency ' + name);
-      base = dirname(base);
-    }
-    const dir = realpathSync(join(base, 'node_modules', name));
-    paths.set(name, dir);
-    for (const child of Object.keys(read(join(dir, 'package.json')).dependencies ?? {})) visit(child, dir);
-  }
-  for (const {src, pkg} of inputs) for (const dep of Object.keys(pkg.dependencies)) visit(dep, src);
-  visit('@types/node', root);
-  return [...paths.values()];
-}
-
 function check(archives) {
   const cwd = join(temp, 'consumer');
   mkdirSync(cwd);
-  write(join(cwd, 'package.json'), {name: 'sdk-smoke', private: true, type: 'module'});
-  npm(cwd, 'install', '--install-links', '--package-lock=false', ...archives, ...dependencies());
+  installSdkConsumer(cwd, archives, inputs.map(input => input.src), new Set(versions.keys()), ['@types/node']);
   cpSync(join(root, 'tests/plugin-sdk-node.ts'), join(cwd, 'plugin-sdk-node.ts'));
   const source = `
 import "./plugin-sdk-node.js";

@@ -1,3 +1,4 @@
+import { installExtensionSdk } from './sdk-consumer.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,11 +26,7 @@ try {
   }
   run('tar', ['-xzf', resolve('target/spitzli-cloud-contracts.tar.gz'), '-C', core]);
   const base = JSON.parse(readFileSync(join(core, 'packages/client/package.json'), 'utf8'));
-  writeFileSync(join(work, 'package.json'), JSON.stringify({ type: 'module', dependencies: {
-    '@spitzli/cloud': 'file:./core/packages/client',
-    '@bufbuild/protobuf': base.dependencies['@bufbuild/protobuf'],
-  } }));
-  run('bun', ['install', '--offline', '--ignore-scripts'], work);
+  installExtensionSdk(work, core);
 
   const bufConfig = JSON.stringify({ version: 'v2', modules: [{ path: 'contracts', excludes: ['contracts/example'] }, { path: project }] });
   const template = JSON.stringify({ version: 'v2', plugins: [{ local: binary('protoc-gen-es'), out: join(source, 'gen'), opt: ['target=ts'] }] });
