@@ -1,3 +1,4 @@
+use crate::cached::Cached as _;
 use crate::pool_error;
 use crate::sql_error;
 use iam::APP_LOGS_READ;
@@ -84,14 +85,14 @@ impl WorkloadLogStore for PostgresStore {
         let principal = Self::bind_actor(&tx, actor, APP_LOGS_READ, Some(&project))
             .await?
             .ok_or(FailureCode::Forbidden)?;
-        tx.query_opt(
+        tx.query_opt_cached(
             "SELECT id FROM projects WHERE id=$1 FOR SHARE",
             &[&project.0],
         )
         .await
         .map_err(sql_error)?;
         Self::resolve_project_policy(&tx, principal, &project, APP_LOGS_READ).await?;
-        let grant = tx.query_opt(
+        let grant = tx.query_opt_cached(
             "SELECT a.provider, a.generation, a.state, EXISTS (
                 SELECT 1 FROM operations o WHERE (o.project,o.app,o.generation)=(a.project,a.id,a.generation)
                     AND o.action='apps.delete'
@@ -112,7 +113,7 @@ impl WorkloadLogStore for PostgresStore {
         }
         let generation: i64 = row.try_get("generation").map_err(sql_error)?;
         if let Some((request_id, mode)) = access {
-            tx.execute(
+            tx.execute_cached(
                 "INSERT INTO workload_log_access (request_id,project,app,principal,generation,mode)
                  VALUES ($1,$2,$3,$4,$5,$6)",
                 &[

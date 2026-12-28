@@ -1,3 +1,4 @@
+use super::accounts::Cursor;
 use super::http::HttpResult;
 use std::{sync::Arc, time::Duration};
 
@@ -75,12 +76,6 @@ struct Token {
     expires_in: u64,
     project: String,
     scope: &'static str,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AppsQuery {
-    after: Option<String>,
 }
 
 async fn exchange(
@@ -161,7 +156,7 @@ async fn apps(
     State(exchange): State<Exchange>,
     headers: HeaderMap,
     Path(project): Path<String>,
-    Query(query): Query<AppsQuery>,
+    Query(query): Query<Cursor>,
 ) -> HttpResult<impl IntoResponse> {
     let (token_hash, impersonated) = token_hash(&headers)?;
     let credential = if impersonated {
@@ -170,15 +165,13 @@ async fn apps(
         WorkloadCredential::Federated(&token_hash)
     };
     let project = Project::parse(Some(ProjectId { value: project }))?;
-    let after = query.after.as_deref().map_or(Ok(0), |value| {
-        wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
-    })?;
+    let page = query.page()?;
     let request = request_id()?;
     let page = tokio::time::timeout(
         Duration::from_secs(5),
         exchange
             .store
-            .workload_apps(credential, project, after, &request),
+            .workload_apps(credential, project, page, &request),
     )
     .await
     .map_err(|_| FailureCode::Unavailable)??;

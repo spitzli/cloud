@@ -108,7 +108,7 @@ async fn list(
 ) -> HttpResult<Response> {
     let actor = identity.account(&headers).await?;
     Ok(read_response(
-        store.organizations(&actor, cursor.after()?).await?,
+        store.organizations(&actor, cursor.page()?).await?,
     ))
 }
 
@@ -180,7 +180,7 @@ async fn list_workspaces(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .organization_workspaces(&actor, id(&org, "organization")?, cursor.after()?)
+            .organization_workspaces(&actor, id(&org, "organization")?, cursor.page()?)
             .await?,
     ))
 }
@@ -237,7 +237,7 @@ async fn members(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .organization_members(&actor, id(&org, "organization")?, cursor.after()?)
+            .organization_members(&actor, id(&org, "organization")?, cursor.page()?)
             .await?,
     ))
 }
@@ -290,7 +290,7 @@ async fn invitations(
     let actor = identity.account(&headers).await?;
     Ok(read_response(
         store
-            .organization_invitations(&actor, id(&org, "organization")?, cursor.after()?)
+            .organization_invitations(&actor, id(&org, "organization")?, cursor.page()?)
             .await?,
     ))
 }

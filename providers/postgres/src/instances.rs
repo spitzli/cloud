@@ -1,6 +1,7 @@
 use deadpool_postgres::{Pool, Transaction};
 use serde_json::{Map, Value};
 pub(super) use spitzli_storage::instances::*;
+use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
 
@@ -266,7 +267,7 @@ impl InstanceStore for PostgresStore {
         &self,
         actor: &AccountActor,
         org: i64,
-        after: i64,
+        page: PageRequest,
         grace: DeleteGrace,
     ) -> Result<AccountPage<Instance>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
@@ -303,7 +304,7 @@ impl InstanceStore for PostgresStore {
                 &format!(
                     "SELECT {COLUMNS},delete_grace_seconds,offering_name FROM public.list_instances($1,$2,$3)"
                 ),
-                &[&org, &visible, &after],
+                &[&org, &visible, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -311,7 +312,7 @@ impl InstanceStore for PostgresStore {
             .iter()
             .map(|row| instance(row, org, grace))
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn instance(
@@ -643,7 +644,7 @@ impl InstanceStore for PostgresStore {
         actor: &AccountActor,
         org: i64,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<SecretEvent>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -652,7 +653,7 @@ impl InstanceStore for PostgresStore {
             .query(
                 "SELECT id,field,action,actor,operator,reason,revision,request_id,
                     extract(epoch FROM at)::bigint FROM public.list_instance_secret_events($1,$2)",
-                &[&id, &after],
+                &[&id, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -675,7 +676,7 @@ impl InstanceStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn catalog_offerings(&self, actor: &AccountActor, org: i64) -> Result<Value> {
@@ -716,7 +717,7 @@ impl InstanceStore for PostgresStore {
         actor: &AccountActor,
         org: i64,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<ViewerEvent>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -725,7 +726,7 @@ impl InstanceStore for PostgresStore {
             .query(
                 "SELECT id,action,grant_id,actor,operator,staff_subject,reason,request_id,
                     extract(epoch FROM at)::bigint FROM public.list_instance_viewer_events($1,$2)",
-                &[&id, &after],
+                &[&id, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -750,7 +751,7 @@ impl InstanceStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |item| &item.id))
+        Ok(AccountPage::new(page, items, |item| &item.id))
     }
 
     async fn lift_instance_viewer_block(

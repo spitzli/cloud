@@ -174,7 +174,7 @@ impl PostgresStore {
             .as_deref()
             .and_then(|sources| sources.source(project))
             .ok_or(FailureCode::OfferingUnavailable)?;
-        next_generation(&**tx, &project, app.0, expected).await?;
+        next_generation(tx, &project, app.0, expected).await?;
         let provider: String = tx
             .query_one(
                 "SELECT provider FROM apps WHERE project=$1 AND id=$2",
@@ -315,7 +315,7 @@ impl PostgresStore {
             return Err(FailureCode::OfferingUnavailable.into());
         }
         let generation = next_generation(
-            &**tx,
+            tx,
             &project,
             app,
             job.try_get("expected_generation").map_err(sql_error)?,

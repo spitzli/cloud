@@ -27,6 +27,8 @@ export type ConsoleConfig = {
   branding?: Branding;
   accounts?: AccountSignInConfig;
   uiPlugins?: UiPluginRegistry;
+  /** The reverse proxy overwrites X-Real-IP, so a loopback peer's value is trusted. */
+  trustProxyIp?: boolean;
 };
 
 export type AccountSignInConfig = {
@@ -154,6 +156,7 @@ export function loadConfig(file: string): ConsoleConfig {
     }
     customerBilling = { origin: stripe.origin, tokenFile: resolve(dirname(file), stripe.tokenFile) };
   }
+  if (input.trustProxyIp !== undefined && typeof input.trustProxyIp !== "boolean") throw new Error("Invalid Console proxy trust");
   const origin = exactOrigin(required("origin"), false);
   return {
     origin,
@@ -167,6 +170,7 @@ export function loadConfig(file: string): ConsoleConfig {
     computeLive:input.computeLive===true, stripeLive:input.stripeLive===true,
     cloudflareLive: input.cloudflareLive === true, providerSettings: input.providerSettings === true, runnerArchitectures,
     bind, port, accounts, managedServices, stripePlugin, customerBilling, billingInstallation: typeof input.billingInstallation==="string" ? input.billingInstallation : undefined, branding: parseBranding(input.branding),
+    trustProxyIp: input.trustProxyIp === true,
     key: Buffer.from(raw, "hex"),
   };
 }

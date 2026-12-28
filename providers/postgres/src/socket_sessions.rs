@@ -1,3 +1,4 @@
+use crate::cached::Cached as _;
 use crate::pool_error;
 use crate::sql_error;
 pub(super) use spitzli_storage::socket_sessions::*;
@@ -24,7 +25,7 @@ impl SocketSessionStore for PostgresStore {
     ) -> Result<()> {
         let expiry = i64::try_from(actor.expiry).map_err(|_| FailureCode::Unauthenticated)?;
         let mut db = self.pool.get().await.map_err(pool_error)?;
-        db.execute(
+        db.execute_cached(
             "DELETE FROM socket_sessions WHERE ticket_hash IN (
                 SELECT ticket_hash FROM socket_sessions WHERE expires_at<=statement_timestamp()
                 ORDER BY expires_at LIMIT 64 FOR UPDATE SKIP LOCKED
@@ -37,14 +38,14 @@ impl SocketSessionStore for PostgresStore {
         let principal = Self::bind_actor(&tx, actor, "apps.read", None)
             .await?
             .ok_or(FailureCode::Forbidden)?;
-        tx.query_one(
+        tx.query_one_cached(
             "SELECT pg_advisory_xact_lock(39405053, hashint8($1))",
             &[&principal],
         )
         .await
         .map_err(sql_error)?;
         let row = tx
-            .query_one(
+            .query_one_cached(
                 "SELECT count(*) FROM socket_sessions
                  WHERE principal=$1 AND NOT connected AND expires_at>statement_timestamp()",
                 &[&principal],
@@ -54,7 +55,7 @@ impl SocketSessionStore for PostgresStore {
         if row.try_get::<_, i64>(0).map_err(sql_error)? >= PENDING_PER_ACTOR {
             return Err(FailureCode::Unavailable.into());
         }
-        tx.execute(
+        tx.execute_cached(
             "INSERT INTO socket_sessions (ticket_hash,origin,principal,issuer,subject,token_expiry,expires_at)
              VALUES ($1,$2,$3,$4,$5,$6,statement_timestamp()+interval '30 seconds')",
             &[&&hash[..], &origin, &principal, &actor.issuer, &actor.subject, &expiry],
@@ -66,7 +67,7 @@ impl SocketSessionStore for PostgresStore {
     async fn redeem_socket_ticket(&self, hash: &[u8; 32], origin: &str) -> Result<Actor> {
         let mut db = self.pool.get().await.map_err(pool_error)?;
         let tx = db.transaction().await.map_err(sql_error)?;
-        let row = tx.query_opt(
+        let row = tx.query_opt_cached(
             "SELECT issuer,subject,token_expiry,principal FROM socket_sessions
              WHERE ticket_hash=$1 AND origin=$2 AND NOT connected AND expires_at>statement_timestamp()",
             &[&&hash[..], &origin],
@@ -83,13 +84,13 @@ impl SocketSessionStore for PostgresStore {
         if Self::bind_actor(&tx, &actor, "apps.read", None).await? != Some(principal) {
             return Err(FailureCode::Unauthenticated.into());
         }
-        tx.query_one(
+        tx.query_one_cached(
             "SELECT pg_advisory_xact_lock(39405053, hashint8($1))",
             &[&principal],
         )
         .await
         .map_err(sql_error)?;
-        let changed = tx.execute(
+        let changed = tx.execute_cached(
             "UPDATE socket_sessions SET connected=true, expires_at=statement_timestamp()+interval '30 seconds'
              WHERE ticket_hash=$1 AND NOT connected AND expires_at>statement_timestamp()
                AND (SELECT count(*) FROM socket_sessions
@@ -98,7 +99,7 @@ impl SocketSessionStore for PostgresStore {
         ).await.map_err(sql_error)?;
         if changed != 1 {
             let pending = tx
-                .query_opt(
+                .query_opt_cached(
                     "SELECT 1 FROM socket_sessions WHERE ticket_hash=$1 AND NOT connected
                  AND expires_at>statement_timestamp()",
                     &[&&hash[..]],
@@ -123,7 +124,7 @@ impl SocketSessionStore for PostgresStore {
             .get()
             .await
             .map_err(pool_error)?
-            .execute(
+            .execute_cached(
                 "UPDATE socket_sessions SET expires_at=clock_timestamp()+interval '30 seconds'
              WHERE ticket_hash=$1 AND connected AND expires_at>clock_timestamp()",
                 &[&&hash[..]],
@@ -142,7 +143,7 @@ impl SocketSessionStore for PostgresStore {
             .get()
             .await
             .map_err(pool_error)?
-            .execute(
+            .execute_cached(
                 "DELETE FROM socket_sessions WHERE ticket_hash=$1 AND connected",
                 &[&&hash[..]],
             )
@@ -160,13 +161,13 @@ impl SocketSessionStore for PostgresStore {
         let mut db = self.pool.get().await.map_err(pool_error)?;
         let tx = db.transaction().await.map_err(sql_error)?;
         if let Some(project) = project {
-            tx.query_one(
+            tx.query_one_cached(
                 "SELECT pg_advisory_xact_lock(39405054, hashint8($1))",
                 &[&project.0],
             )
             .await
             .map_err(sql_error)?;
-            let occupied = tx.query_one(
+            let occupied = tx.query_one_cached(
                 "SELECT count(*), count(*) FILTER (
                     WHERE principal=(SELECT principal FROM socket_sessions WHERE ticket_hash=$2)
                  ) FROM (
@@ -194,7 +195,7 @@ impl SocketSessionStore for PostgresStore {
             }
         };
         if tx
-            .execute(sql, &[&&hash[..], &project.map(|project| project.0)])
+            .execute_cached(sql, &[&&hash[..], &project.map(|project| project.0)])
             .await
             .map_err(sql_error)?
             != 1

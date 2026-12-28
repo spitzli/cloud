@@ -2,6 +2,7 @@ use crate::pool_error;
 use crate::sql_error;
 use spitzli_file_storage::config::{FileStorageConfig, canonical_root, placement_ref};
 pub(super) use spitzli_storage::file_areas::*;
+use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::{IsolationLevel, Row};
 use wire::cloud::FailureCode;
 
@@ -9,7 +10,6 @@ use super::{PostgresStore, installation_config, migrations, open_pool, snowflake
 use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
-const PAGE_LIMIT: usize = 50;
 
 fn from_row(row: &Row) -> Result<FileAreaSummary> {
     let backend: &str = row.try_get("backend").map_err(sql_error)?;
@@ -32,7 +32,7 @@ impl PostgresStore {
         account: &AccountActor,
         workspace: i64,
         area: Option<i64>,
-        after: i64,
+        page: PageRequest,
         request_id: &str,
     ) -> Result<Vec<FileAreaSummary>> {
         let mut db = self.pool.get().await.map_err(pool_error)?;
@@ -59,7 +59,7 @@ impl PostgresStore {
             tx.query(
                 "SELECT id,name,backend,quota_bytes,purpose FROM file_areas
                  WHERE workspace=$1 AND ($2::bigint IS NULL OR id=$2) AND id>$3 ORDER BY id LIMIT $4",
-                &[&workspace, &area, &after, &((PAGE_LIMIT + 1) as i64)],
+                &[&workspace, &area, &page.after, &page.fetch_limit()],
             ).await.map_err(sql_error)?.iter().map(from_row).collect::<Result<Vec<_>>>()?
         } else {
             Vec::new()
@@ -236,18 +236,13 @@ impl FileAreaStore for PostgresStore {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
         request_id: &str,
     ) -> Result<FileAreaPage> {
         let mut items = self
-            .read_file_areas(account, workspace, None, after, request_id)
+            .read_file_areas(account, workspace, None, page, request_id)
             .await?;
-        let next_cursor = if items.len() > PAGE_LIMIT {
-            items.truncate(PAGE_LIMIT);
-            items.last().map(|area| area.id.clone())
-        } else {
-            None
-        };
+        let next_cursor = page.finish(&mut items, |area| &area.id);
         Ok(FileAreaPage { items, next_cursor })
     }
 
@@ -258,10 +253,16 @@ impl FileAreaStore for PostgresStore {
         area: i64,
         request_id: &str,
     ) -> Result<FileAreaSummary> {
-        self.read_file_areas(account, workspace, Some(area), 0, request_id)
-            .await?
-            .pop()
-            .ok_or_else(|| FailureCode::NotFound.into())
+        self.read_file_areas(
+            account,
+            workspace,
+            Some(area),
+            PageRequest::new(0, Some(1))?,
+            request_id,
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| FailureCode::NotFound.into())
     }
 }
 

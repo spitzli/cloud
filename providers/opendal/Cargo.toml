@@ -25,3 +25,8 @@ spitzli-file-storage = { workspace = true, features = ["prototype"] }
 tokio.workspace = true
 url.workspace = true
 wire.workspace = true
+
+[dev-dependencies]
+reqwest = { workspace = true, features = ["rustls"] }
+spitzli-file-storage = { workspace = true, features = ["fixture"] }
+tokio = { workspace = true, features = ["io-util"] }

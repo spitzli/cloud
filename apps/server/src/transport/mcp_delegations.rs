@@ -1,3 +1,4 @@
+use super::accounts::Cursor;
 use super::http::HttpResult;
 use std::{
     path::{Path as FilePath, PathBuf},
@@ -20,8 +21,8 @@ use crate::{
     domain::{Error, Result},
     identity::{Actor, Identity},
     storage::{
-        mcp_delegations::DelegationStore,
-        mcp_delegations::{MAX_PROJECTS, READ},
+        mcp_delegations::{Delegation, DelegationStore, MAX_PROJECTS, READ},
+        workspaces::AccountPage,
     },
 };
 
@@ -105,12 +106,6 @@ struct Register {
 struct Activate {
     code_hash: String,
     access_token: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cursor {
-    after: Option<String>,
 }
 
 impl Delegations {
@@ -250,14 +245,19 @@ async fn list(
     Query(cursor): Query<Cursor>,
 ) -> HttpResult<impl IntoResponse> {
     let actor = state.identity.account(&headers).await?;
-    let after = cursor
-        .after
-        .as_deref()
-        .map_or(Ok(0), |value| decimal(value, "after"))?;
-    Ok((
-        [("cache-control", "no-store")],
-        Json(state.store.account_delegations(&actor, after).await?),
-    ))
+    let page = cursor.page()?;
+    delegation_response(state.store.account_delegations(&actor, page).await?)
+}
+
+fn delegation_response(result: AccountPage<Delegation>) -> HttpResult<axum::response::Response> {
+    let mut response = ([("cache-control", "no-store")], Json(result.items)).into_response();
+    if let Some(next) = result.next_cursor {
+        response.headers_mut().insert(
+            "x-next-cursor",
+            next.parse().map_err(|_| FailureCode::Unavailable)?,
+        );
+    }
+    Ok(response)
 }
 
 async fn revoke(
@@ -271,4 +271,44 @@ async fn revoke(
         .revoke_delegation(&actor, decimal(&id, "delegation")?, &request_id()?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    #[tokio::test]
+    async fn pagination_preserves_array_and_only_signals_more_rows() {
+        let Query(cursor) =
+            Query::<Cursor>::try_from_uri(&"/?after=7&pageSize=1".parse().unwrap()).unwrap();
+        let page = cursor.page().unwrap();
+        assert_eq!(page.after, 7);
+        for count in 0..=2 {
+            let items = (8..8 + count)
+                .map(|id| Delegation {
+                    id: id.to_string(),
+                    client_id: "client".into(),
+                    project_ids: vec![],
+                    expires_at: 0,
+                    revoked: false,
+                    active: true,
+                })
+                .collect();
+            let response = delegation_response(AccountPage::new(page, items, |d| &d.id)).unwrap();
+            assert_eq!(
+                response
+                    .headers()
+                    .get("x-next-cursor")
+                    .map(|v| v.to_str().unwrap()),
+                (count == 2).then_some("8")
+            );
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            let items: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+            assert_eq!(items.len(), count.min(1));
+            if count > 0 {
+                assert_eq!(items[0]["id"], "8");
+            }
+        }
+    }
 }

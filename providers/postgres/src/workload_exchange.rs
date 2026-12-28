@@ -1,5 +1,6 @@
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workload_exchange::*;
 use std::time::Duration;
 
@@ -155,10 +156,9 @@ impl WorkloadExchangeStore for PostgresStore {
         &self,
         credential: WorkloadCredential<'_>,
         project: Project,
-        after: i64,
+        page: PageRequest,
         request_id: &str,
     ) -> Result<w::AppPage> {
-        const PAGE_SIZE: usize = 50;
         let mut database = self.pool.get().await.map_err(pool_error)?;
         let tx = database.transaction().await.map_err(sql_error)?;
         let (workspace, service_account, binding, issuer): (i64, i64, Option<i64>, Option<i64>) =
@@ -222,17 +222,22 @@ impl WorkloadExchangeStore for PostgresStore {
             };
         let rows = tx
             .query(
-                "SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT 51",
-                &[&project.0, &after, &i32::from(w::ResourceState::Deleted)],
+                "SELECT * FROM apps WHERE project=$1 AND id>$2 AND state<>$3 ORDER BY id LIMIT $4",
+                &[
+                    &project.0,
+                    &page.after,
+                    &i32::from(w::ResourceState::Deleted),
+                    &page.fetch_limit(),
+                ],
             )
             .await
             .map_err(sql_error)?;
         let apps = rows
             .iter()
-            .take(PAGE_SIZE)
+            .take(page.size())
             .map(|row| app_from_row(project, row))
             .collect::<Result<Vec<_>>>()?;
-        let next_cursor = if rows.len() > PAGE_SIZE {
+        let next_cursor = if rows.len() > page.size() {
             apps.last()
                 .and_then(|app| app.id.as_ref())
                 .map(|id| id.value.clone())

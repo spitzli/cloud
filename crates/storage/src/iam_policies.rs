@@ -1,3 +1,4 @@
+use crate::pagination::PageRequest;
 use crate::{
     domain::Result,
     identity::AccountActor,
@@ -267,7 +268,7 @@ pub trait IamPolicyStore: Send + Sync {
         &self,
         account: &AccountActor,
         org: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<IamGroup>>;
 
     async fn set_iam_group_members(
@@ -283,7 +284,7 @@ pub trait IamPolicyStore: Send + Sync {
     async fn list_iam_projects(
         &self,
         account: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<WorkspaceProject>>;
 
     async fn inherited_iam_policies(

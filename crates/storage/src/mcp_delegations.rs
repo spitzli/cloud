@@ -1,6 +1,7 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
 use crate::identity::Actor;
+use crate::pagination::PageRequest;
 use serde::Serialize;
 
 pub const READ: &str = "apps.read";
@@ -56,8 +57,8 @@ pub trait DelegationStore: Send + Sync {
     async fn account_delegations(
         &self,
         actor: &AccountActor,
-        after: i64,
-    ) -> Result<Vec<Delegation>>;
+        page: PageRequest,
+    ) -> Result<crate::workspaces::AccountPage<Delegation>>;
     async fn revoke_delegation(
         &self,
         actor: &AccountActor,

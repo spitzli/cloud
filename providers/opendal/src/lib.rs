@@ -35,6 +35,25 @@ const TRANSFER: Duration = Duration::from_secs(90);
 const CHUNK: usize = 256 * 1024;
 const PROXY_DRAIN: Duration = TRANSFER.saturating_add(CALL.saturating_mul(3));
 
+/// HTTP connections shared by all S3 placements. Requests are signed per backend,
+/// so the client holds no credentials. Clone it instead of building one per transfer.
+#[derive(Clone)]
+pub struct S3Client(reqwest::Client);
+
+impl S3Client {
+    pub fn new() -> Result<Self> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(CALL)
+            // Streamed uploads cannot be replayed. Drop idle connections before servers do.
+            .pool_idle_timeout(Duration::from_secs(4))
+            .build()
+            .map(Self)
+            .map_err(|_| FailureCode::ProviderFailed.into())
+    }
+}
+
 /// Operator configuration. Keep credentials and key files in the runtime secret store.
 pub enum BackendConfig<'a> {
     JailedSftp {
@@ -50,6 +69,7 @@ pub enum BackendConfig<'a> {
         root: &'a str,
         access_key: &'a str,
         secret_key: &'a str,
+        client: &'a S3Client,
         direct: Option<DirectTransferConfig>,
     },
 }
@@ -79,6 +99,7 @@ impl OpenDalBackend {
         instance: &str,
         root: &str,
         credential_ref: &str,
+        client: &S3Client,
     ) -> Result<Self> {
         let backend = registry
             .placement(instance, root, credential_ref)
@@ -122,6 +143,7 @@ impl OpenDalBackend {
                     root,
                     access_key: &access_key,
                     secret_key: &secret_key,
+                    client,
                     direct,
                 })
             }
@@ -161,6 +183,7 @@ impl OpenDalBackend {
                 root,
                 access_key,
                 secret_key,
+                client,
                 direct,
             } => {
                 if !valid_s3_endpoint(endpoint)
@@ -185,28 +208,22 @@ impl OpenDalBackend {
                     return Err(Error::invalid("s3Endpoint"));
                 }
                 let root = format!("{}/", root.trim_start_matches('/'));
-                let client = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .no_proxy()
-                    .connect_timeout(CALL)
-                    .build()
-                    .map_err(|_| FailureCode::ProviderFailed)?;
-                let operator = Operator::new(
-                    services::S3::default()
-                        .endpoint(endpoint.as_str())
-                        .bucket(bucket)
-                        .root(&root)
-                        .region(region)
-                        .access_key_id(access_key)
-                        .secret_access_key(secret_key)
-                        .disable_config_load()
-                        .disable_ec2_metadata(),
-                )
-                .map_err(map)?
-                .with_context(
-                    OperationContext::new()
-                        .with_http_transport(HttpTransporter::new(ReqwestTransport::from(client))),
-                );
+                let operator =
+                    Operator::new(
+                        services::S3::default()
+                            .endpoint(endpoint.as_str())
+                            .bucket(bucket)
+                            .root(&root)
+                            .region(region)
+                            .access_key_id(access_key)
+                            .secret_access_key(secret_key)
+                            .disable_config_load()
+                            .disable_ec2_metadata(),
+                    )
+                    .map_err(map)?
+                    .with_context(OperationContext::new().with_http_transport(
+                        HttpTransporter::new(ReqwestTransport::from(client.0.clone())),
+                    ));
                 let direct = direct
                     .map(|config| {
                         if !(Duration::from_secs(1)..=Duration::from_secs(3600))
@@ -510,4 +527,52 @@ fn read_credential(path: &Path) -> Result<String> {
         return Err(FailureCode::OfferingUnavailable.into());
     }
     Ok(value.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    #[tokio::test]
+    async fn s3_placements_reuse_one_connection_with_their_own_credentials() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        // Accept once: a second connection would leave the second request unanswered.
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut requests = Vec::new();
+            for _ in 0..2 {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
+                requests.push(String::from_utf8(head).unwrap());
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 7\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+            requests
+        });
+        let client = S3Client::new().unwrap();
+        for (root, access_key) in [("/one", "first-key"), ("/two", "second-key")] {
+            let backend = OpenDalBackend::new(BackendConfig::S3 {
+                endpoint: &endpoint,
+                bucket: "files",
+                region: "test",
+                root,
+                access_key,
+                secret_key: "secret",
+                client: &client,
+                direct: None,
+            })
+            .unwrap();
+            let id = FileId::parse("0123456789abcdef0123456789abcdef").unwrap();
+            assert_eq!(backend.size(id).await.unwrap(), 7);
+        }
+        let requests = server.await.unwrap();
+        assert!(requests[0].contains("/one/") && requests[0].contains("first-key"));
+        assert!(requests[1].contains("/two/") && requests[1].contains("second-key"));
+    }
 }

@@ -64,13 +64,16 @@ pub fn router(store: Arc<dyn AccountStore>, identity: Identity, organization_onl
 #[serde(deny_unknown_fields)]
 pub(super) struct Cursor {
     after: Option<String>,
+    #[serde(rename = "pageSize")]
+    page_size: Option<u32>,
 }
 
 impl Cursor {
-    pub(super) fn after(&self) -> Result<i64> {
-        self.after.as_deref().map_or(Ok(0), |value| {
+    pub(super) fn page(&self) -> Result<spitzli_storage::pagination::PageRequest> {
+        let after = self.after.as_deref().map_or(Ok(0), |value| {
             wire::id::parse(value).ok_or_else(|| Error::invalid("after"))
-        })
+        })?;
+        spitzli_storage::pagination::PageRequest::new(after, self.page_size)
     }
 }
 
@@ -232,7 +235,7 @@ async fn members(
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let page = store
-        .list_workspace_members(&account, workspace_id(&workspace)?, query.after()?)
+        .list_workspace_members(&account, workspace_id(&workspace)?, query.page()?)
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
 }
@@ -265,7 +268,7 @@ async fn list(
     let account = identity.account(&headers).await?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let page = store
-        .list_account_workspaces(&account, query.after()?)
+        .list_account_workspaces(&account, query.page()?)
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
 }
@@ -280,7 +283,31 @@ async fn projects(
     let workspace = wire::id::parse(&workspace).ok_or_else(|| Error::invalid("workspace"))?;
     let Query(query) = query.map_err(|_| Error::invalid("query"))?;
     let page = store
-        .list_workspace_projects(&account, workspace, query.after()?)
+        .list_workspace_projects(&account, workspace, query.page()?)
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(page)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pagination_rejects_bad_cursors_and_sizes() {
+        for query in [
+            "after=0",
+            "after=01",
+            "after=",
+            "pageSize=0",
+            "pageSize=51",
+            "pageSize=-1",
+            "pageSize=1&pageSize=2",
+            "offset=1",
+        ] {
+            let uri = format!("/?{query}").parse().unwrap();
+            if let Ok(Query(cursor)) = Query::<Cursor>::try_from_uri(&uri) {
+                assert!(cursor.page().is_err(), "{query}");
+            }
+        }
+    }
 }

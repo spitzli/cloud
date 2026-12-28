@@ -1,5 +1,7 @@
+use crate::cached::Cached as _;
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspaces::*;
 use wire::cloud::FailureCode;
 
@@ -27,14 +29,14 @@ async fn bind_account_catalog(
     let principal = PostgresStore::bind_actor(tx, account.actor(), ACCOUNT_ACTION, None)
         .await?
         .ok_or(FailureCode::Forbidden)?;
-    tx.query_opt(
+    tx.query_opt_cached(
         "SELECT id FROM principals WHERE id=$1 AND kind='user'",
         &[&principal],
     )
     .await
     .map_err(sql_error)?
     .ok_or(FailureCode::Forbidden)?;
-    tx.query_one("SELECT set_config('cloud.account_listing','1',true)", &[])
+    tx.query_one_cached("SELECT set_config('cloud.account_listing','1',true)", &[])
         .await
         .map_err(sql_error)?;
     Ok(())
@@ -55,7 +57,7 @@ impl WorkspaceStore for PostgresStore {
         if let Some(principal) =
             Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None).await?
             && let Some(row) = tx
-                .query_opt(
+                .query_opt_cached(
                     "SELECT workspace, default_project FROM personal_workspaces WHERE principal=$1",
                     &[&principal],
                 )
@@ -101,23 +103,23 @@ impl WorkspaceStore for PostgresStore {
     async fn list_account_workspaces(
         &self,
         account: &AccountActor,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<Workspace>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         bind_account_catalog(&tx, account).await?;
         let rows = tx
-            .query(
+            .query_cached(
                 "SELECT w.id, (p.workspace IS NOT NULL OR ownership.account IS NOT NULL) AS personal,
                         ownership.name, ownership.organization FROM organizations w
              LEFT JOIN personal_workspaces p ON p.workspace=w.id
              LEFT JOIN workspace_ownership ownership ON ownership.workspace=w.id
              WHERE w.id>$1 ORDER BY w.id LIMIT $2",
-                &[&after, &((PAGE_LIMIT + 1) as i64)],
+                &[&page.after, &page.fetch_limit()],
             )
             .await.map_err(sql_error)?;
         let items = rows.iter().map(workspace).collect::<Result<Vec<_>>>()?;
-        Ok(AccountPage::new(items, |workspace| &workspace.id))
+        Ok(AccountPage::new(page, items, |workspace| &workspace.id))
     }
 
     async fn account_workspace(&self, account: &AccountActor, id: i64) -> Result<Workspace> {
@@ -125,7 +127,7 @@ impl WorkspaceStore for PostgresStore {
         let tx = connection.transaction().await.map_err(sql_error)?;
         bind_account_catalog(&tx, account).await?;
         let row = tx
-            .query_opt(
+            .query_opt_cached(
                 "SELECT w.id, (p.workspace IS NOT NULL OR ownership.account IS NOT NULL),
                     ownership.name, ownership.organization FROM organizations w
              LEFT JOIN personal_workspaces p ON p.workspace=w.id
@@ -142,18 +144,18 @@ impl WorkspaceStore for PostgresStore {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<WorkspaceProject>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         bind_account_catalog(&tx, account).await?;
         // A left join keeps the visibility check and the page in one snapshot.
         let rows = tx
-            .query(
+            .query_cached(
                 "SELECT p.id,p.name,p.icon FROM organizations w LEFT JOIN LATERAL (
                 SELECT id,name,icon FROM projects WHERE organization=w.id AND id>$2 ORDER BY id LIMIT $3
              ) p ON true WHERE w.id=$1 ORDER BY p.id",
-                &[&workspace, &after, &((PAGE_LIMIT + 1) as i64)],
+                &[&workspace, &page.after, &page.fetch_limit()],
             )
             .await.map_err(sql_error)?;
         if rows.is_empty() {
@@ -170,7 +172,7 @@ impl WorkspaceStore for PostgresStore {
                 icon: row.try_get(2).map_err(sql_error)?,
             });
         }
-        Ok(AccountPage::new(items, |project| &project.id))
+        Ok(AccountPage::new(page, items, |project| &project.id))
     }
 
     async fn create_workspace_project(

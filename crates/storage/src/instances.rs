@@ -2,6 +2,7 @@
 //! organization from the verified session and never from request bodies.
 use crate::domain::{Result, offering::GeneratedKind};
 use crate::identity::{AccountActor, IdentityBinding};
+use crate::pagination::PageRequest;
 use crate::workspaces::AccountPage;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -168,7 +169,7 @@ pub trait InstanceStore: Send + Sync {
         &self,
         actor: &AccountActor,
         org: i64,
-        after: i64,
+        page: PageRequest,
         grace: DeleteGrace,
     ) -> Result<AccountPage<Instance>>;
     async fn instance(
@@ -228,7 +229,7 @@ pub trait InstanceStore: Send + Sync {
         actor: &AccountActor,
         org: i64,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<SecretEvent>>;
     /// Active catalog offerings with the customer view of their specification.
     async fn catalog_offerings(&self, actor: &AccountActor, org: i64) -> Result<Value>;
@@ -240,7 +241,7 @@ pub trait InstanceStore: Send + Sync {
         actor: &AccountActor,
         org: i64,
         id: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<AccountPage<ViewerEvent>>;
     /// Store a 60-second ticket (its SHA-256) for the caller's own grant at
     /// `origin`, creating the grant on first use; needs `instances.viewer.open`.

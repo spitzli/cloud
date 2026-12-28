@@ -107,6 +107,8 @@ message SetIamPolicyRequest {
 
 message ListIamProjectsRequest {
   string after = 1;
+  // Defaults to 50. Valid range is 1 through 50.
+  optional uint32 page_size = 2;
 }
 
 message Project {
@@ -206,6 +208,8 @@ message UpdateCustomRoleRequest {
 message ListGroupsRequest {
   string organization = 1;
   string after = 2;
+  // Defaults to 50. Valid range is 1 through 50.
+  optional uint32 page_size = 3;
 }
 
 message Group {
@@ -281,6 +285,8 @@ message ServiceAccountAccessToken {
 message ListServiceAccountAppsRequest {
   string project = 1;
   string after = 2;
+  // Defaults to 50. Valid range is 1 through 50.
+  optional uint32 page_size = 3;
 }
 
 message ServiceAccountApp {

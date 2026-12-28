@@ -1,3 +1,4 @@
+use crate::cached::Cached as _;
 use crate::pool_error;
 use crate::sql_error;
 pub(super) use spitzli_storage::extensions::*;
@@ -39,7 +40,7 @@ impl PostgresStore {
             .await?
             .ok_or(FailureCode::Forbidden)?;
         tracing::Span::current().record("principal", principal);
-        let granted = tx.query_opt(
+        let granted = tx.query_opt_cached(
             "SELECT 1 FROM extension_revisions r
              WHERE r.action=$3 AND r.manifest_sha256=$4 AND r.approved
                AND (EXISTS (SELECT 1 FROM project_action_grants g WHERE (g.project,g.principal,g.action)=($1,$2,$3))
@@ -382,13 +383,13 @@ async fn provider_state(
 }
 
 async fn active_provider(
-    db: &impl GenericClient,
+    db: &deadpool_postgres::Transaction<'_>,
     action: &str,
     providers: &[ProviderBinding<'_>],
 ) -> Result<Option<usize>> {
     let instances: Vec<_> = providers.iter().map(|provider| provider.instance).collect();
     let endpoints: Vec<_> = providers.iter().map(|provider| provider.endpoint).collect();
-    let candidate = db.query_opt(
+    let candidate = db.query_opt_cached(
         "SELECT c.ordinality FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS c(instance,endpoint,ordinality)
          JOIN extension_providers p ON p.instance=c.instance AND p.endpoint=c.endpoint
          WHERE p.action=$1 AND p.state='active' ORDER BY c.ordinality LIMIT 1",
@@ -425,7 +426,7 @@ impl ExtensionStore for PostgresStore {
         let Some(principal) = Self::bind_actor(&tx, actor, binding.action, None).await? else {
             return Ok(false);
         };
-        tx.query_one(
+        tx.query_one_cached(
             "SELECT set_config('cloud.extension_discovery_action',$1,true)",
             &[&binding.action],
         )
@@ -433,7 +434,7 @@ impl ExtensionStore for PostgresStore {
         .map_err(sql_error)?;
         // A project may authorize the action directly or through its custom IAM roles.
         let grant = tx
-            .query_opt(
+            .query_opt_cached(
                 "SELECT g.project FROM (
                 SELECT d.project FROM project_action_grants d WHERE (d.principal,d.action)=($1,$2)
                 UNION
@@ -455,7 +456,7 @@ impl ExtensionStore for PostgresStore {
             grant.try_get("project").map_err(sql_error)?,
             true,
         ) && match providers {
-            Some(providers) => active_provider(&*tx, binding.action, providers)
+            Some(providers) => active_provider(&tx, binding.action, providers)
                 .await?
                 .is_some(),
             None => true,
@@ -498,7 +499,7 @@ impl ExtensionStore for PostgresStore {
             .await
             .map_err(sql_error)?;
         self.extension_grant(&tx, actor, project, &binding).await?;
-        let provider = active_provider(&*tx, binding.action, providers)
+        let provider = active_provider(&tx, binding.action, providers)
             .await?
             .ok_or(FailureCode::OfferingUnavailable)?;
         let configuration = if has_configuration {

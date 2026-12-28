@@ -1,6 +1,7 @@
 use crate::domain::Error;
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use iam::{workspace_permissions, workspace_role_id};
 use serde::Serialize;
 
@@ -96,7 +97,7 @@ pub trait WorkspaceRoleStore: Send + Sync {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<RoleCatalog>;
     async fn create_workspace_role(
         &self,

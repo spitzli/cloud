@@ -20,6 +20,7 @@ pub mod installation_config;
 pub mod instances;
 pub mod mcp_delegations;
 pub mod organizations;
+pub mod pagination;
 pub mod plugin_events;
 pub mod project_iam;
 pub mod socket_sessions;

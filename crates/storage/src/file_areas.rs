@@ -1,5 +1,6 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use serde::Serialize;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -71,7 +72,7 @@ pub trait FileAreaStore: Send + Sync {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
         request_id: &str,
     ) -> Result<FileAreaPage>;
     async fn get_file_area(

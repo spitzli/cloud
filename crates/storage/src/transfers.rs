@@ -1,5 +1,6 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use crate::workspaces::AccountPage;
 use serde::Serialize;
 
@@ -38,7 +39,8 @@ pub enum TransferDestination {
 
 #[async_trait::async_trait]
 pub trait TransferStore: Send + Sync {
-    async fn list_transfers(&self, actor: &AccountActor, after: i64) -> Result<TransferPage>;
+    async fn list_transfers(&self, actor: &AccountActor, page: PageRequest)
+    -> Result<TransferPage>;
     async fn propose_transfer(
         &self,
         actor: &AccountActor,

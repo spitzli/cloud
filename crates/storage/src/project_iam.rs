@@ -1,5 +1,6 @@
 use crate::domain::Result;
 use crate::identity::AccountActor;
+use crate::pagination::PageRequest;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -45,7 +46,7 @@ pub trait ProjectIamStore: Send + Sync {
         &self,
         account: &AccountActor,
         project: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<ProjectMemberPage>;
     async fn change_project_iam_member(
         &self,

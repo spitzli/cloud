@@ -1,6 +1,7 @@
 use crate::{PostgresStore, domain::Result, pool_error, runtime_pool, sql_error};
 use deadpool_postgres::Pool;
 use spitzli_storage::file_objects::*;
+use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::{Row, types::ToSql};
 use wire::cloud::FailureCode;
 
@@ -189,10 +190,14 @@ impl FileObjectStore for PostgresStore {
             .await
             .map(drop)
     }
-    async fn list_files(&self, access: FileAccess<'_>, after: Option<&str>) -> Result<FilePage> {
-        let mut rows = self.file_access(access, "list", after, None).await?;
-        let has_more = rows.len() > 50;
-        rows.truncate(50);
+    async fn list_files(
+        &self,
+        access: FileAccess<'_>,
+        page: PageRequest<Option<&str>>,
+    ) -> Result<FilePage> {
+        let mut rows = self.file_access(access, "list", page.after, None).await?;
+        let has_more = rows.len() > page.size();
+        rows.truncate(page.size());
         let items: Vec<_> = rows.iter().map(metadata).collect::<Result<_>>()?;
         let next_cursor = if has_more {
             items.last().map(|item| item.id.clone())

@@ -1,6 +1,7 @@
 use crate::pool_error;
 use crate::sql_error;
 pub(super) use spitzli_storage::mcp_delegations::*;
+use spitzli_storage::pagination::PageRequest;
 use wire::cloud::FailureCode;
 
 use super::{PostgresStore, snowflake};
@@ -189,8 +190,8 @@ impl DelegationStore for PostgresStore {
     async fn account_delegations(
         &self,
         actor: &AccountActor,
-        after: i64,
-    ) -> Result<Vec<Delegation>> {
+        page: PageRequest,
+    ) -> Result<spitzli_storage::workspaces::AccountPage<Delegation>> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         Self::bind_actor(&tx, actor.actor(), "account.workspaces", None)
@@ -201,9 +202,10 @@ impl DelegationStore for PostgresStore {
                d.revoked_at IS NULL AND d.expires_at>clock_timestamp() AND d.token_hash IS NOT NULL
                  AND EXISTS (SELECT 1 FROM mcp_delegation_permissions p WHERE p.delegation=d.id AND p.revoked_at IS NULL),
                ARRAY(SELECT project FROM mcp_delegation_permissions WHERE delegation=d.id AND revoked_at IS NULL ORDER BY project)
-             FROM mcp_delegations d WHERE id>$1 ORDER BY id LIMIT 50", &[&after],
+             FROM mcp_delegations d WHERE id>$1 ORDER BY id LIMIT $2", &[&page.after, &page.fetch_limit()],
         ).await.map_err(sql_error)?;
-        rows.iter()
+        let items = rows
+            .iter()
             .map(|row| {
                 Ok(Delegation {
                     id: row.try_get::<_, i64>(0).map_err(sql_error)?.to_string(),
@@ -219,7 +221,12 @@ impl DelegationStore for PostgresStore {
                         .collect(),
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok(spitzli_storage::workspaces::AccountPage::new(
+            page,
+            items,
+            |item| &item.id,
+        ))
     }
 
     async fn revoke_delegation(

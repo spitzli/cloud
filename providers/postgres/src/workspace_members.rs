@@ -1,6 +1,7 @@
 use crate::pool_error;
 use crate::sql_error;
 use sha2::{Digest, Sha256};
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspace_members::*;
 use wire::cloud::FailureCode;
 
@@ -172,7 +173,7 @@ impl WorkspaceMemberStore for PostgresStore {
         &self,
         account: &AccountActor,
         workspace: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<MemberPage> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -182,12 +183,12 @@ impl WorkspaceMemberStore for PostgresStore {
         require_workspace_owner(&tx, workspace).await?;
         let rows = tx.query(
             "SELECT principal,email,COALESCE(role,custom_role::text) FROM workspace_memberships
-             WHERE workspace=$1 AND principal>$2 AND revoked_at IS NULL ORDER BY principal LIMIT 51",
-            &[&workspace, &after],
+             WHERE workspace=$1 AND principal>$2 AND revoked_at IS NULL ORDER BY principal LIMIT $3",
+            &[&workspace, &page.after, &page.fetch_limit()],
         ).await.map_err(sql_error)?;
         let items = rows
             .iter()
-            .take(50)
+            .take(page.size())
             .map(|row| {
                 Ok(Member {
                     principal: row.try_get::<_, i64>(0).map_err(sql_error)?.to_string(),
@@ -196,7 +197,7 @@ impl WorkspaceMemberStore for PostgresStore {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let next_cursor = if rows.len() > 50 {
+        let next_cursor = if rows.len() > page.size() {
             items.last().map(|member| member.principal.clone())
         } else {
             None

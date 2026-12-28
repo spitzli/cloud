@@ -1,7 +1,7 @@
 //! Durable queue for trusted plugin-event infrastructure. Consumer credentials
 //! can read events for every project and belong only in the system consumer.
 
-use super::runtime_pool;
+use super::{cached::Cached as _, runtime_pool};
 use anyhow::ensure;
 use deadpool_postgres::Pool;
 use provider::queue::{Publish, Queue, validate_message};
@@ -116,7 +116,7 @@ impl PostgresQueueConsumer {
     /// Claims one message for 30 seconds. An expired lease can be claimed again.
     pub async fn claim(&self) -> anyhow::Result<Option<Delivery>> {
         let db = self.pool.get().await?;
-        let row = db.query_opt(
+        let row = db.query_opt_cached(
             "WITH next AS (
                  SELECT message_id FROM plugin_queue_messages
                  WHERE payload IS NOT NULL AND available_at<=clock_timestamp()
@@ -145,7 +145,7 @@ impl PostgresQueueConsumer {
     pub async fn ack(&self, delivery: &Delivery) -> anyhow::Result<bool> {
         let db = self.pool.get().await?;
         let affected = db
-            .execute(
+            .execute_cached(
                 "UPDATE plugin_queue_messages SET leased=false,payload=NULL
              WHERE message_id=$1 AND attempt=$2 AND leased AND available_at>clock_timestamp()",
                 &[&delivery.message.message_id, &delivery.attempt],
@@ -158,7 +158,7 @@ impl PostgresQueueConsumer {
     pub async fn retry(&self, delivery: &Delivery, delay: Duration) -> anyhow::Result<bool> {
         let db = self.pool.get().await?;
         let affected = db
-            .execute(
+            .execute_cached(
                 "UPDATE plugin_queue_messages
              SET leased=false, available_at=clock_timestamp()+make_interval(secs=>$3)
              WHERE message_id=$1 AND attempt=$2 AND leased AND available_at>clock_timestamp()",

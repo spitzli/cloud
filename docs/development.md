@@ -93,6 +93,10 @@ for installations with a dedicated gRPC route. `CLOUD_GRPC_DISABLED=1`
 disables both gRPC protocols and the separate listener. Connect remains
 available on the HTTP listener.
 
+Each API process opens up to 8 PostgreSQL connections. Set
+`CLOUD_DB_POOL_SIZE` (1–64) to change this, and keep PostgreSQL's
+`max_connections` above the total of all processes.
+
 ```sh
 curl --cacert "$TEST_CA" -sS "$TEST_ORIGIN/spitzli.cloud.v1.Apps/ListApps" \
   -H "Authorization: Bearer $TEST_TOKEN" \

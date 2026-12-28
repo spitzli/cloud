@@ -1,5 +1,6 @@
 use crate::pool_error;
 use crate::sql_error;
+use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::project_iam::*;
 use wire::cloud::FailureCode;
 
@@ -7,7 +8,6 @@ use super::PostgresStore;
 use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
-const PAGE_LIMIT: usize = 50;
 
 #[async_trait::async_trait]
 impl ProjectIamStore for PostgresStore {
@@ -15,7 +15,7 @@ impl ProjectIamStore for PostgresStore {
         &self,
         account: &AccountActor,
         project: i64,
-        after: i64,
+        page: PageRequest,
     ) -> Result<ProjectMemberPage> {
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
@@ -25,7 +25,7 @@ impl ProjectIamStore for PostgresStore {
         let rows = tx
             .query(
                 "SELECT * FROM public.list_project_iam_grants($1,$2)",
-                &[&project, &after],
+                &[&project, &page.after],
             )
             .await
             .map_err(sql_error)?;
@@ -36,7 +36,7 @@ impl ProjectIamStore for PostgresStore {
             .to_string();
         let can_manage_admins = scope.try_get("can_manage_admins").map_err(sql_error)?;
         let mut items = Vec::new();
-        for row in rows.iter().take(PAGE_LIMIT) {
+        for row in rows.iter().take(page.size()) {
             if let Some(principal) = row
                 .try_get::<_, Option<i64>>("principal")
                 .map_err(sql_error)?
@@ -48,7 +48,7 @@ impl ProjectIamStore for PostgresStore {
                 });
             }
         }
-        let next_cursor = if rows.len() > PAGE_LIMIT {
+        let next_cursor = if rows.len() > page.size() {
             items.last().map(|member| member.principal.clone())
         } else {
             None
@@ -408,7 +408,11 @@ mod tests {
         test_plugin_permission(&admin, &store, &actor, owner, member, project, peer_project)
             .await?;
         let catalog = store
-            .list_workspace_roles(&AccountActor::new(actor(owner), None), workspace, 0)
+            .list_workspace_roles(
+                &AccountActor::new(actor(owner), None),
+                workspace,
+                PageRequest::new(0, None)?,
+            )
             .await?;
         assert_eq!(
             catalog.available_permissions,
