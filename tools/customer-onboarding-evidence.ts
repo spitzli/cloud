@@ -321,11 +321,11 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.deepEqual((await creates).map(response => response.status), [409, 409], 'creates after the invitation');
   assert.equal(await rho.exited, 0);
   assert.equal(sql(`SELECT count(*) FROM instances WHERE slug='rho-ag'`), '0');
-  assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='rho-ag'`), '0');
+  assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='rho-ag'`), '0');
   sql(`UPDATE customer_invitations SET state='revoked',email=NULL,given_name=NULL,family_name=NULL WHERE operation_key='${rhoKey}'`);
   // ... and an organization slug committed while an invitation waits wins too.
-  const otherSlug = sql(`SELECT slug FROM cloud_organizations WHERE id=${other.org}`);
-  const tau = holding([`SELECT lock_slug('tau-ag')`, `UPDATE cloud_organizations SET slug='tau-ag' WHERE id=${other.org}`]);
+  const otherSlug = sql(`SELECT slug FROM organizations WHERE id=${other.org}`);
+  const tau = holding([`SELECT lock_slug('tau-ag')`, `UPDATE organizations SET slug='tau-ag' WHERE id=${other.org}`]);
   await tau.held;
   const tauKey = hex();
   const inviting = invite({ ...company, operationKey: tauKey, name: 'Tau AG', slug: 'tau-ag', email: 'owner@tau.example' });
@@ -333,7 +333,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await inviting).status, 409, 'invitation after the organization');
   assert.equal(await tau.exited, 0);
   assert.equal(idOf(tauKey), '');
-  sql(`UPDATE cloud_organizations SET slug='${otherSlug}' WHERE id=${other.org}`);
+  sql(`UPDATE organizations SET slug='${otherSlug}' WHERE id=${other.org}`);
 
   // A token of another provider organization, or with another email, never joins the invitation.
   const foreign = issuer.accountToken(`invited-${key}`, true, {}, email, claim('home'));
@@ -343,7 +343,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     assert.equal(refused.status, 409);
     assert.equal(asRecord(asRecord(await refused.json()).failure).field, 'invitation');
   }
-  assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='kappa'`), '0');
+  assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='kappa'`), '0');
   assert.equal(sql(`SELECT count(*) FROM identities WHERE subject='invited-${key}'`), '0', 'a refused join commits no principal');
 
   // First sign-in through the Console: the invited account becomes owner, no instance yet.
@@ -397,7 +397,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const org = String(joined.organization);
   assert.equal(sql(`SELECT m.role FROM organization_memberships m JOIN identities i ON i.principal=m.principal
     WHERE i.subject='invited-${key}' AND m.organization=${org}`), 'owner');
-  assert.equal(sql(`SELECT slug||':'||name FROM cloud_organizations WHERE id=${org}`), 'kappa:Kappa GmbH');
+  assert.equal(sql(`SELECT slug||':'||name FROM organizations WHERE id=${org}`), 'kappa:Kappa GmbH');
   assert.equal(sql(`SELECT (given_name IS NULL AND family_name IS NULL AND email IS NOT NULL)::text FROM customer_invitations
     WHERE operation_key='${key}'`), 'true', 'the names are erased at the join, the email at the archive');
   // The link keeps the provider key and name, so provisioning it again finds the same organization.
@@ -408,7 +408,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`SELECT count(*) FROM saas_installations WHERE organization=${org}`), '0');
   assert.equal(asRecord(await (await api('/v1/account/customer-setup/join', customer, 'POST')).json()).organization, org, 'join replays');
   await signIn(customer);
-  assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='kappa'`), '1', 'a repeated sign-in creates nothing');
+  assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='kappa'`), '1', 'a repeated sign-in creates nothing');
   assert.match(await (await page('/account')).text(), /Einrichtung starten/);
   // Only owners and admins may start; a demoted member sees why instead of the button.
   sql(`UPDATE organization_memberships SET role='member' WHERE organization=${org}`);
@@ -423,7 +423,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal((await ctx.createInstance(other.org, other.token, otherProject, 'kappa')).status, 409);
   assert.equal((await api(`/v1/account/organizations/${org}`, customer, 'PATCH', { slug: 'kappa-renamed' })).status, 409);
   assert.equal((await api(`/v1/account/organizations/${org}`, customer, 'PATCH', { name: 'Kappa Holding' })).status, 200);
-  sql(`UPDATE cloud_organizations SET name='Kappa GmbH' WHERE id=${org}`);
+  sql(`UPDATE organizations SET name='Kappa GmbH' WHERE id=${org}`);
 
   // Tenant isolation: the new owner reaches only its own organization.
   assert.equal((await api(`/v1/account/organizations/${other.org}`, customer)).status, 404);
@@ -449,7 +449,7 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // "Einrichtung starten" orders exactly one instance of the SaaS offering under the invited slug,
   // even when the organization slug changed meanwhile.
-  sql(`UPDATE cloud_organizations SET slug='kappa-org' WHERE id=${org}`);
+  sql(`UPDATE organizations SET slug='kappa-org' WHERE id=${org}`);
   const started = await page('/account/customer-setup/start', 'POST');
   assert.equal(started.status, 303);
   assert.equal(started.headers.get('location'), `/account/organizations/${org}/instances`);
@@ -530,7 +530,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const joins = await Promise.all(Array.from({ length: 6 }, () => api('/v1/account/customer-setup/join', pi, 'POST')));
   assert.deepEqual(joins.map(response => response.status), Array(6).fill(200));
   const piOrg = sql(`SELECT organization FROM customer_invitations WHERE operation_key='${piKey}'`);
-  assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='pi-ag'`), '1');
+  assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='pi-ag'`), '1');
   assert.equal(sql(`SELECT count(*) FROM identity_organization_links WHERE external_id='org-${piKey}'`), '1');
   assert.equal(sql(`SELECT count(*) FROM organization_memberships WHERE organization=${piOrg}`), '1');
   const starts = await Promise.all(Array.from({ length: 6 }, () => api('/v1/account/customer-setup/start', pi, 'POST')));
@@ -540,7 +540,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(events(piKey), `invite:${staffSubject},invited:${staffSubject},joined:account,started:account`);
   // An owner demoted while the start waits on the organization lock: the start sees the new role and is
   // refused; the join only reports the state; the sign-in works.
-  const demotion = holding([`SELECT 1 FROM cloud_organizations WHERE id=${piOrg} FOR UPDATE`,
+  const demotion = holding([`SELECT 1 FROM organizations WHERE id=${piOrg} FOR UPDATE`,
     `UPDATE organization_memberships SET role='member' WHERE organization=${piOrg}`]);
   await demotion.held;
   const racing = api('/v1/account/customer-setup/start', pi, 'POST');
@@ -560,8 +560,8 @@ export async function testCustomerOnboarding(ctx: Context) {
   sql(`UPDATE instances SET state='deleted' WHERE organization=${piOrg}`);
   // Pause archive after taking the organization lock. Setup must not hold
   // the invitation when archive resumes and erases its contact.
-  const archive = holding([`SELECT 1 FROM cloud_organizations WHERE id=${piOrg} FOR UPDATE`], 2,
-    [`UPDATE cloud_organizations SET archived_at=clock_timestamp() WHERE id=${piOrg}`]);
+  const archive = holding([`SELECT 1 FROM organizations WHERE id=${piOrg} FOR UPDATE`], 2,
+    [`UPDATE organizations SET archived_at=clock_timestamp() WHERE id=${piOrg}`]);
   await archive.held;
   const starting = api('/v1/account/customer-setup/start', pi, 'POST');
   await waitingOnLock('sandbox_api', 'setup waits for archive');
@@ -667,7 +667,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   await signIn(mu);
   assert.equal(sql(`SELECT state FROM customer_invitations WHERE operation_key='${muKey}'`), 'invited');
   assert.equal(events(muKey), `invite:${staffSubject},invited:${staffSubject},rejected:account:account_onboarded_another_organization`);
-  assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='mu-kg'`), '0');
+  assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='mu-kg'`), '0');
 
   // A provider organization linked elsewhere is never joined (409 and an event, not a 500).
   const xiKey = hex();

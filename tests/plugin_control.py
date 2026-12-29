@@ -129,9 +129,9 @@ def setup_database(admin):
           bound_file_destinations(),read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
           save_installation_config(bigint,jsonb,jsonb,text,text,text[]),
           read_operator_iam(),operator_revoke_unlisted_viewer_grants(text,text[],text) TO plugin_fixture;
-          INSERT INTO organizations(id) VALUES(1);
-          INSERT INTO cloud_organizations(id,slug,name) VALUES(77,'test-account','Fixture');
-          INSERT INTO projects(id,organization,quota) VALUES(42,1,1);""")
+          INSERT INTO workspaces(id) VALUES(1);
+          INSERT INTO organizations(id,slug,name) VALUES(77,'test-account','Fixture');
+          INSERT INTO projects(id,workspace,quota) VALUES(42,1,1);""")
     return f"postgresql://plugin_fixture:{password}@127.0.0.1:{urlparse(admin).port}/cloud"
 
 def run():
@@ -254,7 +254,7 @@ def run():
         assert send("/catalog")["items"][2]["secrets"]=={"auth-key":"sandbox"}
         database=urlparse(admin)
         subprocess.run(["psql","-Xq","-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p",str(database.port),"-U","postgres","-d","cloud"],
-            input="UPDATE cloud_organizations SET archived_at=clock_timestamp() WHERE id=77;",text=True,check=True,env={**ENV,"PGPASSWORD":database.password})
+            input="UPDATE organizations SET archived_at=clock_timestamp() WHERE id=77;",text=True,check=True,env={**ENV,"PGPASSWORD":database.password})
         call("125","invoke",body(3,action="greet",input={"name":"Archived"}),403)
         control("125","disable",3)
         control("125","uninstall",4)

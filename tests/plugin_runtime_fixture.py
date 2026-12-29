@@ -35,7 +35,7 @@ def _postgres():
         raise RuntimeError("runtime fixtures require a local Docker socket")
     password = secrets.token_hex(24)
     db = _run("docker", "run", "--pull=never", "--rm", "-d", "-p", "127.0.0.1::5432",
-              "--env", "POSTGRES_PASSWORD", "postgres:18-alpine",
+              "--env", "POSTGRES_PASSWORD", "postgres:19.0-alpine",
               env={**os.environ, "POSTGRES_PASSWORD": password})
     try:
         port = _run("docker", "port", db, "5432/tcp").rsplit(":", 1)[1]

@@ -25,7 +25,6 @@ deadpool-postgres.workspace = true
 getrandom.workspace = true
 iam.workspace = true
 jsonschema.workspace = true
-maylily.workspace = true
 provider.workspace = true
 serde.workspace = true
 serde_json.workspace = true

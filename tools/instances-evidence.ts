@@ -347,7 +347,7 @@ export async function testInstances(ctx: Context) {
     assert.equal(rejected.status, 400);
     assert.equal(asRecord(asRecord(await rejected.json()).failure).field, 'reservedSlugPrefix');
     assert.equal((await onboardRequest('instances-prefix', slug)).status, 400);
-    assert.equal(sql(`SELECT count(*) FROM cloud_organizations WHERE slug='${slug}'`), '0');
+    assert.equal(sql(`SELECT count(*) FROM organizations WHERE slug='${slug}'`), '0');
     assert.equal(sql(`SELECT instance_slug_allowed('${slug}')`), 'f');
   }
   assert.equal(sql("SELECT instance_slug_allowed('my-spitzli-test')"), 't');
@@ -409,14 +409,14 @@ export async function testInstances(ctx: Context) {
 
   // Creation locks the project-workspace-organization chain: a transfer started meanwhile waits for it and is
   // then refused, so the new instance never ends up in a workspace of another organization.
-  const bWorkspace = sql(`SELECT organization FROM projects WHERE id=${b.project}`);
+  const bWorkspace = sql(`SELECT workspace FROM projects WHERE id=${b.project}`);
   const race = holding([`SELECT set_config('cloud.issuer','${issuer.origin}',true),set_config('cloud.subject','instances-owner-b',true),
       set_config('cloud.principal','${b.principal}',true),set_config('cloud.project','${b.project}',true)`,
     `SELECT create_instance(9300000000000001,${b.org},${offering},1,'beta-race','{}','{}','{}','{}','{}','{}','${'0'.repeat(31)}f')`]);
   await race.held;
   assert.match(sqlError(`UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${bWorkspace}`), /Instances keep their project/);
   assert.equal(await race.exited, 0);
-  assert.equal(sql(`SELECT count(*) FROM instances i JOIN projects p ON p.id=i.project JOIN workspace_ownership w ON w.workspace=p.organization
+  assert.equal(sql(`SELECT count(*) FROM instances i JOIN projects p ON p.id=i.project JOIN workspace_ownership w ON w.workspace=p.workspace
     WHERE i.id=9300000000000001 AND w.organization=i.organization`), '1');
   sql(`DELETE FROM instance_jobs WHERE instance=9300000000000001; DELETE FROM instance_secret_events WHERE instance=9300000000000001;
     DELETE FROM instances WHERE id=9300000000000001`);
@@ -577,10 +577,10 @@ export async function testInstances(ctx: Context) {
   assert.equal(sql(`SELECT count(*) FROM instance_secrets WHERE instance=${id} AND key_id='k1' AND octet_length(nonce)=12`), '2');
 
   // Instances keep their project and workspace: project and workspace transfers are refused.
-  const workspace = sql(`SELECT organization FROM projects WHERE id=${a.project}`);
-  const otherWorkspace = sql(`SELECT organization FROM projects WHERE id=${b.project}`);
+  const workspace = sql(`SELECT workspace FROM projects WHERE id=${a.project}`);
+  const otherWorkspace = sql(`SELECT workspace FROM projects WHERE id=${b.project}`);
   assert.equal(sql(`SELECT project_is_transferable(${a.project})`), 'f');
-  assert.match(sqlError(`UPDATE projects SET organization=${otherWorkspace} WHERE id=${a.project}`), /Instances keep their project/);
+  assert.match(sqlError(`UPDATE projects SET workspace=${otherWorkspace} WHERE id=${a.project}`), /Instances keep their project/);
   assert.match(sqlError(`UPDATE workspace_ownership SET organization=${b.org} WHERE workspace=${workspace}`), /Instances keep their project/);
 
   // A chain forced inconsistent behind the triggers fails closed everywhere.
@@ -595,7 +595,8 @@ export async function testInstances(ctx: Context) {
   assert.deepEqual((await listed('')).map(item => [item.id, item.bound]), [[id, false]]);
   assert.equal((await reveal('breakglass', reason, stepUp())).status, 404);
   forced(`UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${workspace}`);
-  sql(`UPDATE instances SET organization=${b.org} WHERE id=${id}`);
+  assert.match(sqlError(`UPDATE instances SET organization=${b.org} WHERE id=${id}`), /belongs to another organization/);
+  forced(`UPDATE instances SET organization=${b.org} WHERE id=${id}`);
   assert.equal((await instancesOf(b.org, b.token, `/${id}`)).status, 404, 'instance row moved to another organization');
   assert.equal((await instancesOf(a.org, a.token, `/${id}`)).status, 404);
   assert.equal(asRecord(await (await operator(`/instances/${id}`)).json()).bound, false);
@@ -734,7 +735,7 @@ export async function testInstances(ctx: Context) {
     'https://staff.example.invalid','staff-subject','zitadel','https://directory.example.invalid',NULL)`;
   assert.match(sqlError(archive(1)), /Organization still has instances/);
   const native = '9200000000000001';
-  sql(`INSERT INTO cloud_organizations(id,slug,name) VALUES (${native},'native-instances','Native');
+  forced(`INSERT INTO organizations(id,slug,name) VALUES (${native},'native-instances','Native');
     INSERT INTO organization_memberships(organization,principal,role) VALUES (${native},${a.principal},'owner');
     INSERT INTO instances(id,organization,project,offering,revision,slug,state,address)
       VALUES (9200000000000002,${native},${a.project},${offering},1,'native-guard','ready','native-guard.apps.example.invalid');`);

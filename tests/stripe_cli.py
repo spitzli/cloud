@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlparse
+from plugin_runtime_fixture import _postgres
 import secrets
 import subprocess
 import sys
@@ -9,15 +11,32 @@ import tempfile
 
 CORE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "tests"))
-from webhook_inbox import ACCOUNT, ROOT, database, service
+from webhook_inbox import ACCOUNT, ROOT, service
 
 
 def main():
-    with tempfile.TemporaryDirectory() as work, database() as (sql, dsn):
+    with tempfile.TemporaryDirectory() as work, _postgres() as admin:
+        # Keep the release pin for the binary. Its legacy Docker fixture pins
+        # a different server version, so Core owns the disposable database.
+        parsed = urlparse(admin)
+        password = secrets.token_hex(24)
+        dsn = f"postgresql://webhook:{password}@127.0.0.1:{parsed.port}/postgres"
+
+        def sql(statement):
+            subprocess.run(
+                ["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
+                 "-h", "127.0.0.1", "-p", str(parsed.port), "-d", "postgres"],
+                input=statement, text=True, check=True,
+                env={**os.environ, "PGPASSWORD": parsed.password},
+            )
+
         directory = Path(work)
-        for migration in sorted((ROOT / "sql").glob("000[2-4]*.sql")):
+        for migration in sorted((ROOT / "sql").glob("*.sql")):
             sql(migration.read_text())
-        sql("GRANT SELECT, INSERT ON stripe_inbox.configuration, stripe_inbox.products TO webhook;"
+        sql(f"CREATE ROLE webhook LOGIN PASSWORD '{password}';"
+            "GRANT USAGE ON SCHEMA stripe_inbox TO webhook;"
+            "GRANT SELECT, INSERT ON stripe_inbox.incoming_events TO webhook;"
+            "GRANT SELECT, INSERT ON stripe_inbox.configuration, stripe_inbox.products TO webhook;"
             "GRANT SELECT, INSERT, UPDATE ON stripe_inbox.settings, stripe_inbox.attempts,"
             " stripe_inbox.connections TO webhook;")
         token = secrets.token_hex(32)

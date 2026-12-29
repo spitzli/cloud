@@ -91,7 +91,7 @@ async fn workspace_revocation_stops_a_buffered_workload_log() -> anyhow::Result<
         .await?
         .try_get(0)?;
     tx.execute("INSERT INTO workspace_memberships (workspace,principal,email,role,joined_at)
-                SELECT organization,$2,'log@example.invalid','viewer',clock_timestamp() FROM projects WHERE id=$1",
+                SELECT workspace,$2,'log@example.invalid','viewer',clock_timestamp() FROM projects WHERE id=$1",
         &[&project.0, &principal],
     ).await?;
     tx.execute(

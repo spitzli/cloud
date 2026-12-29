@@ -334,12 +334,12 @@ mod tests {
         ] = super::super::snowflake::reserve(&tx).await?;
         let issuer = "https://project-iam.example";
         tx.execute(
-            "INSERT INTO organizations (id) VALUES ($1),($2)",
+            "INSERT INTO workspaces (id) VALUES ($1),($2)",
             &[&workspace, &foreign_workspace],
         )
         .await?;
         tx.execute(
-            "INSERT INTO projects (id,organization,quota) VALUES ($1,$4,1),($2,$4,1),($3,$5,1)",
+            "INSERT INTO projects (id,workspace,quota) VALUES ($1,$4,1),($2,$4,1),($3,$5,1)",
             &[
                 &project,
                 &peer_project,
@@ -370,7 +370,7 @@ mod tests {
             .await?;
         }
         tx.execute(
-            "INSERT INTO cloud_organizations (id,slug,name) VALUES ($1,'project-iam-fixture','Project IAM fixture')",
+            "INSERT INTO organizations (id,slug,name) VALUES ($1,'project-iam-fixture','Project IAM fixture')",
             &[&foreign_org],
         )
         .await?;

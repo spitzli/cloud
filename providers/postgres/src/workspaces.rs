@@ -111,7 +111,7 @@ impl WorkspaceStore for PostgresStore {
         let rows = tx
             .query_cached(
                 "SELECT w.id, (p.workspace IS NOT NULL OR ownership.account IS NOT NULL) AS personal,
-                        ownership.name, ownership.organization FROM organizations w
+                        ownership.name, ownership.organization FROM workspaces w
              LEFT JOIN personal_workspaces p ON p.workspace=w.id
              LEFT JOIN workspace_ownership ownership ON ownership.workspace=w.id
              WHERE w.id>$1 ORDER BY w.id LIMIT $2",
@@ -129,7 +129,7 @@ impl WorkspaceStore for PostgresStore {
         let row = tx
             .query_opt_cached(
                 "SELECT w.id, (p.workspace IS NOT NULL OR ownership.account IS NOT NULL),
-                    ownership.name, ownership.organization FROM organizations w
+                    ownership.name, ownership.organization FROM workspaces w
              LEFT JOIN personal_workspaces p ON p.workspace=w.id
              LEFT JOIN workspace_ownership ownership ON ownership.workspace=w.id WHERE w.id=$1",
                 &[&id],
@@ -152,8 +152,8 @@ impl WorkspaceStore for PostgresStore {
         // A left join keeps the visibility check and the page in one snapshot.
         let rows = tx
             .query_cached(
-                "SELECT p.id,p.name,p.icon FROM organizations w LEFT JOIN LATERAL (
-                SELECT id,name,icon FROM projects WHERE organization=w.id AND id>$2 ORDER BY id LIMIT $3
+                "SELECT p.id,p.name,p.icon FROM workspaces w LEFT JOIN LATERAL (
+                SELECT id,name,icon FROM projects WHERE workspace=w.id AND id>$2 ORDER BY id LIMIT $3
              ) p ON true WHERE w.id=$1 ORDER BY p.id",
                 &[&workspace, &page.after, &page.fetch_limit()],
             )

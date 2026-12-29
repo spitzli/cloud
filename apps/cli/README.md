@@ -293,8 +293,8 @@ sessions and subscription changes stay with the operator and Billing flows.
 ### Test the standalone Stripe bridge
 
 The `stripe-cli` CI job checks out [Stripe v0.1.0](https://github.com/cloud-plugin/stripe/releases/tag/v0.1.0)
-next to Cloud. Build both debug binaries, pull `postgres:18-alpine` in a
-local Docker daemon and run `python3 -B tests/stripe_cli.py ../stripe`.
+next to Cloud. Build both debug binaries, pull `postgres:19.0-alpine` in a
+local Docker daemon, install psql 19 and run `python3 -B tests/stripe_cli.py ../stripe`.
 The test discovers six actions and checks a settings change, missing
 confirmation and a stale revision. It uses synthetic credentials and a
 disposable database. It does not submit a payment.

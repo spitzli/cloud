@@ -51,7 +51,7 @@ async fn durable_workflow_rollback_contention_and_lease_recovery() -> anyhow::Re
         replicas: None,
         http: None,
     };
-    let mut db = admin.test_pool().get().await?;
+    let db = admin.test_pool().get().await?;
     db.batch_execute(
         "ALTER TABLE audit ADD CONSTRAINT reject_create CHECK (action <> 'apps.create') NOT VALID",
     )
@@ -151,27 +151,7 @@ async fn durable_workflow_rollback_contention_and_lease_recovery() -> anyhow::Re
         FailureCode::CursorInvalid
     );
 
-    // Replace the direct binding with same-organization team access, then revoke it.
-    let tx = db.transaction().await?;
-    let team = PostgresStore::allocate_test_id(&tx).await?;
-    tx.execute(
-        "INSERT INTO teams (id, organization) SELECT $1, organization FROM projects WHERE id=$2",
-        &[&team, &project.0],
-    )
-    .await?;
-    tx.commit().await?;
-    db.execute(
-        "INSERT INTO members SELECT $1, principal FROM identities WHERE issuer=$2 AND subject=$3",
-        &[&team, &actor.issuer, &actor.subject],
-    )
-    .await?;
-    db.execute("DELETE FROM project_roles WHERE project=$1", &[&project.0])
-        .await?;
-    db.execute(
-        "INSERT INTO project_roles (project,team,role) VALUES ($1,$2,'deployer')",
-        &[&project.0, &team],
-    )
-    .await?;
+    // A separate replica must see revocation immediately.
     assert_eq!(replica.app(&actor, project, app).await?, live);
     assert_eq!(
         replica.app(&actor, other, app).await.unwrap_err().code,

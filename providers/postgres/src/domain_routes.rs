@@ -208,10 +208,10 @@ mod tests {
             (org_a, project_a, app_a, domain_a, true),
             (org_b, project_b, app_b, domain_b, false),
         ] {
-            tx.execute("INSERT INTO organizations VALUES ($1)", &[&org])
+            tx.execute("INSERT INTO workspaces VALUES ($1)", &[&org])
                 .await?;
             tx.execute(
-                "INSERT INTO projects (id,organization,quota) VALUES ($1,$2,2)",
+                "INSERT INTO projects (id,workspace,quota) VALUES ($1,$2,2)",
                 &[&project, &org],
             )
             .await?;

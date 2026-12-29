@@ -13,7 +13,7 @@ trap 'docker rm -f "$pg" "$mail" >/dev/null 2>&1 || true; rm -rf "$fixture"' EXI
 umask 077
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-docker run -d --rm --name "$pg" -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:17-alpine >/dev/null
+docker run -d --rm --name "$pg" -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:19.0-alpine >/dev/null
 port="$(docker port "$pg" 5432/tcp)"
 export AUTH_TEST_DATABASE="postgresql://postgres:${POSTGRES_PASSWORD}@${port}/postgres"
 for i in {1..100}; do

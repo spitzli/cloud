@@ -140,7 +140,7 @@ async fn workload_exchange_proves_replay_revocation_and_project_scope() -> anyho
     let mut database = admin.test_pool().get().await?;
     let tx = database.transaction().await?;
     let workspace: i64 = tx
-        .query_one("SELECT organization FROM projects WHERE id=$1", &[&project])
+        .query_one("SELECT workspace FROM projects WHERE id=$1", &[&project])
         .await?
         .try_get(0)?;
     let service = PostgresStore::allocate_test_id(&tx).await?;
@@ -224,7 +224,7 @@ async fn workload_exchange_proves_replay_revocation_and_project_scope() -> anyho
     let workspace_lock = database.transaction().await?;
     workspace_lock
         .query_one(
-            "SELECT id FROM organizations WHERE id=$1 FOR UPDATE",
+            "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
             &[&workspace],
         )
         .await?;

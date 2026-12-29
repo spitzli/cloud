@@ -246,10 +246,7 @@ async fn builds_fence_leases_and_recheck_generation_and_permissions() -> anyhow:
     };
     let tx = db.transaction().await?;
     let workspace: i64 = tx
-        .query_one(
-            "SELECT organization FROM projects WHERE id=$1",
-            &[&project.0],
-        )
+        .query_one("SELECT workspace FROM projects WHERE id=$1", &[&project.0])
         .await?
         .try_get(0)?;
     let [deploy_principal, deploy_role, update_principal, update_role] =

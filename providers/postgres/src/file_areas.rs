@@ -122,7 +122,7 @@ pub async fn register_area(
     installation_config::lock(&*tx).await?;
     anyhow::ensure!(
         tx.query_opt(
-            "SELECT id FROM organizations WHERE id=$1 FOR UPDATE",
+            "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
             &[&workspace]
         )
         .await?
@@ -434,9 +434,10 @@ mod tests {
         // A personal account owner cannot be removed while it owns the workspace.
         // Use an organization-owned workspace for the departed co-owner case.
         db.execute(
-            "INSERT INTO cloud_organizations(id,name,slug) VALUES($1,'File area test','file-area-test')",
+            "INSERT INTO organizations(id,name,slug) VALUES($1,'File area test','file-area-test')",
             &[first_workspace],
-        ).await?;
+        )
+        .await?;
         db.execute(
             "UPDATE workspace_ownership SET organization=$1,account=NULL WHERE workspace=$1",
             &[first_workspace],

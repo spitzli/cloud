@@ -241,21 +241,18 @@ impl PostgresStore {
             }
             ExtensionChange::ProjectIam { project, enabled } => {
                 let workspace: i64 = tx
-                    .query_opt(
-                        "SELECT organization FROM projects WHERE id=$1",
-                        &[&project.0],
-                    )
+                    .query_opt("SELECT workspace FROM projects WHERE id=$1", &[&project.0])
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("project does not exist"))?
                     .try_get(0)?;
                 tx.query_one(
-                    "SELECT id FROM organizations WHERE id=$1 FOR SHARE",
+                    "SELECT id FROM workspaces WHERE id=$1 FOR SHARE",
                     &[&workspace],
                 )
                 .await?;
                 anyhow::ensure!(
                     tx.query_opt(
-                        "SELECT id FROM projects WHERE (id,organization)=($1,$2) FOR UPDATE",
+                        "SELECT id FROM projects WHERE (id,workspace)=($1,$2) FOR UPDATE",
                         &[&project.0, &workspace],
                     )
                     .await?

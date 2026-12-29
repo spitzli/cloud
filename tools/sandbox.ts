@@ -112,8 +112,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 try {
+  assert.match(run(['psql', '--version']), /^psql \(PostgreSQL\) 19\./, 'Use PostgreSQL 19 client tools');
   run(['docker', 'run', '--detach', '--rm', '--name', pg, '-e', 'POSTGRES_PASSWORD',
-    '-p', '127.0.0.1::5432', 'postgres:18.6', ...(mode === 'postgres-load' || splitWorkerBenchmark ? [
+    '-p', '127.0.0.1::5432', 'postgres:19.0', ...(mode === 'postgres-load' || splitWorkerBenchmark ? [
       '-c', 'log_lock_waits=on', '-c', 'deadlock_timeout=5ms', '-c', 'log_line_prefix=%m [%p] %a ',
     ] : [])], { POSTGRES_PASSWORD: password });
   dbStarted = true;
@@ -236,6 +237,11 @@ try {
     || (mode === 'baseline' ? 'target/minimal/debug/server'
     : splitWorkerBenchmark ? 'target/release/server' : 'target/debug/server'));
   run([server, 'migrate'], { CLOUD_ADMIN_DSN: adminDsn });
+  if (mode === 'test') {
+    for (const file of ['offboarding', 'operations', 'provisioning']) {
+      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-f', `providers/postgres/tests/sql/${file}.sql`]);
+    }
+  }
   if (mode === 'baseline') {
     const before = performance.now();
     const child = Bun.spawn([server], { env: { ...env, CLOUD_DSN: base.CLOUD_DSN,
@@ -523,8 +529,8 @@ try {
         SELECT status||':'||coalesce(external_id,'-') FROM operator_archive_onboarded_organization(
           ${id},'${rid(n)}','https://staff.example.invalid','staff-subject','${instance}','${directory}',${expected})`);
       // Grants of every kind on the onboarded organization, its workspace and project.
-      const [groupMember, direct, legacy, group, service, team] = ['8100000000000001', '8100000000000002',
-        '8100000000000003', '8100000000000004', '8100000000000005', '8100000000000006'] as const;
+      const [groupMember, direct, legacy, group, service] = ['8100000000000001', '8100000000000002',
+        '8100000000000003', '8100000000000004', '8100000000000005'] as const;
       const digest = (value: string) => `sha256('${value}'::bytea)`;
       const audience = `urn:spitzli:workload:${'a'.repeat(48)}`;
       sql(`
@@ -538,9 +544,7 @@ try {
           ('workspaces',${ws},'allow',1,${group},'viewer'),('projects',${project},'allow',1,${direct},'project.reader');
         INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,permission) VALUES
           ('organizations',${org},'deny',1,${direct},'apps.delete');
-        INSERT INTO teams(id,organization) VALUES (${team},${ws});
-        INSERT INTO members(team,principal) VALUES (${team},${legacy});
-        INSERT INTO project_roles(project,principal,team,role) VALUES (${project},${legacy},NULL,'deployer'),(${project},NULL,${team},'viewer');
+        INSERT INTO project_roles(project,principal,role) VALUES (${project},${legacy},'deployer');
         INSERT INTO workload_service_accounts(workspace,id,name) VALUES (${ws},${service},'archive-sa');
         INSERT INTO workload_identity_providers(workspace,id,name,audience) VALUES (${ws},1,'github','${audience}');
         INSERT INTO workload_identity_bindings(workspace,id,service_account,provider,repository_owner_id,repository_id,subject)
@@ -565,14 +569,14 @@ try {
         throw new Error(`Archive fixture grants are not effective: ${before}`);
       }
 
-      sql(`INSERT INTO cloud_organizations(id,slug,name) VALUES (9000000000000001,'plain-organization','Plain')`);
+      sql(`INSERT INTO organizations(id,slug,name) VALUES (9000000000000001,'plain-organization','Plain')`);
       if (archive('9000000000000001', 1) !== 'missing:-' || archive(1, 2) !== 'missing:-'
-          || sql('SELECT archived_at IS NULL FROM cloud_organizations WHERE id=9000000000000001') !== 't') {
+          || sql('SELECT archived_at IS NULL FROM organizations WHERE id=9000000000000001') !== 't') {
         throw new Error('Archive accepted an organization without an onboarding receipt');
       }
       sql(`INSERT INTO identity_organization_links (organization,provider_instance,issuer,revision,provisioning_key,state,operation,request_id)
         VALUES (${org},'zitadel','${directory}',1,'${rid(3)}','pending','provision','${rid(3)}')`);
-      if (archive(org, 4) !== 'busy:-' || sql(`SELECT archived_at IS NULL FROM cloud_organizations WHERE id=${org}`) !== 't') {
+      if (archive(org, 4) !== 'busy:-' || sql(`SELECT archived_at IS NULL FROM organizations WHERE id=${org}`) !== 't') {
         throw new Error('Archive ignored an unfinished identity organization operation');
       }
       sql(`UPDATE identity_organization_links SET state='linked',operation=NULL,external_id='external-sandbox',
@@ -586,7 +590,7 @@ try {
         throw new Error('Archive was not idempotent');
       }
       const evidence = sql(`SELECT concat_ws(',',
-        (SELECT archived_at IS NOT NULL FROM cloud_organizations WHERE id=${org}),
+        (SELECT archived_at IS NOT NULL FROM organizations WHERE id=${org}),
         (SELECT state||':'||coalesce(external_id,'-') FROM identity_organization_links WHERE organization=${org}),
         (SELECT count(*) FROM identity_organization_link_audit WHERE organization=${org} AND operation='detach'
           AND staff_subject='staff-subject' AND request_id='${rid(5)}'),
@@ -596,10 +600,10 @@ try {
         (SELECT count(*) FROM organization_memberships WHERE organization=${org}),
         (SELECT count(*) FROM iam_bindings WHERE effect='allow' AND resource IN (${org},${ws},${project})),
         (SELECT count(*) FROM iam_bindings WHERE effect='deny' AND resource=${org}),
-        (SELECT count(*) FROM project_roles WHERE project=${project}) + (SELECT count(*) FROM members WHERE team=${team}),
+        (SELECT count(*) FROM project_roles WHERE project=${project}),
         (SELECT count(*) FROM workload_identity_tokens WHERE workspace=${ws}),
         (SELECT count(*) FROM workload_service_accounts WHERE workspace=${ws} AND disabled_at IS NULL),
-        (SELECT count(*) FROM cloud_organizations WHERE archived_at IS NOT NULL))`);
+        (SELECT count(*) FROM organizations WHERE archived_at IS NOT NULL))`);
       if (evidence !== `t,detached:-,1,${rid(5)}:staff-subject:external-sandbox:t:0:t:t,0,0,0,1,0,0,0,1`) {
         throw new Error(`Unexpected archive evidence ${evidence}`);
       }
@@ -608,8 +612,7 @@ try {
         INSERT INTO iam_group_members VALUES (${group},${groupMember});
         INSERT INTO iam_bindings(scope,resource,effect,ordinal,principal,role) VALUES
           ('workspaces',${ws},'allow',2,${group},'viewer'),('projects',${project},'allow',2,${direct},'project.reader');
-        INSERT INTO members(team,principal) VALUES (${team},${legacy});
-        INSERT INTO project_roles(project,principal,team,role) VALUES (${project},${legacy},NULL,'deployer');
+        INSERT INTO project_roles(project,principal,role) VALUES (${project},${legacy},'deployer');
         UPDATE workload_identity_grants SET disabled_at=NULL; UPDATE workload_identity_bindings SET disabled_at=NULL;
         UPDATE workload_identity_providers SET disabled_at=NULL; UPDATE workload_service_accounts SET disabled_at=NULL;
         INSERT INTO workload_identity_tokens(token_hash,assertion_hash,assertion_id_hash,workspace,binding,expires_at,assertion_expires_at)
@@ -628,7 +631,7 @@ try {
       if (workloadApps() !== '0' || exchanged !== '0') throw new Error('Archived workload credential still authorized');
       if ((await readWorkspace(ws, owner)).status !== 404) throw new Error('Archived workspace remained readable');
       if ((await readWorkspace(otherWorkspace, other)).status !== 200) throw new Error('Archive crossed customer boundary');
-      if (sql(`SELECT count(*) FROM cloud_organizations WHERE archived_at IS NULL AND id IN (SELECT organization FROM organization_onboardings)`) !== '2') {
+      if (sql(`SELECT count(*) FROM organizations WHERE archived_at IS NULL AND id IN (SELECT organization FROM organization_onboardings)`) !== '2') {
         throw new Error('Archive affected another customer');
       }
       if ((await send(endpoint, portalOwner, input, secret)).status !== 409) throw new Error('Archived onboarding receipt was replayed');
@@ -992,12 +995,6 @@ try {
           || firstWorkspace === otherWorkspace) {
         throw new Error('Concurrent first login did not converge on one workspace');
       }
-      run(['psql', '-Xq', '-v', 'ON_ERROR_STOP=1', adminDsn, '-c', `
-        INSERT INTO teams (id,organization) VALUES (66,${firstWorkspace});
-        INSERT INTO members (team,principal)
-          SELECT 66, principal FROM identities WHERE subject='workspace-first';
-        INSERT INTO project_roles (project,team,role) VALUES (${otherProject},66,'viewer');
-      `]);
       const firstList = asRecord(await (await accountFetch(catalog, firstAccount)).json());
       const firstProjects = asRecord(await (await accountFetch(`${catalog}/${firstWorkspace}/projects`, firstAccount)).json());
       const otherList = asRecord(await (await accountFetch(catalog, secondAccount)).json());

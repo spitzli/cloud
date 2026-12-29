@@ -56,7 +56,7 @@ Better Auth OIDC login by email code and matching Core/Console configuration.
 
 ## Quick start
 
-Requirements are Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, PostgreSQL client tools, OpenSSL and Just.
+Requirements are Docker on Linux, Rust 1.100.0, Bun 1.4.3, Node.js 24, PostgreSQL 19 client tools, OpenSSL and Just.
 
 ```sh
 just plugin-sources

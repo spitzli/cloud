@@ -14,11 +14,14 @@ pub async fn snapshot(dsn: &str) -> anyhow::Result<String> {
         .await?;
     let mut output = String::new();
     for (field, help) in [
-        ("waiting", "Records waiting for a worker."),
+        (
+            "waiting",
+            "Outstanding queue records, including delayed plugin events.",
+        ),
         ("leased", "Records with an active lease."),
         (
             "failed",
-            "Retained failed operations or builds, or reports with a failed send.",
+            "Retained failures, rejected deliveries or paused installations.",
         ),
         (
             "retried",
@@ -26,7 +29,7 @@ pub async fn snapshot(dsn: &str) -> anyhow::Result<String> {
         ),
         (
             "unknown",
-            "Provisioning records awaiting provider confirmation.",
+            "Unconfirmed provisioning or mail delivery outcomes.",
         ),
     ] {
         writeln!(output, "# HELP spitzli_queue_{field} {help}")?;
@@ -39,7 +42,7 @@ pub async fn snapshot(dsn: &str) -> anyhow::Result<String> {
     }
     writeln!(
         output,
-        "# HELP spitzli_queue_oldest_waiting_seconds Age of the oldest waiting record from admission."
+        "# HELP spitzli_queue_oldest_waiting_seconds Age of oldest waiting work from admission or due time."
     )?;
     writeln!(output, "# TYPE spitzli_queue_oldest_waiting_seconds gauge")?;
     for row in &rows {
@@ -72,13 +75,10 @@ mod tests {
         let before = tx.query(counts, &[]).await?;
         let [organization, project, actor, app, operation, build] =
             super::super::snowflake::reserve(&tx).await?;
+        tx.execute("INSERT INTO workspaces (id) VALUES ($1)", &[&organization])
+            .await?;
         tx.execute(
-            "INSERT INTO organizations (id) VALUES ($1)",
-            &[&organization],
-        )
-        .await?;
-        tx.execute(
-            "INSERT INTO projects (id,organization,quota) VALUES ($1,$2,8)",
+            "INSERT INTO projects (id,workspace,quota) VALUES ($1,$2,8)",
             &[&project, &organization],
         )
         .await?;

@@ -173,7 +173,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal((await call('?limit=101')).status, 400);
 
     const provisionedName = '🌸'.repeat(100);
-    sql(`INSERT INTO cloud_organizations(id,slug,name)
+    sql(`INSERT INTO organizations(id,slug,name)
       VALUES (98210,'fixture-directory-a','Fixture Directory A'), (98211,'fixture-directory-b','${provisionedName}')`);
     const org = '/98210';
     const other = '/98211';
@@ -222,7 +222,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
     assert.equal((await otherProfile(scopedPort, other)).status, 404);
     assert.equal((await otherProfile(scopedPort, other + '/members')).status, 404);
     assert.equal((await otherProfile(scopedPort, other, 'DELETE', undefined, reconciled.headers.get('etag') ?? undefined)).status, 404);
-    sql(`INSERT INTO cloud_organizations(id,slug,name)
+    sql(`INSERT INTO organizations(id,slug,name)
       VALUES (98212,'fixture-recovery-a','Fixture Recovery A'),(98213,'fixture-recovery-b','Fixture Recovery B')`);
     for (const [org, target] of [[98212, 'external-a'], [98213, 'external-b']] as const) {
       const key = randomBytes(16).toString('hex');
@@ -242,10 +242,10 @@ export async function testIdentityOrganizations(fixture: Fixture) {
 
     // Enabled archive under the least-privileged configuration role.
     sql(`INSERT INTO principals(id,kind) VALUES (98230,'user'),(98231,'user');
-      INSERT INTO cloud_organizations(id,slug,name) VALUES (98220,'archive-a','Archive A'),(98221,'archive-b','Archive B');
-      INSERT INTO organizations(id) VALUES (98222),(98223);
+      INSERT INTO organizations(id,slug,name) VALUES (98220,'archive-a','Archive A'),(98221,'archive-b','Archive B');
+      INSERT INTO workspaces(id) VALUES (98222),(98223);
       INSERT INTO workspace_ownership(workspace,name,organization) VALUES (98222,'A',98220),(98223,'B',98221);
-      INSERT INTO projects(id,organization,quota,name) VALUES (98224,98222,1,'A'),(98225,98223,1,'B');
+      INSERT INTO projects(id,workspace,quota,name) VALUES (98224,98222,1,'A'),(98225,98223,1,'B');
       INSERT INTO organization_memberships(organization,principal,role) VALUES (98220,98230,'owner'),(98221,98231,'owner');
       INSERT INTO workspace_memberships(workspace,principal,email,role,joined_at)
         VALUES (98222,98230,'a@example.test','owner',now()),(98223,98231,'b@example.test','owner',now());
@@ -274,7 +274,7 @@ export async function testIdentityOrganizations(fixture: Fixture) {
       (SELECT count(*) FROM operator_organization_audit WHERE organization=98220 AND staff_subject='${subject}'),
       (SELECT state FROM identity_organization_links WHERE organization=98220),
       (SELECT count(*) FROM workspace_memberships WHERE workspace=98222 AND revoked_at IS NULL),
-      (SELECT count(*) FROM cloud_organizations WHERE id IN (98220,98221) AND archived_at IS NOT NULL),
+      (SELECT count(*) FROM organizations WHERE id IN (98220,98221) AND archived_at IS NOT NULL),
       (SELECT count(*) FROM workspace_memberships WHERE workspace=98223 AND revoked_at IS NULL),
       (SELECT state FROM identity_organization_links WHERE organization=98221))`), '1,detached,0,1,1,pending');
     assert.equal(sql(`SELECT has_function_privilege('spitzli_api',

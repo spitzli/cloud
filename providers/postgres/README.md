@@ -174,4 +174,23 @@ the restored database, then run `plugin-database sync` to reissue the DSN
 files for the restored endpoint using the same credentials. Verify native
 runtime login, known data and cross-schema denial before opening traffic.
 `just test-plugin-database-recovery` exercises this sequence with Docker,
-PostgreSQL 18, `psql`, `age` and `jq`.
+PostgreSQL 19, `psql`, `age` and `jq`.
+
+## Greenfield schema checks
+
+Use PostgreSQL 19 server and client tools. Run `bash tools/test-plugin-schemas.sh`
+from the Cloud repository with sibling checkouts in `../cloud-plugins` or
+pass `--plugins /path/to/cloud-plugins`. It uses an isolated disposable Docker
+cluster. The SQL fixtures verify startup, rejected writes and logical restore
+for the private stores, Billing, Stripe, CMS, runtime and SDK fixtures.
+The Core sandbox runs the transaction tests under `providers/postgres/tests/sql`.
+
+Migrations 77–81 require a coordinated cutover. Stop old readers and writers,
+take a verified backup and reconcile any legacy team grants with scoped IAM
+groups before upgrading. No implicit grant conversion occurs. Check existing
+organization memberships and direct grants separately for earlier departures.
+A removal now revokes direct access throughout that organization, including
+pre-existing workspace grants. Rejoining does not reinstate them.
+Plan-only installations and offering instances use separate runner protocols
+and cannot own the same onboarding receipt. Roll back by restoring the
+pre-upgrade database together with the corresponding binary.

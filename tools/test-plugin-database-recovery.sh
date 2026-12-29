@@ -15,7 +15,7 @@ POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 start_postgres() {
     local container="$1" user="$2"
     docker run --detach --rm --pull=never --name "$container" -p 127.0.0.1::5432 \
-        -e POSTGRES_PASSWORD -e "POSTGRES_USER=$user" postgres:18 >/dev/null
+        -e POSTGRES_PASSWORD -e "POSTGRES_USER=$user" postgres:19.0 >/dev/null
     for attempt in {1..60}; do
         if docker exec "$container" pg_isready -q -h 127.0.0.1 -U "$user" -d postgres; then
             return

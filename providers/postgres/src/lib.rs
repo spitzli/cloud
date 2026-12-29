@@ -399,16 +399,13 @@ impl PostgresStore {
              WHERE r.project=$1 AND (
                  (r.customer_managed AND r.principal=$2 AND EXISTS (
                      SELECT 1 FROM workspace_memberships m
-                     WHERE m.workspace=p.organization AND m.principal=$2 AND m.revoked_at IS NULL
-                 )) OR (NOT r.customer_managed AND (r.principal=$2 OR EXISTS (
-                     SELECT 1 FROM teams t JOIN members m ON m.team=t.id
-                     WHERE t.id=r.team AND t.organization=p.organization AND m.principal=$2
-                 )))
+                     WHERE m.workspace=p.workspace AND m.principal=$2 AND m.revoked_at IS NULL
+                 )) OR (NOT r.customer_managed AND r.principal=$2)
              )
              UNION ALL
              SELECT m.role, CASE WHEN m.custom_role IS NOT NULL
                  THEN COALESCE(public.workspace_custom_role_allows(p.id,$2,$3),false) ELSE false END
-             FROM workspace_memberships m JOIN projects p ON p.organization=m.workspace
+             FROM workspace_memberships m JOIN projects p ON p.workspace=m.workspace
              WHERE p.id=$1 AND m.principal=$2 AND m.revoked_at IS NULL",
                 )
                 .await
@@ -1060,10 +1057,10 @@ impl PostgresStore {
         lock_identity_writes(&tx).await?;
         let organization = snowflake::next(&tx).await?;
         let project = snowflake::next(&tx).await?;
-        tx.execute("INSERT INTO organizations VALUES ($1)", &[&organization])
+        tx.execute("INSERT INTO workspaces VALUES ($1)", &[&organization])
             .await?;
         tx.execute(
-            "INSERT INTO projects (id,organization,quota) VALUES ($1,$2,$3)",
+            "INSERT INTO projects (id,workspace,quota) VALUES ($1,$2,$3)",
             &[&project, &organization, &quota],
         )
         .await?;

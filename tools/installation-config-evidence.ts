@@ -95,8 +95,8 @@ export async function testInstallationConfig(ctx: Context) {
          detach_identity_organization_binding(bigint,bigint,text,text,text,text,text),
          operator_archive_onboarded_organization(bigint,text,text,text,text,text,text),
          read_operator_iam(),operator_revoke_unlisted_viewer_grants(text,text[],text) TO sandbox_config`);
-  const workspaceA = sql(`SELECT organization FROM projects WHERE id=${ctx.project}`);
-  const workspaceB = sql(`SELECT organization FROM projects WHERE id=${ctx.neighbor}`);
+  const workspaceA = sql(`SELECT workspace FROM projects WHERE id=${ctx.project}`);
+  const workspaceB = sql(`SELECT workspace FROM projects WHERE id=${ctx.neighbor}`);
   const file = resolve(dir, 'configuration-seed.yml');
   const extension = {
     manifest: resolve('examples/m5-project-status/manifest.yml'),

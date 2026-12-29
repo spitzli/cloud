@@ -171,7 +171,7 @@ export async function benchmarkPostgres(ctx: Context) {
     }
     const output = workerLanes === 1 ? 'target/postgres-sustained.json' : `target/postgres-sustained-${workerLanes}.json`;
     writeFileSync(output, JSON.stringify({
-      postgres: '18.6', provider: 'native fixture', build: 'release',
+      postgres: '19.0', provider: 'native fixture', build: 'release',
       workerLanes, projectCount, seconds, windowSeconds, lockLogThresholdMs: 5, results,
     }, null, 2) + '\n');
     console.log(`Sustained results in ${output}`);
@@ -334,7 +334,7 @@ export async function benchmarkPostgres(ctx: Context) {
     }
     const output = launchWorker ? 'target/postgres-workers.json' : 'target/postgres-load.json';
     writeFileSync(output, JSON.stringify({
-      environment: { platform: platform(), architecture: arch(), kernel: release(), cpu: cpus()[0]?.model, postgres: '18.6', build: launchWorker ? 'release' : 'debug', provider: 'native fixture' },
+      environment: { platform: platform(), architecture: arch(), kernel: release(), cpu: cpus()[0]?.model, postgres: '19.0', build: launchWorker ? 'release' : 'debug', provider: 'native fixture' },
       workload, results, restart: { accepted: 8, distinctAllocations: 8, reserved: 8, replayPreservedIds: true, apiStayedOnline: Boolean(launchWorker) },
       ...(launchWorker ? { sigterm: { inFlightFinished: true, pendingResumed: true } } : {}),
     }, null, 2) + '\n');
@@ -364,7 +364,7 @@ function lockWaitsByStatement(log: string, applicationName: string) {
       const duration = awaitingStatement.get(pid);
       if (duration === undefined) continue;
       awaitingStatement.delete(pid);
-      const category = message.includes('WITH wall AS') ? 'clock'
+      const category = message.includes('reserve_cloud_ids') ? 'clock'
         : message.includes('SELECT id FROM projects WHERE id=$1 FOR UPDATE') ? 'project' : 'other';
       waits[category].push(duration);
     }

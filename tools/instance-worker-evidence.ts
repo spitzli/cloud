@@ -333,7 +333,7 @@ export async function testInstanceWorker(ctx: Context) {
   // finish_instance_job checks ownership again under the instance lock: no result for an unbound instance.
   assert.equal((await patch(b.org, b.token, saas, 5, { tenant })).status, 200);
   const [unbound, unboundAttempt] = sql(`SELECT job||' '||attempt FROM claim_instance_job(ARRAY['eu'])`).split(' ');
-  const bWorkspace = sql(`SELECT organization FROM projects WHERE id=${b.project}`);
+  const bWorkspace = sql(`SELECT workspace FROM projects WHERE id=${b.project}`);
   sql(`SET session_replication_role=replica; UPDATE workspace_ownership SET organization=${a.org} WHERE workspace=${bWorkspace}`);
   assert.equal(sql(`SELECT finish_instance_job(${unbound},${unboundAttempt},'ready',NULL,6,NULL)`), 'f');
   sql(`SET session_replication_role=replica; UPDATE workspace_ownership SET organization=${b.org} WHERE workspace=${bWorkspace}`);

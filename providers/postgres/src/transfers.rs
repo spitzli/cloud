@@ -228,8 +228,8 @@ mod tests {
                 ('https://transfers.example','source',71001),
                 ('https://transfers.example','recipient',71002),
                 ('https://transfers.example','other',71003);
-            INSERT INTO organizations(id) VALUES (72001),(72002),(72003);
-            INSERT INTO projects(id,organization,quota,account_managed) VALUES
+            INSERT INTO workspaces(id) VALUES (72001),(72002),(72003);
+            INSERT INTO projects(id,workspace,quota,account_managed) VALUES
                 (73001,72001,1,false),(73003,72002,1,true),
                 (73004,72002,1,true),(73005,72002,1,false),(73006,72002,1,true);
             INSERT INTO workspace_memberships(workspace,principal,role,joined_at) VALUES
@@ -237,7 +237,7 @@ mod tests {
                 (72002,71001,'owner',now()),
                 (72003,71002,'owner',now()),(72003,71003,'viewer',now());
             INSERT INTO personal_workspaces VALUES (71001,72001,73001);
-            INSERT INTO cloud_organizations(id,name,slug) VALUES
+            INSERT INTO organizations(id,name,slug) VALUES
                 (74001,'Transfer source','transfer-source'),(74002,'Transfer destination','transfer-destination');
             INSERT INTO organization_memberships(organization,principal,role)
               VALUES (74001,71001,'owner'),(74002,71002,'owner');
@@ -340,14 +340,14 @@ mod tests {
               ASSERT (SELECT role FROM workspace_memberships WHERE (workspace,principal)=(72001,71001))='owner';
               ASSERT (SELECT role FROM workspace_memberships WHERE (workspace,principal)=(72001,71002))='owner';
               ASSERT (SELECT role FROM workspace_memberships WHERE (workspace,principal)=(72003,71003))='viewer';
-              ASSERT (SELECT organization FROM projects WHERE id=73002)=72003;
+              ASSERT (SELECT workspace FROM projects WHERE id=73002)=72003;
               ASSERT NOT EXISTS (SELECT 1 FROM iam_bindings
                 WHERE (scope,resource) IN (('projects',73002),('workspaces',72001)));
               ASSERT (SELECT revision FROM iam_policies WHERE (scope,resource,effect)=('projects',73002,'allow'))=2,
                 'project transfer must retire the previous ETag';
               ASSERT (SELECT revision FROM iam_policies WHERE (scope,resource,effect)=('workspaces',72001,'allow'))=3,
                 'both workspace transfers must advance its prior policy revision';
-              ASSERT (SELECT organization FROM projects WHERE id=73003)=72002;
+              ASSERT (SELECT workspace FROM projects WHERE id=73003)=72002;
               ASSERT (SELECT count(*) FROM resource_transfer_audit WHERE transfer=75002)=2;
             END
             $test$;

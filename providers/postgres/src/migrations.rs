@@ -385,6 +385,31 @@ const MIGRATIONS: &[Migration] = &[
         name: "operator_iam",
         sql: include_str!("../migrations/0076_operator_iam.sql"),
     },
+    Migration {
+        version: 77,
+        name: "workspace_identity",
+        sql: include_str!("../migrations/0077_workspace_identity.sql"),
+    },
+    Migration {
+        version: 78,
+        name: "organization_offboarding",
+        sql: include_str!("../migrations/0078_organization_offboarding.sql"),
+    },
+    Migration {
+        version: 79,
+        name: "queue_observability",
+        sql: include_str!("../migrations/0079_queue_observability.sql"),
+    },
+    Migration {
+        version: 80,
+        name: "id_reservations",
+        sql: include_str!("../migrations/0080_id_reservations.sql"),
+    },
+    Migration {
+        version: 81,
+        name: "provisioning_ownership",
+        sql: include_str!("../migrations/0081_provisioning_ownership.sql"),
+    },
 ];
 
 impl Migration {
@@ -752,7 +777,7 @@ mod tests {
         restricted.rollback().await?;
 
         let workspace = super::super::snowflake::next(&tx).await?;
-        tx.execute("INSERT INTO organizations (id) VALUES ($1)", &[&workspace])
+        tx.execute("INSERT INTO workspaces (id) VALUES ($1)", &[&workspace])
             .await?;
         let insert = "INSERT INTO public.workspace_roles (workspace,id,name,permissions)
                       VALUES ($1,1,'Catalog fixture',$2)";
@@ -1082,7 +1107,7 @@ mod tests {
         assert_eq!(history[2].get::<_, i32>(0), 5);
         assert!(history[2].get::<_, bool>(3));
         assert_eq!(
-            db.query_one("SELECT id FROM organizations", &[])
+            db.query_one("SELECT id FROM workspaces", &[])
                 .await?
                 .get::<_, i64>(0),
             42

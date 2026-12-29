@@ -127,7 +127,7 @@ keep their own signature handlers.
 
 ## Verification
 
-Run the following from the Core root, with the PostgreSQL 18 Alpine image
+Run the following from the Core root, with the PostgreSQL 19 Alpine image
 already available on a local Docker socket.
 
 ```sh

@@ -31,6 +31,7 @@ jobs:
       - run: cargo +1.100.0 install cargo-deny --locked --version 0.21.0 --profile dev
       - run: bun install --frozen-lockfile
       - run: bunx --no-install playwright install --with-deps --only-shell chromium
+      - run: bash tools/ci-postgres-client.sh
       - run: just check
       - name: Build and exercise the scaffolded Backup Planner in Chromium
         run: bun --no-env-file examples/backup-planner/check.ts
@@ -44,13 +45,13 @@ jobs:
       - name: Exercise private plugin controls against disposable PostgreSQL
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler postgresql-client python3-grpcio python3-protobuf python3-venv openssl socat
+          sudo apt-get install -y protobuf-compiler python3-grpcio python3-protobuf python3-venv openssl socat
           # Keep Ubuntu's gRPC and protobuf bindings. The WS/WSS client needs proxy=None.
           venv="$RUNNER_TEMP/plugin-control"
           /usr/bin/python3 -m venv --system-site-packages "$venv"
           "$venv/bin/python" -m pip install --only-binary=:all: --no-deps websockets==15.0.1
           "$venv/bin/python" -c 'import grpc, google.protobuf; from websockets.sync.client import connect'
-          docker pull postgres:18-alpine
+          docker pull postgres:19.0-alpine
           PATH="$venv/bin:$PATH" just test-plugin-control
 
   stripe-cli:
@@ -73,6 +74,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
+      - run: bash cloud/tools/ci-postgres-client.sh
       - working-directory: cloud
         run: |
           sudo apt-get update -qq
@@ -82,5 +84,5 @@ jobs:
           bun tools/plugin-sources.ts
           cargo build --locked -p spitzli-cli
           cargo build --locked --manifest-path ../stripe/Cargo.toml
-          docker pull postgres:18-alpine
+          docker pull postgres:19.0-alpine
           python3 -B tests/stripe_cli.py ../stripe
