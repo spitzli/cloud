@@ -45,7 +45,7 @@ const hex = () => randomBytes(16).toString('hex');
 export async function testCustomerOnboarding(ctx: Context) {
   const { dir, server, issuer, publicOrigin, ca, staff, staffSubject, homeClaim, other, sql, launch, port, until, holding,
     waitingOnLock } = ctx;
-  sql(`GRANT EXECUTE ON FUNCTION operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
+  sql(`GRANT EXECUTE ON FUNCTION claim_maylily_window(), operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
     operator_finish_customer_invitation(text,text,text,text,text,text,text), operator_list_customer_invitations(bigint,text),
     operator_read_customer_invitation(bigint), operator_revoke_customer_invitation(bigint,text,text,text,text,text,boolean),
     operator_reconcile_customer_invitation(bigint,text,text,text,text,text),
@@ -58,6 +58,10 @@ export async function testCustomerOnboarding(ctx: Context) {
     detach_identity_organization_binding(bigint,bigint,text,text,text,text,text)
     TO sandbox_instances_config`);
 
+  // Direct SQL fixtures bypass the Rust caller. Keep fixture IDs outside
+  // the current production timestamp range and use a nonzero slot.
+  let fixtureSequence = 0n;
+  const fixtureId = () => (8000000000000000000n + (++fixtureSequence << 22n) + 4096n).toString();
   const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
   for (const [value, accepted] of issuers) {
     const check = () => sql(`SELECT customer_issuer(${literal(String(value))})`);
@@ -125,7 +129,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const testKey = hex();
   const seed = `BEGIN; INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
     staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
-    VALUES (next_cloud_id(),'${testKey}','Test','cleanup-test','test','https://id.example','revoked','staff','tester','${hex()}',true,'org','owner');`;
+    VALUES (${fixtureId()},'${testKey}','Test','cleanup-test','test','https://id.example','revoked','staff','tester','${hex()}',true,'org','owner');`;
   const target = `WHERE operation_key='${testKey}'`;
   const lease = (token: string) => `SELECT operation_key,confirmed FROM operator_claim_customer_cleanup(
     (SELECT id FROM customer_invitations ${target}),'${token}','test','https://id.example','staff','tester')`;
@@ -167,7 +171,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(`${seed} UPDATE customer_invitations SET cleanup_attempts=1,next_cleanup_at=now()-interval '1 hour' ${target};
     INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,
       staff_issuer,staff_subject,request_id,provider_cleanup,external_id,subject)
-    SELECT next_cloud_id(),md5(i::text),'New','cleanup-new','test','https://id.example','revoked','staff','tester','${hex()}',true,'org-'||i,'subject-'||i
+    SELECT ${fixtureId()} + i,md5(i::text),'New','cleanup-new','test','https://id.example','revoked','staff','tester','${hex()}',true,'org-'||i,'subject-'||i
       FROM generate_series(1,21) i;
     SELECT count(*),min(ordinality) FILTER (WHERE operation_key='${testKey}')
       FROM operator_customer_invitation_cleanups('test','https://id.example') WITH ORDINALITY; ROLLBACK`), '20|1');
@@ -205,7 +209,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   // The table enforces the same rules (normalized lower-case email); the valid cases pass in a rolled back transaction.
   const insert = (fields: { name?: string; email?: string; given?: string }) => `BEGIN; INSERT INTO customer_invitations(id,
     operation_key,name,slug,email,given_name,family_name,provider_instance,issuer,state,staff_issuer,staff_subject,request_id)
-    VALUES (next_cloud_id(),'${hex()}',${literal(fields.name ?? 'Check AG')},'check-ag',${literal(fields.email ?? 'c@check.example')},
+    VALUES (${fixtureId()},'${hex()}',${literal(fields.name ?? 'Check AG')},'check-ag',${literal(fields.email ?? 'c@check.example')},
     ${literal(fields.given ?? 'C')},'Ag','fixture-identity','${issuer.origin}','pending','${issuer.origin}','${staffSubject}',
     '${hex()}'); ROLLBACK`;
   for (const email of [...limits.emails.invalid, 'Owner@kappa.example']) assert.throws(() => sql(insert({ email })), Error, email);
@@ -218,7 +222,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const { name, email: paddedEmail, expectedName, expectedEmail } = limits.normalization;
   const normalized = `SELECT name,given_name,family_name,email FROM customer_invitations WHERE slug='normalize-ag'`;
   const expected = [expectedName, expectedName, expectedName, expectedEmail].join('|');
-  assert.equal(sql(`BEGIN; SELECT status FROM operator_begin_customer_invitation('${hex()}',${literal(name)},'normalize-ag',
+  assert.equal(sql(`BEGIN; SET cloud.candidate_id='${fixtureId()}'; SELECT status FROM operator_begin_customer_invitation('${hex()}',${literal(name)},'normalize-ag',
     ${literal(paddedEmail)},${literal(name)},${literal(name)},'test','https://id.example','${hex()}','staff','tester');
     ${normalized}; ROLLBACK`), `pending\n${expected}`);
   assert.throws(() => sql(insert({ name })), Error, 'only canonical names may be stored');
@@ -260,7 +264,7 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // A conflict with another invitation cannot use its unique binding fields.
   const boundKey = hex();
-  assert.equal(sql(`BEGIN; SELECT status FROM operator_begin_customer_invitation('${boundKey}','Bound','bound-ag',
+  assert.equal(sql(`BEGIN; SET cloud.candidate_id='${fixtureId()}'; SELECT status FROM operator_begin_customer_invitation('${boundKey}','Bound','bound-ag',
     'owner@bound.example','B','Ag','fixture-identity','${issuer.origin}','${boundKey}','staff','tester');
     SELECT operator_finish_customer_invitation('${boundKey}','org-${key}','other-subject','${boundKey}','staff','tester',NULL);
     SELECT cleanup,blocker FROM operator_revoke_customer_invitation(
@@ -311,7 +315,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   // organization and an instance create wait on the slug wins ...
   const rhoKey = hex();
   const rho = holding([`SELECT lock_slug('rho-ag')`, `INSERT INTO customer_invitations(id,operation_key,name,slug,email,given_name,
-    family_name,provider_instance,issuer,state,staff_issuer,staff_subject,request_id) VALUES (next_cloud_id(),'${rhoKey}','Rho AG',
+    family_name,provider_instance,issuer,state,staff_issuer,staff_subject,request_id) VALUES (${fixtureId()},'${rhoKey}','Rho AG',
     'rho-ag','owner@rho.example','Rho','Ag','fixture-identity','${issuer.origin}','pending','${issuer.origin}','${staffSubject}','${hex()}')`]);
   await rho.held;
   const creates = Promise.all([api('/v1/account/organizations', other.token, 'POST', { name: 'Rho', slug: 'rho-ag' }),
@@ -501,7 +505,7 @@ export async function testCustomerOnboarding(ctx: Context) {
     // deletion retains it and is tested separately below.
     sql(`UPDATE instances SET state='deleted',slug='kappa-retired' WHERE id=${original};
       INSERT INTO instances(id,organization,project,offering,revision,slug,state,address)
-      SELECT next_cloud_id(),organization,project,${replacement},1,'kappa','ready',address
+      SELECT ${fixtureId()},organization,project,${replacement},1,'kappa','ready',address
       FROM instances WHERE id=${original}`);
     const live = sql("SELECT id FROM instances WHERE slug='kappa'");
     assert.equal((await switchMode(replacement, true)).status, 200);
@@ -989,7 +993,7 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // Two real psql sessions: leave the first finish uncommitted while the
   // second reaches the same organization or account. Neither may roll back.
-  const beginRace = (key: string, slug: string, origin = issuer.origin) => sql(`SELECT status FROM operator_begin_customer_invitation(
+  const beginRace = (key: string, slug: string, origin = issuer.origin) => sql(`SET cloud.candidate_id='${fixtureId()}'; SELECT status FROM operator_begin_customer_invitation(
     '${key}','Race','${slug}','owner@race.example','Race','Ag','fixture-identity','${origin}','${key}','staff','tester')`);
   const finishRace = (key: string, org: string, subject: string) => `SELECT operator_finish_customer_invitation(
     '${key}','${org}','${subject}','${key}','staff','tester',NULL)`;
@@ -1087,7 +1091,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   const old = hex(), fresh = hex();
   // The original invitation outlives its lease. A retry resolves the same invitee.
   const original = hex(), retry = hex();
-  const begin = (request: string) => `SELECT status FROM operator_begin_customer_invitation(
+  const begin = (request: string) => `SET cloud.candidate_id='${fixtureId()}'; SELECT status FROM operator_begin_customer_invitation(
     '${testKey}','Test','cleanup-test','owner@lease.example','Lease','Ag','test','https://id.example',
     '${request}','staff','tester')`;
   const finish = (request: string) => `SELECT operator_finish_customer_invitation(
@@ -1150,7 +1154,7 @@ export async function testCustomerOnboarding(ctx: Context) {
   assert.equal(sql(lease(old)), `${testKey}|f`);
   assert.equal(sql(lease(fresh)), '');
   const contender = hex();
-  assert.equal(sql(`SELECT status FROM operator_begin_customer_invitation('${contender}','Lease','lease-race',
+  assert.equal(sql(`SET cloud.candidate_id='${fixtureId()}'; SELECT status FROM operator_begin_customer_invitation('${contender}','Lease','lease-race',
     'owner@lease.example','Lease','Ag','test','https://id.example','${contender}','staff','tester');
     ${finishRace(contender, 'org', 'contender')};
     SELECT conflict_external_id FROM customer_invitations WHERE operation_key='${contender}'`), 'pending\nconflict\norg');
@@ -1199,7 +1203,7 @@ export async function testCustomerOnboarding(ctx: Context) {
 
   // The list pages through all invitations, newest first.
   sql(`INSERT INTO customer_invitations(id,operation_key,name,slug,provider_instance,issuer,state,staff_issuer,staff_subject,request_id)
-    SELECT next_cloud_id(),md5('bulk'||g),'Bulk '||g,'bulk-'||g,'fixture-identity','${issuer.origin}','revoked','${issuer.origin}',
+    SELECT ${fixtureId()} + g,md5('bulk'||g),'Bulk '||g,'bulk-'||g,'fixture-identity','${issuer.origin}','revoked','${issuer.origin}',
       '${staffSubject}',md5('request'||g) FROM generate_series(1,55) g`);
   const total = Number(sql('SELECT count(*) FROM customer_invitations'));
   const seen: string[] = [];
@@ -1211,5 +1215,5 @@ export async function testCustomerOnboarding(ctx: Context) {
   } while (next);
   assert.equal(seen.length, total);
   assert.equal(new Set(seen).size, total);
-  assert.deepEqual(seen, [...seen].sort((x, y) => (BigInt(y) > BigInt(x) ? 1 : -1)));
+  assert.deepEqual(seen, sql('SELECT id FROM customer_invitations ORDER BY created_at DESC,id DESC').split('\n'));
 }

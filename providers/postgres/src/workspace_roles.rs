@@ -6,7 +6,7 @@ use tokio_postgres::GenericClient;
 use wire::cloud::FailureCode;
 
 use super::{
-    PostgresStore, snowflake,
+    PostgresStore,
     workspace_members::{last_owner_error, require_workspace_owner},
 };
 use crate::{
@@ -144,7 +144,7 @@ impl WorkspaceRoleStore for PostgresStore {
         if !owned {
             return Err(FailureCode::NotFound.into());
         }
-        let id = snowflake::next(&tx).await?;
+        let id = self.ids.next().await?;
         let result = tx
             .query_one(
                 "SELECT public.create_workspace_role($1,$2,$3,$4,$5)",

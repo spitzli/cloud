@@ -5,7 +5,7 @@ use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspaces::*;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, lock_identity_writes, snowflake};
+use super::{PostgresStore, lock_identity_writes};
 use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
@@ -72,7 +72,7 @@ impl WorkspaceStore for PostgresStore {
 
         lock_identity_writes(&tx).await?;
         account.actor().require_active()?;
-        let [principal, workspace, project] = snowflake::reserve(&tx).await?;
+        let [principal, workspace, project] = self.ids.reserve().await?;
         let row = tx.query_opt(
             "SELECT workspace_id, project_id, created FROM public.ensure_personal_workspace($1,$2,$3,$4)",
             &[&principal, &workspace, &project, &request_id],
@@ -186,7 +186,7 @@ impl WorkspaceStore for PostgresStore {
         if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
             return Err(crate::domain::Error::invalid("name"));
         }
-        let project = snowflake::next_detached(&self.pool).await?;
+        let project = self.ids.next().await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)

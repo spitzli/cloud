@@ -143,10 +143,7 @@ async fn workload_exchange_proves_replay_revocation_and_project_scope() -> anyho
         .query_one("SELECT workspace FROM projects WHERE id=$1", &[&project])
         .await?
         .try_get(0)?;
-    let service = PostgresStore::allocate_test_id(&tx).await?;
-    let provider = PostgresStore::allocate_test_id(&tx).await?;
-    let binding = PostgresStore::allocate_test_id(&tx).await?;
-    let app = PostgresStore::allocate_test_id(&tx).await?;
+    let [service, provider, binding, app] = admin.allocate_test_ids().await?;
     let audience = format!("urn:spitzli:workload:{}", "a".repeat(48));
     tx.execute("INSERT INTO principals VALUES ($1,'service')", &[&service])
         .await?;

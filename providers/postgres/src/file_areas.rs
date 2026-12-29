@@ -6,7 +6,7 @@ use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::{IsolationLevel, Row};
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, installation_config, migrations, open_pool, snowflake};
+use super::{PostgresStore, installation_config, migrations, open_pool};
 use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
@@ -207,7 +207,7 @@ pub async fn register_area(
         !overlaps,
         "assigned root overlaps a registered area on this backend instance"
     );
-    let id = snowflake::next(&tx).await?;
+    let id = super::snowflake::Ids::new(dsn)?.next().await?;
     let inserted = tx.query_one(
         "INSERT INTO file_areas (workspace,id,name,backend,backend_instance,assigned_root,credential_ref,quota_bytes,purpose)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,name,backend,quota_bytes,purpose",
@@ -308,7 +308,7 @@ mod tests {
                 &[&issuer, &subject],
             )
             .await?;
-            let [principal, workspace, project] = snowflake::reserve(&tx).await?;
+            let [principal, workspace, project] = admin.ids.reserve().await?;
             let workspace: i64 = tx
                 .query_one(
                     "SELECT workspace_id FROM public.ensure_personal_workspace($1,$2,$3,$4)",

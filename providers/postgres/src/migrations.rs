@@ -410,6 +410,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "provisioning_ownership",
         sql: include_str!("../migrations/0081_provisioning_ownership.sql"),
     },
+    Migration {
+        version: 82,
+        name: "maylily_windows",
+        sql: include_str!("../migrations/0082_maylily_windows.sql"),
+    },
+    Migration {
+        version: 83,
+        name: "queue_time",
+        sql: include_str!("../migrations/0083_queue_time.sql"),
+    },
 ];
 
 impl Migration {
@@ -776,7 +786,9 @@ mod tests {
         assert_eq!(change.code(), Some(&SqlState::INSUFFICIENT_PRIVILEGE));
         restricted.rollback().await?;
 
-        let workspace = super::super::snowflake::next(&tx).await?;
+        let workspace = crate::snowflake::Ids::new(&std::env::var("CLOUD_ADMIN_DSN")?)?
+            .next()
+            .await?;
         tx.execute("INSERT INTO workspaces (id) VALUES ($1)", &[&workspace])
             .await?;
         let insert = "INSERT INTO public.workspace_roles (workspace,id,name,permissions)

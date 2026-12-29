@@ -117,7 +117,7 @@ export async function testInstances(ctx: Context) {
     GRANT SELECT ON cloud_schema,installation_config TO sandbox_instances_config;
     GRANT EXECUTE ON FUNCTION read_plugin_control(),plugin_control_receipt(text,text),apply_plugin_control(bigint,text,text,text,text,text,jsonb),read_billing_policy(),change_billing_policy(bigint,jsonb,text),persist_billing_decision(bigint,bigint,text,jsonb),read_saas_control(),change_saas_control(bigint,text,text,jsonb,bytea,text),
       save_installation_config(bigint,jsonb,jsonb,text,text,text[]),bound_file_destinations(),
-      operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
+      claim_maylily_window(), operator_list_offerings(),operator_create_offering(text,text,text,boolean,text),
       operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
       operator_add_offering_revision(bigint,jsonb,text),operator_activate_offering_revision(bigint,integer,text,boolean),
       operator_list_instances(text,text,bigint,bigint),operator_read_instance(bigint),

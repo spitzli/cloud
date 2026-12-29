@@ -70,6 +70,10 @@ wait with their runtime's timer. By default this crate has no runtime dependency
 Options cannot change midway
 through a sequence; create separately coordinated namespaces for other layouts.
 
+`Maylily::reserve_at(now_ms, count)` advances the same sequence as
+`generate_at` and returns the first packed integer in a contiguous batch.
+A zero count, overflow or rollback leaves the generator unchanged.
+
 `Options::pack_at(now_ms, sequence)` exposes pure packing as a `BigUint`, for
 callers that manage their own allocation and persistence. It does not reserve an
 ID. The format is:

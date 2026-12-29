@@ -5,7 +5,7 @@ use spitzli_storage::pagination::PageRequest;
 pub(super) use spitzli_storage::workspace_members::*;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, snowflake, workspace_roles::RoleAssignment};
+use super::{PostgresStore, workspace_roles::RoleAssignment};
 use crate::{
     domain::{Error, Result},
     identity::AccountActor,
@@ -73,7 +73,6 @@ impl WorkspaceMemberStore for PostgresStore {
         let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
             .await?
             .ok_or(FailureCode::Forbidden)?;
-        // Take the workspace lock before the shared Maylily clock.
         let owned: bool = tx
             .query_one("SELECT public.lock_owned_workspace($1)", &[&workspace])
             .await
@@ -86,7 +85,7 @@ impl WorkspaceMemberStore for PostgresStore {
         if account.email().and_then(normalized_email).as_deref() == Some(email.as_str()) {
             return Err(Error::invalid("email"));
         }
-        let id = snowflake::next(&tx).await?;
+        let id = self.ids.next().await?;
         let expires_at = tx
             .query_one(
                 "SELECT public.invite_workspace_member($1,$2,$3,$4,$5,$6,$7,$8)",

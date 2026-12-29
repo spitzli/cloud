@@ -6,7 +6,7 @@ pub(super) use spitzli_storage::transfers::*;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, snowflake, workspaces::AccountPage};
+use super::{PostgresStore, workspaces::AccountPage};
 use crate::{
     domain::{Error, Project, Result},
     identity::AccountActor,
@@ -120,14 +120,9 @@ impl TransferStore for PostgresStore {
         };
 
         let mut connection = self.pool.get().await.map_err(pool_error)?;
-        // Release the global ID allocator before acquiring parent or project locks.
-        let allocation = connection.transaction().await.map_err(sql_error)?;
-        let principal = account(&allocation, actor).await?;
-        let id = snowflake::next(&allocation).await?;
-        allocation.commit().await.map_err(sql_error)?;
-
         let tx = connection.transaction().await.map_err(sql_error)?;
-        account(&tx, actor).await?;
+        let principal = account(&tx, actor).await?;
+        let id = self.ids.next().await?;
         let configured_source = project.is_some_and(|id| self.project_has_build_source(id));
         let status = tx
             .query_one(

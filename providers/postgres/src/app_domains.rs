@@ -9,7 +9,7 @@ pub(super) use spitzli_storage::app_domains::*;
 use tokio_postgres::{Row, error::SqlState};
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, snowflake};
+use super::PostgresStore;
 use crate::{
     domain::{App, Error, Project, Result},
     identity::Actor,
@@ -209,7 +209,7 @@ impl AppDomainStore for PostgresStore {
         } else {
             None
         };
-        let id = snowflake::next(&tx).await?;
+        let id = self.ids.next().await?;
         let row = tx
             .query_opt(
                 "INSERT INTO app_domains (id,project,app,hostname,kind,challenge,verified,challenge_expires_at)
@@ -442,9 +442,7 @@ mod tests {
         };
         let owners = [actor("domain-owner-one"), actor("domain-owner-two")];
         let mut connection = admin.pool.get().await?;
-        let tx = connection.transaction().await?;
-        let [first_app, second_app] = snowflake::reserve(&tx).await?;
-        tx.commit().await?;
+        let [first_app, second_app] = admin.ids.reserve().await?;
         let targets = [
             (
                 Project(
@@ -637,7 +635,7 @@ mod tests {
         let (project, app) = targets[loser];
         let reclaimed_id: i64 = reclaimed.id.parse()?;
         let tx = connection.transaction().await?;
-        let operation = snowflake::next(&tx).await?;
+        let operation = admin.ids.next().await?;
         tx.execute(
             "INSERT INTO operations (project,id,app,actor,action,generation,state)
              SELECT $1,$2,$3,principal,'apps.delete',2,3 FROM identities WHERE issuer=$4 AND subject=$5",

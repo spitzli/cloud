@@ -14,7 +14,7 @@ use crate::{
     domain::{App, Build, Key, Operation, Project},
     identity::Actor,
 };
-use spitzli_postgres::{PostgresBuildQueue, PostgresJobStore, PostgresStore, test_support};
+use spitzli_postgres::{PostgresBuildQueue, PostgresJobStore, PostgresStore};
 use spitzli_storage::{
     app_builds::{BuildQueue, BuildStore},
     builds::BuildAttemptLog,
@@ -250,7 +250,7 @@ async fn builds_fence_leases_and_recheck_generation_and_permissions() -> anyhow:
         .await?
         .try_get(0)?;
     let [deploy_principal, deploy_role, update_principal, update_role] =
-        test_support::reserve(&tx).await?;
+        admin.allocate_test_ids().await?;
     for (member, principal, role, permission) in [
         (&deployer, deploy_principal, deploy_role, APP_DEPLOY),
         (&updater, update_principal, update_role, "apps.update"),

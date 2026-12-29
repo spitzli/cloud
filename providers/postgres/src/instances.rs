@@ -5,7 +5,7 @@ use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, installation_config::InstallationConfig, snowflake};
+use super::{PostgresStore, installation_config::InstallationConfig};
 use crate::{
     domain::{
         Error, Project, Result,
@@ -339,7 +339,7 @@ impl InstanceStore for PostgresStore {
         if !instance_slug(input.slug) {
             return Err(Error::invalid("slug"));
         }
-        let id = snowflake::next_detached(&self.pool).await?;
+        let id = self.ids.next().await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = self
@@ -1262,6 +1262,12 @@ impl OfferingStore for InstallationConfig {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
         super::installation_config::bind_staff(&*tx, Some(staff)).await?;
+        let candidate = self.ids.next().await?.to_string();
+        tx.query_one(
+            "SELECT set_config('cloud.candidate_id',$1,true)",
+            &[&candidate],
+        )
+        .await?;
         let id: Option<i64> = tx
             .query_one(
                 "SELECT public.operator_create_offering($1,$2,$3,$4,$5)",

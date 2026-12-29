@@ -11,6 +11,7 @@ use spitzli_file_storage::config::FileStorageConfig;
 
 #[derive(Clone)]
 pub struct InstallationConfig {
+    pub(super) ids: super::snowflake::Ids,
     pub(super) pool: Pool,
     storage_hosts: Arc<BTreeSet<String>>,
 }
@@ -77,6 +78,7 @@ impl InstallationConfig {
             .collect();
         Ok(Self {
             pool,
+            ids: super::snowflake::Ids::new(dsn)?,
             storage_hosts: Arc::new(storage_hosts),
         })
     }

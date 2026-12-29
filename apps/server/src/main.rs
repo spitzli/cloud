@@ -1454,8 +1454,8 @@ async fn provider_capabilities(provider: &dyn Provider) -> anyhow::Result<Option
     Ok(Some(caps))
 }
 
-/// Connections one API process may open. PostgreSQL's `max_connections` must
-/// cover all processes.
+/// Primary business pool only. Budget separate read pools and one primary
+/// connection per active Maylily generator across all processes.
 fn database_pool_size() -> anyhow::Result<usize> {
     let Ok(raw) = env::var("CLOUD_DB_POOL_SIZE") else {
         return Ok(spitzli_postgres::DEFAULT_POOL_SIZE);

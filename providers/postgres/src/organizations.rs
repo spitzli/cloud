@@ -7,9 +7,7 @@ use spitzli_storage::pagination::PageRequest;
 use tokio_postgres::Row;
 use wire::cloud::FailureCode;
 
-use super::{
-    PostgresStore, snowflake, workspace_members::normalized_email, workspaces::AccountPage,
-};
+use super::{PostgresStore, workspace_members::normalized_email, workspaces::AccountPage};
 use crate::{
     domain::{Error, Result},
     identity::AccountActor,
@@ -194,14 +192,12 @@ impl OrganizationStore for PostgresStore {
         }
         let digest: [u8; 32] = hash.finalize().into();
         let mut client = self.pool.get().await.map_err(pool_error)?;
-        let allocation = client.transaction().await.map_err(sql_error)?;
-        let [principal, org, workspace, project] = snowflake::reserve(&allocation).await?;
-        allocation.commit().await.map_err(sql_error)?;
+        let [principal, org, workspace, project, candidate] = self.ids.reserve().await?;
         let tx = client.transaction().await.map_err(sql_error)?;
         PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
         tx.query_one(
-            "SELECT set_config('cloud.saas_plan',$1,true),set_config('cloud.saas_request',$2,true)",
-            &[&input.saas_plan.unwrap_or_default(), &request_id],
+            "SELECT set_config('cloud.saas_plan',$1,true),set_config('cloud.saas_request',$2,true),set_config('cloud.candidate_id',$3,true)",
+            &[&input.saas_plan.unwrap_or_default(), &request_id, &candidate.to_string()],
         )
         .await
         .map_err(sql_error)?;
@@ -310,9 +306,7 @@ impl OrganizationStore for PostgresStore {
                 return Ok(setup);
             }
         }
-        let allocation = client.transaction().await.map_err(sql_error)?;
-        let [principal, org, workspace, project] = snowflake::reserve(&allocation).await?;
-        allocation.commit().await.map_err(sql_error)?;
+        let [principal, org, workspace, project] = self.ids.reserve().await?;
         let tx = client.transaction().await.map_err(sql_error)?;
         PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
         let row = tx
@@ -363,8 +357,11 @@ impl OrganizationStore for PostgresStore {
         let tx = client.transaction().await.map_err(sql_error)?;
         PostgresStore::bind_actor(&tx, actor.actor(), ACTION, None).await?;
         tx.query_one(
-            "SELECT set_config('cloud.saas_plan',$1,true)",
-            &[&saas_plan.unwrap_or_default()],
+            "SELECT set_config('cloud.saas_plan',$1,true),set_config('cloud.candidate_id',$2,true)",
+            &[
+                &saas_plan.unwrap_or_default(),
+                &self.ids.next().await?.to_string(),
+            ],
         )
         .await
         .map_err(sql_error)?;
@@ -447,7 +444,7 @@ impl OrganizationStore for PostgresStore {
     ) -> Result<Organization> {
         let name = name(org_name)?;
         let slug = slug(org_slug)?;
-        let id = snowflake::next_detached(&self.pool).await?;
+        let id = self.ids.next().await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = account(&tx, actor).await?;
@@ -568,7 +565,7 @@ impl OrganizationStore for PostgresStore {
             return Err(FailureCode::NotFound.into());
         }
         let name = name(workspace_name)?;
-        let id = snowflake::next_detached(&self.pool).await?;
+        let id = self.ids.next().await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = account(&tx, actor).await?;
@@ -734,7 +731,7 @@ impl OrganizationStore for PostgresStore {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).map_err(|_| FailureCode::Unavailable)?;
         let hash = Sha256::digest(secret);
-        let id = snowflake::next_detached(&self.pool).await?;
+        let id = self.ids.next().await?;
         let mut connection = self.pool.get().await.map_err(pool_error)?;
         let tx = connection.transaction().await.map_err(sql_error)?;
         let principal = account(&tx, actor).await?;

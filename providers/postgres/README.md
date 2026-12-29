@@ -194,3 +194,49 @@ pre-existing workspace grants. Rejoining does not reinstate them.
 Plan-only installations and offering instances use separate runner protocols
 and cannot own the same onboarding receipt. Roll back by restoring the
 pre-upgrade database together with the corresponding binary.
+
+## Local Maylily IDs
+
+A writer takes one 30-second timestamp window on demand. The primary assigns
+one of 1,023 nonzero slots with `FOR UPDATE SKIP LOCKED`. The previous
+window must have ended on the database clock. Legacy IDs use slot zero.
+Each slot splits into five machine and five generator bits. The epoch is
+2026-01-01 UTC with 41 elapsed millisecond bits and a 12-bit sequence.
+Public IDs stay positive signed 64-bit values encoded as decimal strings.
+
+Each independent store shares its generator across clones. Its one-connection
+pool commits a claim independently with synchronous commit enabled. No business
+transaction can roll it back. The process uses elapsed monotonic time from
+the claim and Maylily reserves batches locally. Expiry, unavailable slots,
+uncertain commits or sequence exhaustion fail closed. An abandoned window
+cannot be reclaimed early. Plan for turnover as well as running writers
+within each 30-second interval. Keep the primary clock synchronized.
+
+The SQL helper `next_cloud_id()` only consumes a transaction-local
+`cloud.candidate_id` set by the trusted Rust caller for a single offering,
+customer invitation or setup instance. It cannot authorize a resource.
+Direct SQL integrations must supply a fresh candidate for each creation.
+Gaps are expected. IDs have no global commit-order guarantee. Use the
+operation cursor for event replay. Migration 83 uses stored times for queue
+age, build ordering and invitation pages, with IDs as tie breakers.
+
+### Coordinated upgrade and recovery
+
+1. Stop all old writers including workers and config services. Drain their
+   connections and verify the backup before applying migrations 82 and 83.
+   Window-based writers and the legacy database clock require different
+   schemas. The queue timestamp backfill updates existing operations and
+   builds, so allow maintenance time for those tables.
+2. Apply the documented operator grant on `public.claim_maylily_window()`
+   for the configuration login and verify it with `has_function_privilege`.
+   API and worker grants are installed by the migration. Start the new
+   processes only after verifying the schema and permissions.
+3. Before restoring or promoting an asynchronous replica, fence the former
+   primary and **all** old writers. A restored slot table can predate acknowledged
+   windows. Establish an upper bound on the former primary's last grant time
+   from a trusted clock, including possible clock skew. Keep writes stopped
+   until the new primary clock is past that bound plus 30 seconds. If the
+   bound is unknown, reconcile durable grants before enabling writes.
+   Never combine IDs from independently writable clones.
+4. Rolling back requires a matched backup and binary. Reconcile external
+   effects that occurred after the backup before restarting workers.

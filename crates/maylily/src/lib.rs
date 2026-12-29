@@ -144,6 +144,13 @@ impl Maylily {
     /// Generate at a supplied Unix timestamp. Exhaustion is returned to the caller
     /// for retry; rollback and rejected attempts leave the previous state intact.
     pub fn generate_at(&mut self, now_ms: u64) -> Result<String, Error> {
+        let id = self.reserve_at(now_ms, 1)?;
+        Ok(id.to_str_radix(self.options.radix))
+    }
+
+    /// Atomically reserve a nonempty, contiguous batch in one millisecond.
+    /// Returns the first packed value. Failed batches consume no sequence.
+    pub fn reserve_at(&mut self, now_ms: u64, count: u64) -> Result<BigUint, Error> {
         let sequence = match self.previous {
             Some((last_ms, _)) if now_ms < last_ms => {
                 return Err(Error::ClockRollback { now_ms, last_ms });
@@ -154,8 +161,13 @@ impl Maylily {
             _ => 0,
         };
         let id = self.options.pack_at(now_ms, sequence)?;
-        self.previous = Some((now_ms, sequence));
-        Ok(id.to_str_radix(self.options.radix))
+        let last = count
+            .checked_sub(1)
+            .and_then(|n| sequence.checked_add(n))
+            .filter(|&n| fits(n, self.options.sequence_bits))
+            .ok_or(Error::SequenceOverflow)?;
+        self.previous = Some((now_ms, last));
+        Ok(id)
     }
 
     /// Generate using the system clock. Like the reference implementation, retry

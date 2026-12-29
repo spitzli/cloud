@@ -3,7 +3,7 @@ use crate::sql_error;
 pub(super) use spitzli_storage::workload_identity::*;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, snowflake, workspace_members::require_workspace_owner};
+use super::{PostgresStore, workspace_members::require_workspace_owner};
 use crate::{domain::Result, identity::AccountActor};
 
 const ACCOUNT_ACTION: &str = "account.workspaces";
@@ -83,7 +83,7 @@ impl WorkloadIdentityStore for PostgresStore {
         if !owned {
             return Err(FailureCode::NotFound.into());
         }
-        let id = snowflake::next(&tx).await?;
+        let id = self.ids.next().await?;
         let kind = input.kind().database();
         let (row, created) = match input {
             CreateWorkloadIdentity::ServiceAccount(name) => {

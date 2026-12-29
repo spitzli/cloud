@@ -304,7 +304,7 @@ impl IamPolicyStore for PostgresStore {
             .ok_or(FailureCode::NotFound)?;
         let (id, position) = match change.id {
             None if change.expected == 0 && !change.disabled => {
-                let position = crate::snowflake::next(&tx).await?;
+                let position = self.ids.next().await?;
                 (format!("custom.{position}"), position)
             }
             Some(id)
@@ -446,7 +446,7 @@ impl IamPolicyStore for PostgresStore {
         let actor = Self::bind_actor(&tx, account.actor(), ACCOUNT_ACTION, None)
             .await?
             .ok_or(FailureCode::NotFound)?;
-        let group = crate::snowflake::next(&tx).await?;
+        let group = self.ids.next().await?;
         let created: Option<bool> = tx
             .query_one(
                 "SELECT public.iam_create_group($1,$2,$3,$4)",

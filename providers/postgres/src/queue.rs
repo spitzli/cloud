@@ -47,12 +47,14 @@ impl PostgresStore {
 }
 
 pub struct PostgresJobStore {
+    ids: super::snowflake::Ids,
     pool: Pool,
 }
 
 impl PostgresJobStore {
     pub async fn open(dsn: &str) -> anyhow::Result<Self> {
         Ok(Self {
+            ids: super::snowflake::Ids::new(dsn)?,
             pool: runtime_pool(dsn, "spitzli_worker").await?,
         })
     }
@@ -120,7 +122,7 @@ impl JobStore for PostgresJobStore {
                 == i32::from(OperationState::OutcomeUnknown),
         };
         if !job.reconciling {
-            append_event(&tx, job.project, job.operation).await?;
+            append_event(&self.ids, &tx, job.project, job.operation).await?;
         }
         tx.commit().await.map_err(sql_error)?;
         Ok(Some(job))
@@ -200,7 +202,7 @@ impl JobStore for PostgresJobStore {
             .map_err(sql_error)?;
         }
         if !job.reconciling || state != OperationState::OutcomeUnknown {
-            append_event(&tx, job.project, job.operation).await?;
+            append_event(&self.ids, &tx, job.project, job.operation).await?;
         }
         tx.commit().await.map_err(sql_error)?;
         Ok(())

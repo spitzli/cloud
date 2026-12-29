@@ -247,3 +247,26 @@ fn distinct_field_combinations_do_not_collide() {
     assert!(ids.contains("0"));
     assert!(ids.contains("255"));
 }
+
+#[test]
+fn batches_share_sequence_and_rejections_are_atomic() {
+    let mut generator = Maylily::new(options()).unwrap();
+    let ms = JANUARY_2019;
+    let first = generator.reserve_at(ms, 254).unwrap();
+    assert_eq!(generator.reserve_at(ms, 0), Err(Error::SequenceOverflow));
+    assert_eq!(generator.reserve_at(ms, 3), Err(Error::SequenceOverflow));
+    assert_eq!(
+        generator.generate_at(ms).unwrap(),
+        (&first + 254u32).to_string()
+    );
+    assert_eq!(generator.reserve_at(ms, 1).unwrap(), &first + 255u32);
+    assert_eq!(generator.reserve_at(ms, 1), Err(Error::SequenceOverflow));
+    assert_eq!(
+        generator.reserve_at(ms + 1, 256).unwrap(),
+        options().pack_at(ms + 1, 0).unwrap()
+    );
+    assert!(matches!(
+        generator.reserve_at(ms, 1),
+        Err(Error::ClockRollback { .. })
+    ));
+}

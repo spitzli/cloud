@@ -472,7 +472,7 @@ Grant the config database role:
 
 ```sql
 GRANT EXECUTE ON FUNCTION
-  operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
+  claim_maylily_window(), operator_begin_customer_invitation(text,text,text,text,text,text,text,text,text,text,text),
   operator_finish_customer_invitation(text,text,text,text,text,text,text),
   operator_list_customer_invitations(bigint,text),
   operator_read_customer_invitation(bigint),
@@ -712,7 +712,7 @@ Grant the config database role the operator catalog and views:
 
 ```sql
 GRANT EXECUTE ON FUNCTION
-  operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
+  claim_maylily_window(), operator_list_offerings(), operator_create_offering(text,text,text,boolean,text),
   operator_edit_offering(bigint,integer,text,text,boolean,boolean,text),
   operator_add_offering_revision(bigint,jsonb,text),
   operator_activate_offering_revision(bigint,integer,text,boolean),

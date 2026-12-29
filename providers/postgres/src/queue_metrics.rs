@@ -70,11 +70,13 @@ mod tests {
             .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
             .start()
             .await?;
-        let counts = "SELECT queue,waiting,leased,retried FROM public.cloud_queue_metrics()
+        let counts = "SELECT queue,waiting,leased,retried,oldest_waiting_seconds FROM public.cloud_queue_metrics()
                           WHERE queue IN ('build','provisioning') ORDER BY queue";
         let before = tx.query(counts, &[]).await?;
         let [organization, project, actor, app, operation, build] =
-            super::super::snowflake::reserve(&tx).await?;
+            crate::snowflake::Ids::new(&std::env::var("CLOUD_ADMIN_DSN")?)?
+                .reserve()
+                .await?;
         tx.execute("INSERT INTO workspaces (id) VALUES ($1)", &[&organization])
             .await?;
         tx.execute(
@@ -95,13 +97,13 @@ mod tests {
         )
         .await?;
         tx.execute(
-            "INSERT INTO operations (project,id,app,actor,action,generation,state,attempts,lease_until)
-             VALUES ($1,$2,$3,$4,'apps.create',1,2,2,now()-interval '10 seconds')",
+            "INSERT INTO operations (project,id,app,actor,action,generation,state,attempts,lease_until,enqueued_at)
+             VALUES ($1,$2,$3,$4,'apps.create',1,2,2,now()-interval '10 seconds',now()-interval '90 seconds')",
             &[&project,&operation,&app,&actor],
         ).await?;
         tx.execute(
-            "INSERT INTO app_builds (project,id,app,actor,key,expected_generation,commit_hash,source_sha256,state,attempts,lease_until)
-             VALUES ($1,$2,$3,$4,'metrics-fixture',1,repeat('a',40),repeat('a',64),2,2,now()-interval '10 seconds')",
+            "INSERT INTO app_builds (project,id,app,actor,key,expected_generation,commit_hash,source_sha256,state,attempts,lease_until,enqueued_at)
+             VALUES ($1,$2,$3,$4,'metrics-fixture',1,repeat('a',40),repeat('a',64),2,2,now()-interval '10 seconds',now()-interval '90 seconds')",
             &[&project,&build,&app,&actor],
         ).await?;
         let after = tx.query(counts, &[]).await?;
@@ -112,6 +114,7 @@ mod tests {
                 new.get::<_, i64>("waiting"),
                 old.get::<_, i64>("waiting") + 1
             );
+            assert!(new.get::<_, f64>("oldest_waiting_seconds") >= 90.0);
             assert_eq!(new.get::<_, i64>("leased"), old.get::<_, i64>("leased"));
             assert_eq!(
                 new.get::<_, i64>("retried"),

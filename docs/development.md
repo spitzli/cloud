@@ -93,9 +93,13 @@ for installations with a dedicated gRPC route. `CLOUD_GRPC_DISABLED=1`
 disables both gRPC protocols and the separate listener. Connect remains
 available on the HTTP listener.
 
-Each API process opens up to 8 PostgreSQL connections. Set
-`CLOUD_DB_POOL_SIZE` (1–64) to change this, and keep PostgreSQL's
-`max_connections` above the total of all processes.
+The API primary pool defaults to 8 PostgreSQL connections.
+`CLOUD_DB_POOL_SIZE` (1–64) adjusts that pool. Budget one additional primary
+connection per active [Maylily generator](../providers/postgres/README.md#local-maylily-ids)
+and the separate read pool (8 by default) if configured. With one generator
+and shared reads the default is 9 connections. Count independent worker,
+configuration and other pools, overlapping replicas and administrative
+headroom when sizing `max_connections`.
 
 ```sh
 curl --cacert "$TEST_CA" -sS "$TEST_ORIGIN/spitzli.cloud.v1.Apps/ListApps" \

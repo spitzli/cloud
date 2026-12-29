@@ -24,6 +24,7 @@ croner = "=3.0.1"
 deadpool-postgres.workspace = true
 getrandom.workspace = true
 iam.workspace = true
+maylily = { path = "../../crates/maylily" }
 jsonschema.workspace = true
 provider.workspace = true
 serde.workspace = true

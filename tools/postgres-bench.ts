@@ -349,7 +349,7 @@ export async function benchmarkPostgres(ctx: Context) {
 }
 
 function lockWaitsByStatement(log: string, applicationName: string) {
-  const waits = { clock: [] as number[], project: [] as number[], other: [] as number[] };
+  const waits = { window: [] as number[], project: [] as number[], other: [] as number[] };
   const awaitingStatement = new Map<string, number>();
   const entry = new RegExp(`\\[(\\d+)\\] ${applicationName} (LOG|STATEMENT):\\s+(.*)`);
   for (const line of log.split('\n')) {
@@ -364,7 +364,7 @@ function lockWaitsByStatement(log: string, applicationName: string) {
       const duration = awaitingStatement.get(pid);
       if (duration === undefined) continue;
       awaitingStatement.delete(pid);
-      const category = message.includes('reserve_cloud_ids') ? 'clock'
+      const category = message.includes('claim_maylily_window') ? 'window'
         : message.includes('SELECT id FROM projects WHERE id=$1 FOR UPDATE') ? 'project' : 'other';
       waits[category].push(duration);
     }

@@ -84,6 +84,7 @@ fn pool_error(_: deadpool_postgres::PoolError) -> Error {
 
 #[derive(Clone)]
 pub struct PostgresStore {
+    ids: snowflake::Ids,
     pool: Pool,
     read_pool: Pool,
     iam: Arc<Evaluator>,
@@ -183,13 +184,13 @@ impl PostgresStore {
         let db = pool.get().await?;
         workspace_roles::verify_iam_catalog(&**db).await?;
         drop(db);
-        Self::new(pool, offering)
+        Self::new(dsn, pool, offering)
     }
 
     pub async fn open_admin(dsn: &str) -> anyhow::Result<Self> {
         let pool = open_pool(dsn)?;
         migrations::run(&pool).await?;
-        Self::new(pool, None)
+        Self::new(dsn, pool, None)
     }
 
     pub async fn with_read_dsn(mut self, read_dsn: &str) -> anyhow::Result<Self> {
@@ -211,8 +212,9 @@ impl PostgresStore {
         &self.read_pool
     }
 
-    fn new(pool: Pool, offering: Option<String>) -> anyhow::Result<Self> {
+    fn new(dsn: &str, pool: Pool, offering: Option<String>) -> anyhow::Result<Self> {
         Ok(Self {
+            ids: snowflake::Ids::new(dsn)?,
             read_pool: pool.clone(),
             pool,
             iam: Arc::new(Evaluator::new()?),
@@ -252,8 +254,8 @@ impl PostgresStore {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub async fn allocate_test_id(tx: &deadpool_postgres::Transaction<'_>) -> Result<i64> {
-        snowflake::next(tx).await
+    pub async fn allocate_test_ids<const N: usize>(&self) -> Result<[i64; N]> {
+        self.ids.reserve().await
     }
 
     async fn bind_actor(
@@ -630,7 +632,7 @@ impl ControlStore for PostgresStore {
                 {
                     return Err(w::FailureCode::QuotaExhausted.into());
                 }
-                let [app, operation, event] = snowflake::reserve(&tx).await?;
+                let [app, operation, event] = self.ids.reserve().await?;
                 tx.execute(
                     &tx.prepare_cached("INSERT INTO apps (project,id,name,image,replicas,generation,state,provider,http_port,readiness_path)
                      VALUES ($1,$2,$3,$4,$5,1,1,$6,$7,$8)").await.map_err(sql_error)?,
@@ -666,7 +668,7 @@ impl ControlStore for PostgresStore {
                 {
                     return Err(w::FailureCode::OfferingUnavailable.into());
                 }
-                (app, generation, snowflake::reserve(&tx).await?)
+                (app, generation, self.ids.reserve().await?)
             }
             Change::Delete { app, expected } => {
                 let generation = next_generation(&tx, &project, app, expected).await?;
@@ -676,7 +678,7 @@ impl ControlStore for PostgresStore {
                 )
                 .await
                 .map_err(sql_error)?;
-                (app, generation, snowflake::reserve(&tx).await?)
+                (app, generation, self.ids.reserve().await?)
             }
         };
         let operation = insert_operation(
@@ -854,31 +856,6 @@ impl ControlStore for PostgresStore {
     }
 }
 
-async fn create_operation(
-    tx: &deadpool_postgres::Transaction<'_>,
-    project: i64,
-    app: i64,
-    actor: i64,
-    action: &str,
-    generation: i64,
-    traceparent: Option<&str>,
-) -> Result<i64> {
-    let ids = snowflake::reserve(tx).await?;
-    insert_operation(
-        tx,
-        NewOperation {
-            project,
-            app,
-            actor,
-            action,
-            generation,
-            ids,
-            traceparent,
-        },
-    )
-    .await
-}
-
 struct NewOperation<'a> {
     project: i64,
     app: i64,
@@ -930,11 +907,12 @@ async fn insert_operation(
 }
 
 async fn append_event(
+    generator: &snowflake::Ids,
     db: &deadpool_postgres::Transaction<'_>,
     project: i64,
     operation: i64,
 ) -> Result<()> {
-    let event = snowflake::next(db).await?;
+    let event = generator.next().await?;
     db.execute(
         &db.prepare_cached("INSERT INTO outbox (project,operation,cursor,event_id,state,attempts,failure)
          SELECT o.project,o.id,COALESCE((SELECT max(cursor) FROM outbox WHERE project=$1 AND operation=$2),0)+1,
@@ -1055,13 +1033,12 @@ impl PostgresStore {
         let mut db = self.pool.get().await?;
         let tx = db.transaction().await?;
         lock_identity_writes(&tx).await?;
-        let organization = snowflake::next(&tx).await?;
-        let project = snowflake::next(&tx).await?;
-        tx.execute("INSERT INTO workspaces VALUES ($1)", &[&organization])
+        let [workspace, project] = self.ids.reserve().await?;
+        tx.execute("INSERT INTO workspaces VALUES ($1)", &[&workspace])
             .await?;
         tx.execute(
             "INSERT INTO projects (id,workspace,quota) VALUES ($1,$2,$3)",
-            &[&project, &organization, &quota],
+            &[&project, &workspace, &quota],
         )
         .await?;
         let principal = if let Some(row) = tx
@@ -1073,7 +1050,7 @@ impl PostgresStore {
         {
             row.try_get(0)?
         } else {
-            let principal = snowflake::next(&tx).await?;
+            let principal = self.ids.next().await?;
             tx.execute(
                 "INSERT INTO principals VALUES ($1,'service')",
                 &[&principal],
@@ -1144,7 +1121,6 @@ impl HealthStore for PostgresStore {
 
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    pub use super::snowflake::{next, reserve};
     use super::*;
     pub async fn bind_actor(
         tx: &deadpool_postgres::Transaction<'_>,

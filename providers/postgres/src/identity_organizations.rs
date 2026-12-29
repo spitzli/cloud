@@ -9,11 +9,15 @@ impl IdentityOrganizationStore for InstallationConfig {
         &self,
         invite: &CustomerInvite<'_>,
     ) -> anyhow::Result<CustomerInviteRecord> {
-        let row = self
-            .pool
-            .get()
-            .await?
-            .query_one(
+        let candidate = self.ids.next().await?.to_string();
+        let mut db = self.pool.get().await?;
+        let tx = db.transaction().await?;
+        tx.query_one(
+            "SELECT set_config('cloud.candidate_id',$1,true)",
+            &[&candidate],
+        )
+        .await?;
+        let row = tx.query_one(
                 "SELECT * FROM public.operator_begin_customer_invitation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
                 &[
                     &invite.key,
@@ -30,6 +34,7 @@ impl IdentityOrganizationStore for InstallationConfig {
                 ],
             )
             .await?;
+        tx.commit().await?;
         Ok(CustomerInviteRecord {
             status: row.try_get(0)?,
             id: row.try_get(1)?,

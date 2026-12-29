@@ -82,7 +82,7 @@ async fn workspace_revocation_stops_a_buffered_workload_log() -> anyhow::Result<
     );
     let mut db = admin.test_pool().get().await?;
     let tx = db.transaction().await?;
-    let app = App(test_support::next(&tx).await?);
+    let app = App(admin.allocate_test_ids::<1>().await?[0]);
     let principal: i64 = tx
         .query_one(
             "SELECT principal FROM identities WHERE issuer=$1 AND subject=$2",
@@ -195,7 +195,7 @@ async fn app_pages_hide_deleted_apps_and_recheck_grants() -> anyhow::Result<()> 
     assert!(api.apps(&actor, project, 0, 1).await?.apps.is_empty());
     let mut db = admin.test_pool().get().await?;
     let tx = db.transaction().await?;
-    let [first, deleted, last] = test_support::reserve(&tx).await?;
+    let [first, deleted, last] = admin.allocate_test_ids().await?;
     for (id, state) in [
         (first, w::ResourceState::Ready),
         (deleted, w::ResourceState::Deleted),

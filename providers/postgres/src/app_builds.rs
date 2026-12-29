@@ -13,8 +13,8 @@ use crate::{
 };
 
 use super::{
-    PostgresStore, bind_project, create_operation, next_generation, nonnegative, runtime_pool,
-    snowflake,
+    NewOperation, PostgresStore, bind_project, insert_operation, next_generation, nonnegative,
+    runtime_pool,
 };
 
 const READ: &str = "apps.read";
@@ -130,7 +130,7 @@ impl PostgresStore {
             .is_some(),
             "app does not exist in this project"
         );
-        let principal = snowflake::next(&tx).await?;
+        let principal = self.ids.next().await?;
         tx.execute(
             "INSERT INTO principals (id,kind) VALUES ($1,'service')",
             &[&principal],
@@ -200,7 +200,7 @@ impl PostgresStore {
         {
             return Err(FailureCode::Busy.into());
         }
-        let id = snowflake::next(tx).await?;
+        let id = self.ids.next().await?;
         let integration = webhook.as_ref().map(|delivery| delivery.integration);
         let fingerprint = source
             .fingerprint(integration)
@@ -541,14 +541,17 @@ impl BuildStore for PostgresStore {
                         "UPDATE apps SET generation=$3, image=$4, state=1 WHERE project=$1 AND id=$2",
                         &[&project.0, &app, &generation, &image],
                     ).await.map_err(sql_error)?;
-                    let op = create_operation(
+                    let op = insert_operation(
                         &tx,
-                        project.0,
-                        app,
-                        principal,
-                        APP_DEPLOY,
-                        generation,
-                        claim.traceparent.as_deref(),
+                        NewOperation {
+                            project: project.0,
+                            app,
+                            actor: principal,
+                            action: APP_DEPLOY,
+                            generation,
+                            ids: self.ids.reserve().await?,
+                            traceparent: claim.traceparent.as_deref(),
+                        },
                     )
                     .await?;
                     Ok((image, op))
@@ -620,7 +623,7 @@ impl BuildQueue for PostgresBuildQueue {
             "WITH next AS (
                 SELECT project,id FROM app_builds
                 WHERE project=ANY($1) AND (state=1 OR (state=2 AND lease_until<=clock_timestamp()))
-                ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+                ORDER BY enqueued_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
              )
              UPDATE app_builds b SET state=2, attempts=attempts+1, lease_until=clock_timestamp()+interval '8 minutes'
              FROM next WHERE (b.project,b.id)=(next.project,next.id)

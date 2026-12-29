@@ -180,7 +180,7 @@ mod tests {
     use super::*;
     use crate::{
         domain::Project,
-        {bind_project, open_pool, snowflake},
+        {bind_project, open_pool},
     };
     use tokio_postgres::error::SqlState;
 
@@ -200,7 +200,9 @@ mod tests {
             app_b,
             domain_a,
             domain_b,
-        ] = snowflake::reserve(&tx).await?;
+        ] = crate::snowflake::Ids::new(&std::env::var("CLOUD_ADMIN_DSN")?)?
+            .reserve()
+            .await?;
         let instance = format!("routing-fixture-{org_a}");
         let host = format!("routing-{org_a}.example.test");
         let proof = format!("spitzli-verification={}", "a".repeat(64));

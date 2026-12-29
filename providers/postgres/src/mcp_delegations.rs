@@ -4,7 +4,7 @@ pub(super) use spitzli_storage::mcp_delegations::*;
 use spitzli_storage::pagination::PageRequest;
 use wire::cloud::FailureCode;
 
-use super::{PostgresStore, snowflake};
+use super::PostgresStore;
 use crate::{
     domain::{Project, Result},
     identity::{AccountActor, Actor},
@@ -106,7 +106,7 @@ impl DelegationStore for PostgresStore {
                 .ok_or(FailureCode::Forbidden)?;
             self.authorize(&tx, principal, &project, READ).await?;
         }
-        let id = snowflake::next(&tx).await?;
+        let id = self.ids.next().await?;
         tx.execute(
             "INSERT INTO mcp_delegations
                 (id,principal,issuer,subject,client_id,auth_request,code_hash,expires_at,created_request_id)

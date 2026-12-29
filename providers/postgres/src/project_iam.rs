@@ -331,7 +331,7 @@ mod tests {
             manager,
             member,
             outsider,
-        ] = super::super::snowflake::reserve(&tx).await?;
+        ] = admin.ids.reserve().await?;
         let issuer = "https://project-iam.example";
         tx.execute(
             "INSERT INTO workspaces (id) VALUES ($1),($2)",
