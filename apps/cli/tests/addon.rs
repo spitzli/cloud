@@ -1,4 +1,6 @@
-use std::{fs, os::unix::fs::PermissionsExt};
+mod common;
+
+use std::fs;
 
 use axum::{
     Json, Router,
@@ -7,7 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, process::Command};
+use tokio::net::TcpListener;
 
 const OPERATION: &str = "0123456789abcdef0123456789abcdef";
 const STEP_UP: &str = "x-spitzli-step-up";
@@ -91,7 +93,7 @@ async fn discover_and_invoke_addons_with_separate_credentials() {
     let root = temp.path();
     for file in ["operator", "stripe", "elevation"] {
         fs::write(root.join(file), format!("{file}-token\n")).unwrap();
-        fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o600)).unwrap();
+        common::protect(&root.join(file));
     }
     fs::write(root.join("greet.json"), r#"{"name":"World"}"#).unwrap();
     fs::write(
@@ -100,10 +102,8 @@ async fn discover_and_invoke_addons_with_separate_credentials() {
     )
     .unwrap();
     let cli = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spitzli"));
-        cmd.env_clear()
-            .current_dir(root)
-            .env("SPITZLI_OPERATOR_ORIGIN", &endpoint)
+        let mut cmd = common::cli(root);
+        cmd.env("SPITZLI_OPERATOR_ORIGIN", &endpoint)
             .env("SPITZLI_OPERATOR_TOKEN_FILE", "operator")
             .env("SPITZLI_OPERATOR_STEP_UP_FILE", "elevation")
             .env("SPITZLI_STRIPE_ORIGIN", &endpoint)
@@ -194,15 +194,19 @@ async fn discover_and_invoke_addons_with_separate_credentials() {
         .await
         .unwrap();
     assert!(String::from_utf8_lossy(&out.stderr).contains("SPITZLI_OPERATOR_STEP_UP_FILE"));
-    std::os::unix::fs::symlink("operator", root.join("link")).unwrap();
-    let out = cli()
-        .env("SPITZLI_OPERATOR_TOKEN_FILE", "link")
-        .arg("list")
-        .output()
-        .await
-        .unwrap();
-    assert!(!out.status.success());
-    fs::set_permissions(root.join("operator"), fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(!cli().arg("list").output().await.unwrap().status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::os::unix::fs::symlink("operator", root.join("link")).unwrap();
+        let out = cli()
+            .env("SPITZLI_OPERATOR_TOKEN_FILE", "link")
+            .arg("list")
+            .output()
+            .await
+            .unwrap();
+        assert!(!out.status.success());
+        fs::set_permissions(root.join("operator"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!cli().arg("list").output().await.unwrap().status.success());
+    }
     server.abort();
 }

@@ -1,7 +1,14 @@
+#[cfg(unix)]
 use std::{
-    fs::{self, File},
-    io::{Read, Write},
+    fs::File,
     os::unix::fs::{MetadataExt as _, PermissionsExt as _},
+};
+#[cfg(windows)]
+mod windows;
+
+use std::{
+    fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -93,6 +100,12 @@ pub fn path(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     let path = if let Some(path) = explicit {
         path
     } else {
+        #[cfg(windows)]
+        let root = std::env::var_os("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .context("set --session-file or configure LOCALAPPDATA")?;
+        #[cfg(unix)]
         let root = std::env::var_os("XDG_STATE_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
@@ -107,7 +120,8 @@ pub fn path(explicit: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     Ok(std::path::absolute(path)?)
 }
 
-fn private_read(path: &Path, require_owner: bool) -> anyhow::Result<Vec<u8>> {
+#[cfg(unix)]
+fn open_private(path: &Path, require_owner: bool) -> anyhow::Result<File> {
     use rustix::fs::{Mode, OFlags, open};
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file =
@@ -121,6 +135,14 @@ fn private_read(path: &Path, require_owner: bool) -> anyhow::Result<Vec<u8>> {
         !require_owner || metadata.uid() == rustix::process::geteuid().as_raw(),
         "credential file must belong to this user"
     );
+    Ok(file)
+}
+
+fn private_read(path: &Path, require_owner: bool) -> anyhow::Result<Vec<u8>> {
+    #[cfg(unix)]
+    let file = open_private(path, require_owner)?;
+    #[cfg(windows)]
+    let file = windows::open_private(path, require_owner)?;
     let mut buffer = Vec::new();
     file.take((MAX_FILE_BYTES + 1) as u64)
         .read_to_end(&mut buffer)?;
@@ -307,18 +329,21 @@ fn update(
     path: &Path,
     modify: impl FnOnce(&mut Sessions) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
     let parent = path.parent().context("invalid session path")?;
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(parent)?;
-    let lock = fs::OpenOptions::new()
+    let mut directory = fs::DirBuilder::new();
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        directory.mode(0o700);
+        options.mode(0o600);
+    }
+    directory.recursive(true).create(parent)?;
+    let lock = options
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
         .open(path.with_added_extension("lock"))?;
     lock.lock()?;
     let mut store = read_sessions(path)?;
@@ -329,6 +354,9 @@ fn update(
         "account store is full; remove unused accounts"
     );
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(windows)]
+    windows::protect(file.path())?;
+    #[cfg(unix)]
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(0o600))?;
     file.write_all(&bytes)?;
@@ -522,7 +550,15 @@ pub async fn login(settings: Login) -> anyhow::Result<()> {
     });
     output::login_prompt(&authorization, settings.no_browser, settings.format);
     if !settings.no_browser {
-        let _ = std::process::Command::new("xdg-open")
+        #[cfg(target_os = "macos")]
+        let mut browser = std::process::Command::new("/usr/bin/open");
+        #[cfg(windows)]
+        let mut browser = std::process::Command::new(windows::system_tool("rundll32.exe")?);
+        #[cfg(windows)]
+        browser.arg("url.dll,FileProtocolHandler");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut browser = std::process::Command::new("xdg-open");
+        let _ = browser
             .arg(authorization.as_str())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

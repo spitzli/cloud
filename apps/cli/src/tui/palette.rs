@@ -1,11 +1,12 @@
+#[cfg(unix)]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     ffi::OsString,
     process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     time::Duration,
 };
 
@@ -19,6 +20,7 @@ use ratatui::{
     text::Line,
     widgets::{Paragraph, Wrap},
 };
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _},
@@ -295,22 +297,27 @@ pub(super) enum Event {
 pub(super) struct Running {
     pub events: mpsc::Receiver<Event>,
     cancel: Option<oneshot::Sender<()>>,
+    #[cfg(unix)]
     group: Option<Pid>,
+    #[cfg(unix)]
     reaped: Arc<AtomicBool>,
 }
 
 impl Running {
     pub(super) fn start(args: &[String], environment: &Environment) -> anyhow::Result<Self> {
-        let mut child = ChildCommand::new(std::env::current_exe()?)
+        let mut command = ChildCommand::new(std::env::current_exe()?);
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command
             .args(args)
             .envs(environment)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
             .kill_on_drop(true)
             .spawn()?;
+        #[cfg(unix)]
         let group = child
             .id()
             .and_then(|id| i32::try_from(id).ok())
@@ -327,16 +334,22 @@ impl Running {
             true,
         ));
         let (cancel, canceled) = oneshot::channel();
+        #[cfg(unix)]
         let reaped = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
         let completed = reaped.clone();
         tokio::spawn(async move {
             let (status, cancelled) = tokio::select! {
                 status = child.wait() => (status, false),
                 _ = canceled => {
+                    #[cfg(windows)]
+                    let _ = child.start_kill();
+                    #[cfg(unix)]
                     if let Some(group) = group { let _ = kill_process_group(group, Signal::KILL); }
                     (child.wait().await, true)
                 }
             };
+            #[cfg(unix)]
             completed.store(true, Ordering::Release);
             if tokio::time::timeout(Duration::from_secs(2), async {
                 let _ = tokio::join!(&mut stdout, &mut stderr);
@@ -358,7 +371,9 @@ impl Running {
         Ok(Self {
             events,
             cancel: Some(cancel),
+            #[cfg(unix)]
             group,
+            #[cfg(unix)]
             reaped,
         })
     }
@@ -370,12 +385,16 @@ impl Running {
     }
 
     pub(super) fn done(&mut self) {
-        self.group = None;
+        #[cfg(unix)]
+        {
+            self.group = None;
+        }
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
+        #[cfg(unix)]
         if let Some(group) = self.group.take()
             && !self.reaped.load(Ordering::Acquire)
         {

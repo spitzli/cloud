@@ -222,20 +222,33 @@ function packCrates(version, ...flags) {
   return [...rustProviders(), ...coreCrates].map(name => ({ name, checksum: checksum(archive(name, version)) }));
 }
 
-export function installer(version) {
+const targets = ['unknown-linux-gnu', 'apple-darwin', 'pc-windows-msvc']
+  .flatMap(platform => ['x86_64', 'aarch64'].map(arch => `${arch}-${platform}`));
+
+export function cliArchives(version, files) {
   parseVersion(version);
-  return readFileSync(new URL('./install.sh', import.meta.url), 'utf8').replace('@VERSION@', version);
+  const expected = targets.map(target => `spitzli-v${version}-${target}.tar.gz`).sort();
+  if (files.length !== expected.length || !expected.every(name => files.includes(name)))
+    throw Error('Expected exactly one CLI archive per supported OS and architecture at the release version');
+  return expected;
+}
+
+export function installer(version, windows = false) {
+  parseVersion(version);
+  return readFileSync(new URL(windows ? './install.ps1' : './install.sh', import.meta.url), 'utf8').replace('@VERSION@', version);
 }
 
 export function packLauncher(version, out) {
   const stage = mkdtempSync(join(tmpdir(), 'spitzli-launcher-'));
   try {
     writeJson(join(stage, 'package.json'), {
-      name: '@spitzli/cli', version, description: 'Run the versioned Spitzli Cloud CLI for Linux',
-      license: 'Apache-2.0', repository: repositoryUrl, os: ['linux'], cpu: ['x64', 'arm64'],
+      name: '@spitzli/cli', version, description: 'Run the versioned Spitzli Cloud CLI for Linux, macOS and Windows',
+      license: 'Apache-2.0', repository: repositoryUrl, os: ['linux', 'darwin', 'win32'], cpu: ['x64', 'arm64'],
       bin: { spitzli: 'spitzli' },
     });
-    writeFileSync(join(stage, 'spitzli'), installer(version).replace('#!/bin/sh\n', '#!/bin/sh\nset -- --exec "$@"\n'), { mode: 0o755 });
+    writeFileSync(join(stage, 'spitzli'), readFileSync(new URL('./launcher.cjs', import.meta.url)), { mode: 0o755 });
+    writeFileSync(join(stage, 'install.sh'), installer(version));
+    writeFileSync(join(stage, 'install.ps1'), installer(version, true));
     copyFileSync('LICENSES/Apache-2.0.txt', join(stage, 'LICENSE'));
     return JSON.parse(execFileSync('npm', ['pack', stage, '--json', '--ignore-scripts', '--pack-destination', out], { encoding: 'utf8' }))[0];
   } finally { rmSync(stage, { recursive: true, force: true }); }
@@ -326,19 +339,35 @@ function thirdParty(target) {
 
 function binary(target, out) {
   const version = need('RELEASE_VERSION');
-  run('cargo', ['build', '--locked', '--release', '-p', 'spitzli-cli', '--target', target]);
-  const built = `target/${target}/release/spitzli`;
+  if (!targets.includes(target)) throw Error('Unknown CLI target');
+  const exe = target.endsWith('-windows-msvc') ? 'spitzli.exe' : 'spitzli';
+  const flags = ['--locked', '--release', '-p', 'spitzli-cli', '--target', target];
+  run('cargo', ['build', ...flags]);
+  run('cargo', ['test', ...flags]);
+  const built = resolve('target', target, 'release', exe);
   const reported = execFileSync(built, ['--version'], { encoding: 'utf8' }).trim();
   if (reported.split(' ').at(-1) !== version) throw Error(`Unexpected CLI version: ${reported}`);
   const name = `spitzli-v${version}-${target}`;
   const stage = join(mkdtempSync(join(tmpdir(), 'core-release-cli-')), name);
   mkdirSync(stage);
-  for (const [source, file] of [[built, 'spitzli'], ['LICENSES/Apache-2.0.txt', 'LICENSE'], ['NOTICE', 'NOTICE'], ['apps/cli/README.md', 'README.md']])
+  for (const [source, file] of [[built, exe], ['LICENSES/Apache-2.0.txt', 'LICENSE'], ['NOTICE', 'NOTICE'], ['apps/cli/README.md', 'README.md']])
     copyFileSync(source, join(stage, file));
   writeFileSync(join(stage, 'THIRD-PARTY-LICENSES.txt'), thirdParty(target));
   mkdirSync(out, { recursive: true });
-  run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--use-compress-program=gzip -n',
-    '-C', dirname(stage), '-cf', join(out, name + '.tar.gz'), name]);
+  // The macOS and Windows runners ship BSD tar. Relative archive paths
+  // also avoid interpreting Windows drive letters as remote hosts.
+  const archive = name + '.tar.gz';
+  const flagsTar = process.platform === 'linux'
+    ? ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--use-compress-program=gzip -n', '-cf']
+    : ['-czf'];
+  const tar = process.platform === 'win32' ? join(need('SystemRoot'), 'System32', 'tar.exe') : 'tar';
+  run(tar, [...flagsTar, archive, name], { cwd: dirname(stage) });
+  const extracted = mkdtempSync(join(tmpdir(), 'cli-check-'));
+  run(tar, ['-xzf', archive, '-C', extracted, name + '/' + exe], { cwd: dirname(stage) });
+  const unpacked = join(extracted, name, exe);
+  if (checksum(unpacked) !== checksum(built)) throw Error('CLI archive verification failed');
+  run(unpacked, ['--help'], { stdio: 'ignore' });
+  copyFileSync(join(dirname(stage), archive), join(out, archive));
 }
 
 // ---- registries -----------------------------------------------------------
@@ -485,6 +514,7 @@ async function finish(out, notes, assets) {
   assertDispatch();
   const manifest = loadManifest(out);
   const tag = 'v' + manifest.version;
+  const files = cliArchives(manifest.version, readdirSync(assets));
   if (process.env.ARCHIVES_ONLY === 'true') {
     const main = await github('/commits/main');
     if (main.sha !== manifest.sha || main.sha !== need('GITHUB_SHA')) throw Error('main changed during build');
@@ -497,8 +527,6 @@ async function finish(out, notes, assets) {
   if (await github(`/releases/tags/${tag}`, { allow: [404] })) return console.log(`${tag} is already released`);
   if ((await github('/releases?per_page=100')).some(item => item.draft && item.tag_name === tag))
     throw Error('Inspect the existing release draft before continuing');
-  const files = readdirSync(assets).filter(name => name.endsWith('.tar.gz')).sort();
-  if (files.length !== 2) throw Error('Expected two CLI archives');
   copyFileSync(join(out, 'manifest.json'), join(assets, 'release-manifest.json'));
   const bundle = 'spitzli-sdks-' + tag + '.tar.gz';
   run('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--use-compress-program=gzip -n',
@@ -507,9 +535,10 @@ async function finish(out, notes, assets) {
   if (!launcher) throw Error('Missing npm CLI launcher');
   copyFileSync(join(out, 'npm', launcher.filename), join(assets, launcher.filename));
   writeFileSync(join(assets, 'install.sh'), installer(manifest.version));
-  files.push('release-manifest.json', bundle, 'install.sh', launcher.filename);
+  writeFileSync(join(assets, 'install.ps1'), installer(manifest.version, true));
+  files.push('release-manifest.json', bundle, 'install.sh', 'install.ps1', launcher.filename);
   if (process.env.ARCHIVES_ONLY === 'true')
-    appendFileSync(notes, '\n\nThis run published the Linux CLI and package archives to GitHub only. Check the package registries separately for availability.\n');
+    appendFileSync(notes, '\n\nThis run published the Linux, macOS and Windows CLI and package archives to GitHub only. Check the package registries separately for availability.\n');
   writeFileSync(join(assets, 'SHA256SUMS'), files.map(name => `${checksum(join(assets, name))}  ${name}\n`).join(''));
   files.push('SHA256SUMS');
   run('gh', ['release', 'create', tag, '--repo', repository, '--verify-tag', '--latest', '--title', `Spitzli Cloud ${manifest.version}`,

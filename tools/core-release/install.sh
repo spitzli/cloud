@@ -5,11 +5,13 @@ set -eu
 version='@VERSION@'
 base="https://github.com/spitzli/cloud/releases/download/v$version"
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) arch=x86_64 ;;
-  Linux-aarch64|Linux-arm64) arch=aarch64 ;;
-  *) echo 'The prebuilt Spitzli CLI requires Linux x86-64 or ARM64 with glibc.' >&2; exit 1 ;;
+  Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+  Linux-aarch64|Linux-arm64) target=aarch64-unknown-linux-gnu ;;
+  Darwin-x86_64) target=x86_64-apple-darwin ;;
+  Darwin-arm64) target=aarch64-apple-darwin ;;
+  *) echo 'The CLI requires macOS or Linux (glibc) on x86-64 or ARM64. On Windows use install.ps1.' >&2; exit 1 ;;
 esac
-name="spitzli-v$version-$arch-unknown-linux-gnu"
+name="spitzli-v$version-$target"
 archive="$name.tar.gz"
 if [ "${1:-}" = --exec ]; then
   shift
@@ -32,12 +34,19 @@ install_spitzli() (
   done
   (
     cd "$tmp"
-    awk -v file="$archive" '$2 == file { print $1 "  " file }' SHA256SUMS | sha256sum --check --status
+    expected=$(awk -v file="$archive" '$2 == file && NF == 2 { print $1 }' SHA256SUMS)
+    if command -v sha256sum >/dev/null 2>&1; then
+      actual=$(sha256sum "$archive")
+    else
+      actual=$(shasum -a 256 "$archive")
+    fi
+    [ -n "$expected" ] && [ "$expected" = "${actual%% *}" ] || { echo 'Missing or invalid CLI checksum' >&2; exit 1; }
     tar -xzf "$archive" "$name/spitzli"
     chmod 755 "$name/spitzli"
     test "$("./$name/spitzli" --version)" = "spitzli $version"
   )
-  mv -fT "$tmp/$name/spitzli" "$dest/spitzli"
+  test ! -d "$dest/spitzli"
+  mv -f "$tmp/$name/spitzli" "$dest/spitzli"
 )
 
 install_spitzli

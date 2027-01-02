@@ -1,5 +1,6 @@
+mod common;
+
 use std::{
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{
         Arc,
@@ -16,16 +17,14 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::{net::TcpListener, process::Command};
+use tokio::net::TcpListener;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 const COLLECTION: &str = "/v1/account/workspaces/1/file-areas/2/files";
 const DATA: &[u8] = b"storage integration";
 
 async fn call(root: &Path, endpoint: &str, action: &str, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_spitzli"))
-        .env_clear()
-        .current_dir(root)
+    common::cli(root)
         .args([
             "--token-file",
             "token",
@@ -90,7 +89,7 @@ async fn account_file_commands_stream_and_verify_data() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::write(root.join("token"), "account-access-token\n").unwrap();
-    std::fs::set_permissions(root.join("token"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    common::protect(&root.join("token"));
     std::fs::write(root.join("input"), DATA).unwrap();
     for (action, args) in [
         ("list", vec!["--after", ID]),

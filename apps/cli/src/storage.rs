@@ -262,11 +262,10 @@ impl Command {
 
 async fn upload_body(path: &Path) -> anyhow::Result<(File, u64, String)> {
     // A FIFO can block open indefinitely before its metadata can be checked.
-    let mut source = tokio::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)
-        .await?;
+    let mut options = tokio::fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    let mut source = options.read(true).open(path).await?;
     let metadata = source.metadata().await?;
     ensure!(
         metadata.is_file() && (1..=MAX_FILE).contains(&metadata.len()),

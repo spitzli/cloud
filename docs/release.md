@@ -10,7 +10,14 @@ Pushes and tags never start a release.
 | crates.io | `spitzli-cli`, `spitzli-cloud-sdk` and every provider crate in `sdk/rust` |
 | npm | `@spitzli/cli`, `@spitzli/cloud`, `@spitzli/ui`, `@spitzli/plugin`, `@spitzli/sandbox` and every provider package |
 | Buf | All modules in `buf.registry.yaml` with `main` and `vX.Y.Z` labels |
-| GitHub | Tag, changelog, Linux CLI archives for x86-64 and ARM64, `install.sh`, npm launcher tarball, SDK package archive, checksums |
+| GitHub | Tag, changelog, Linux, macOS and Windows CLI archives for x86-64 and ARM64, `install.sh`, `install.ps1`, npm launcher tarball, SDK package archive, checksums |
+
+Starting with 0.2.1 the six CLI builds run on native GitHub runners.
+Every runner tests the CLI and executes the unpacked binary. Windows also
+checks installation, replacement and rejection of an invalid checksum.
+The release job requires the exact six filenames at the planned version.
+The archives use SHA-256 integrity checks. Platform code signing and Apple
+notarization are separate from these checks.
 
 Server images and the repositories in the plugin organization
 are not part of this workflow.

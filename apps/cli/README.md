@@ -31,31 +31,46 @@ certificates.
 
 ## Install the CLI
 
-For the **v0.2.0** Linux release (x86-64 or ARM64 with glibc), copy this
-command once the [release assets](https://github.com/spitzli/cloud/releases/tag/v0.2.0)
-are available.
+[Release v0.2.1](https://github.com/spitzli/cloud/releases/tag/v0.2.1) targets
+x86-64 and ARM64 on Linux with glibc, macOS and Windows. Each installer
+checks the matching archive against `SHA256SUMS` and runs the CLI to verify
+its version before replacing an existing installation. Set
+`SPITZLI_INSTALL_DIR` to choose another directory.
 
-```bash
-curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.2.0/install.sh | sh
+On Linux or macOS, install to `~/.local/bin` and add it to your PATH.
+
+```sh
+curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.2.1/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+spitzli --version
 ```
 
-The installer checks the archive against the release's `SHA256SUMS` and
-writes `spitzli` to `~/.local/bin`. If needed, add that directory with
-`export PATH="$HOME/.local/bin:$PATH"`. Set `SPITZLI_INSTALL_DIR` to pick
-another destination. Run `spitzli --version` to check your installation.
+On Windows, use PowerShell and the Windows tar utility. Review the
+downloaded installer and run it according to your local execution policy.
+Add the installation directory to your user PATH to keep it across shells.
 
-To run the same binary via npm without installing it on your PATH, use
-the launcher from the GitHub release. Replace `--version` with any CLI
-arguments. The first run downloads and verifies the binary and caches it
-for that version.
-
-```bash
-npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.2.0/spitzli-cli-0.2.0.tgz spitzli --version
+```powershell
+Invoke-WebRequest -UseBasicParsing https://github.com/spitzli/cloud/releases/download/v0.2.1/install.ps1 -OutFile .\install.ps1
+.\install.ps1
+$env:Path = "$env:LOCALAPPDATA\Spitzli\bin;$env:Path"
+spitzli --version
 ```
 
-Registry publication is separate. Once version 0.2.0 is published to the
-respective registry, use `cargo install --locked spitzli-cli --version 0.2.0`
-or `npx --yes @spitzli/cli@0.2.0 --version`.
+Windows sessions use `%LOCALAPPDATA%\Spitzli\session.json`. The CLI uses
+Windows PowerShell to check file permissions. Token files must be owned
+by the current user and accessible only to that user, SYSTEM and local
+Administrators. Use WSL with the Linux CLI for Unix-only developer commands
+including the plugin sandbox, workbench, scaffolding and SDK generation.
+
+To run via npm, use the launcher from the GitHub release. The first run
+downloads, verifies and caches the CLI for that platform and version.
+
+```sh
+npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.2.1/spitzli-cli-0.2.1.tgz spitzli --version
+```
+
+GitHub releases and registry availability are separate. Check the registry
+before installing a specific CLI version from npm or crates.io.
 
 ## Local plugin development
 

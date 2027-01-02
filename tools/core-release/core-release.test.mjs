@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installer, packLauncher, alreadyPublished, compareVersions, credentialProblems, gateProblems, planVersion, registryState, retryTime, selectRelease, stableVersions, stampManifests } from './core-release.mjs';
+import { cliArchives, installer, packLauncher, alreadyPublished, compareVersions, credentialProblems, gateProblems, planVersion, registryState, retryTime, selectRelease, stableVersions, stampManifests } from './core-release.mjs';
 
 const alphas = ['v0.1.0-alpha.1', 'v0.1.0-alpha.5'];
 
@@ -124,15 +124,30 @@ describe.skipIf(!existsSync(join(import.meta.dir, 'node_modules')))('semantic-re
   }, 60_000);
 });
 
-test('the installer and npm launcher verify the same archive and preserve CLI arguments', () => {
+test('the release requires the exact set of native CLI archives', () => {
+  const files = ['unknown-linux-gnu','apple-darwin','pc-windows-msvc']
+    .flatMap(os => ['aarch64','x86_64'].map(cpu => `spitzli-v0.2.1-${cpu}-${os}.tar.gz`));
+  expect(cliArchives('0.2.1', files)).toHaveLength(6);
+  for (const invalid of [files.slice(1), [...files, files[0]], [...files.slice(1), files[1]], files.map(f => f.replace('0.2.1', '0.2.0'))])
+    expect(() => cliArchives('0.2.1', invalid)).toThrow('exactly one CLI archive');
+  const ps = installer('0.2.1', true);
+  expect(ps).toContain("$version = '0.2.1'");
+  expect(ps).toContain('Get-FileHash');
+  expect(ps).not.toContain('@VERSION@');
+});
+
+for (const [os, arch, target] of [
+  ['Linux', 'x86_64', 'x86_64-unknown-linux-gnu'], ['Linux', 'aarch64', 'aarch64-unknown-linux-gnu'],
+  ['Darwin', 'x86_64', 'x86_64-apple-darwin'], ['Darwin', 'arm64', 'aarch64-apple-darwin'],
+]) test(`installer and npm launcher check ${target} and preserve CLI arguments`, () => {
   const temp = mkdtempSync(join(tmpdir(), 'cli-release-'));
-  const name = 'spitzli-v0.1.0-x86_64-unknown-linux-gnu';
+  const name = 'spitzli-v0.1.0-' + target;
   const env = { ...process.env, PATH: temp + ':' + process.env.PATH, FIXTURE: temp,
     SPITZLI_INSTALL_DIR: join(temp, 'my bin'), XDG_CACHE_HOME: join(temp, 'cache') };
   const exec = (command, ...args) => execFileSync(command, args, { cwd: temp, env, encoding: 'utf8', stdio: 'pipe' });
   const script = (file, body) => writeFileSync(join(temp, file), '#!/bin/sh\nset -eu\n' + body + '\n', { mode: 0o755 });
   try {
-    script('uname', 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac');
+    script('uname', `case "$1" in -s) echo ${os};; -m) echo ${arch};; esac`);
     script('curl', 'test "$6" = "https://github.com/spitzli/cloud/releases/download/v0.1.0/${6##*/}"\ncp "$FIXTURE/${6##*/}" "$8"');
     mkdirSync(join(temp, name));
     script(name + '/spitzli', 'if [ "$1" = --version ]; then echo "spitzli 0.1.0"; else printf "<%s>" "$@"; fi');
@@ -145,7 +160,17 @@ test('the installer and npm launcher verify the same archive and preserve CLI ar
     const cli = packLauncher('0.1.0', temp);
     expect(cli.filename).toBe('spitzli-cli-0.1.0.tgz');
     exec('tar', '-xzf', cli.filename);
+    const metadata = JSON.parse(readFileSync(join(temp, 'package/package.json')));
+    expect(metadata.os).toEqual(['linux', 'darwin', 'win32']);
+    expect(metadata.cpu).toEqual(['x64', 'arm64']);
+    expect(readFileSync(join(temp, 'package/install.ps1'), 'utf8')).toBe(installer('0.1.0', true));
     expect(exec('./package/spitzli', 'plugin', 'create', '--name', 'Invoice status')).toBe('<plugin><create><--name><Invoice status>');
+    const sums = readFileSync(join(temp, 'SHA256SUMS'), 'utf8');
+    for (const broken of ['', sums + sums]) {
+      writeFileSync(join(temp, 'SHA256SUMS'), broken);
+      expect(() => exec('sh', 'install.sh')).toThrow();
+    }
+    writeFileSync(join(temp, 'SHA256SUMS'), sums);
     writeFileSync(join(temp, name + '.tar.gz'), 'invalid');
     expect(() => exec('sh', 'install.sh')).toThrow();
     expect(exec(installed, '--version')).toBe('spitzli 0.1.0\n');

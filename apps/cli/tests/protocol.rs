@@ -1,5 +1,6 @@
+mod common;
+
 use std::{
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -10,18 +11,15 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use tokio::{net::TcpListener, process::Command};
+use tokio::net::TcpListener;
 
 const METADATA: &str = "/.well-known/spitzli-api";
 
 async fn spitzli(root: &Path, endpoint: &str, args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_spitzli"))
-        .env_clear()
-        .env("HOME", root)
+    let out = common::cli(root)
         .env("SPITZLI_ENDPOINT", endpoint)
         .env("SPITZLI_OPERATOR_ORIGIN", endpoint)
         .env("SPITZLI_OPERATOR_TOKEN_FILE", "token")
-        .current_dir(root)
         .args(args)
         .output()
         .await
@@ -36,7 +34,7 @@ fn root() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     let token = temp.path().join("token");
     std::fs::write(&token, "secret-token\n").unwrap();
-    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+    common::protect(&token);
     temp
 }
 

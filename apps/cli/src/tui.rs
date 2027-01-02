@@ -414,6 +414,9 @@ pub async fn open(path: &Path, environment: &Environment) -> anyhow::Result<()> 
     let mut dashboard = Dashboard::new(auth::accounts(path)?);
     let mut palette = None::<Palette>;
     let mut command = None::<CommandView>;
+    #[cfg(windows)]
+    let mut terminate = tokio::signal::windows::ctrl_break()?;
+    #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let interrupt = tokio::signal::ctrl_c();
     tokio::pin!(interrupt);
