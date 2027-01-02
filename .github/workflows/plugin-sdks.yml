@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: cloud-plugin/hetzner
-          ref: d9f2892c5853125a8ba392166f9dbbd3f6655f91
+          ref: a3858ccb15677223e03223da4fe3708535fa6403 # v0.1.1
           path: .sandbox/cloud-plugin-hetzner
           persist-credentials: false
       - run: |

@@ -18,7 +18,7 @@ node tools/hetzner-sandbox/check-bridge.mjs
 
 By default the launcher looks for a Git checkout at `../cloud-plugin-hetzner`.
 CI uses the pinned checkout at `.sandbox/cloud-plugin-hetzner` when present. The standalone command also accepts `--source /path/to/cloud-plugin-hetzner`.
-Use a checkout containing commit `d9f2892c5853125a8ba392166f9dbbd3f6655f91`.
+Use a checkout containing commit `a3858ccb15677223e03223da4fe3708535fa6403`.
 The launcher exports that commit's manifests and source into a temporary
 directory, inserts the harness and replaces test-only authentication in that copy, runs
 `cargo test --lib --no-run --frozen` and starts only the harness. Local

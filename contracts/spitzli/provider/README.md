@@ -61,8 +61,9 @@ A [packaged release](../plugin/manifest/v1/plugin.schema.json) uses the same
   Two plugins then release independently while the contract holds.
   Declare `uiBridge` only for releases with an embedded frame.
 * `compatibility.console` in a packaged release is validated as a range and
-  published in the catalog. The Console compares it with its own release.
-  Core does not, since Console and Core versions diverge.
+  published in the catalog for Console clients. This field is informational
+  in 0.2.0. Console and Core versions can diverge. The separate UI-only
+  loader requires an exact match for `uiLibrary`.
 
 `resolve_selected_dependencies` applies the host check to each installation
 it visits, so a routed graph never contains a release built for another

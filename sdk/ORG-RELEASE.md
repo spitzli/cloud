@@ -42,7 +42,9 @@ gh workflow run release.yml --ref main -f publish=true -f version=0.1.0
 The GitHub release includes generated notes and a downloadable `CHANGELOG.md`.
 Built UI plugins also attach `plugin.tar.gz`. A Core-distributed plugin can
 supply `.github/catalog.json` containing name, description, kind and a
-capabilities array, plus `README.md` and `assets/icon.svg`. Its release adds
+capabilities array, plus `README.md` and `assets/icon.svg`. For
+`greenfield-embedded`, omit the capabilities array. The workflow hashes
+the root `plugin.yml` to produce `runtimeManifestSha256`. Its release adds
 a catalog-only `tabularium.json` bound to the exact source revision.
 Verify listing and registry admission separately. A GitHub source release
 does not publish packages to a language registry or activate a plugin.

@@ -12,7 +12,7 @@ import tempfile
 import tomllib
 
 HERE = Path(__file__).resolve().parent
-REVISION = "d9f2892c5853125a8ba392166f9dbbd3f6655f91"
+REVISION = "a3858ccb15677223e03223da4fe3708535fa6403"
 TEST = "hetzner::tests::local_sandbox"
 
 
