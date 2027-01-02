@@ -57,6 +57,12 @@ async fn account_file_commands_stream_and_verify_data() {
     let receipt = metadata.clone();
     let reads = count.clone();
     let app=Router::new()
+        .route(
+            "/.well-known/spitzli-api",
+            get(|| async {
+                Json(json!({"api":"spitzli.core","protocol":{"minimum":1,"current":1}}))
+            }),
+        )
         .route(COLLECTION,get(move|headers: HeaderMap, Query(query): Query<std::collections::BTreeMap<String,String>>| async move {
             assert_eq!(headers["authorization"],"Bearer account-access-token");
             assert_eq!(query.get("after").unwrap(),ID);

@@ -179,6 +179,7 @@ impl Command {
         format: Format,
     ) -> anyhow::Result<()> {
         let client = Client::connect(endpoint, token, ca).await?;
+        crate::protocol::check(&crate::protocol::client(ca)?, endpoint).await?;
         let mut rpc = client.iam();
         let timeout = Duration::from_secs(30);
         macro_rules! invoke {

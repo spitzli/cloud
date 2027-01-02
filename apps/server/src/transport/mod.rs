@@ -24,6 +24,7 @@ pub mod organization_onboarding;
 mod organizations;
 mod plugin_control;
 mod project_iam;
+pub mod protocol;
 pub mod rpc;
 pub mod saas;
 pub mod socket;

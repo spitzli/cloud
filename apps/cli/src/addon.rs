@@ -352,7 +352,12 @@ impl Request {
 
 impl Command {
     pub async fn run(self, ca: Option<&[u8]>) -> Result<Value> {
-        let api = Api::from_env(matches!(self, Self::Stripe { .. }), ca)?;
+        let stripe = matches!(self, Self::Stripe { .. });
+        let api = Api::from_env(stripe, ca)?;
+        // The standalone Stripe plugin versions its own endpoint.
+        if !stripe {
+            crate::protocol::check(&api.client, api.base.as_str()).await?;
+        }
         let (id, method, action, request) = match self {
             Self::Stripe {
                 action,

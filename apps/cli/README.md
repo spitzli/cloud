@@ -201,6 +201,18 @@ rolled out. For testing another Core, sign in with `--endpoint` or
 containing `403471924639826107` for a CLI-specific Staging profile. A custom
 issuer requires an explicit `--issuer`, `--client-id` and `--endpoint`.
 
+## Server compatibility
+
+Before sending credentials, remote commands read the server's public
+`/.well-known/spitzli-api` document and compare its API protocol range with the
+range built into the CLI. CLI and server product versions may differ. If the
+ranges do not overlap, the command stops and states which side to upgrade.
+Servers without this document are rejected too.
+
+Local commands such as `completions`, `config`, `auth list`, `auth logout`,
+`plugin` and `sandbox` skip the check. So do login, which contacts only the
+identity issuer, and `addon stripe`, which checks its own endpoint version.
+
 ## Provider-backed commands
 
 Standard command groups follow public Core contracts. The

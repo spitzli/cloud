@@ -258,6 +258,7 @@ async fn run() -> anyhow::Result<()> {
                 Some(gateway) => api.layer(axum::Extension(gateway)),
                 None => api,
             };
+            let api = api.merge(server::transport::protocol::router());
             let shutdown = process_shutdown()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             let sync = config_path.map(|path| tokio::spawn(sync_config_file(settings, path)));
@@ -1175,15 +1176,18 @@ async fn run() -> anyhow::Result<()> {
         for extension in extensions.iter() {
             routes = routes.merge(extension.clone().rpc_router(identity.clone()));
         }
-        rpc_router = Some(routes.fallback(rpc::unknown_procedure).layer(
-            middleware::from_fn_with_state(
-                rpc::Admission {
-                    slots: Arc::new(tokio::sync::Semaphore::new(64)),
-                    grpc_enabled,
-                },
-                rpc::admit,
-            ),
-        ));
+        rpc_router = Some(
+            routes
+                .fallback(rpc::unknown_procedure)
+                .layer(middleware::from_fn_with_state(
+                    rpc::Admission {
+                        slots: Arc::new(tokio::sync::Semaphore::new(64)),
+                        grpc_enabled,
+                    },
+                    rpc::admit,
+                ))
+                .merge(server::transport::protocol::router()),
+        );
     }
     // Ordinary HTTP handlers keep their timeout and admission policy. RPCs
     // use connect-rust limits and emit errors in the caller's protocol.

@@ -13,6 +13,7 @@ mod dev;
 mod iam;
 mod output;
 mod plugin;
+mod protocol;
 mod storage;
 mod tui;
 
@@ -561,6 +562,12 @@ async fn run(cli: Cli) -> anyhow::Result<u8> {
     if spitzli_cloud_sdk::origin(&endpoint)?.as_str() == auth::HOSTED_ENDPOINT {
         ctx.check_hosted_api().await?;
     }
+    tokio::time::timeout_at(
+        deadline,
+        protocol::check(&protocol::client(ca.as_deref())?, &endpoint),
+    )
+    .await
+    .context("API protocol check timed out")??;
     match cli.command {
         Commands::Cloud(command) => command.run(&ctx).await?,
         Commands::ExtensionRead(invocation) => invocation.run(&ctx).await?,

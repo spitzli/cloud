@@ -69,6 +69,12 @@ async fn settings(headers: HeaderMap, Json(body): Json<Value>) -> StatusCode {
 #[tokio::test]
 async fn discover_and_invoke_addons_with_separate_credentials() {
     let app = Router::new()
+        .route(
+            "/.well-known/spitzli-api",
+            get(|| async {
+                Json(json!({"api":"spitzli.core","protocol":{"minimum":1,"current":1}}))
+            }),
+        )
         .route("/v1/operator/plugin-control/catalog", get(catalog))
         .route("/v1/operator/plugin-control/42/invoke", post(invoke))
         .route("/v1/operator/plugin-control/42/disable", post(disable))

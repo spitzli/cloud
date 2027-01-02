@@ -146,6 +146,26 @@ native login client or a private token file. See the [CLI guide](../apps/cli/REA
 the [generated command reference](../docs/reference/cli.md) and the
 [standalone Rust SDK](../crates/cloud-sdk/README.md).
 
+### API protocol
+
+Core publishes the API protocols it serves without authentication at
+`/.well-known/spitzli-api`, on the HTTP, gRPC and operator listeners. Ingress
+rules must forward this path together with the API.
+
+```json
+{"api":"spitzli.core","protocol":{"minimum":1,"current":1}}
+```
+
+The CLI reads it before it sends credentials and continues if the range overlaps
+its own. The number is not a product version. A release alone never changes it.
+
+- Additive changes such as new methods or optional fields keep the number.
+- A change that breaks existing CLI requests or responses raises `current` in
+  the [server](../apps/server/src/transport/protocol.rs) and the
+  [CLI](../apps/cli/src/protocol.rs).
+- Raise `minimum` on either side only when it drops support for the older
+  protocol. Keep it while both behaviors are implemented and tested.
+
 ## Develop the console and plugin UI
 
 Start the [SvelteKit console scaffold](../apps/console/ui/README.md) with

@@ -158,6 +158,7 @@ impl Command {
             builder = builder.add_root_certificate(reqwest::Certificate::from_pem(pem)?);
         }
         let client = builder.build()?;
+        crate::protocol::check(&client, endpoint).await?;
         let area = match &self {
             Self::List { area, .. }
             | Self::Get { area, .. }
