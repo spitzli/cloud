@@ -1,3 +1,26 @@
+-- Fire both deferred parent checks before rolling back the fixture.
+BEGIN;
+SELECT verify_workspace_ownership_policy(true);
+INSERT INTO organizations(id,slug,name) VALUES (10,'portal','Portal');
+INSERT INTO workspaces VALUES (20);
+INSERT INTO workspace_ownership(workspace,name,organization) VALUES (20,'Workspace',10);
+SET CONSTRAINTS new_workspace_parent, removed_workspace_parent IMMEDIATE;
+DO $$ BEGIN
+    BEGIN
+        INSERT INTO workspaces VALUES (21);
+        RAISE EXCEPTION 'accepted an unowned workspace';
+    EXCEPTION WHEN check_violation THEN
+        ASSERT SQLERRM = 'organization-owned workspace required';
+    END;
+    BEGIN
+        DELETE FROM workspace_ownership WHERE workspace=20;
+        RAISE EXCEPTION 'accepted removal of the only workspace parent';
+    EXCEPTION WHEN check_violation THEN
+        ASSERT SQLERRM = 'organization-owned workspace required';
+    END;
+END $$;
+ROLLBACK;
+
 BEGIN;
 INSERT INTO principals VALUES (1,'user');
 INSERT INTO organizations(id,slug,name) VALUES (10,'portal','Portal'),(11,'other','Other');

@@ -420,6 +420,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "queue_time",
         sql: include_str!("../migrations/0083_queue_time.sql"),
     },
+    Migration {
+        version: 84,
+        name: "workspace_parent",
+        sql: include_str!("../migrations/0084_workspace_parent.sql"),
+    },
 ];
 
 impl Migration {
