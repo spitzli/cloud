@@ -1,6 +1,11 @@
 use super::*;
 use catalog::{Catalog, Release, Scope};
-use provider::registry::{DependencyTargets, PluginInstallation, resolve_selected_dependencies};
+use provider::registry::{
+    DependencyTargets, HostVersions, PluginInstallation, introduced_violations,
+    resolve_selected_dependencies,
+};
+
+type Graph = BTreeMap<String, PluginInstallation<DependencyTargets>>;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -120,7 +125,48 @@ impl Catalog {
         let graph = resolve_selected_dependencies(&graph, [id]).map_err(|_| CONFLICT)?;
         Ok(graph.into_keys().collect())
     }
+    /// Every installed release with its bindings, whether enabled or not.
+    /// Grants are a runtime matter, so the plan uses advertised capabilities.
+    fn plan(&self, s: &Snapshot) -> Graph {
+        let mut graph = Graph::new();
+        for (key, row) in &s.installations {
+            if !matches!(row.state.as_str(), "active" | "disabled") {
+                continue;
+            }
+            let Ok(r) = self.release(key, row) else {
+                continue;
+            };
+            graph.insert(
+                key.clone(),
+                PluginInstallation {
+                    manifest: r.manifest.clone(),
+                    capabilities: r.capabilities.clone(),
+                    bindings: row
+                        .dependencies
+                        .iter()
+                        .map(|(k, v)| (k.clone(), DependencyTargets::Many(v.clone())))
+                        .collect(),
+                },
+            );
+        }
+        graph
+    }
+    /// Refuse a release change that leaves any installation, including
+    /// disabled dependents, with a host or dependency range it did not
+    /// already violate.
+    fn admit(&self, before: &Graph, s: &Snapshot, id: &str, method: &str) -> Outcome<()> {
+        let faults = introduced_violations(before, &self.plan(s), &HostVersions::current());
+        for fault in &faults {
+            tracing::warn!(installation = id, method, %fault, "plugin change rejected by compatibility check");
+        }
+        if faults.is_empty() {
+            Ok(())
+        } else {
+            Err(CONFLICT)
+        }
+    }
     pub(super) fn describe(&self, s: &Snapshot) -> Outcome<Value> {
+        let host = HostVersions::current();
         let mut items = Vec::new();
         for (id, approval) in &self.approvals {
             let row = s
@@ -153,6 +199,12 @@ impl Catalog {
                 .map(|release| {
                     json!({
                         "version": release.manifest.version.to_string(), "digest": release.digest,
+                        "compatible": release.manifest.check_host(&host).is_ok(),
+                        "compatibility": {
+                            "core": release.manifest.compatibility.core.as_ref().map(ToString::to_string),
+                            "console": release.console,
+                            "uiBridge": release.manifest.compatibility.ui_bridge.as_ref().map(ToString::to_string)
+                        },
                         "settingsSchema": release.settings.schema, "secretSlots": release.slots,
                         "secretAliases": release.aliases
                     })
@@ -177,6 +229,7 @@ impl Catalog {
                                 }
                                 let dep = self.release(target, other).ok()?;
                                 (dep.manifest.provides(req.kind)
+                                    && dep.manifest.check_host(&host).is_ok()
                                     && req.version.matches(&dep.manifest.version)
                                     && req.contract.as_ref().is_none_or(|v| {
                                         dep.manifest
@@ -208,7 +261,10 @@ impl Catalog {
                 "ui":{"domain":row.plugin,"translations":r.translations}
             }));
         }
-        Ok(json!({"items":items}))
+        Ok(json!({
+            "host":{"core":host.core.to_string(),"uiBridge":host.ui_bridge.to_string()},
+            "items":items
+        }))
     }
     pub(super) fn transition(
         &self,
@@ -226,6 +282,7 @@ impl Catalog {
             return Err(CONFLICT);
         }
         let r = self.release(id, &row)?;
+        let before = self.plan(s);
         let fields = match (method, row.state.as_str()) {
             ("install", "available") => {
                 let release = self.approvals[id]
@@ -305,6 +362,9 @@ impl Catalog {
         row.revision = row.revision.checked_add(1).ok_or(DOWN)?;
         row.references()?;
         s.installations.insert(id.into(), row.clone());
+        if matches!(method, "install" | "upgrade" | "uninstall") {
+            self.admit(&before, s, id, method)?;
+        }
         if method == "activate" {
             self.ready(s, id)?;
         }

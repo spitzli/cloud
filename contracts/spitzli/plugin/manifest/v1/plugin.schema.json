@@ -25,8 +25,9 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
-        "core": { "$ref": "#/$defs/versionRange" },
-        "console": { "$ref": "#/$defs/versionRange" }
+        "core": { "$ref": "#/$defs/versionRange", "description": "Core releases this plugin supports. Requires an upper bound, for example >=0.2.0, <0.3.0." },
+        "console": { "$ref": "#/$defs/versionRange", "description": "Console releases this plugin supports. Checked by the Console, not by Core." },
+        "uiBridge": { "$ref": "#/$defs/versionRange", "description": "Embedded UI bridge protocol this plugin supports, independent of Core and Console releases. Requires an upper bound, for example ^1." }
       }
     },
     "backend": {

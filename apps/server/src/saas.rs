@@ -143,6 +143,7 @@ pub fn prepare(config: &mut crate::config::Config, root: &Path) -> anyhow::Resul
         let bytes = read(&path, 65536)?;
         let manifest: PluginManifest =
             yaml_serde::from_slice(&bytes).context("invalid SaaS plugin manifest")?;
+        manifest.check_host(&provider::registry::HostVersions::current())?;
         ensure!(
             manifest.saas == Some(true),
             "plugin {id} must declare saas: true"

@@ -11,6 +11,67 @@ as `wire::PLUGIN_DESCRIPTORS`. The existing identity, hosting and common
 bindings remain in `wire::identity`, `wire::hosting` and
 `wire::provider_common`. The public Cloud SDK has a separate method catalog.
 
+## Compatibility
+
+Plugin releases are versioned independently of Core. A release states which
+host interfaces it was built for and the registry checks three separate
+things. None of them implies another.
+
+| Declaration | Checked against | Example |
+| --- | --- | --- |
+| `compatibility.core` | Core release of this build | `">=0.2.0, <0.3.0"` |
+| `compatibility.uiBridge` | [UI bridge](../plugin/ui/v1/bridge.schema.json) protocol, currently 1.0.0 | `"^1"` |
+| `requires[].version` and `requires[].contract` | Release and service contract of each bound installation | `"*"` and `"^1"` |
+
+A directly pinned provider manifest declares them in YAML:
+
+```yaml
+name: billing
+version: 0.2.0
+capabilities: [billing, metering, invoicing]
+compatibility:
+  core: ">=0.2.0, <0.3.0"
+contracts:
+  billing: 1.0.0
+  metering: 1.0.0
+  invoicing: 1.0.0
+requires:
+  - installation: payments
+    kind: payment
+    version: "*"
+    contract: "^1"
+    optional: true
+    multiple: true
+    capabilities: [checkout, portal, reconcile, cancel]
+```
+
+A [packaged release](../plugin/manifest/v1/plugin.schema.json) uses the same
+`compatibility` keys in its JSON manifest.
+
+* Every host range needs an upper bound. `*` and `>=0.2.0` are rejected when
+  the manifest is read, because they would approve each later breaking
+  release. During 0.x a Core minor release can break plugins, so state one
+  minor line. `^0.2` equals `>=0.2.0, <0.3.0`.
+* Core compares ranges with its release number only. `0.2.0-rc.1` and a
+  rebuilt `0.2.0+build` count as `0.2.0`.
+* A manifest without `compatibility` makes no claim and is admitted. Core
+  0.1 rejects the field as unknown, so ship manifests that declare it only
+  to Core 0.2.0 or later.
+* Prefer a service contract range over a plugin release range in `requires`.
+  Two plugins then release independently while the contract holds.
+  Declare `uiBridge` only for releases with an embedded frame.
+* `compatibility.console` in a packaged release is validated as a range and
+  published in the catalog. The Console compares it with its own release.
+  Core does not, since Console and Core versions diverge.
+
+`resolve_selected_dependencies` applies the host check to each installation
+it visits, so a routed graph never contains a release built for another
+Core. `target_violations` lists every fault of a complete deployment and
+`introduced_violations` compares a planned deployment with the current one.
+Use them to test a planned Core release with `HostVersions::new`. See the
+[gateway](../plugin/control/GATEWAY.md) for how install, upgrade and
+uninstall use this check.
+
 ## Implementation status
 
 The following services have executable Rust adapters. Register them with

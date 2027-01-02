@@ -96,6 +96,8 @@ pub(super) struct Release {
     pub digest: String,
     pub title: String,
     pub manifest: PluginManifest,
+    /// Declared Console range. The Console checks it against its own release.
+    pub console: Option<String>,
     pub permissions: BTreeSet<String>,
     pub capabilities: BTreeSet<String>,
     pub actions: BTreeMap<String, Action>,
@@ -359,21 +361,26 @@ impl Release {
         if let Some(version) = b["contractVersion"].as_str() {
             registry["contracts"] = json!({(b["kind"].as_str().unwrap()):version});
         }
+        // Core and the UI bridge are checked per installation, so one stale
+        // approved release cannot take the whole catalog offline.
+        let ranges: serde_json::Map<String, Value> = ["core", "uiBridge"]
+            .into_iter()
+            .filter_map(|name| Some((name.to_owned(), m["compatibility"].get(name)?.clone())))
+            .collect();
+        if !ranges.is_empty() {
+            registry["compatibility"] = Value::Object(ranges);
+        }
         let manifest: PluginManifest = parse(&registry)?;
+        let console = m
+            .pointer("/compatibility/console")
+            .and_then(Value::as_str)
+            .map(|range| semver::VersionReq::parse(range).map(|_| range.to_owned()))
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("invalid Console version range"))?;
         ensure!(
             slug(&manifest.name) && !package.title.trim().is_empty() && package.title.len() <= 160,
             "invalid release name"
         );
-        for range in ["/compatibility/core", "/compatibility/console"]
-            .into_iter()
-            .filter_map(|path| m.pointer(path).and_then(Value::as_str))
-        {
-            ensure!(
-                semver::VersionReq::parse(range)?
-                    .matches(&semver::Version::parse(env!("CARGO_PKG_VERSION"))?),
-                "incompatible Core version"
-            );
-        }
         let capabilities: BTreeSet<String> = parse(&b["capabilities"])?;
         let permissions: BTreeSet<String> = array(&m["permissions"])
             .iter()
@@ -481,6 +488,7 @@ impl Release {
             .connect_lazy();
         Ok(Self {
             manifest,
+            console,
             descriptor_digest,
             settings_version,
             title: package.title,

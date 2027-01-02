@@ -160,6 +160,7 @@ pub async fn serve(
             );
             let manifest: provider::registry::PluginManifest = yaml_serde::from_slice(&bytes)
                 .map_err(|_| anyhow::anyhow!("invalid mail plugin manifest"))?;
+            manifest.check_host(&provider::registry::HostVersions::current())?;
             let declaration = manifest.mail.context("plugin has no email declaration")?;
             ensure!(
                 manifest.name == *caller && !grant.recipient_domains.contains("*"),

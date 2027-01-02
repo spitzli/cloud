@@ -116,6 +116,23 @@ rejected on this private channel. The Console calls the API server-side.
   It requires a disabled installation, complete destination configuration,
   explicit rebinding and new grants. Uninstall leaves a terminal tombstone.
   Data retention is a separate operator decision.
+* Install, upgrade and uninstall check the whole resulting deployment, not
+  only the changed installation. The check covers every installed release,
+  enabled or disabled: the [Core and UI bridge ranges](../../provider/README.md#compatibility),
+  and for every binding the kind, release range, contract range and
+  advertised capabilities of its target, plus missing targets and cycles.
+  A change that adds a fault yields a conflict and Core logs each fault with
+  the installation. Faults that already exist do not block an unrelated
+  change or the step that repairs them. Examples: a release built for
+  another Core cannot be installed, a provider cannot move to a contract its
+  dependents exclude, and an installation cannot be removed while another
+  one, even a disabled one, is bound to it. Upgrade or rebind the dependent
+  first.
+* A release outside the host's ranges stays listed after a Core update. The
+  catalog marks it with `compatible: false` beside its `compatibility`
+  ranges and the top-level `host` versions. Its installation is not
+  callable and cannot be activated or chosen as a dependency until it moves
+  to a compatible release.
 * A stale revision yields a conflict. Reload before issuing a new change.
   Reuse the same 32-character lowercase hex operation ID for an identical
   retry. Successful write replays return a receipt, without disclosing the
