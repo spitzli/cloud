@@ -187,7 +187,11 @@ def run():
             assert result["revision"]==rev+1,(m,result)
         send("/catalog",who=None,status=401)
         send("/catalog",who="other",status=403)
-        items=send("/catalog")["items"]
+        catalog_response=send("/catalog")
+        assert catalog_response["host"]["uiBridge"]=="1.0.0"
+        items=catalog_response["items"]
+        assert items[0]["releases"][0]["compatible"]
+        call("124","install",body(0,digest=items[1]["digest"]),409)
         assert [i["id"] for i in items]==["123","124","125"]
         assert token not in json.dumps(items)
         assert len(send("/openapi.json")["paths"])==10
@@ -275,6 +279,8 @@ def run():
         call("124","invoke",body(3,action="data.list",input={}),409)
         call("123","uninstall",body(4),409)
         control("124","disable",3)
+        call("123","uninstall",body(4),409)
+        call("123","upgrade",body(4,digest=items[0]["releases"][1]["digest"],settings={"prefix":"New "},secrets={}),409)
         control("124","uninstall",4)
         control("123","upgrade",4,digest=items[0]["releases"][1]["digest"],settings={"prefix":"New "},secrets={})
         control("123","upgrade",5,digest=items[0]["digest"],settings={"prefix":"Old "},secrets={})

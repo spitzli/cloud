@@ -125,6 +125,44 @@ impl Catalog {
         let graph = resolve_selected_dependencies(&graph, [id]).map_err(|_| CONFLICT)?;
         Ok(graph.into_keys().collect())
     }
+    fn choices<'a>(
+        &self,
+        s: &'a Snapshot,
+        id: &str,
+        row: &Stored,
+        req: &provider::registry::PluginRequirement,
+    ) -> Vec<&'a String> {
+        let host = HostVersions::current();
+        s.installations
+            .iter()
+            .filter_map(|(target, other)| {
+                if s.unavailable.contains(target)
+                    || id == target
+                    || other.state != "active"
+                    || (other.scope != row.scope && other.scope.kind != "installation")
+                {
+                    return None;
+                }
+                let dep = self.release(target, other).ok()?;
+                (dep.manifest.provides(req.kind)
+                    && dep.manifest.check_host(&host).is_ok()
+                    && req.version.matches(&dep.manifest.version)
+                    && req.contract.as_ref().is_none_or(|v| {
+                        dep.manifest
+                            .contracts
+                            .get(&req.kind)
+                            .is_some_and(|c| v.matches(c))
+                    })
+                    && req
+                        .capabilities
+                        .iter()
+                        .chain(req.capability.iter())
+                        .all(|c| other.grants.contains(c) && dep.capabilities.contains(c)))
+                .then_some(target)
+            })
+            .collect::<Vec<_>>()
+    }
+
     /// Every installed release with its bindings, whether enabled or not.
     /// Grants are a runtime matter, so the plan uses advertised capabilities.
     fn plan(&self, s: &Snapshot) -> Graph {
@@ -136,10 +174,16 @@ impl Catalog {
             let Ok(r) = self.release(key, row) else {
                 continue;
             };
+            // Install and upgrade stage a disabled release before the separate
+            // Bind call. Do not invent implicit edges for its empty binding set.
+            let mut manifest = r.manifest.clone();
+            if row.state == "disabled" && row.dependencies.is_empty() {
+                manifest.requires.clear();
+            }
             graph.insert(
                 key.clone(),
                 PluginInstallation {
-                    manifest: r.manifest.clone(),
+                    manifest,
                     capabilities: r.capabilities.clone(),
                     bindings: row
                         .dependencies
@@ -215,36 +259,7 @@ impl Catalog {
                 .requires
                 .iter()
                 .map(|req| {
-                    let choices =
-                        s.installations
-                            .iter()
-                            .filter_map(|(target, other)| {
-                                if s.unavailable.contains(target)
-                                    || id == target
-                                    || other.state != "active"
-                                    || (other.scope != row.scope
-                                        && other.scope.kind != "installation")
-                                {
-                                    return None;
-                                }
-                                let dep = self.release(target, other).ok()?;
-                                (dep.manifest.provides(req.kind)
-                                    && dep.manifest.check_host(&host).is_ok()
-                                    && req.version.matches(&dep.manifest.version)
-                                    && req.contract.as_ref().is_none_or(|v| {
-                                        dep.manifest
-                                            .contracts
-                                            .get(&req.kind)
-                                            .is_some_and(|c| v.matches(c))
-                                    })
-                                    && req.capabilities.iter().chain(req.capability.iter()).all(
-                                        |c| {
-                                            other.grants.contains(c) && dep.capabilities.contains(c)
-                                        },
-                                    ))
-                                .then_some(target)
-                            })
-                            .collect::<Vec<_>>();
+                    let choices = self.choices(s, id, &row, req);
                     json!({"name":req.installation, "kind":r.kinds[&req.installation],
                     "optional":req.optional, "multiple":req.multiple, "choices":choices})
                 })
@@ -362,7 +377,16 @@ impl Catalog {
         row.revision = row.revision.checked_add(1).ok_or(DOWN)?;
         row.references()?;
         s.installations.insert(id.into(), row.clone());
-        if matches!(method, "install" | "upgrade" | "uninstall") {
+        if matches!(method, "install" | "upgrade") {
+            // Require at least one approved, compatible choice for every
+            // mandatory slot. Bind and activation still resolve the actual graph.
+            for req in &self.release(id, &row)?.manifest.requires {
+                if !req.optional && self.choices(s, id, &row, req).is_empty() {
+                    return Err(CONFLICT);
+                }
+            }
+        }
+        if matches!(method, "install" | "upgrade" | "uninstall" | "bind") {
             self.admit(&before, s, id, method)?;
         }
         if method == "activate" {

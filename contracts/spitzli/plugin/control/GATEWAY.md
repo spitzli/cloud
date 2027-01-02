@@ -114,7 +114,10 @@ rejected on this private channel. The Console calls the API server-side.
 * Install starts disabled at revision 1. Configure replaces the entire value
   and alias map. Bind replaces dependencies. Upgrade also handles rollback.
   It requires a disabled installation, complete destination configuration,
-  explicit rebinding and new grants. Uninstall leaves a terminal tombstone.
+  explicit rebinding and new grants. Install and upgrade require an eligible
+  active provider for each mandatory slot. Until Bind, the disabled release
+  has no selected targets. Bind and activation validate the selected graph.
+  Uninstall leaves a terminal tombstone.
   Data retention is a separate operator decision.
 * Install, upgrade and uninstall check the whole resulting deployment, not
   only the changed installation. The check covers every installed release,
