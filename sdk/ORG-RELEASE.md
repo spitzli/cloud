@@ -61,9 +61,13 @@ tools are excluded.
 
 ## Native builds and recovery
 
-Native publishers retain their existing checks, managed builder and applicable
-registry signing checks. Before publication, qualify a Blacksmith runner and
-managed builder. Set `SPITZLI_BLACKSMITH_READY` and
+Native publishers test the locked Dockerfile before publication. Workflows using
+`github-buildx` require a GitHub-hosted Linux x64 runner with an isolated local
+BuildKit builder. The check job gets no publishing token. Release jobs are
+restricted to manual runs on main and publish by commit SHA. A successful
+GitHub release alone is never evidence of a signed registry receipt.
+
+For workflows using Blacksmith, qualify a runner and managed builder. Set `SPITZLI_BLACKSMITH_READY` and
 `SPITZLI_BLACKSMITH_BUILDER_READY` to `true` only after confirming the runner
 region matches `SPITZLI_BLACKSMITH_REGION`. Neon additionally requires
 `eu-central` or `eu-west`. For publishers with registry verification,

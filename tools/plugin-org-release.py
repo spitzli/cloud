@@ -34,7 +34,17 @@ def native_workflow(source, template):
     guard = template.split("  release:\n", 1)[1].split("    if: ", 1)[1].splitlines()[0]
     plan = template.split("jobs:\n", 1)[1].split("  check:\n", 1)[0]
     dispatch = template.split("  workflow_dispatch:\n", 1)[1].split("permissions:\n", 1)[0]
-    condition = yaml.safe_load(source)["jobs"]["release"]["if"]
+    workflow = yaml.safe_load(source)
+    jobs = workflow["jobs"]
+    condition = jobs["release"]["if"]
+    if condition == guard:
+        require(set(workflow[True]) == {"pull_request", "workflow_dispatch"}
+                and jobs["release"]["needs"] == ["check", "plan"]
+                and all(jobs[job]["runs-on"] == "ubuntu-24.04" for job in ("check", "release"))
+                and "  plan:\n" in source and "  check:\n" in source
+                and all(jobs[job]["env"].get("SPITZLI_OCI_BACKEND") == "github-buildx"
+                        for job in ("check", "release")), "Unknown hosted release policy")
+        return source.split("  plan:\n")[0] + plan + "  check:\n" + source.split("  check:\n", 1)[1]
     policy = condition.split(" && " + old)[0].split(" && (" + guard)[0]
     require("SPITZLI_BLACKSMITH_BUILDER_READY" in policy and policy != condition, "Unknown native release policy")
     plan += """      - name: Require qualified native runners for publication

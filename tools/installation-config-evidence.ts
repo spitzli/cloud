@@ -248,7 +248,7 @@ export async function testInstallationConfig(ctx: Context) {
   writeFileSync(loginManifest, `${await Bun.file(baseManifest).text()}requires:
   - installation: issuer
     kind: identity
-    version: ^0.1
+    version: ^0.2
     capability: oidc
 `);
   const loginInstallation = {

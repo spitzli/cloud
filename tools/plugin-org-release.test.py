@@ -124,6 +124,40 @@ jobs:
         self.store(workflow, files[workflow])
         self.assertEqual(self.plan()[0], files)
 
+    def test_hosted_publisher_keeps_its_checks_and_manual_gate(self):
+        template = (release["TEMPLATES"] / "release.yml").read_text()
+        guard = template.split("  release:\n")[1].split("    if: ")[1].splitlines()[0]
+        source = f"""name: Native plugin
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      SPITZLI_OCI_BACKEND: github-buildx
+  release:
+    needs: [check, plan]
+    if: {guard}
+    runs-on: ubuntu-24.04
+    env:
+      SPITZLI_OCI_BACKEND: github-buildx
+  registry:
+    steps:
+      - run: verify-signature
+"""
+        migrate = release["native_workflow"]
+        result = migrate(source, template)
+        self.assertEqual(result.split("  check:\n")[1], source.split("  check:\n")[1])
+        self.assertEqual(result, migrate(result, template))
+        for invalid in [source.replace("pull_request:", "push:"),
+                        source.replace("check, plan", "plan"),
+                        source.replace("github-buildx", "unknown")]:
+            with self.assertRaises(ValueError):
+                migrate(invalid, template)
+
     def test_local_overlay_and_exclusions(self):
         self.store("package.json", '{"version":"0.2.0"}')
         path = "extensions/demo/src/manifest.ts"
