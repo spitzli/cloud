@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-accounting"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-backup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-billing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-cache"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-certificate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-cloudflare"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-container-registry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-database"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-docker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-github-repository"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-hetzner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-hetzner-dns"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-hosting"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-kubernetes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-lumaserv-compute"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-mail"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-mail-relay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-neon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-network"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-notification"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-object-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-observability"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-plugin-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-plugin-events"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-project-status"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-pubsub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-r2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-rabbitmq"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-rancher"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-registrar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1168,7 +1168,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-secrets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-stream"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-stripe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",
@@ -1200,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-support"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-tax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-zitadel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "tonic",

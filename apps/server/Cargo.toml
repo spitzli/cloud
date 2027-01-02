@@ -80,7 +80,7 @@ wire.workspace = true
 zitadel-identity-provider = { path = "../../.plugin-sources/zitadel", optional = true }
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "rustls-native-certs"] }
 ring = "0.17"
-plugin-server = { version = "0.1.0", path = "../../crates/plugin-server" }
+plugin-server = { version = "0.2.0", path = "../../crates/plugin-server" }
 bcrypt.workspace = true
 hyper = { version = "1", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful", "service", "http1", "http2"] }

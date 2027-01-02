@@ -16,7 +16,7 @@ summary. A push to a branch or tag cannot publish a release.
 The plan runs the semantic-release commit analyzer and release notes generator
 against the full checkout. The first stable release uses the source version,
 normally `0.1.0`. After a stable `vX.Y.Z` tag, a fix normally proposes a patch,
-a feature a minor, and a breaking change a major. With no releasable commits
+a feature a minor, and a breaking change a minor before 1.0 or a major thereafter. With no releasable commits
 the workflow proposes no release. It never resets an existing plugin to 0.1.0.
 
 1. Update all affected source versions in a reviewed change. For UI plugins,

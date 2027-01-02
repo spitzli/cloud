@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       resume_version:
-        description: Finish an interrupted version, for example 0.1.0. Leave empty for a new release.
+        description: Finish an interrupted version, for example 0.2.0. Leave empty for a new release.
         type: string
         default: ''
 

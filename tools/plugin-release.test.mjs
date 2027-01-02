@@ -4,6 +4,7 @@ test('semantic release uses the strongest plugin change',async()=>{
   expect(await nextVersion('0.1.0',['docs: update'])).toBeNull();
   expect(await nextVersion('0.1.0',['fix(vm): status'])).toBe('0.1.1');
   expect(await nextVersion('0.1.0',['feat: expose service','fix: data'])).toBe('0.2.0');
+  expect(await nextVersion('0.2.0',['feat!: replace contract'])).toBe('0.3.0');
   expect(await nextVersion('1.2.0',['feat!: replace contract'])).toBe('2.0.0');
 });
 test('legacy SDK publish commands cannot publish packages',()=>{

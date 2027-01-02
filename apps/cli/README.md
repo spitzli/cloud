@@ -31,12 +31,12 @@ certificates.
 
 ## Install the CLI
 
-For the **v0.1.0** Linux release (x86-64 or ARM64 with glibc), copy this
-command once the [release assets](https://github.com/spitzli/cloud/releases/tag/v0.1.0)
+For the **v0.2.0** Linux release (x86-64 or ARM64 with glibc), copy this
+command once the [release assets](https://github.com/spitzli/cloud/releases/tag/v0.2.0)
 are available.
 
 ```bash
-curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.1.0/install.sh | sh
+curl -fsSL https://github.com/spitzli/cloud/releases/download/v0.2.0/install.sh | sh
 ```
 
 The installer checks the archive against the release's `SHA256SUMS` and
@@ -50,12 +50,12 @@ arguments. The first run downloads and verifies the binary and caches it
 for that version.
 
 ```bash
-npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.1.0/spitzli-cli-0.1.0.tgz spitzli --version
+npx --yes --package=https://github.com/spitzli/cloud/releases/download/v0.2.0/spitzli-cli-0.2.0.tgz spitzli --version
 ```
 
-Registry publication is separate. Once version 0.1.0 is published to the
-respective registry, use `cargo install --locked spitzli-cli --version 0.1.0`
-or `npx --yes @spitzli/cli@0.1.0 --version`.
+Registry publication is separate. Once version 0.2.0 is published to the
+respective registry, use `cargo install --locked spitzli-cli --version 0.2.0`
+or `npx --yes @spitzli/cli@0.2.0 --version`.
 
 ## Local plugin development
 
@@ -304,7 +304,7 @@ sessions and subscription changes stay with the operator and Billing flows.
 
 ### Test the standalone Stripe bridge
 
-The `stripe-cli` CI job checks out [Stripe v0.1.0](https://github.com/cloud-plugin/stripe/releases/tag/v0.1.0)
+The `stripe-cli` CI job checks out [Stripe v0.1.1](https://github.com/cloud-plugin/stripe/releases/tag/v0.1.1)
 next to Cloud. Build both debug binaries, pull `postgres:19.0-alpine` in a
 local Docker daemon, install psql 19 and run `python3 -B tests/stripe_cli.py ../stripe`.
 The test discovers six actions and checks a settings change, missing

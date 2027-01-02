@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "cache"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
 ]
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "docker-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly-cache-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "git-builder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "provider",
@@ -2356,7 +2356,7 @@ dependencies = [
 
 [[package]]
 name = "iam"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cedar-policy",
@@ -2971,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "kubernetes-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3229,7 +3229,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "m5-project-status-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "plugin-server",
@@ -3651,7 +3651,7 @@ dependencies = [
 
 [[package]]
 name = "opendal-file-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4271,7 +4271,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugin-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4554,7 +4554,7 @@ checksum = "263a3f48f01e7309e857138bd47f785585b4a005e8e56c6d2824ce91195999c3"
 
 [[package]]
 name = "provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cache",
@@ -4713,7 +4713,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rabbitmq-queue-provider"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -4981,7 +4981,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remote-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "provider",
@@ -5580,7 +5580,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -5864,7 +5864,7 @@ checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 
 [[package]]
 name = "spitzli-app-domains"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5883,7 +5883,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5916,7 +5916,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-cloud-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pbjson",
  "pbjson-build",
@@ -5932,7 +5932,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "provider",
@@ -5944,7 +5944,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-file-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5962,7 +5962,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-fixture-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "deadpool-postgres",
@@ -5973,7 +5973,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-memory-cache"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "cache",
@@ -5982,7 +5982,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-memory-queue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "provider",
@@ -5992,7 +5992,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6025,7 +6025,7 @@ dependencies = [
 
 [[package]]
 name = "spitzli-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7353,7 +7353,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pbjson",
  "pbjson-build",
@@ -7545,7 +7545,7 @@ dependencies = [
 
 [[package]]
 name = "zitadel-identity-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",

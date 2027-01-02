@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 cache.workspace = true
-plugin-server = { version = "0.1.0", path = "../plugin-server" }
+plugin-server = { version = "0.2.0", path = "../plugin-server" }
 tokio = { workspace = true, features = ["sync"] }
 anyhow.workspace = true
 futures-util.workspace = true

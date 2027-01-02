@@ -18,10 +18,10 @@ are not part of this workflow.
 ## Versions and changelog
 
 semantic-release reads the Conventional Commits on main since the last `vX.Y.Z`
-tag. The first version is always `0.1.0` and covers the history since the new
+tag. The first version is `0.2.0` (the legacy npm CLI already occupies `0.1.0`) and covers the history since the new
 Core started in `e78a2f57`. The old `v0.1.0-alpha.*` tags are ignored.
 Afterwards a fix raises the patch, a feature the minor and a breaking change
-the major version. **A breaking change after 0.1.0 therefore plans 1.0.0.**
+the minor version before 1.0 or the major version from 1.0 onwards.
 
 Tags hold the version. The workflow stamps manifests and lockfiles in its own
 checkout and never pushes to main, so checked-in versions can be older.

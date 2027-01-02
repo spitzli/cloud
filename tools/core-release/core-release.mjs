@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const FIRST_VERSION = '0.1.0';
+export const FIRST_VERSION = '0.2.0';
 // First commit of the current Core. Older history belongs to the previous product.
 export const FIRST_BASELINE = 'e78a2f57';
 const repository = 'spitzli/cloud';
@@ -75,11 +75,12 @@ export async function planVersion({ source, ref, previous, omit, baseline = FIRS
     git(['update-ref', 'refs/heads/main', sha], { cwd: mirror });
     git(['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: mirror });
     if (omit) git(['tag', '--delete', 'v' + omit], { cwd: mirror });
-    if (!previous) git(['tag', 'v0.0.0', baseline], { cwd: mirror });
+    // Reserve the old npm CLI line as a synthetic baseline in the disposable mirror only.
+    if (!previous) git(['tag', 'v0.1.0', baseline], { cwd: mirror });
     git(['clone', '--quiet', mirror, work]);
 
     const preset = 'conventionalcommits';
-    const analyzer = previous ? { preset } : { preset, releaseRules: [{ breaking: true, release: 'minor' }] };
+    const analyzer = previous && !previous.startsWith('0.') ? { preset } : { preset, releaseRules: [{ breaking: true, release: 'minor' }] };
     const notes = previous ? { preset } : { preset, linkCompare: false };
     const env = {
       PATH: process.env.PATH, HOME: process.env.HOME,
@@ -198,6 +199,7 @@ export function stampManifests(version, cargoManifests) {
   replaceOnce('packages/client/package.json', /("version": ")[^"]+/g, `$1${version}`);
   replaceOnce('packages/ui/package.json', /("version": ")[^"]+/g, `$1${version}`);
   replaceOnce('packages/ui/src/styles.ts', /(export const UI_LIBRARY_VERSION = ')[^']+/g, `$1${version}`);
+  replaceOnce('contracts/spitzli/plugin/manifest/v1/ui-plugin.schema.json', /("uiLibrary": \{ "const": ")[^"]+/g, `$1${version}`);
   writeFileSync('sdk/version.json', JSON.stringify({ version }) + '\n');
 }
 

@@ -241,7 +241,7 @@
     },
     "packages/plugin": {
       "name": "@spitzli/plugin",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -249,7 +249,7 @@
     },
     "packages/providers/accounting": {
       "name": "@spitzli/accounting",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -258,7 +258,7 @@
     },
     "packages/providers/ai": {
       "name": "@spitzli/ai",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -267,7 +267,7 @@
     },
     "packages/providers/backup": {
       "name": "@spitzli/backup",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -276,7 +276,7 @@
     },
     "packages/providers/billing": {
       "name": "@spitzli/billing",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -285,7 +285,7 @@
     },
     "packages/providers/build": {
       "name": "@spitzli/build",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -294,7 +294,7 @@
     },
     "packages/providers/cache": {
       "name": "@spitzli/cache",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -303,7 +303,7 @@
     },
     "packages/providers/certificate": {
       "name": "@spitzli/certificate",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -312,7 +312,7 @@
     },
     "packages/providers/cloudflare": {
       "name": "@spitzli/cloudflare",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -321,7 +321,7 @@
     },
     "packages/providers/container-registry": {
       "name": "@spitzli/container-registry",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -330,7 +330,7 @@
     },
     "packages/providers/database": {
       "name": "@spitzli/database",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -339,7 +339,7 @@
     },
     "packages/providers/docker": {
       "name": "@spitzli/docker",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -348,7 +348,7 @@
     },
     "packages/providers/github-repository": {
       "name": "@spitzli/github-repository",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -357,7 +357,7 @@
     },
     "packages/providers/hetzner": {
       "name": "@spitzli/hetzner",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -366,7 +366,7 @@
     },
     "packages/providers/hetzner-dns": {
       "name": "@spitzli/hetzner-dns",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -375,7 +375,7 @@
     },
     "packages/providers/hosting": {
       "name": "@spitzli/hosting",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -384,7 +384,7 @@
     },
     "packages/providers/kubernetes": {
       "name": "@spitzli/kubernetes",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -393,7 +393,7 @@
     },
     "packages/providers/lumaserv-compute": {
       "name": "@spitzli/lumaserv-compute",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -402,7 +402,7 @@
     },
     "packages/providers/mail": {
       "name": "@spitzli/mail",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -411,7 +411,7 @@
     },
     "packages/providers/mail-relay": {
       "name": "@spitzli/mail-relay",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -420,7 +420,7 @@
     },
     "packages/providers/neon": {
       "name": "@spitzli/neon",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -429,7 +429,7 @@
     },
     "packages/providers/network": {
       "name": "@spitzli/network",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -438,7 +438,7 @@
     },
     "packages/providers/notification": {
       "name": "@spitzli/notification",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -447,7 +447,7 @@
     },
     "packages/providers/object-storage": {
       "name": "@spitzli/object-storage",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -456,7 +456,7 @@
     },
     "packages/providers/observability": {
       "name": "@spitzli/observability",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -465,7 +465,7 @@
     },
     "packages/providers/plugin-control": {
       "name": "@spitzli/plugin-control",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -474,7 +474,7 @@
     },
     "packages/providers/plugin-events": {
       "name": "@spitzli/plugin-events",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -483,7 +483,7 @@
     },
     "packages/providers/postgres": {
       "name": "@spitzli/postgres",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -492,7 +492,7 @@
     },
     "packages/providers/project-status": {
       "name": "@spitzli/project-status",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -501,7 +501,7 @@
     },
     "packages/providers/pubsub": {
       "name": "@spitzli/pubsub",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -510,7 +510,7 @@
     },
     "packages/providers/r2": {
       "name": "@spitzli/r2",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -519,7 +519,7 @@
     },
     "packages/providers/rabbitmq": {
       "name": "@spitzli/rabbitmq",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -528,7 +528,7 @@
     },
     "packages/providers/rancher": {
       "name": "@spitzli/rancher",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -537,7 +537,7 @@
     },
     "packages/providers/registrar": {
       "name": "@spitzli/registrar",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -546,7 +546,7 @@
     },
     "packages/providers/secrets": {
       "name": "@spitzli/secrets",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -555,7 +555,7 @@
     },
     "packages/providers/stream": {
       "name": "@spitzli/stream",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -564,7 +564,7 @@
     },
     "packages/providers/stripe": {
       "name": "@spitzli/stripe",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -573,7 +573,7 @@
     },
     "packages/providers/support": {
       "name": "@spitzli/support",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -582,7 +582,7 @@
     },
     "packages/providers/tax": {
       "name": "@spitzli/tax",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -591,7 +591,7 @@
     },
     "packages/providers/zitadel": {
       "name": "@spitzli/zitadel",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -600,7 +600,7 @@
     },
     "packages/sandbox": {
       "name": "@spitzli/sandbox",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@bufbuild/protobuf": "2.17.0",
         "@connectrpc/connect": "2.3.2",
@@ -648,7 +648,7 @@
     },
     "packages/ui": {
       "name": "@spitzli/ui",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "devDependencies": {
         "svelte": "5.60.2",
       },

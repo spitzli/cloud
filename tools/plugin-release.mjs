@@ -14,7 +14,7 @@ const paths=["contracts/example","contracts/spitzli/provider","contracts/spitzli
 export async function nextVersion(version,messages){
   const commits=messages.map((message,i)=>({message,hash:String(i)}));
   const bump=await analyzeCommits({preset:"conventionalcommits"},{cwd:process.cwd(),commits,logger:{log(){}}});
-  return bump?semver.inc(version,bump):null;
+  return bump?semver.inc(version,bump==="major"&&semver.major(version)===0?"minor":bump):null;
 }
 async function plan(base="HEAD",version=current) {
   const last=git("log","-1","--format=%H",base,"--","sdk/version.json");

@@ -71,12 +71,12 @@ test('reads the crates.io retry time', () => {
 
 test('stamps every manually versioned manifest', () => {
   const root = join(import.meta.dir, '../..'), temp = mkdtempSync(join(tmpdir(), 'core-stamp-')), cwd = process.cwd();
-  const files = ['Cargo.toml', 'crates/cloud-sdk/Cargo.toml', 'apps/cli/Cargo.toml', 'apps/server/Cargo.toml', 'crates/provider/Cargo.toml', 'packages/client/package.json', 'packages/ui/package.json', 'packages/ui/src/styles.ts', 'sdk/version.json'];
+  const files = ['Cargo.toml', 'crates/cloud-sdk/Cargo.toml', 'apps/cli/Cargo.toml', 'apps/server/Cargo.toml', 'crates/provider/Cargo.toml', 'packages/client/package.json', 'packages/ui/package.json', 'packages/ui/src/styles.ts', 'sdk/version.json', 'contracts/spitzli/plugin/manifest/v1/ui-plugin.schema.json'];
   try {
     for (const file of files) cpSync(join(root, file), join(temp, file));
     process.chdir(temp);
     stampManifests('7.8.9', files.slice(2, 5));
-    expect(files.map(file => readFileSync(file, 'utf8').split('7.8.9').length - 1)).toEqual([1, 1, 2, 1, 1, 1, 1, 1, 1]);
+    expect(files.map(file => readFileSync(file, 'utf8').split('7.8.9').length - 1)).toEqual([1, 1, 2, 1, 1, 1, 1, 1, 1, 1]);
   } finally {
     process.chdir(cwd);
     rmSync(temp, { recursive: true });
@@ -98,29 +98,29 @@ describe.skipIf(!existsSync(join(import.meta.dir, 'node_modules')))('semantic-re
   });
   afterAll(() => rmSync(source, { recursive: true }));
 
-  test('starts at 0.1.0, then follows Conventional Commits and resumes unchanged', async () => {
+  test('starts at 0.2.0, then follows Conventional Commits and resumes unchanged', async () => {
     commit('docs: nothing to release');
     expect(await plan()).toBeNull();
     commit('fix: only a fix');
-    await expect(plan()).rejects.toThrow('must be 0.1.0');
+    await expect(plan()).rejects.toThrow('must be 0.2.0');
     const first = commit('feat!: initial contract');
     const release = await plan();
-    expect(release).toMatchObject({ version: '0.1.0', sha: first });
+    expect(release).toMatchObject({ version: '0.2.0', sha: first });
     expect(release.notes).toContain('initial contract');
     expect(release.notes).toContain('https://github.com/spitzli/cloud/commit/');
     expect(release.notes).not.toContain('previous product');
-    expect(release.notes).not.toContain('v0.0.0');
+    expect(release.notes).not.toContain('v0.1.0');
 
-    git('tag', 'v0.1.0');
-    expect(await plan({ previous: '0.1.0' })).toBeNull();
+    git('tag', 'v0.2.0');
+    expect(await plan({ previous: '0.2.0' })).toBeNull();
     commit('fix(cli): later');
-    expect(await plan({ previous: '0.1.0' })).toMatchObject({ version: '0.1.1' });
-    expect(await plan({ ref: 'v0.1.0', omit: '0.1.0' })).toMatchObject({ version: '0.1.0', sha: first });
+    expect(await plan({ previous: '0.2.0' })).toMatchObject({ version: '0.2.1' });
+    expect(await plan({ ref: 'v0.2.0', omit: '0.2.0' })).toMatchObject({ version: '0.2.0', sha: first });
     commit('feat: more');
-    expect((await plan({ previous: '0.1.0' })).version).toBe('0.2.0');
+    expect((await plan({ previous: '0.2.0' })).version).toBe('0.3.0');
     commit('feat!: break it');
-    expect((await plan({ previous: '0.1.0' })).version).toBe('1.0.0');
-    expect(git('tag')).toBe('v0.1.0\nv0.1.0-alpha.5');
+    expect((await plan({ previous: '0.2.0' })).version).toBe('0.3.0');
+    expect(git('tag')).toBe('v0.1.0-alpha.5\nv0.2.0');
   }, 60_000);
 });
 

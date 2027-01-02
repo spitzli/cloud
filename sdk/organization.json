@@ -11,17 +11,17 @@
   },
   {
     "name": "app-domains",
-    "commit": "9e64a48dd25b1cf7ada94aab94f719dd3e2da745",
+    "commit": "fa1966a564d926f7bbdd459fda2b67b175cffaa8",
     "branch": "main",
     "role": "plugin",
     "kind": "adapter",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": []
   },
   {
     "name": "archives",
-    "commit": "6184f7473b2da3616cefca7e0f359a4d0679ae6e",
+    "commit": "40b5e0438e9f8db0589451657084e5c4a598aa74",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -31,11 +31,11 @@
   },
   {
     "name": "billing",
-    "commit": "c149c75eaa9760b4269b2e446a15496cd87be644",
+    "commit": "068b1cc44957e985d6267e1426c76fc32d5fa512",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": []
   },
@@ -51,11 +51,11 @@
   },
   {
     "name": "cloudflare",
-    "commit": "0e9360ad4bbef15c48fd9f40994c1db7fa65d572",
+    "commit": "a5feb90b826e64ef91c95496cffad39e4a224813",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": [
       "r2"
@@ -73,17 +73,17 @@
   },
   {
     "name": "docker",
-    "commit": "41159732435b344390656222bccc70c38fdd2e50",
+    "commit": "2ab4fd5a55e2d3158ff436ef26aa9c20ad91e9fa",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.2.0",
     "workflow": "dispatch",
     "aliases": []
   },
   {
     "name": "echo-demo",
-    "commit": "8bcc3acff19a97553a08ba3415ae862f0e47c2fe",
+    "commit": "734e33b00a9fc338c45295cdd18b4d36cd5c2f7b",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -93,7 +93,7 @@
   },
   {
     "name": "github-repository",
-    "commit": "2e0a05bf13e55ba41a38234ad36589138193acd0",
+    "commit": "2c8304f0cc4b45bc5fe0b2738e913abb6ffc6151",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -103,11 +103,11 @@
   },
   {
     "name": "hetzner",
-    "commit": "02e7ba030dc24974e73de7ad824623c22d5b21a2",
+    "commit": "a3858ccb15677223e03223da4fe3708535fa6403",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": [
       "hetzner-dns"
@@ -115,7 +115,7 @@
   },
   {
     "name": "hosting",
-    "commit": "d1f8d92d01fc3a7ff2a2140071424675e877516e",
+    "commit": "86b0d4db12787b9c7ab2ea6f6d8b8b5cdf88973d",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -125,17 +125,17 @@
   },
   {
     "name": "kubernetes",
-    "commit": "cd9f3aef434b42f7efbc5b016cc0871ea449899f",
+    "commit": "a6d6f9cbcce217828243fdbc07dd02810b882e0b",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": []
   },
   {
     "name": "lumaserv-compute",
-    "commit": "db8727cd09677f9603a035b445f600de9719aac2",
+    "commit": "fdb1b83775d94866d4186e813f9f40cc098cf5ea",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -145,7 +145,7 @@
   },
   {
     "name": "mail",
-    "commit": "2494a089458624ce459778360dc2d4318382902c",
+    "commit": "89a6ca9973b2a277b6b8f399c7fe02ebac6df8bf",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -155,7 +155,7 @@
   },
   {
     "name": "mail-relay",
-    "commit": "fc653cbe345445c8ef8c1671796c7d42f8631987",
+    "commit": "a8cd82ef2e1826f8bee1f0b415f96ca1f9bd9fdb",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -165,7 +165,7 @@
   },
   {
     "name": "neon",
-    "commit": "1daf947aa13f2d852ff90ce1b82cfd85feebf81c",
+    "commit": "6021e2cae61745c416390b0e87da6e4803cbef27",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -175,7 +175,7 @@
   },
   {
     "name": "object-storage",
-    "commit": "dc79388d50e78872be684f6c0a9764f3ee9c380e",
+    "commit": "0b6245355b6b5b64f2403bf6606392b2a6e3a628",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -185,7 +185,7 @@
   },
   {
     "name": "postgres",
-    "commit": "43c191261ce1fcda6f1975106f9c616a7dde86a2",
+    "commit": "d8c1fd3698b44ac95ff9f54e5500be78393ca635",
     "branch": "main",
     "role": "plugin",
     "kind": "action",
@@ -205,41 +205,41 @@
   },
   {
     "name": "rabbitmq",
-    "commit": "62b6c801cc4ebcc35b811c6351f1c3b3aa737d39",
+    "commit": "a402a870ce11ceda3e56e5df16db45896683c8cb",
     "branch": "main",
     "role": "plugin",
+    "kind": "service",
+    "tag": "v0.2.1",
+    "workflow": "dispatch",
+    "aliases": []
+  },
+  {
+    "name": "release-checklist",
+    "commit": "5e7682ec69b8778e29438d462ecd6db81cc50049",
+    "branch": "main",
+    "role": "plugin",
+    "kind": "ui",
+    "tag": "v0.1.1",
+    "workflow": "dispatch",
+    "aliases": []
+  },
+  {
+    "name": "sdk",
+    "commit": "023e51a04a79ac2d405c5f9c9515247dd1f7e468",
+    "branch": "main",
+    "role": "tooling",
     "kind": "service",
     "tag": "v0.2.0",
     "workflow": "dispatch",
     "aliases": []
   },
   {
-    "name": "release-checklist",
-    "commit": "005debba874d6f1cac381b8e600339a35a709d4d",
-    "branch": "main",
-    "role": "plugin",
-    "kind": "ui",
-    "tag": "v0.1.0",
-    "workflow": "dispatch",
-    "aliases": []
-  },
-  {
-    "name": "sdk",
-    "commit": "f3eed67df933cd44f97d90f45e82e12d424eb059",
-    "branch": "main",
-    "role": "tooling",
-    "kind": "service",
-    "tag": "v0.1.0",
-    "workflow": "dispatch",
-    "aliases": []
-  },
-  {
     "name": "stripe",
-    "commit": "be385ee1847c9be05e3399d741149d17b436a867",
+    "commit": "697077e1c06ddc7dc19ae595cfc7f18406a0cb07",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.1.1",
     "workflow": "dispatch",
     "aliases": []
   },
@@ -255,21 +255,21 @@
   },
   {
     "name": "ui",
-    "commit": "5923a227bc26743af4afb78739eb374b55a16c76",
+    "commit": "aafa8f6413e3e299d4c76cb9d1e4d87b24da020a",
     "branch": "main",
     "role": "tooling",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.2.0",
     "workflow": "dispatch",
     "aliases": []
   },
   {
     "name": "zitadel",
-    "commit": "b98e8cf32862fc1bc0e2abe63e48a61fd39b2c61",
+    "commit": "048e6a9d0b902a1967300affd0cb99208e29a40d",
     "branch": "main",
     "role": "plugin",
     "kind": "service",
-    "tag": "v0.1.0",
+    "tag": "v0.2.0",
     "workflow": "dispatch",
     "aliases": []
   }
