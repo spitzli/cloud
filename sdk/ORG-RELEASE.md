@@ -67,18 +67,24 @@ BuildKit builder. The check job gets no publishing token. Release jobs are
 restricted to manual runs on main and publish by commit SHA. A successful
 GitHub release alone is never evidence of a signed registry receipt.
 
-For workflows using Blacksmith, qualify a runner and managed builder. Set `SPITZLI_BLACKSMITH_READY` and
-`SPITZLI_BLACKSMITH_BUILDER_READY` to `true` only after confirming the runner
-region matches `SPITZLI_BLACKSMITH_REGION`. Neon additionally requires
-`eu-central` or `eu-west`. For publishers with registry verification,
-configure `PLUGIN_REGISTRY_URL` and the trusted `PLUGIN_REGISTRY_PUBLIC_JWK`.
-Use a scoped `TABULARIUM_TOKEN` to publish or provide the matching signed
-receipt through the registry. Never treat a skipped check as evidence of a build.
+All public native plugins use GitHub-hosted runners, including Neon.
+They pin the separate [native Rust SDK](https://github.com/spitzli/cloud-plugin-sdk/releases/tag/v0.2.0)
+by full Git revision. Update the validator, release metadata and both
+lockfiles alongside the plugin when changing this pin.
+
+For plugins with a registry manifest, run **Signed registry admission**
+(`registry.yml`) on main after the GitHub release. Supply the published
+stable version without the leading `v`. The workflow resolves its tag,
+checks ancestry and verifies the exact manifest, descriptor, source revision,
+image repository and signed receipt. Configure `PLUGIN_REGISTRY_URL` and
+the trusted `PLUGIN_REGISTRY_PUBLIC_JWK`. Use a scoped `TABULARIUM_TOKEN`
+to publish or provide the matching signed receipt through the registry.
+GitHub Repository and Mail Relay publish native OCI metadata only.
 
 If publication fails after a tag or image was created, inspect the exact
 revision, digests and release assets before recovery. Never move a tag or
-overwrite assets. If only registry verification failed, rerun the failed job
-with its original artifacts once signing or admission is complete.
+overwrite assets. If only registry verification failed, repeat the registry workflow
+for the same release once signing or admission is complete.
 
 ## Audit and maintain workflow files
 
