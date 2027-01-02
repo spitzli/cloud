@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 export const sourceDirectory = '.plugin-sources';
 const marker = '.spitzli-lock';
@@ -65,7 +65,9 @@ function readPluginSource(name: string, pin: Pin, stage: string, output: string)
   const tar = join(stage, `${name}.tar`);
   run(repository, 'git', ['archive', '--format=tar', `--output=${tar}`, pin.crate ? `${pin.commit}:${pin.crate}` : pin.commit]);
   mkdirSync(output);
-  run(output, 'tar', ['-xf', tar, '--no-same-owner']);
+  // GNU tar in Git Bash treats a Windows drive prefix as a remote host.
+  const archive = relative(output, tar).split(sep).join('/');
+  run(output, 'tar', ['-xf', archive, '--no-same-owner']);
   if (!existsSync(join(output, 'Cargo.toml'))) throw new Error(`Source pin does not contain a Rust crate for ${name}`);
   if (pin.crate) {
     for (const file of ['LICENSE', 'NOTICE', 'COMMERCIAL-LICENSING.md']) {
