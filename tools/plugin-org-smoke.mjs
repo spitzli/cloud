@@ -1,4 +1,5 @@
 // Exercise the real semantic-release plugins in a disposable, offline local repository.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,8 +69,23 @@ try {
     binding: 'core-distribution', catalogOnly: true, readme: 'README.md', icon: 'assets/icon.svg', version: '0.2.0',
   });
   git('tag', 'v0.2.0');
-  commit('1.0.0', 'feat!: require explicit scope');
-  run('1.0.0');
+  save('.github/catalog.json', JSON.stringify({
+    name: 'example', description: 'Demo', kind: 'greenfield-embedded',
+  }));
+  commit('0.3.0', 'feat!: require explicit scope');
+  run('0.3.0', {}, true);
+  const manifest = 'name: example\nversion: 0.3.0\n';
+  save('plugin.yml', manifest);
+  commit('0.3.0', 'chore: include embedded manifest');
+  run('0.3.0');
+  const embedded = JSON.parse(read('tabularium.json'));
+  assert.equal(embedded.runtimeManifestSha256, createHash('sha256').update(manifest).digest('hex'));
+  assert.ok(!('capabilities' in embedded));
+  // Once a project has declared 1.0, breaking changes bump the major version.
+  git('tag', 'v1.0.0');
+  save('plugin.yml', 'name: example\nversion: 2.0.0\n');
+  commit('2.0.0', 'feat!: change the scope format');
+  run('2.0.0');
   console.log('Semantic release rehearsal passed for initial, patch, minor, major, catalog and negative cases.');
 } finally {
   rmSync(work, { recursive: true, force: true });

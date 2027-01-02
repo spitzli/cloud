@@ -1,4 +1,5 @@
 // Run from the checkout, with this file copied next to the release tool dependencies.
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,10 +49,13 @@ if (PUBLISH === 'true') {
   // publishers generate their own descriptor with the verified image digest.
   if (existsSync('.github/catalog.json')) {
     const { name, description, kind, capabilities } = JSON.parse(readFileSync('.github/catalog.json', 'utf8'));
+    const embedded = kind === 'greenfield-embedded';
     if (![name, description, kind].every(s => typeof s === 'string' && s.trim())
-        || !Array.isArray(capabilities) || !existsSync('README.md') || !existsSync('assets/icon.svg')
+        || !(embedded ? existsSync('plugin.yml') : Array.isArray(capabilities)) || !existsSync('README.md') || !existsSync('assets/icon.svg')
         || !/^[0-9a-f]{40}$/.test(GITHUB_SHA)) throw Error('Incomplete Core catalog entry');
-    const descriptor = { name, description, kind, capabilities, version,
+    const descriptor = { name, description, kind, version,
+      ...(embedded ? { runtimeManifestSha256: createHash('sha256').update(readFileSync('plugin.yml')).digest('hex') }
+        : { capabilities }),
       sourceRepo: context.options.repositoryUrl, revision: GITHUB_SHA, catalogOnly: true,
       readme: 'README.md', icon: 'assets/icon.svg', binding: 'core-distribution' };
     writeFileSync(join(RUNNER_TEMP, 'tabularium.json'), JSON.stringify(descriptor, null, 2) + '\n');
